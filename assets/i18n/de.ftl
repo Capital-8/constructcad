@@ -973,6 +973,23 @@ axis-south = S
 axis-west = W
 cube-home = Startansicht
 cube-hint = Eine Fläche, Kante oder Ecke klicken, um auszurichten; ziehen zum Orbitieren
+cube-save-home = Aktuelle Ansicht als Startansicht speichern
+cube-reset-home = Standard-Startansicht wiederherstellen
+why-no-saved-home = Diese Ansicht hat keine gespeicherte Startansicht: Start ist die Standardansicht.
+cube-orient = Ausrichten nach
+cube-orient-top = Oben
+cube-orient-bottom = Unten
+cube-orient-front = Vorne
+cube-orient-back = Hinten
+cube-orient-left = Links
+cube-orient-right = Rechts
+cube-orient-iso = Isometrisch
+projection-perspective = Perspektivisch
+projection-orthographic = Orthogonal
+prop-projection = Projektion
+action-toggle-projection = Projektion wechseln
+cmd-desc-toggle-projection = Wechselt die aktive 3D-Ansicht zwischen perspektivischer und orthogonaler Projektion. Die Größe dessen, was in der Mitte der Ansicht liegt, bleibt gleich.
+why-projection-3d = Öffnen Sie eine 3D-Ansicht, um ihre Projektion zu wechseln.
 
 # Komponenten
 action-edit-component = Komponente bearbeiten…

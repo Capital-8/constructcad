@@ -973,6 +973,23 @@ axis-south = S
 axis-west = W
 cube-home = Home view
 cube-hint = Click a face, edge or corner to orient; drag to orbit
+cube-save-home = Save current view as home
+cube-reset-home = Restore default home
+why-no-saved-home = This view has no saved home: home is the default view.
+cube-orient = Orient to
+cube-orient-top = Top
+cube-orient-bottom = Bottom
+cube-orient-front = Front
+cube-orient-back = Back
+cube-orient-left = Left
+cube-orient-right = Right
+cube-orient-iso = Isometric
+projection-perspective = Perspective
+projection-orthographic = Orthographic
+prop-projection = Projection
+action-toggle-projection = Switch Projection
+cmd-desc-toggle-projection = Switch the active 3D view between perspective and orthographic projection. The size of what is at the center of the view stays the same.
+why-projection-3d = Open a 3D view to switch its projection.
 
 # Components
 action-edit-component = Edit Component…

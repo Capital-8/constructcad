@@ -952,6 +952,23 @@ axis-south = ໃ
 axis-west = ຕ
 cube-home = ມຸມມອງຕັ້ງຕົ້ນ
 cube-hint = ຄລິກໜ້າ, ແຄມ ຫຼື ແຈ ເພື່ອກຳນົດມຸມມອງ; ລາກເມົ້າເພື່ອໝຸນອ້ອມ
+cube-save-home = ບັນທຶກມຸມມອງປັດຈຸບັນເປັນມຸມມອງຕັ້ງຕົ້ນ
+cube-reset-home = ກູ້ຄືນມຸມມອງຕັ້ງຕົ້ນເລີ່ມຕົ້ນ
+why-no-saved-home = ມຸມມອງນີ້ບໍ່ມີມຸມມອງຕັ້ງຕົ້ນທີ່ບັນທຶກໄວ້: ມຸມມອງຕັ້ງຕົ້ນແມ່ນມຸມມອງເລີ່ມຕົ້ນ.
+cube-orient = ຫັນໄປທາງ
+cube-orient-top = ເທິງ
+cube-orient-bottom = ລຸ່ມ
+cube-orient-front = ໜ້າ
+cube-orient-back = ຫຼັງ
+cube-orient-left = ຊ້າຍ
+cube-orient-right = ຂວາ
+cube-orient-iso = ໄອໂຊເມຕຣິກ
+projection-perspective = ເປີສເປັກທີບ
+projection-orthographic = ອໍໂທກຣາຟິກ
+prop-projection = ການສາຍພາບ
+action-toggle-projection = ສະຫຼັບການສາຍພາບ
+cmd-desc-toggle-projection = ສະຫຼັບມຸມມອງ 3D ທີ່ໃຊ້ຢູ່ລະຫວ່າງການສາຍພາບແບບເປີສເປັກທີບ ແລະ ອໍໂທກຣາຟິກ. ຂະໜາດຂອງສິ່ງທີ່ຢູ່ກາງມຸມມອງຄົງເດີມ.
+why-projection-3d = ເປີດມຸມມອງ 3D ເພື່ອສະຫຼັບການສາຍພາບ.
 
 # Components
 action-edit-component = ແກ້ໄຂຊິ້ນສ່ວນ…

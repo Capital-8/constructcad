@@ -928,6 +928,17 @@ impl Project {
                     types.retain(|t| type_ids.contains(t));
                     repairs += before - types.len();
                 }
+                // A camera with a value that is not a number starts over; such a home is dropped.
+                ViewKind::ThreeD { camera, home, .. } => {
+                    if !camera.is_finite() {
+                        *camera = crate::CameraState { projection: camera.projection, ..Default::default() };
+                        repairs += 1;
+                    }
+                    if home.is_some_and(|h| !h.is_finite()) {
+                        *home = None;
+                        repairs += 1;
+                    }
+                }
                 _ => {}
             }
             if let Some(u) = view.kind.underlay_mut() {

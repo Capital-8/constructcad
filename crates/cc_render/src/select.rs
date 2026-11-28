@@ -150,7 +150,13 @@ mod tests {
 
     /// Looking straight down at the origin from 20 m.
     fn top_camera() -> CameraState {
-        CameraState { target: DVec3::new(0.0, 0.0, 0.5), distance: 20.0, yaw_deg: 0.0, pitch_deg: 89.0 }
+        CameraState {
+            target: DVec3::new(0.0, 0.0, 0.5),
+            distance: 20.0,
+            yaw_deg: 0.0,
+            pitch_deg: 89.0,
+            ..Default::default()
+        }
     }
 
     fn ndc_of(cam: &CameraState, p: DVec3) -> DVec2 {
@@ -200,7 +206,13 @@ mod tests {
     #[test]
     fn a_wall_crossing_the_eye_plane_is_taken_by_crossing_not_window() {
         // Camera inside a long wall's span: part of it behind the eye.
-        let cam = CameraState { target: DVec3::new(0.0, 0.0, 1.0), distance: 5.0, yaw_deg: 0.0, pitch_deg: 0.0 };
+        let cam = CameraState {
+            target: DVec3::new(0.0, 0.0, 1.0),
+            distance: 5.0,
+            yaw_deg: 0.0,
+            pitch_deg: 0.0,
+            ..Default::default()
+        };
         let mut wall = Solid::new(ElementId(4), Category::Wall, [0; 3]);
         let (eye, u) = (cam.eye(), cam.forward().truncate().normalize());
         // 2 m to the side of the eye, running 50 m behind and ahead of it.

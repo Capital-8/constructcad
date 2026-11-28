@@ -9,7 +9,8 @@ struct Uniforms {
     /// y what a face square to the light adds, z a cast shadow's (never
     /// lighter than the face); w the opacity of the ground's shadows.
     shading: vec4<f32>,
-    /// xyz: where the viewer is.
+    /// xyz: where the viewer is (w = 1), or the direction towards an
+    /// orthographic viewer (w = 0).
     eye: vec4<f32>,
 };
 
@@ -175,7 +176,8 @@ fn vs_edge(v: VsIn) -> VsOut {
     o.bg = vec4<f32>(0.0);
     o.tex = vec4<f32>(0.0);
     if v.tex.w > 0.5 {
-        let to_eye = u.eye.xyz - v.bg.xyz;
+        // A point eye (w = 1), or the direction to an orthographic one (w = 0).
+        let to_eye = select(u.eye.xyz, u.eye.xyz - v.bg.xyz, u.eye.w > 0.5);
         if dot(v.normal, to_eye) * dot(v.fg.xyz, to_eye) > 0.0 {
             o.clip = vec4<f32>(0.0, 0.0, 2.0, 1.0);
         }

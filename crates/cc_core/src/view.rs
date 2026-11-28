@@ -71,6 +71,39 @@ impl Direction {
     }
 }
 
+/// How a 3D view's camera projects the model onto the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum CameraProjection {
+    /// Lines converge towards the eye: near things look bigger.
+    #[default]
+    Perspective,
+    /// Parallel lines stay parallel: sizes do not change with depth. The
+    /// height seen is the one a perspective view sees at the target (see
+    /// [`CameraState::view_height`]), so switching keeps the target's size.
+    Orthographic,
+}
+
+impl CameraProjection {
+    /// Both projections, perspective first.
+    pub const ALL: [CameraProjection; 2] = [CameraProjection::Perspective, CameraProjection::Orthographic];
+
+    /// Translation key of its name.
+    pub fn key(self) -> &'static str {
+        match self {
+            CameraProjection::Perspective => "projection-perspective",
+            CameraProjection::Orthographic => "projection-orthographic",
+        }
+    }
+
+    /// The other projection.
+    pub fn toggled(self) -> Self {
+        match self {
+            CameraProjection::Perspective => CameraProjection::Orthographic,
+            CameraProjection::Orthographic => CameraProjection::Perspective,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CameraState {
     pub target: DVec3,
@@ -79,15 +112,50 @@ pub struct CameraState {
     /// Elevation angle above the horizon, degrees.
     pub pitch_deg: f64,
     pub distance: f64,
+    /// Perspective or orthographic (parallel) projection.
+    #[serde(default)]
+    pub projection: CameraProjection,
 }
 
 impl Default for CameraState {
     fn default() -> Self {
-        Self { target: DVec3::new(5.0, 4.0, 1.5), yaw_deg: 35.0, pitch_deg: 30.0, distance: 25.0 }
+        Self {
+            target: DVec3::new(5.0, 4.0, 1.5),
+            yaw_deg: 35.0,
+            pitch_deg: 30.0,
+            distance: 25.0,
+            projection: CameraProjection::Perspective,
+        }
     }
 }
 
+/// Vertical field of view of the 3D views' perspective, degrees.
+pub const VIEW_FOV_DEG: f64 = 45.0;
+
 impl CameraState {
+    /// Whether it projects in parallel.
+    pub fn is_orthographic(&self) -> bool {
+        self.projection == CameraProjection::Orthographic
+    }
+
+    /// Height of the model seen at the target across the view (a vertical
+    /// field of view of `fov_deg`): what an orthographic camera shows, so
+    /// it frames the target as the perspective one does.
+    pub fn view_height(&self, fov_deg: f64) -> f64 {
+        2.0 * self.distance.max(0.0) * (fov_deg * 0.5).to_radians().tan()
+    }
+
+    /// Whether it is the default camera, whatever its projection (a camera
+    /// never moved, which views fit to the model).
+    pub fn is_unmoved(&self) -> bool {
+        *self == CameraState { projection: self.projection, ..CameraState::default() }
+    }
+
+    /// Whether every value is a number.
+    pub fn is_finite(&self) -> bool {
+        self.target.is_finite() && self.yaw_deg.is_finite() && self.pitch_deg.is_finite() && self.distance.is_finite()
+    }
+
     /// Unit vector from the eye towards the target.
     pub fn forward(&self) -> DVec3 {
         let (yaw, pitch) = (self.yaw_deg.to_radians(), self.pitch_deg.to_radians());
@@ -326,6 +394,10 @@ pub enum ViewKind {
     },
     ThreeD {
         camera: CameraState,
+        /// The camera the view's home goes back to (`None`: the default
+        /// angles, framing the whole model).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        home: Option<CameraState>,
         /// Show the analytical model (member lines and nodes) over a faint model.
         #[serde(default)]
         analytical: bool,

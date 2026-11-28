@@ -160,7 +160,10 @@ impl RenderScene {
             }
             builder.build()
         })?;
-        let camera = crate::camera::tracer_camera(camera, settings.fov_deg, settings.width, settings.height, &space)?;
+        // An orthographic camera looks from behind the whole model.
+        let reach = radius * 2.0 + camera.target.distance(origin);
+        let picture = (settings.width, settings.height);
+        let camera = crate::camera::tracer_camera(camera, settings.fov_deg, picture, reach, &space)?;
         let tracer = TracerSettings {
             samples_per_pixel: settings.samples,
             max_depth: settings.max_depth,

@@ -7,7 +7,7 @@
 //! the model first, as the 3D view does. `.exr` and `.hdr` outputs hold
 //! linear light.
 
-use cc_core::{CameraState, Project, ViewKind};
+use cc_core::{Project, ViewKind};
 use cc_geom::ModelGeometry;
 use cc_raytracing::{Control, RenderScene, run};
 use std::path::Path;
@@ -55,11 +55,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let geom = view_geometry(&project, view, ModelGeometry::build(&project));
     let aspect = f64::from(settings.width) / f64::from(settings.height.max(1));
-    let camera = if *camera == CameraState::default() {
-        cc_raytracing::camera::fit(camera, &geom, settings.fov_deg, aspect)
-    } else {
-        *camera
-    };
+    let camera =
+        if camera.is_unmoved() { cc_raytracing::camera::fit(camera, &geom, settings.fov_deg, aspect) } else { *camera };
 
     let start = std::time::Instant::now();
     let scene = RenderScene::build(&project, &geom, view, &camera, &settings, None)?;

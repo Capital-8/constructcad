@@ -24,6 +24,7 @@ fn looking(eye: DVec3, target: DVec3) -> CameraState {
         yaw_deg: f.x.atan2(f.y).to_degrees(),
         pitch_deg: (-f.z).asin().to_degrees(),
         distance: d.length(),
+        ..Default::default()
     }
 }
 

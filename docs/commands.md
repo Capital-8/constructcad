@@ -3481,7 +3481,7 @@ No parameters.
 | `fitting_tags` | boolean | optional | Services floor plans: label each fitting of the plan's discipline with its catalog piece's name (else its kind and size; a fitting the catalog has no piece for in red, circled, with why). `fitting_tags` lists them and `fitting_tag_set` moves, turns or hides them. |
 | `mark_type` | id or name | optional | Sections and elevations: the view mark type (id or name, of the view's kind) their mark in plans is drawn with, or `null` for the project's first of the kind (see `view_mark_type_create`). |
 | `name` | string | optional | New name. A plan's name is its own: its level and the level's other plans keep theirs. |
-| `params` | JSON | optional | Fields of the view's parameters to change, shaped like `params` in `view_get`. |
+| `params` | JSON | optional | Fields of the view's parameters to change, shaped like `params` in `view_get`. A 3D view's `camera` takes `projection`: `Perspective` or `Orthographic` (parallel, seeing at its target the height the perspective sees there); its `home` is the camera the view cube's home goes back to (`null`: the default view, framing the model). |
 | `phase` | id or name | optional | Phase the view shows (id or name; plans, elevations, sections, 3D views, schedules). |
 | `phase_filter` | id or name | optional | Phase filter (id or name), or `null` for none (every status by category). |
 | `rebar` | boolean | optional | Show the reinforcement: in a floor plan, elevation or section, every bar within the view's range drawn over the model (bars the cut plane crosses as dots as wide as the bar, the rest as thin lines, up to the plan's level below or the section's depth); in a 3D view, its own reinforcement switch (its `rebar` parameter). |

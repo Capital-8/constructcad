@@ -973,6 +973,23 @@ axis-south = S (南)
 axis-west = W (西)
 cube-home = ホームビュー
 cube-hint = 面、エッジ、コーナーをクリックすると向きが変わります。ドラッグするとオービット回転します
+cube-save-home = 現在のビューをホームとして保存
+cube-reset-home = 既定のホームに戻す
+why-no-saved-home = このビューには保存されたホームがありません：ホームは既定のビューです。
+cube-orient = 方向を合わせる
+cube-orient-top = 上
+cube-orient-bottom = 下
+cube-orient-front = 前
+cube-orient-back = 後
+cube-orient-left = 左
+cube-orient-right = 右
+cube-orient-iso = アイソメトリック
+projection-perspective = 透視投影
+projection-orthographic = 平行投影
+prop-projection = 投影
+action-toggle-projection = 投影を切り替え
+cmd-desc-toggle-projection = アクティブな 3D ビューを透視投影と平行投影で切り替えます。ビュー中央にあるものの大きさは変わりません。
+why-projection-3d = 3D ビューを開いて投影を切り替えてください。
 
 # Components
 action-edit-component = コンポーネントを編集…

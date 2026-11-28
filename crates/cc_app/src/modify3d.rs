@@ -144,7 +144,9 @@ pub fn nearest_on_screen(
     cursor: Pos2,
     radius: f32,
 ) -> Option<DVec3> {
-    let eye = frame.camera.eye();
+    let (eye, forward) = (frame.camera.eye(), frame.camera.forward());
+    // An orthographic camera sees from afar: depth along its direction.
+    let depth_of = |p: DVec3| if frame.camera.is_orthographic() { (p - eye).dot(forward) } else { p.distance(eye) };
     let mut best: Option<(f32, f64, DVec3)> = None;
     for p in points {
         let Some(s) = frame.screen(p) else { continue };
@@ -152,7 +154,7 @@ pub fn nearest_on_screen(
         if d > radius {
             continue;
         }
-        let depth = p.distance(eye);
+        let depth = depth_of(p);
         let better = best.is_none_or(|(bd, bdepth, _)| d < bd - 1.0 || (d <= bd + 1.0 && depth < bdepth));
         if better {
             best = Some((d, depth, p));
@@ -727,6 +729,28 @@ mod tests {
         let eye = f.camera.eye();
         let behind = eye + (eye - f.camera.target);
         assert!(f.screen(behind).is_none());
+    }
+
+    /// An orthographic frame: rays cast back through screen positions find
+    /// the points again, and what is behind the orbit eye still shows.
+    #[test]
+    fn orthographic_screen_projection_inverts_the_pick_ray() {
+        let rect = Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(800.0, 600.0));
+        let camera = CameraState { projection: cc_core::CameraProjection::Orthographic, ..CameraState::default() };
+        let f = Frame::new(rect, camera);
+        let c = f.screen(f.camera.target).unwrap();
+        assert!(c.distance(f.rect.center()) < 0.5, "{c:?}");
+        for p in [DVec3::new(3.0, -2.0, 0.0), DVec3::new(-4.0, 5.0, 3.0), DVec3::new(0.5, 0.5, 6.0)] {
+            let s = f.screen(p).unwrap();
+            let hit = ray_plane_z(f.ray(s), p.z).unwrap();
+            assert!(hit.distance(p) < 1e-2, "{p} came back as {hit}");
+        }
+        let eye = f.camera.eye();
+        let behind = eye + (eye - f.camera.target) * 0.2;
+        assert!(f.screen(behind).is_some_and(|s| s.distance(f.rect.center()) < 0.5));
+        // Two points on one line of sight: the one nearer the viewer wins.
+        let (a, near) = (f.camera.target, f.camera.target - f.camera.forward() * 3.0);
+        assert_eq!(nearest_on_screen(&f, [a, near], c, SNAP_PX), Some(near));
     }
 
     #[test]

@@ -9335,3 +9335,94 @@ fn the_interior_elevation_tool_makes_a_view_per_wall() {
     };
     assert_eq!(m.mode, cc_core::interior::FaceMode::walls(), "the default distance and minimum length");
 }
+
+/// What the view cube asked for, gathered over the frames of a test.
+#[derive(Default)]
+struct CubeAsked {
+    camera: cc_core::CameraState,
+    projection: Option<cc_core::CameraProjection>,
+    save_home: Option<bool>,
+    look_from: Option<glam::DVec3>,
+    home: bool,
+}
+
+/// The view cube's right-click menu offers the projections as radio items,
+/// the current one checked, the home commands and the standard directions.
+#[test]
+fn the_view_cube_menu_switches_the_projection_and_orients() {
+    let size = egui::vec2(400.0, 300.0);
+    // The cube's labels need the app's fonts, installed on the first frame.
+    let mut themed = false;
+    let mut harness = Harness::builder().with_size(size).build_ui_state(
+        move |ui, asked: &mut CubeAsked| {
+            if !themed {
+                crate::theme::apply(ui.ctx());
+                themed = true;
+                return;
+            }
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, ui.ctx().content_rect().size());
+            let a = crate::view_cube::show(ui, rect, &asked.camera, glam::DVec2::Y, false);
+            asked.projection = asked.projection.or(a.projection);
+            asked.save_home = asked.save_home.or(a.save_home);
+            asked.look_from = asked.look_from.or(a.look_from);
+            asked.home |= a.home;
+        },
+        CubeAsked::default(),
+    );
+    harness.run();
+    let right_click = |h: &mut Harness<'static, CubeAsked>| {
+        h.get_by_label(&t!("cube-hint")).click_secondary();
+        h.run();
+    };
+    right_click(&mut harness);
+    let checked = harness.get_by_label(&t!("projection-perspective")).accesskit_node().toggled();
+    assert_eq!(checked, Some(egui::accesskit::Toggled::True));
+    // Restoring the default home waits for a saved one.
+    assert!(harness.get_by_label(&t!("cube-reset-home")).accesskit_node().is_disabled());
+    harness.get_by_label(&t!("projection-orthographic")).click();
+    harness.run();
+    assert_eq!(harness.state().projection, Some(cc_core::CameraProjection::Orthographic));
+    // Saving the current view as home.
+    right_click(&mut harness);
+    harness.get_by_label(&t!("cube-save-home")).click();
+    harness.run();
+    assert_eq!(harness.state().save_home, Some(true));
+    // Orient to the top.
+    right_click(&mut harness);
+    harness.get_by_label_contains(&t!("cube-orient")).click();
+    harness.run();
+    harness.get_by_label(&t!("cube-orient-top")).click();
+    harness.run();
+    assert_eq!(harness.state().look_from, Some(glam::DVec3::Z));
+}
+
+/// Switching the projection of a 3D view is one undo step through
+/// `view_set`; the command waits for a 3D view.
+#[test]
+fn switching_the_projection_is_an_edit_of_the_3d_view() {
+    let mut state = sample_state();
+    let view = state.project().views_of(cc_core::ViewCategory::ThreeD).next().map(|v| v.id).unwrap();
+    let plan = state.project().views.values().find(|v| v.is_plan()).map(|v| v.id).unwrap();
+    state.active_view = Some(plan);
+    assert!(crate::commands::UiCommand::ToggleProjection.unavailable(&state).is_some());
+    state.active_view = Some(view);
+    assert!(crate::commands::UiCommand::ToggleProjection.unavailable(&state).is_none());
+    let projection = |s: &AppState| match &s.project().view(view).unwrap().kind {
+        cc_core::ViewKind::ThreeD { camera, .. } => camera.projection,
+        other => panic!("{other:?}"),
+    };
+    let depth = state.session.doc.undo_depth();
+    crate::view3d::toggle_projection(&mut state, view);
+    assert_eq!(projection(&state), cc_core::CameraProjection::Orthographic);
+    assert_eq!(state.session.doc.undo_depth(), depth + 1);
+    crate::view3d::toggle_projection(&mut state, view);
+    assert_eq!(projection(&state), cc_core::CameraProjection::Perspective);
+    // A saved home, then forgotten.
+    let camera = cc_core::CameraState { yaw_deg: 120.0, ..Default::default() };
+    crate::view3d::set_home(&mut state, view, Some(camera));
+    assert!(
+        matches!(state.project().view(view).unwrap().kind, cc_core::ViewKind::ThreeD { home: Some(h), .. } if h == camera)
+    );
+    crate::view3d::set_home(&mut state, view, None);
+    assert!(matches!(state.project().view(view).unwrap().kind, cc_core::ViewKind::ThreeD { home: None, .. }));
+}

@@ -253,7 +253,7 @@ impl SunPass {
             light_dir: [0.0; 4],
             style: [0.0; 4],
             shading: [0.0; 4],
-            eye: [0.0; 4],
+            eye: [0.0, 0.0, 0.0, 1.0],
         };
         queue.write_buffer(&self.light_uniforms, 0, bytemuck::bytes_of(&camera));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

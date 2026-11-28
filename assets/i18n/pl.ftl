@@ -973,6 +973,23 @@ axis-south = S
 axis-west = W
 cube-home = Widok początkowy
 cube-hint = Kliknij ścianę, krawędź lub narożnik, aby ustawić orientację; przeciągnij, aby obracać
+cube-save-home = Zapisz bieżący widok jako początkowy
+cube-reset-home = Przywróć domyślny widok początkowy
+why-no-saved-home = Ten widok nie ma zapisanego widoku początkowego: początkowy to widok domyślny.
+cube-orient = Orientuj na
+cube-orient-top = Góra
+cube-orient-bottom = Dół
+cube-orient-front = Przód
+cube-orient-back = Tył
+cube-orient-left = Lewo
+cube-orient-right = Prawo
+cube-orient-iso = Izometria
+projection-perspective = Perspektywa
+projection-orthographic = Ortogonalny
+prop-projection = Rzutowanie
+action-toggle-projection = Przełącz rzutowanie
+cmd-desc-toggle-projection = Przełącza aktywny widok 3D między rzutowaniem perspektywicznym a ortogonalnym. Rozmiar tego, co znajduje się w środku widoku, pozostaje taki sam.
+why-projection-3d = Otwórz widok 3D, aby przełączyć jego rzutowanie.
 
 # Komponenty
 action-edit-component = Edytuj komponent…
