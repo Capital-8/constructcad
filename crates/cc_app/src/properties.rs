@@ -3407,7 +3407,23 @@ fn view_sections(ui: &mut Ui, state: &mut AppState, id: ViewId) {
             }
             // The sun of plans, 3D views, elevations and sections.
             crate::sun_ui::view_rows(ui, state, id);
-            if let ViewKind::ThreeD { analytical, .. } = view.kind {
+            if let ViewKind::ThreeD { camera, analytical, .. } = view.kind {
+                // Perspective or orthographic (the viewport follows the view's).
+                let current = camera.projection;
+                let mut projection = current;
+                row(ui, &t!("prop-projection"), |ui| {
+                    egui::ComboBox::from_id_salt(("projection", id.0)).selected_text(tr(current.key())).show_ui(
+                        ui,
+                        |ui| {
+                            for p in cc_core::CameraProjection::ALL {
+                                ui.selectable_value(&mut projection, p, tr(p.key()));
+                            }
+                        },
+                    );
+                });
+                if projection != current {
+                    crate::view3d::set_projection(state, id, projection);
+                }
                 let mut on = analytical;
                 if row(ui, &t!("prop-analytical"), |ui| crate::table::checkbox(ui, &mut on)).changed() {
                     crate::engine_edit::view(state, id, None, |v| {

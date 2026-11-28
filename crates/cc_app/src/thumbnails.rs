@@ -151,7 +151,13 @@ fn component_camera(points: &[glam::DVec3]) -> Option<cc_core::CameraState> {
     if !(lo.is_finite() && hi.is_finite()) {
         return None;
     }
-    let mut camera = cc_core::CameraState { target: (lo + hi) * 0.5, yaw_deg: 30.0, pitch_deg: 22.0, distance: 1.0 };
+    let mut camera = cc_core::CameraState {
+        target: (lo + hi) * 0.5,
+        yaw_deg: 30.0,
+        pitch_deg: 22.0,
+        distance: 1.0,
+        ..Default::default()
+    };
     let forward = camera.forward();
     let right = forward.cross(glam::DVec3::Z).normalize_or_zero();
     let up = right.cross(forward);

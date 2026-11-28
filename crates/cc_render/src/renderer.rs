@@ -27,7 +27,8 @@ pub(crate) struct Uniforms {
     /// cast shadow's (never lighter than the face; see
     /// [`cc_core::ShadingSettings`]); w the opacity of the ground's shadows.
     pub shading: [f32; 4],
-    /// xyz: where the viewer is (the edges that show only as silhouettes).
+    /// xyz: where the viewer is (the edges that show only as silhouettes),
+    /// w = 1; for an orthographic camera the direction towards it, w = 0.
     pub eye: [f32; 4],
 }
 
@@ -531,7 +532,12 @@ impl Renderer3D {
             light_dir: [light.x, light.y, light.z, 0.0],
             style: [f32::from(u8::from(self.unlit)), f32::from(u8::from(self.grey)), unlit_shadow(&self.shading), 0.0],
             shading: shading(&self.shading),
-            eye: camera.eye().as_vec3().extend(1.0).to_array(),
+            // An orthographic camera's eye is the direction towards it (w = 0).
+            eye: if camera.is_orthographic() {
+                (-fwd).extend(0.0).to_array()
+            } else {
+                camera.eye().as_vec3().extend(1.0).to_array()
+            },
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
         if self.light.is_some() && self.sun.is_none() && !self.sun_failed {
@@ -837,7 +843,13 @@ mod gpu_tests {
             return;
         };
         let tess = crate::Tessellation::new(&crate::mesh::tests::column());
-        let camera = CameraState { target: DVec3::new(0.0, 0.0, 2.0), yaw_deg: 0.0, pitch_deg: 0.0, distance: 12.0 };
+        let camera = CameraState {
+            target: DVec3::new(0.0, 0.0, 2.0),
+            yaw_deg: 0.0,
+            pitch_deg: 0.0,
+            distance: 12.0,
+            ..Default::default()
+        };
         for visual in [cc_core::VisualStyle::HiddenLine, cc_core::VisualStyle::Wireframe] {
             let mesh = SceneMesh::build_styled(
                 &tess,
@@ -874,7 +886,13 @@ mod gpu_tests {
         };
         // From the south, looking down; the sun in the south-west, 40° up:
         // the tower's shadow falls north-east of it.
-        let camera = CameraState { target: DVec3::new(1.0, 1.0, 0.0), yaw_deg: 0.0, pitch_deg: 60.0, distance: 25.0 };
+        let camera = CameraState {
+            target: DVec3::new(1.0, 1.0, 0.0),
+            yaw_deg: 0.0,
+            pitch_deg: 60.0,
+            distance: 25.0,
+            ..Default::default()
+        };
         let sun = Light { direction: Vec3::new(-1.0, -1.0, 1.2), shadows: true, ground: Some(0.0) };
         let (shade, lit) = (Vec3::new(3.5, 3.5, 0.0), Vec3::new(-3.0, 3.0, 0.0));
         let draw = |mesh: &SceneMesh, light: Option<Light>, camera: &CameraState| {
@@ -936,7 +954,13 @@ mod gpu_tests {
         add_box(&mut mesh, Vec3::ZERO, Vec3::new(2.0, 2.0, 4.0), white);
         // From the north-east, looking down at the faces turned away from a
         // south-western sun and at the tower's shadow.
-        let camera = CameraState { target: DVec3::new(1.0, 1.0, 0.0), yaw_deg: 225.0, pitch_deg: 45.0, distance: 25.0 };
+        let camera = CameraState {
+            target: DVec3::new(1.0, 1.0, 0.0),
+            yaw_deg: 225.0,
+            pitch_deg: 45.0,
+            distance: 25.0,
+            ..Default::default()
+        };
         let sun = Light { direction: Vec3::new(-1.0, -1.0, 1.2), shadows: true, ground: Some(0.0) };
         let mut r = Renderer3D::new(&device);
         r.upload(&device, &mesh);
@@ -1022,7 +1046,13 @@ mod gpu_tests {
             eprintln!("no GPU adapter: nothing checked");
             return;
         };
-        let camera = CameraState { target: DVec3::new(1.0, 1.0, 0.0), yaw_deg: 0.0, pitch_deg: 60.0, distance: 25.0 };
+        let camera = CameraState {
+            target: DVec3::new(1.0, 1.0, 0.0),
+            yaw_deg: 0.0,
+            pitch_deg: 60.0,
+            distance: 25.0,
+            ..Default::default()
+        };
         let sun = Light { direction: Vec3::new(-1.0, -1.0, 1.2), shadows: true, ground: Some(0.0) };
         let mut r = Renderer3D::new(&device);
         r.upload(&device, &scene(true, false));

@@ -150,7 +150,7 @@ impl Command for ViewCreate {
                 (
                     t!("default-3d-name", "n" => n),
                     100,
-                    ViewKind::ThreeD { camera: CameraState::default(), analytical: false, rebar: false },
+                    ViewKind::ThreeD { camera: CameraState::default(), home: None, analytical: false, rebar: false },
                     t!("tx-new-view"),
                 )
             }
@@ -159,7 +159,7 @@ impl Command for ViewCreate {
                 (
                     t!("default-analytical-name", "n" => n),
                     100,
-                    ViewKind::ThreeD { camera: CameraState::default(), analytical: true, rebar: false },
+                    ViewKind::ThreeD { camera: CameraState::default(), home: None, analytical: true, rebar: false },
                     t!("tx-new-view"),
                 )
             }
@@ -168,7 +168,7 @@ impl Command for ViewCreate {
                 (
                     t!("default-rebar-view-name", "n" => n),
                     50,
-                    ViewKind::ThreeD { camera: CameraState::default(), analytical: false, rebar: true },
+                    ViewKind::ThreeD { camera: CameraState::default(), home: None, analytical: false, rebar: true },
                     t!("tx-new-view"),
                 )
             }
@@ -260,6 +260,9 @@ pub struct ViewSet {
     #[serde(default)]
     pub scale: Option<ScaleArg>,
     /// Fields of the view's parameters to change, shaped like `params` in `view_get`.
+    /// A 3D view's `camera` takes `projection`: `Perspective` or `Orthographic` (parallel,
+    /// seeing at its target the height the perspective sees there); its `home` is the camera
+    /// the view cube's home goes back to (`null`: the default view, framing the model).
     #[serde(default)]
     pub params: Option<Value>,
     /// Phase the view shows (id or name; plans, elevations, sections, 3D views, schedules).

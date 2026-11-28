@@ -257,6 +257,8 @@ pub enum UiCommand {
     ViewFilters,
     ViewTemplates,
     SunSettings,
+    /// Switch the active 3D view between perspective and orthographic projection.
+    ToggleProjection,
     /// Path trace the active 3D view in the render window.
     Render,
     OverrideGraphics,
@@ -497,6 +499,7 @@ impl UiCommand {
             ViewFilters,
             ViewTemplates,
             SunSettings,
+            ToggleProjection,
             Render,
             OverrideGraphics,
             HideInView,
@@ -708,6 +711,7 @@ impl UiCommand {
             ViewFilters => Icon::Filter,
             ViewTemplates => Icon::ViewTemplate,
             SunSettings => Icon::Sun,
+            ToggleProjection => Icon::Projection,
             Render => Icon::Render,
             OverrideGraphics => Icon::OverrideGraphics,
             HideInView | TempHide | TempHideCategory | TempPermanent => Icon::Hide,
@@ -951,6 +955,7 @@ impl UiCommand {
             ViewFilters => t!("action-view-filters"),
             ViewTemplates => t!("action-view-templates"),
             SunSettings => t!("action-sun-settings"),
+            ToggleProjection => t!("action-toggle-projection"),
             Render => t!("action-render"),
             OverrideGraphics => t!("action-override-graphics"),
             HideInView => t!("action-hide-in-view"),
@@ -1200,6 +1205,7 @@ impl UiCommand {
             ViewFilters => t!("cmd-desc-view-filters"),
             ViewTemplates => t!("cmd-desc-view-templates"),
             SunSettings => t!("cmd-desc-sun-settings"),
+            ToggleProjection => t!("cmd-desc-toggle-projection"),
             Render => t!("cmd-desc-render"),
             OverrideGraphics => t!("cmd-desc-override-graphics"),
             HideInView => t!("cmd-desc-hide-in-view"),
@@ -1501,7 +1507,7 @@ impl UiCommand {
             VisibilityGraphics => "view_graphics_set",
             ViewFilters => "filter_set",
             ViewTemplates => "template_set",
-            SunSettings => "view_set",
+            SunSettings | ToggleProjection => "view_set",
             Render => "view_render",
             OverrideGraphics => "element_override_set",
             HideInView => "element_hide_in_view",
@@ -1731,6 +1737,7 @@ impl UiCommand {
             Demolish if phase_view(state).is_none() => Some(t!("why-no-phase-view")),
             SunSettings if !active_view_is(state, |v| v.kind.takes_sun()) => Some(t!("why-sun-view")),
             Render if !active_view_is(state, |v| v.kind.takes_render()) => Some(t!("why-render-view")),
+            ToggleProjection if !crate::modify3d::active_3d(state) => Some(t!("why-projection-3d")),
             ActiveOption if state.project().option_sets.is_empty() => Some(t!("why-no-option-sets")),
             Paint | RemovePaint if !crate::modify3d::active_3d(state) => Some(t!("why-paint-3d")),
             Paint if state.project().materials.is_empty() => Some(t!("why-no-materials")),
@@ -2463,6 +2470,11 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
         ViewTemplates => crate::graphics_dialog::open_templates(state),
         SunSettings => crate::sun_ui::open(state),
         Render => crate::render_ui::open(state),
+        ToggleProjection => {
+            if let Some(view) = state.active_view {
+                crate::view3d::toggle_projection(state, view);
+            }
+        }
         OverrideGraphics => crate::graphics_dialog::open_overrides(state),
         HideInView => actions::hide_in_view(state),
         TempHide => actions::temporary(state, "hide"),

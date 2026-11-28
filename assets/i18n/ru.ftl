@@ -973,6 +973,23 @@ axis-south = Ю
 axis-west = З
 cube-home = Начальный вид
 cube-hint = Щёлкните грань, ребро или угол, чтобы сориентировать вид; перетащите, чтобы вращать
+cube-save-home = Сохранить текущий вид как начальный
+cube-reset-home = Восстановить начальный вид по умолчанию
+why-no-saved-home = У этого вида нет сохранённого начального: начальный — это вид по умолчанию.
+cube-orient = Ориентировать на
+cube-orient-top = Сверху
+cube-orient-bottom = Снизу
+cube-orient-front = Спереди
+cube-orient-back = Сзади
+cube-orient-left = Слева
+cube-orient-right = Справа
+cube-orient-iso = Изометрия
+projection-perspective = Перспектива
+projection-orthographic = Ортогональная
+prop-projection = Проекция
+action-toggle-projection = Переключить проекцию
+cmd-desc-toggle-projection = Переключает активный 3D-вид между перспективной и ортогональной проекцией. Размер того, что в центре вида, сохраняется.
+why-projection-3d = Откройте 3D-вид, чтобы переключить его проекцию.
 
 # Components
 action-edit-component = Изменить компонент…

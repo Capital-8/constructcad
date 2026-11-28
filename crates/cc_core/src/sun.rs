@@ -1444,7 +1444,7 @@ mod tests {
 
     #[test]
     fn serde_defaults_and_round_trips() {
-        let kind = ViewKind::ThreeD { camera: Default::default(), analytical: false, rebar: false };
+        let kind = ViewKind::ThreeD { camera: Default::default(), home: None, analytical: false, rebar: false };
         let view = View::new(ViewId(7), "3D", 100, kind);
         let text = ron::to_string(&view).unwrap();
         assert!(!text.contains("sun"), "{text}");
@@ -1507,6 +1507,7 @@ mod tests {
         assert!(p.sun_state(&view).unwrap().direction.abs_diff_eq(DVec3::NEG_X, 1e-9));
         view.kind = ViewKind::ThreeD {
             camera: crate::CameraState { yaw_deg: 90.0, pitch_deg: 90.0, ..Default::default() },
+            home: None,
             analytical: false,
             rebar: false,
         };

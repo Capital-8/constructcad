@@ -5,18 +5,29 @@
 //! face, edge cells look along the edge and corner cells give the
 //! isometric views (26 directions). Dragging the cube orbits, dragging the
 //! ring turns around the vertical axis, and the home button returns to the
-//! default view.
+//! view's home (the default view unless one was saved). A right click opens
+//! a menu: home, saving the current view as home, perspective or
+//! orthographic projection, and the standard directions.
 
 use crate::icons::{self, Icon};
 use crate::t;
 use crate::theme::{self, PALETTE};
-use cc_core::CameraState;
+use cc_core::{CameraProjection, CameraState};
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2, vec2};
 use glam::DVec3;
 
 /// Translation keys used at runtime (checked by the i18n tests).
 #[cfg(test)]
-pub const KEYS: [&str; 10] = [
+pub const KEYS: [&str; 19] = [
+    "projection-perspective",
+    "projection-orthographic",
+    "cube-orient-top",
+    "cube-orient-bottom",
+    "cube-orient-front",
+    "cube-orient-back",
+    "cube-orient-left",
+    "cube-orient-right",
+    "cube-orient-iso",
     "cube-top",
     "cube-bottom",
     "cube-front",
@@ -46,6 +57,62 @@ pub struct CubeAction {
     /// Turn around Z by this many degrees.
     pub turn: f64,
     pub home: bool,
+    /// Switch to this projection (the menu).
+    pub projection: Option<CameraProjection>,
+    /// Save the current camera as the view's home (`Some(true)`) or forget
+    /// the saved one (`Some(false)`).
+    pub save_home: Option<bool>,
+}
+
+/// The standard directions of the menu: the translation key of each and
+/// the direction it looks from (from the target to the eye).
+const ORIENT: [(&str, DVec3); 7] = [
+    ("cube-orient-top", DVec3::Z),
+    ("cube-orient-bottom", DVec3::NEG_Z),
+    ("cube-orient-front", DVec3::NEG_Y),
+    ("cube-orient-back", DVec3::Y),
+    ("cube-orient-left", DVec3::NEG_X),
+    ("cube-orient-right", DVec3::X),
+    // The corner between the front, the right and the top.
+    ("cube-orient-iso", DVec3::new(1.0, -1.0, 1.0)),
+];
+
+/// The cube's right-click menu: home, the projection and the standard
+/// directions, for a camera projecting with `projection` in a view that
+/// has a home of its own when `home_saved`.
+fn menu(ui: &mut Ui, projection: CameraProjection, home_saved: bool, action: &mut CubeAction) {
+    ui.set_min_width(200.0);
+    if ui.button(t!("cube-home")).clicked() {
+        action.home = true;
+        ui.close();
+    }
+    if ui.button(t!("cube-save-home")).clicked() {
+        action.save_home = Some(true);
+        ui.close();
+    }
+    let reset = ui.add_enabled(home_saved, egui::Button::new(t!("cube-reset-home")));
+    if reset.on_disabled_hover_text(t!("why-no-saved-home")).clicked() {
+        action.save_home = Some(false);
+        ui.close();
+    }
+    ui.separator();
+    for p in CameraProjection::ALL {
+        if ui.radio(p == projection, crate::i18n::tr(p.key())).clicked() {
+            if p != projection {
+                action.projection = Some(p);
+            }
+            ui.close();
+        }
+    }
+    ui.separator();
+    ui.menu_button(t!("cube-orient"), |ui| {
+        for (key, dir) in ORIENT {
+            if ui.button(crate::i18n::tr(key)).clicked() {
+                action.look_from = Some(dir);
+                ui.close();
+            }
+        }
+    });
 }
 
 struct Face {
@@ -101,8 +168,9 @@ fn inside(poly: &[Pos2], p: Pos2) -> bool {
 }
 
 /// Show the cube in the top-right corner of `view`, its compass turned to
-/// `north` (true north in plan, a unit vector; project +Y without a site).
-pub fn show(ui: &mut Ui, view: Rect, cam: &CameraState, north: glam::DVec2) -> CubeAction {
+/// `north` (true north in plan, a unit vector; project +Y without a site);
+/// `home_saved` when the view has a home of its own (see [`menu`]).
+pub fn show(ui: &mut Ui, view: Rect, cam: &CameraState, north: glam::DVec2, home_saved: bool) -> CubeAction {
     let mut action = CubeAction::default();
     let center = view.right_top() + vec2(-62.0, 66.0);
     let (right, up, fwd) = basis(cam);
@@ -226,6 +294,9 @@ pub fn show(ui: &mut Ui, view: Rect, cam: &CameraState, north: glam::DVec2) -> C
             action.orbit = Some(resp.drag_delta());
         }
     }
+    // Described by its hint, so the accessibility tree (and the UI tests) find it.
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, t!("cube-hint")));
+    resp.context_menu(|ui| menu(ui, cam.projection, home_saved, &mut action));
     if resp.hovered() && !resp.dragged() {
         resp.on_hover_text(t!("cube-hint"));
     }
@@ -252,6 +323,16 @@ mod tests {
         // The camera then really looks from that direction.
         let cam = CameraState { yaw_deg: yaw, pitch_deg: pitch, ..Default::default() };
         assert!((cam.forward() + DVec3::new(1.0, -1.0, 1.0).normalize()).length() < 1e-9);
+    }
+
+    #[test]
+    fn menu_directions_look_from_where_they_say() {
+        for (key, dir) in ORIENT {
+            let (yaw, pitch) = angles_from(dir, 0.0);
+            let cam = CameraState { yaw_deg: yaw, pitch_deg: pitch, ..Default::default() };
+            // Straight up or down stops just short of the pole.
+            assert!(cam.forward().dot(-dir.normalize()) > 0.999, "{key}");
+        }
     }
 
     #[test]

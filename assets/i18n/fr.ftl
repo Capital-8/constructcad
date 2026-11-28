@@ -973,6 +973,23 @@ axis-south = S
 axis-west = O
 cube-home = Vue d'accueil
 cube-hint = Cliquez une face, une arête ou un coin pour orienter ; faites glisser pour orbiter
+cube-save-home = Enregistrer la vue actuelle comme vue d'accueil
+cube-reset-home = Rétablir la vue d'accueil par défaut
+why-no-saved-home = Cette vue n'a pas de vue d'accueil enregistrée : l'accueil est la vue par défaut.
+cube-orient = Orienter vers
+cube-orient-top = Dessus
+cube-orient-bottom = Dessous
+cube-orient-front = Avant
+cube-orient-back = Arrière
+cube-orient-left = Gauche
+cube-orient-right = Droite
+cube-orient-iso = Isométrique
+projection-perspective = Perspective
+projection-orthographic = Orthogonale
+prop-projection = Projection
+action-toggle-projection = Changer de projection
+cmd-desc-toggle-projection = Bascule la vue 3D active entre projection en perspective et orthogonale. La taille de ce qui est au centre de la vue reste la même.
+why-projection-3d = Ouvrez une vue 3D pour changer sa projection.
 
 # Composants
 action-edit-component = Modifier le composant…

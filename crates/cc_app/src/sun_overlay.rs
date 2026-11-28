@@ -364,7 +364,8 @@ mod tests {
     #[test]
     fn segments_behind_the_eye_are_clipped() {
         let rect = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
-        let camera = CameraState { target: DVec3::ZERO, yaw_deg: 0.0, pitch_deg: 0.0, distance: 10.0 };
+        let camera =
+            CameraState { target: DVec3::ZERO, yaw_deg: 0.0, pitch_deg: 0.0, distance: 10.0, ..Default::default() };
         let frame = Frame::new(rect, camera);
         let eye = camera.eye();
         let fwd = camera.forward();

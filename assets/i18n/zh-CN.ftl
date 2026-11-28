@@ -973,6 +973,23 @@ axis-south = 南
 axis-west = 西
 cube-home = 主视图
 cube-hint = 单击面、边或角以定向；拖动以环绕观察
+cube-save-home = 将当前视图保存为主视图
+cube-reset-home = 恢复默认主视图
+why-no-saved-home = 此视图没有已保存的主视图：主视图为默认视图。
+cube-orient = 定向到
+cube-orient-top = 顶部
+cube-orient-bottom = 底部
+cube-orient-front = 前
+cube-orient-back = 后
+cube-orient-left = 左
+cube-orient-right = 右
+cube-orient-iso = 等轴测
+projection-perspective = 透视
+projection-orthographic = 正交
+prop-projection = 投影
+action-toggle-projection = 切换投影
+cmd-desc-toggle-projection = 在透视投影和正交投影之间切换当前 3D 视图。视图中心物体的大小保持不变。
+why-projection-3d = 打开 3D 视图以切换其投影。
 
 # Components
 action-edit-component = 编辑构件…
