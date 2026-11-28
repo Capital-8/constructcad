@@ -35,6 +35,8 @@ pub struct View3DState {
     select_start: Option<egui::Pos2>,
     /// Snap points and previews of the modify tools.
     pub(crate) picks: crate::modify3d::PickCache,
+    /// The ghost of the opening being placed.
+    pub(crate) place: crate::place3d::Cache,
     /// The view's sun: the light and the sun path drawn over the image.
     sun: crate::sun_overlay::SunView,
     /// Size of the viewport in pixels when last drawn (the render window's *View size*).
@@ -77,6 +79,7 @@ impl View3DState {
             region_start: None,
             select_start: None,
             picks: Default::default(),
+            place: Default::default(),
             sun: Default::default(),
             pixel_size: None,
         }
@@ -515,13 +518,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
 
     // Picking (the Demolish tool takes the clicked element instead, once the view state is released).
     let mut demolish_pick = None;
-    let mut opening_pick = None;
     let mut attach_pick = None;
     let mut paint_pick = None;
     let mut form_pick = None;
     let mut menu_pick = None;
-    // The modify tools that work in 3D take the clicks themselves (see `modify3d`).
-    let modifying = crate::modify3d::works_in_3d(&state.tool);
+    // The modify tools that work in 3D take the clicks themselves (see
+    // `modify3d`), as do the tools that place there (see `place3d`).
+    let modifying = crate::modify3d::works_in_3d(&state.tool) || crate::place3d::works_in_3d(&state.tool);
     // A right click (not a drag, which pans) with the Select tool opens the selection's menu.
     let menu_click = resp.secondary_clicked() && state.tool == crate::tools::Tool::Select;
     if (resp.clicked() || menu_click)
@@ -547,7 +550,6 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
             (cc_geom::pad::pad_at(project, id, hit.truncate()).unwrap_or(id), t)
         });
         let demolishing = state.tool == crate::tools::Tool::Demolish;
-        let placing = matches!(state.tool, crate::tools::Tool::Hosted { .. });
         let attaching = state.tool == crate::tools::Tool::AttachTop;
         let form_picking = matches!(state.tool, crate::tools::Tool::Pick { .. });
         let painting = match state.tool {
@@ -560,11 +562,6 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
             _ if demolishing => demolish_pick = Some(picked.map(|(id, _)| id)),
             _ if attaching => attach_pick = Some(picked.map(|(id, _)| id)),
             _ if form_picking => form_pick = Some(picked.map(|(id, _)| id)),
-            Some((id, t)) if placing && project.element(id).is_some_and(|e| e.as_wall().is_some()) => {
-                let hit = ray.origin + ray.dir * t;
-                opening_pick = Some((id, glam::DVec2::new(hit.x, hit.y)));
-            }
-            _ if placing => state.message = crate::t!("hint-hosted"),
             Some((id, _)) if ctrl => {
                 if !state.selection.remove(&id) {
                     state.selection.insert(id);
@@ -682,11 +679,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
     let nav = v3.nav();
     let camera_now = v3.camera;
     if modifying && !zooming {
-        crate::modify3d::handle(ui, &resp, &painter, state, view_id, crate::modify3d::Frame::new(rect, camera_now));
-    }
-    if let Some((wall, point)) = opening_pick {
-        let tool = state.tool.clone();
-        crate::tools::place_opening_3d(state, &tool, wall, point);
+        let frame = crate::modify3d::Frame::new(rect, camera_now);
+        crate::modify3d::handle(ui, &resp, &painter, state, view_id, frame);
+        crate::place3d::handle(ui, &resp, &painter, state, view_id, frame);
     }
     if let Some(picked) = attach_pick {
         crate::modify::attach_pick(state, picked);

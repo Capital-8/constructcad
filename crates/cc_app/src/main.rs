@@ -62,6 +62,7 @@ mod paint_ui;
 mod palette;
 mod phases_dialog;
 mod pipe_catalog_dialog;
+mod place3d;
 mod plugin_catalog;
 mod plugin_console;
 mod plugin_dev;

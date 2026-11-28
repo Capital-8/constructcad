@@ -1,9 +1,11 @@
-//! Placing a door or window on a wall in a plan: where its center goes
-//! along the wall, from the cursor, a snap of its center or one of its
-//! edges to an imported drawing or the underlay (issue #251), or a
-//! distance typed from either end of the wall (issue #250), and the
-//! temporary dimensions from its center to both ends.
+//! Placing a door or window on a wall in a plan or a 3D view (see
+//! `crate::place3d`): where its center goes along the wall, from the
+//! cursor, a snap of its center or one of its edges to an imported drawing
+//! or the underlay (issue #251), or a distance typed from either end of the
+//! wall (issue #250), and the temporary dimensions from its center to both
+//! ends.
 
+use crate::paint::PlanScreen;
 use crate::tools::{TEMP_DIM, TypedInput, dim_text};
 use cc_core::cad::CadSnap;
 use cc_geom::WallGeom;
@@ -131,19 +133,25 @@ fn crossing(g: &WallGeom, a: DVec2, b: DVec2, r: f64) -> Option<f64> {
 /// right), with the typed values in place of the measures being typed.
 pub fn paint_dimensions(
     painter: &Painter,
-    xf: &crate::paint::Xf,
+    xf: &impl PlanScreen,
     g: &WallGeom,
     offset: f64,
     side: f64,
     typed: &TypedInput,
 ) {
-    let v = side * (g.half + 22.0 / xf.scale);
+    let scale = xf.ppm().max(1e-9);
+    let v = side * (g.half + 22.0 / scale);
     let thin = Stroke::new(1.0, TEMP_DIM);
+    let segment = |a: DVec2, b: DVec2, stroke: Stroke| {
+        if let Some((sa, sb)) = xf.line(a, b) {
+            painter.line_segment([sa, sb], stroke);
+        }
+    };
     // Witness lines from the face out past the dimension line.
     for u in [0.0, offset, g.length] {
-        let from = g.world(u, side * (g.half + 3.0 / xf.scale));
-        let to = g.world(u, v + side * 5.0 / xf.scale);
-        painter.line_segment([xf.to_screen(from), xf.to_screen(to)], thin);
+        let from = g.world(u, side * (g.half + 3.0 / scale));
+        let to = g.world(u, v + side * 5.0 / scale);
+        segment(from, to, thin);
     }
     let fields =
         [(0.0, offset, &typed.length, !typed.angle_active), (offset, g.length, &typed.angle, typed.angle_active)];
@@ -151,16 +159,22 @@ pub fn paint_dimensions(
         if u1 - u0 < 1e-6 {
             continue;
         }
-        let pts: Vec<egui::Pos2> = g.path(u0, u1, v).into_iter().map(|p| xf.to_screen(p)).collect();
-        painter.add(egui::Shape::line(pts, thin));
+        for w in g.path(u0, u1, v).windows(2) {
+            segment(w[0], w[1], thin);
+        }
         for u in [u0, u1] {
-            let tick = (g.tangent(u) + g.normal_at(u)).normalize_or_zero() * (5.0 / xf.scale);
+            let tick = (g.tangent(u) + g.normal_at(u)).normalize_or_zero() * (5.0 / scale);
             let q = g.world(u, v);
-            painter.line_segment([xf.to_screen(q - tick), xf.to_screen(q + tick)], Stroke::new(1.5, TEMP_DIM));
+            segment(q - tick, q + tick, Stroke::new(1.5, TEMP_DIM));
         }
         let mid = (u0 + u1) * 0.5;
-        let screen_dir = xf.to_screen(g.tangent(mid)) - xf.to_screen(DVec2::ZERO);
-        let pos = xf.to_screen(g.world(mid, v + side * 10.0 / xf.scale));
+        let at = g.world(mid, v);
+        let (Some(s0), Some(s1), Some(pos)) =
+            (xf.screen(at), xf.screen(at + g.tangent(mid)), xf.screen(g.world(mid, v + side * 10.0 / scale)))
+        else {
+            continue;
+        };
+        let screen_dir = s1 - s0;
         dim_text(painter, pos, value_text(u1 - u0, text), screen_dir.y.atan2(screen_dir.x), active);
     }
 }

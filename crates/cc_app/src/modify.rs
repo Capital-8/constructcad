@@ -444,7 +444,7 @@ fn align_edge_2d(state: &AppState, drawing: &Drawing2D, id: ElementId, at: DVec2
 }
 
 /// The color of Align's reference line.
-const ALIGN_REFERENCE: egui::Color32 = egui::Color32::from_rgb(220, 38, 38);
+pub(crate) const ALIGN_REFERENCE: egui::Color32 = egui::Color32::from_rgb(220, 38, 38);
 
 /// Align's feedback: the line under the pointer that a click picks, and
 /// once the reference is chosen, its line across the view, dashed in red.

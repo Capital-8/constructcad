@@ -1,7 +1,7 @@
 //! Modeling tools: selection, walls, hosted openings, sketches, sections,
 //! rooms, grids and dimensions.
 
-use crate::paint::{HIGHLIGHT, PREVIEW, PaintOptions, Xf, paint_drawing};
+use crate::paint::{HIGHLIGHT, PREVIEW, PaintOptions, PlanScreen, Xf, paint_drawing};
 use crate::state::AppState;
 use crate::t;
 use cc_core::{
@@ -938,8 +938,27 @@ pub(crate) fn snap_at(
     {
         crate::snaps::drawing_snap(&drawing, raw, SNAP_PX / scale * 1.5, &mut cad);
     }
+    snap_on_level(state, level, raw, anchor, extra, scale, ortho, &cad)
+}
+
+/// [`snap_at`] with the snap features `cad` in place of those of the active
+/// view's drawing: what a tool drawing on a level's plane in a 3D view
+/// snaps to (the level's model points, the acquired ones, angles and
+/// rounded lengths), where the view draws no plan.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn snap_on_level(
+    state: &mut AppState,
+    level: Option<LevelId>,
+    raw: DVec2,
+    anchor: Option<DVec2>,
+    extra: &[DVec2],
+    scale: f64,
+    ortho: bool,
+    cad: &cc_core::cad::CadSnap,
+) -> Snap {
+    let on = state.prefs.snaps.effective();
     let model = model_snaps_cached(state, level);
-    let s = snap_with(&model, raw, anchor, extra, &state.interaction.tracked, scale, ortho, &cad, &on);
+    let s = snap_with(&model, raw, anchor, extra, &state.interaction.tracked, scale, ortho, cad, &on);
     if matches!(s.kind, SnapKind::Endpoint | SnapKind::Midpoint | SnapKind::Center) {
         let tracked = &mut state.interaction.tracked;
         tracked.retain(|p| p.distance(s.point) > 1e-9);
@@ -949,7 +968,8 @@ pub(crate) fn snap_at(
     s
 }
 
-const SNAP_PX: f64 = 10.0;
+/// Snap distance on screen, points.
+pub(crate) const SNAP_PX: f64 = 10.0;
 
 /// Snap features of the imported drawings and detail lines shown in the
 /// active view near `raw`, and of the lines of its underlay (the other
@@ -1407,12 +1427,12 @@ fn closed_edges(pts: &[DVec2]) -> impl Iterator<Item = (DVec2, DVec2)> + '_ {
     let n = pts.len();
     (0..if n > 2 { n } else { n.saturating_sub(1) }).filter_map(move |i| Some((*pts.get(i)?, *pts.get((i + 1) % n)?)))
 }
-pub(crate) fn draw_snap(painter: &Painter, xf: &Xf, s: Snap) {
-    let c = xf.to_screen(s.point);
+pub(crate) fn draw_snap(painter: &Painter, xf: &impl PlanScreen, s: Snap) {
+    let Some(c) = xf.screen(s.point) else { return };
     let stroke = Stroke::new(1.5, PREVIEW);
     for (from, to) in s.guides.iter().flatten() {
         // Extend the guide a little past the snapped point.
-        let (a, b) = (xf.to_screen(*from), xf.to_screen(*to));
+        let Some((a, b)) = xf.line(*from, *to) else { continue };
         let past = b + (b - a).normalized() * 40.0;
         painter.extend(egui::Shape::dashed_line(&[a, past], Stroke::new(1.0, TEMP_DIM.gamma_multiply(0.7)), 6.0, 4.0));
         painter.circle_stroke(a, 3.0, Stroke::new(1.0, TEMP_DIM));
@@ -1524,7 +1544,7 @@ pub(crate) fn temp_measure(painter: &Painter, xf: &Xf, a: DVec2, b: DVec2) -> (P
 /// arc with the angle to `reference` (the previous segment, or the X axis).
 pub(crate) fn temp_dimension(
     painter: &Painter,
-    xf: &Xf,
+    xf: &impl PlanScreen,
     a: DVec2,
     p: DVec2,
     reference: Option<DVec2>,
@@ -1542,23 +1562,26 @@ pub(crate) fn temp_dimension(
     let reference = reference.and_then(|r| r.try_normalize()).unwrap_or(DVec2::X);
     let angle = reference.angle_to(dir);
     let degrees = angle.to_degrees();
-    let radius_px = (len * xf.scale * 0.45).clamp(18.0, 70.0);
-    if (len * xf.scale < 30.0 || degrees.abs() < 0.5) && !typed.angle_active {
+    let scale = xf.ppm().max(1e-9);
+    let radius_px = (len * scale * 0.45).clamp(18.0, 70.0);
+    if (len * scale < 30.0 || degrees.abs() < 0.5) && !typed.angle_active {
         return;
     }
-    let radius = radius_px / xf.scale;
-    painter.extend(egui::Shape::dashed_line(
-        &[xf.to_screen(a), xf.to_screen(a + reference * radius * 1.25)],
-        thin,
-        4.0,
-        3.0,
-    ));
+    let radius = radius_px / scale;
+    if let Some((s0, s1)) = xf.line(a, a + reference * radius * 1.25) {
+        painter.extend(egui::Shape::dashed_line(&[s0, s1], thin, 4.0, 3.0));
+    }
     let steps = 24;
-    let arc: Vec<Pos2> = (0..=steps)
-        .map(|i| xf.to_screen(a + DVec2::from_angle(angle * i as f64 / steps as f64).rotate(reference) * radius))
+    let arc: Option<Vec<Pos2>> = (0..=steps)
+        .map(|i| xf.screen(a + DVec2::from_angle(angle * i as f64 / steps as f64).rotate(reference) * radius))
         .collect();
-    painter.add(egui::Shape::line(arc, thin));
-    let label_at = xf.to_screen(a + DVec2::from_angle(angle / 2.0).rotate(reference) * (radius + 14.0 / xf.scale));
+    if let Some(arc) = arc {
+        painter.add(egui::Shape::line(arc, thin));
+    }
+    let Some(label_at) = xf.screen(a + DVec2::from_angle(angle / 2.0).rotate(reference) * (radius + 14.0 / scale))
+    else {
+        return;
+    };
     let text =
         if typed.angle.is_empty() { format::angle(degrees.abs()) } else { format!("{}\u{b0} \u{23ce}", typed.angle) };
     dim_text(painter, label_at, text, 0.0, typed.angle_active);
@@ -1567,24 +1590,38 @@ pub(crate) fn temp_dimension(
 /// A temporary dimension line beside the segment from `a` to `p` (to its
 /// left, `side` further out) with its length, or the `typed` value;
 /// `active` marks the field typing goes to.
-pub(crate) fn dimension_line(painter: &Painter, xf: &Xf, a: DVec2, p: DVec2, typed: &str, active: bool, side: f64) {
+pub(crate) fn dimension_line(
+    painter: &Painter,
+    xf: &impl PlanScreen,
+    a: DVec2,
+    p: DVec2,
+    typed: &str,
+    active: bool,
+    side: f64,
+) {
     let len = a.distance(p);
     let Some(dir) = (p - a).try_normalize() else { return };
     let thin = Stroke::new(1.0, TEMP_DIM);
+    let scale = xf.ppm().max(1e-9);
+    let segment = |q0: DVec2, q1: DVec2, stroke: Stroke| {
+        if let Some((s0, s1)) = xf.line(q0, q1) {
+            painter.line_segment([s0, s1], stroke);
+        }
+    };
     // Dimension line, offset to the left of the segment.
     let n = dir.perp();
-    let offset = (side + 26.0 / xf.scale) * n;
-    let gap = n * (4.0 / xf.scale);
-    let over = n * (5.0 / xf.scale);
+    let offset = (side + 26.0 / scale) * n;
+    let gap = n * (4.0 / scale);
+    let over = n * (5.0 / scale);
     let (da, dp) = (a + offset, p + offset);
     for q in [a, p] {
-        painter.line_segment([xf.to_screen(q + n * side + gap), xf.to_screen(q + offset + over)], thin);
+        segment(q + n * side + gap, q + offset + over, thin);
     }
-    painter.line_segment([xf.to_screen(da), xf.to_screen(dp)], thin);
+    segment(da, dp, thin);
     // Architectural ticks.
-    let tick = (dir + n).normalize_or_zero() * (5.0 / xf.scale);
+    let tick = (dir + n).normalize_or_zero() * (5.0 / scale);
     for q in [da, dp] {
-        painter.line_segment([xf.to_screen(q - tick), xf.to_screen(q + tick)], Stroke::new(1.5, TEMP_DIM));
+        segment(q - tick, q + tick, Stroke::new(1.5, TEMP_DIM));
     }
     let unit = format::current().0.length.unit;
     let text = match (typed.is_empty(), unit.is_fractional()) {
@@ -1593,8 +1630,13 @@ pub(crate) fn dimension_line(painter: &Painter, xf: &Xf, a: DVec2, p: DVec2, typ
         (false, true) => format!("{typed} \u{23ce}"),
         (false, false) => format!("{typed} {} \u{23ce}", format::unit_symbol(unit.symbol())),
     };
-    let screen_dir = xf.to_screen(dp) - xf.to_screen(da);
-    let mid = xf.to_screen((da + dp) * 0.5) + (xf.to_screen(da + n) - xf.to_screen(da)).normalized() * 9.0;
+    let (Some(sa), Some(sp), Some(sm), Some(sn)) =
+        (xf.screen(da), xf.screen(dp), xf.screen((da + dp) * 0.5), xf.screen(da + n))
+    else {
+        return;
+    };
+    let screen_dir = sp - sa;
+    let mid = sm + (sn - sa).normalized() * 9.0;
     dim_text(painter, mid, text, screen_dir.y.atan2(screen_dir.x), active);
 }
 
@@ -3698,12 +3740,7 @@ fn wall_tool(
     let mut p = s.point;
     draw_snap(painter, xf, s);
 
-    let ty = state.project().element_type(type_id);
-    let half = ty.map_or(0.075, |t| t.thickness() * 0.5);
-    // The body's centerline, across from the drawn location line (to its
-    // left; to its right for a flipped wall, which runs the other way).
-    let center = -ty.map_or(0.0, |t| t.location_offset(state.wall_location_line));
-    let center = if state.interaction.wall_flip { -center } else { center };
+    let (center, half) = wall_body(state, type_id);
     // Arc mode: after the start and the end, the third point is on the arc,
     // or a typed radius gives the arc on the cursor's side.
     let arc_end = state.interaction.points.first().copied().filter(|_| arc_mode);
@@ -3774,18 +3811,33 @@ fn wall_tool(
                 state.message = t!("hint-wall-arc-point");
                 state.typed.clear();
             }
-            Some(a) if a.distance(p) > 0.01 => {
-                let (before, depth) = (chain_at(state), state.session.doc.undo_depth());
-                create_wall(state, level, type_id, a, p, 0.0);
-                state.interaction.anchor = Some(p);
-                // The next wall's angle is measured from this one (as an interior angle).
-                state.interaction.prev_dir = Some(a - p);
-                state.typed.clear();
-                chain_placed(state, before, depth);
-            }
+            Some(a) if a.distance(p) > 0.01 => place_wall_segment(state, level, type_id, a, p),
             _ => {}
         }
     }
+}
+
+/// The wall tool's straight wall from the chain's anchor `a` to `p`, in a
+/// plan or a 3D view: made through `wall_create`, and the chain goes on from `p`.
+pub(crate) fn place_wall_segment(state: &mut AppState, level: LevelId, type_id: ElementTypeId, a: DVec2, p: DVec2) {
+    let (before, depth) = (chain_at(state), state.session.doc.undo_depth());
+    create_wall(state, level, type_id, a, p, 0.0);
+    state.interaction.anchor = Some(p);
+    // The next wall's angle is measured from this one (as an interior angle).
+    state.interaction.prev_dir = Some(a - p);
+    state.typed.clear();
+    chain_placed(state, before, depth);
+}
+
+/// Where the body of the walls the tool draws lies: its centerline across
+/// from the drawn location line (to its left; to its right for a flipped
+/// wall, which runs the other way), and half its thickness.
+pub(crate) fn wall_body(state: &AppState, type_id: ElementTypeId) -> (f64, f64) {
+    let ty = state.project().element_type(type_id);
+    let half = ty.map_or(0.075, |t| t.thickness() * 0.5);
+    let center = -ty.map_or(0.0, |t| t.location_offset(state.wall_location_line));
+    let center = if state.interaction.wall_flip { -center } else { center };
+    (center, half)
 }
 
 /// The arc of `radius` from `a` to `b` on the side of `p`: of the shorter and
@@ -4215,14 +4267,10 @@ fn hosted_tool(
     }
 }
 
-/// Center of an opening `width` wide near `u` along wall `g`, kept inside
-/// the wall (`None` when the wall is too short).
-fn opening_offset(g: &cc_geom::WallGeom, width: f64, u: f64) -> Option<f64> {
-    crate::opening_place::center_range(g, width).map(|(lo, hi)| u.clamp(lo, hi))
-}
-
+/// Create a door, window or niche of `type_id` in wall `host`, centered
+/// `offset` along it, through the same commands in every view.
 #[allow(clippy::too_many_arguments)]
-fn create_opening(
+pub(crate) fn create_opening(
     state: &mut AppState,
     category: Category,
     type_id: ElementTypeId,
@@ -4257,26 +4305,6 @@ fn create_opening(
         ),
         _ => run_create(state, create::WindowCreate { args }),
     };
-}
-
-/// A door or window tool clicked on `point` of wall `host` in a 3D view: the
-/// opening is centered there (at the tool's sill), facing the side clicked.
-pub(crate) fn place_opening_3d(state: &mut AppState, tool: &Tool, host: ElementId, point: DVec2) {
-    let Tool::Hosted { category, type_id } = *tool else { return };
-    let project = &state.session.doc.project;
-    let (Some(ty), Some(g)) = (project.element_type(type_id), state.session.geom().walls.get(&host)) else {
-        state.message = t!("hint-hosted");
-        return;
-    };
-    let Some((width, _)) = ty.opening_size() else { return };
-    let sill = hosted_sill(state.hosted_sill, category, ty);
-    let (u, v) = g.local(point);
-    let Some(offset) = opening_offset(g, width, u) else {
-        state.message = t!("msg-wall-too-short");
-        return;
-    };
-    let flip_hand = state.interaction.flip_hand;
-    create_opening(state, category, type_id, host, offset, sill, v < 0.0, flip_hand);
 }
 
 /// Add the sketched outline `pts` as an opening of `roof` (refused, with a
@@ -5838,54 +5866,5 @@ mod tests {
         state.interaction.tracked.clear();
         let s = snap_at(&mut state, Some(level), p, None, &[], 2000.0, false);
         assert!(s.is_free(), "{:?} without the view's elements", s.kind);
-    }
-
-    /// Issue #304: the Niche tool makes the project's first niche type and
-    /// places niches in the face of the wall clicked.
-    #[test]
-    fn the_niche_tool_places_niches_in_the_face_clicked() {
-        let mut state = AppState::new(cc_core::Document::new(crate::home::sample_project("casa_simples").unwrap()));
-        state.session.geometry();
-        assert!(state.project().default_type(Category::Niche).is_none());
-        crate::actions::activate_category_tool(&mut state, Category::Niche);
-        let niche = state.project().default_type(Category::Niche).expect("a niche type was made");
-        let tool = state.tool.clone();
-        assert!(matches!(tool, Tool::Hosted { category: Category::Niche, type_id } if type_id == niche));
-        assert_eq!(tool.key(), "tool-niche");
-        // The longest wall with no door or window (a niche over one cuts nothing).
-        let walls = state.session.geom().walls.iter().filter(|(_, g)| g.openings.is_empty() && g.curtain.is_none());
-        let (wall, g) = walls.max_by(|a, b| a.1.length.total_cmp(&b.1.length)).unwrap();
-        let (wall, g) = (*wall, g.clone());
-        assert!(g.length > 2.0, "room for two niches");
-        for (u, side) in [(0.3, 1.0), (0.7, -1.0)] {
-            let before = state.project().elements.len();
-            place_opening_3d(&mut state, &tool, wall, g.world(g.length * u, side * g.half));
-            assert_eq!(state.project().elements.len(), before + 1);
-            let new = state.selection.iter().next().copied().unwrap();
-            let e = state.project().element(new).unwrap();
-            assert!(matches!(&e.kind, ElementKind::Niche(h) if h.host == wall && h.flip_facing == (side < 0.0)));
-        }
-        // The wall is recessed, not opened, by them.
-        let after = &state.session.geometry().walls[&wall];
-        assert!(after.openings.is_empty());
-        assert_eq!(after.recesses.len(), 2);
-    }
-
-    /// A window tool clicked on a wall in a 3D view places the window there.
-    #[test]
-    fn windows_are_placed_on_walls_picked_in_3d() {
-        let mut state = AppState::new(cc_core::Document::new(crate::home::sample_project("casa_simples").unwrap()));
-        state.session.geometry();
-        let window = state.project().default_type(Category::Window).unwrap();
-        let (wall, g) = state.session.geom().walls.iter().max_by(|a, b| a.1.length.total_cmp(&b.1.length)).unwrap();
-        let (wall, point) = (*wall, g.world(g.length * 0.5, -g.half));
-        let before = state.project().elements.len();
-        let tool = Tool::Hosted { category: Category::Window, type_id: window };
-        place_opening_3d(&mut state, &tool, wall, point);
-        assert_eq!(state.project().elements.len(), before + 1);
-        let new = state.selection.iter().next().copied().unwrap();
-        let e = state.project().element(new).unwrap();
-        assert_eq!(e.as_hosted().map(|h| h.host), Some(wall));
-        assert!(matches!(&e.kind, ElementKind::Window(h) if h.flip_facing));
     }
 }
