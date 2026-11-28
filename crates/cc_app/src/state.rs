@@ -285,6 +285,9 @@ pub struct AppState {
     pub beam_arc: bool,
     /// Level new walls rise to (`None`: unconnected, `wall_height` tall).
     pub wall_top_level: Option<LevelId>,
+    /// The level of the plan view last active: the one tools draw on in a
+    /// 3D view (see [`AppState::work_level`]).
+    pub last_plan_level: Option<LevelId>,
     /// Allow the window to close after the user confirmed.
     pub quit_confirmed: bool,
     /// egui textures of closed 3D views, freed by the app when the GPU is available.
@@ -409,6 +412,7 @@ impl AppState {
             strip_arc: false,
             beam_arc: false,
             wall_top_level: None,
+            last_plan_level: None,
             quit_confirmed: false,
             textures_to_free: Vec::new(),
             generation: 0,
@@ -551,6 +555,9 @@ impl AppState {
         }
         // Macros record and play steps on the active plan's level.
         self.session.set_active_level(self.active_level());
+        if let Some(level) = self.active_level() {
+            self.last_plan_level = Some(level);
+        }
         if self.session.sync() {
             let project = &self.session.doc.project;
             self.selection.retain(|id| project.elements.contains_key(id));
@@ -687,6 +694,16 @@ impl AppState {
     /// Level of the active plan view, if the active view is a plan.
     pub fn active_level(&self) -> Option<LevelId> {
         self.active_view.and_then(|v| self.session.doc.project.view(v)).and_then(|v| v.level())
+    }
+
+    /// The level the tools that draw in a 3D view work on (issue #544): the
+    /// active plan's, else that of the plan view last active, else the
+    /// project's first level.
+    pub fn work_level(&self) -> Option<LevelId> {
+        let project = self.project();
+        self.active_level()
+            .or(self.last_plan_level.filter(|l| project.level(*l).is_some()))
+            .or_else(|| project.levels.first().map(|l| l.id))
     }
 
     pub fn delete_selection(&mut self) {

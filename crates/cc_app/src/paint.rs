@@ -32,6 +32,41 @@ impl Xf {
     }
 }
 
+/// Where plan points show on screen, for the previews tools draw: a 2D
+/// view's [`Xf`], or a horizontal plane of a 3D view
+/// (`crate::modify3d::PlaneXf`), where points behind the eye show nowhere.
+pub trait PlanScreen {
+    /// The screen position of plan point `p`, `None` where it does not show.
+    fn screen(&self, p: DVec2) -> Option<Pos2>;
+    /// Screen points per meter (in a 3D view, near the pointer).
+    fn ppm(&self) -> f64;
+    /// The segment from `a` to `b` on screen: the part of it that shows.
+    fn line(&self, a: DVec2, b: DVec2) -> Option<(Pos2, Pos2)> {
+        Some((self.screen(a)?, self.screen(b)?))
+    }
+}
+
+impl PlanScreen for Xf {
+    fn screen(&self, p: DVec2) -> Option<Pos2> {
+        Some(self.to_screen(p))
+    }
+    fn ppm(&self) -> f64 {
+        self.scale
+    }
+}
+
+impl<T: PlanScreen + ?Sized> PlanScreen for &T {
+    fn screen(&self, p: DVec2) -> Option<Pos2> {
+        (**self).screen(p)
+    }
+    fn ppm(&self) -> f64 {
+        (**self).ppm()
+    }
+    fn line(&self, a: DVec2, b: DVec2) -> Option<(Pos2, Pos2)> {
+        (**self).line(a, b)
+    }
+}
+
 /// Screen points per paper millimeter of pen width (the default pens are
 /// drawn at about this ratio).
 const PX_PER_PEN_MM: f32 = 4.0;

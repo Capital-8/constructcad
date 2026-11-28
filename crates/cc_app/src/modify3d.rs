@@ -7,7 +7,7 @@
 //! run through the same engine commands as in plans, so elements keep their
 //! levels: a level 2 column can be moved or aligned onto a ground-floor one.
 
-use crate::paint::PREVIEW;
+use crate::paint::{PREVIEW, PlanScreen};
 use crate::state::AppState;
 use crate::t;
 use crate::tools::Tool;
@@ -125,6 +125,46 @@ impl Frame {
         let (pa, pb) = (to_screen(ca)?, to_screen(cb)?);
         (pa.x.is_finite() && pa.y.is_finite() && pb.x.is_finite() && pb.y.is_finite()).then_some((pa, pb))
     }
+
+    /// Screen points per meter at world point `p` (across the line of sight),
+    /// to turn distances on screen into meters there.
+    pub fn ppm_at(&self, p: DVec3) -> f64 {
+        let right = self.camera.forward().cross(DVec3::Z).normalize_or(DVec3::X);
+        match (self.screen(p), self.screen(p + right)) {
+            (Some(a), Some(b)) if a.distance(b) > 1e-6 => a.distance(b) as f64,
+            _ => 1.0,
+        }
+    }
+}
+
+/// A horizontal plane of a 3D view seen as a plan, at height `z`, so that
+/// the previews of the plan tools draw on it (see [`PlanScreen`]); distances
+/// on screen are measured as they show near the pointer.
+#[derive(Debug, Clone, Copy)]
+pub struct PlaneXf {
+    pub frame: Frame,
+    pub z: f64,
+    /// Screen points per meter near the pointer.
+    pub ppm: f64,
+}
+
+impl PlaneXf {
+    /// The plane at height `z`, scaled as it shows at `at`.
+    pub fn new(frame: Frame, z: f64, at: DVec3) -> Self {
+        Self { frame, z, ppm: frame.ppm_at(at) }
+    }
+}
+
+impl PlanScreen for PlaneXf {
+    fn screen(&self, p: DVec2) -> Option<Pos2> {
+        self.frame.screen(p.extend(self.z))
+    }
+    fn ppm(&self) -> f64 {
+        self.ppm
+    }
+    fn line(&self, a: DVec2, b: DVec2) -> Option<(Pos2, Pos2)> {
+        self.frame.segment(a.extend(self.z), b.extend(self.z))
+    }
 }
 
 /// Where `ray` meets the horizontal plane at height `z` (in front of its origin).
@@ -200,8 +240,8 @@ pub fn ortho(a: DVec2, p: DVec2) -> DVec2 {
     if v.x.abs() >= v.y.abs() { DVec2::new(p.x, a.y) } else { DVec2::new(a.x, p.y) }
 }
 
-/// The element under `pos` among those the view shows.
-fn pick_element(state: &AppState, view_id: ViewId, ray: Ray) -> Option<(ElementId, DVec3)> {
+/// The element under `ray` among those the view shows, and the point hit.
+pub(crate) fn pick_element(state: &AppState, view_id: ViewId, ray: Ray) -> Option<(ElementId, DVec3)> {
     let geom = state.session.geom_for(view_id);
     let project = &state.session.doc.project;
     let hit = match project.view(view_id) {

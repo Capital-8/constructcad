@@ -1,0 +1,447 @@
+//! Placing in the 3D view (issue #544): the ghost of a door, window or
+//! niche follows the pointer and snaps into the wall under it, with the
+//! temporary dimensions from its center to the wall's ends and the typed
+//! distances of the plan tool; off any wall that takes it, the ghost stands
+//! greyed where the pointer is, and a click places nothing. Openings are
+//! made through the same engine commands as in plans.
+
+use crate::modify3d::{Frame, PlaneXf, pick_element, ray_plane_z};
+use crate::opening_place::{self, Placement};
+use crate::paint::PREVIEW;
+use crate::state::AppState;
+use crate::t;
+use crate::tools::Tool;
+use cc_core::{Category, ElementId, ElementKind, ElementTypeId, LevelId, Project, ViewId};
+use egui::{Color32, Painter, Pos2, Response, Stroke, Ui};
+use glam::{DVec2, DVec3};
+use std::sync::Arc;
+
+/// Half the thickness of the ghost of an opening off any wall.
+const FREE_HALF: f64 = 0.075;
+/// Ghost edges drawn at most.
+const MAX_GHOST_EDGES: usize = 20_000;
+
+/// Whether `tool` places in the 3D view (it then takes the clicks there).
+pub fn works_in_3d(tool: &Tool) -> bool {
+    matches!(tool, Tool::Hosted { .. })
+}
+
+/// What a ghost's edges were built for: the revision, the type, the wall's
+/// half thickness and the flips (facing, hand).
+type GhostKey = (u64, ElementTypeId, u64, bool, bool);
+/// Edges of a ghost, in the opening's own frame (see [`ghost_edges`]).
+type Edges = Arc<Vec<(DVec3, DVec3)>>;
+
+/// The ghost of one 3D view, kept while what it was built for stays.
+#[derive(Default)]
+pub struct Cache {
+    ghost: Option<(GhostKey, Edges)>,
+}
+
+/// Run the active tool in a 3D view (after the scene is painted).
+pub fn handle(ui: &Ui, resp: &Response, painter: &Painter, state: &mut AppState, view_id: ViewId, frame: Frame) {
+    if let Tool::Hosted { category, type_id } = state.tool.clone() {
+        hosted(ui, resp, painter, state, (view_id, frame), category, type_id);
+    }
+}
+
+/// Where the ghost of a door, window or niche goes for the pointer.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Aim {
+    /// Into the wall under the pointer.
+    Wall(InWall),
+    /// Off any wall that takes it: standing at `at` (on what is under the
+    /// pointer, else on the work plane), facing the eye. A click places
+    /// nothing and says why (`why`, a message key).
+    Free { at: DVec3, why: &'static str },
+}
+
+/// An opening aimed into a wall.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct InWall {
+    pub host: ElementId,
+    pub placement: Placement,
+    /// The face the pointer is on (1 the wall's left, -1 its right), which
+    /// the opening faces, as in plans.
+    pub side: f64,
+}
+
+/// Where an opening `width` wide goes for the pointer at `cursor`: into the
+/// wall under it (a door or window under it stands for its wall), placed
+/// as the plan tool places it ([`opening_place::place`]: kept inside the
+/// wall, at the typed distances); else free on what is under the pointer
+/// or on the work plane. `None` when the pointer is on nothing at all.
+pub(crate) fn aim(state: &AppState, view_id: ViewId, frame: &Frame, cursor: Pos2, width: f64) -> Option<Aim> {
+    let ray = frame.ray(cursor);
+    let project = state.project();
+    let hit = pick_element(state, view_id, ray);
+    let wall = hit.and_then(|(id, p)| {
+        let host = project.element(id)?.as_hosted().map_or(id, |h| h.host);
+        let w = project.element(host)?.as_wall()?;
+        Some((host, w.spline.is_some(), p))
+    });
+    let Some((host, spline, p)) = wall else {
+        let z = state.work_level().map_or(0.0, |l| project.level_elevation(l));
+        let at = hit.map(|(_, p)| p).or_else(|| ray_plane_z(ray, z))?;
+        return Some(Aim::Free { at, why: "hint-hosted" });
+    };
+    // Spline walls host nothing yet.
+    if spline {
+        return Some(Aim::Free { at: p, why: "msg-spline-wall-hosts" });
+    }
+    let Some(g) = state.session.geom().walls.get(&host) else {
+        return Some(Aim::Free { at: p, why: "hint-hosted" });
+    };
+    let (u, v) = g.local(p.truncate());
+    let r = crate::tools::SNAP_PX / frame.ppm_at(p);
+    let Some(placement) = opening_place::place(g, width, (u, v), &Default::default(), r, &state.typed) else {
+        return Some(Aim::Free { at: p, why: "msg-wall-too-short" });
+    };
+    Some(Aim::Wall(InWall { host, placement, side: if v < 0.0 { -1.0 } else { 1.0 } }))
+}
+
+/// A click (or Enter after a typed distance) with the opening aimed: it is
+/// made in its wall, through the plan tool's commands; else the status bar
+/// says why not.
+pub(crate) fn click_hosted(state: &mut AppState, category: Category, type_id: ElementTypeId, aim: &Aim) {
+    match aim {
+        Aim::Wall(w) if w.placement.outside => state.message = t!("msg-opening-past-wall-end"),
+        Aim::Wall(w) => {
+            let Some(ty) = state.project().element_type(type_id) else { return };
+            let sill = crate::tools::hosted_sill(state.hosted_sill, category, ty);
+            let flip_hand = state.interaction.flip_hand;
+            state.typed.clear();
+            let (host, offset, flip_facing) = (w.host, w.placement.offset, w.side < 0.0);
+            crate::tools::create_opening(state, category, type_id, host, offset, sill, flip_facing, flip_hand);
+        }
+        Aim::Free { why, .. } => state.message = crate::i18n::tr(why),
+    }
+}
+
+/// Doors, windows and niches: the ghost under the pointer, then a click.
+fn hosted(
+    ui: &Ui,
+    resp: &Response,
+    painter: &Painter,
+    state: &mut AppState,
+    (view_id, frame): (ViewId, Frame),
+    category: Category,
+    type_id: ElementTypeId,
+) {
+    if resp.hovered() && ui.input(|i| i.key_pressed(egui::Key::Space)) {
+        state.interaction.flip_hand = !state.interaction.flip_hand;
+    }
+    let Some(cursor) = resp.hover_pos() else { return };
+    let Some(ty) = state.project().element_type(type_id) else { return };
+    let Some(size) = ty.opening_size() else { return };
+    let (sill, depth) = (crate::tools::hosted_sill(state.hosted_sill, category, ty), ty.opening_depth());
+    let flip_hand = state.interaction.flip_hand;
+    let aimed = aim(state, view_id, &frame, cursor, size.0);
+    match &aimed {
+        Some(Aim::Wall(w)) => {
+            let Some(half) = state.session.geom().walls.get(&w.host).map(|g| g.half) else { return };
+            let edges = ghost(state, view_id, (category, type_id), size, half, (w.side < 0.0, flip_hand));
+            let Some(g) = state.session.geom().walls.get(&w.host) else { return };
+            let offset = w.placement.offset;
+            let (origin, dir, normal) = g.frame_at(offset);
+            let stand = Stand { origin: origin + dir * (offset - size.0 * 0.5), dir, normal, z: g.base_z + sill };
+            let faces = Faces { half, side: w.side, depth };
+            paint_ghost(painter, &frame, &stand, &edges, size, faces, PREVIEW);
+            // The temporary dimensions on the floor, beside the face the pointer is on.
+            let plane = PlaneXf::new(frame, g.base_z, g.world(offset, 0.0).extend(g.base_z));
+            opening_place::paint_dimensions(painter, &plane, g, offset, w.side, &state.typed);
+            if w.placement.outside {
+                crate::tools::label(painter, cursor, t!("msg-opening-past-wall-end"));
+            }
+        }
+        Some(Aim::Free { at, why }) => {
+            let edges = ghost(state, view_id, (category, type_id), size, FREE_HALF, (false, flip_hand));
+            // Facing the eye.
+            let dir = frame.camera.forward().cross(DVec3::Z).truncate().normalize_or(DVec2::X);
+            let stand = Stand { origin: at.truncate() - dir * size.0 * 0.5, dir, normal: dir.perp(), z: at.z + sill };
+            let faces = Faces { half: FREE_HALF, side: 1.0, depth };
+            paint_ghost(painter, &frame, &stand, &edges, size, faces, Color32::GRAY);
+            if *why != "hint-hosted" {
+                crate::tools::label(painter, cursor, crate::i18n::tr(why));
+            }
+        }
+        None => {}
+    }
+    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter)) && !state.typed.is_empty();
+    if resp.clicked() || enter {
+        match aimed {
+            Some(aimed) => click_hosted(state, category, type_id, &aimed),
+            None => state.message = t!("hint-hosted"),
+        }
+    }
+}
+
+/// The edges of the pieces of an opening (see [`ghost_edges`]), built once
+/// per revision, type, wall thickness and flips.
+fn ghost(
+    state: &mut AppState,
+    view_id: ViewId,
+    (category, type_id): (Category, ElementTypeId),
+    size: (f64, f64),
+    half: f64,
+    (flip_facing, flip_hand): (bool, bool),
+) -> Edges {
+    let key = (state.session.doc.revision(), type_id, half.to_bits(), flip_facing, flip_hand);
+    if let Some((k, edges)) = state.view3d.get(&view_id).and_then(|v| v.place.ghost.as_ref())
+        && *k == key
+    {
+        return edges.clone();
+    }
+    let edges = Arc::new(ghost_edges(state.project(), (category, type_id), size, half, (flip_facing, flip_hand)));
+    if let Some(v) = state.view3d.get_mut(&view_id) {
+        v.place.ghost = Some((key, edges.clone()));
+    }
+    edges
+}
+
+/// The edges of the pieces of an opening of `type_id`, `size` (width,
+/// height) in a wall `half` thick on each side, as the model builds them
+/// ([`cc_geom::opening_parts`]), in the opening's own frame: `x` along the
+/// wall from its start edge, `y` across it to the wall's left, `z` up from
+/// its sill.
+pub(crate) fn ghost_edges(
+    project: &Project,
+    (category, type_id): (Category, ElementTypeId),
+    (width, height): (f64, f64),
+    half: f64,
+    (flip_facing, flip_hand): (bool, bool),
+) -> Vec<(DVec3, DVec3)> {
+    let hosted = cc_core::Hosted { host: ElementId(0), offset: 0.0, sill_height: 0.0, flip_facing, flip_hand };
+    let kind = match category {
+        Category::Door => ElementKind::Door(hosted),
+        Category::Niche => ElementKind::Niche(hosted),
+        _ => ElementKind::Window(hosted),
+    };
+    let element = cc_core::Element {
+        id: ElementId(0),
+        level: project.levels.first().map_or(LevelId(0), |l| l.id),
+        type_id,
+        mark: String::new(),
+        comments: String::new(),
+        kind,
+        uid: Default::default(),
+        phase_created: Default::default(),
+        phase_demolished: None,
+        design_option: None,
+        paints: Vec::new(),
+        plugin_data: Default::default(),
+    };
+    let mut edges = Vec::new();
+    for part in cc_geom::opening_parts(project, &element, width, height, half) {
+        if part.void || part.plan_only {
+            continue;
+        }
+        let mut solid = cc_geom::Solid::new(element.id, category, [0, 0, 0]);
+        solid.add_part(&part);
+        edges.extend(solid.feature_edges().into_iter().flatten());
+        if edges.len() > MAX_GHOST_EDGES {
+            edges.truncate(MAX_GHOST_EDGES);
+            break;
+        }
+    }
+    edges
+}
+
+/// Where a ghost stands: the plan point of its start edge on the wall's
+/// centerline, the wall's direction and left normal there, and the height
+/// of its sill.
+#[derive(Debug, Clone, Copy)]
+struct Stand {
+    origin: DVec2,
+    dir: DVec2,
+    normal: DVec2,
+    z: f64,
+}
+
+impl Stand {
+    /// The world point of a point of the opening's own frame.
+    fn world(&self, p: DVec3) -> DVec3 {
+        (self.origin + self.dir * p.x + self.normal * p.y).extend(self.z + p.z)
+    }
+}
+
+/// The wall faces a ghost's outline is drawn on: both, `half` either side
+/// of the centerline, or for a niche (`depth`, its recess) the face `side`
+/// and the back of the recess.
+#[derive(Debug, Clone, Copy)]
+struct Faces {
+    half: f64,
+    side: f64,
+    depth: Option<f64>,
+}
+
+impl Faces {
+    /// The two `y`s of the outline, and whether it is open between them.
+    fn ys(&self) -> [f64; 2] {
+        match self.depth {
+            Some(d) => [self.side * self.half, self.side * (self.half - d.min(2.0 * self.half))],
+            None => [-self.half, self.half],
+        }
+    }
+}
+
+/// Draw a ghost: the edges of its pieces and the outline of the hole it
+/// makes in the wall (or of a niche's recess).
+fn paint_ghost(
+    painter: &Painter,
+    frame: &Frame,
+    stand: &Stand,
+    edges: &[(DVec3, DVec3)],
+    (width, height): (f64, f64),
+    faces: Faces,
+    color: Color32,
+) {
+    let line = |a: DVec3, b: DVec3, w: f32| {
+        if let Some((sa, sb)) = frame.segment(stand.world(a), stand.world(b)) {
+            painter.line_segment([sa, sb], Stroke::new(w, color));
+        }
+    };
+    for (a, b) in edges {
+        line(*a, *b, 1.0);
+    }
+    let corners = [(0.0, 0.0), (width, 0.0), (width, height), (0.0, height)];
+    let ys = faces.ys();
+    for (i, (x0, z0)) in corners.iter().enumerate() {
+        let (x1, z1) = corners[(i + 1) % corners.len()];
+        for y in ys {
+            line(DVec3::new(*x0, y, *z0), DVec3::new(x1, y, z1), 2.0);
+        }
+        line(DVec3::new(*x0, ys[0], *z0), DVec3::new(*x0, ys[1], *z0), 1.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cc_core::CameraState;
+
+    /// A project with one wall 8 m long along X from the origin (its left
+    /// face toward +Y), and its 3D view.
+    fn one_wall() -> (AppState, ViewId, ElementId) {
+        let mut state = AppState::new(cc_core::Document::new(cc_core::Project::from_template()));
+        let wall = cc_engine::commands::create::WallCreate { start: [0.0, 0.0], end: [8.0, 0.0], ..Default::default() };
+        let id = ElementId(state.session.run(wall).unwrap()["id"].as_u64().unwrap());
+        state.session.geometry();
+        let view = state.project().views_of(cc_core::ViewCategory::ThreeD).next().unwrap().id;
+        state.session.view_geometry(view);
+        (state, view, id)
+    }
+
+    fn geom(state: &AppState, wall: ElementId) -> cc_geom::WallGeom {
+        state.session.geom().walls[&wall].clone()
+    }
+
+    /// A 3D view looking at `p` along `toward` from a little away and
+    /// above; the pointer at the middle of the view points at `p`.
+    fn looking_at(p: DVec3, toward: DVec2) -> (Frame, Pos2) {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let yaw = toward.x.atan2(toward.y).to_degrees();
+        let camera = CameraState { target: p, yaw_deg: yaw, pitch_deg: 8.0, distance: 3.0 };
+        (Frame::new(rect, camera), rect.center())
+    }
+
+    /// The point of face `side` of `g` at `u`, 1 m up, and the pointer on it.
+    fn on_face(g: &cc_geom::WallGeom, u: f64, side: f64) -> (Frame, Pos2) {
+        let p = g.world(u, side * g.half).extend(g.base_z + 1.0);
+        looking_at(p, -g.normal_at(u) * side)
+    }
+
+    /// Issue #544: the ghost of a window follows the pointer into the wall
+    /// under it, on the face the pointer is on, and a click places it there.
+    #[test]
+    fn openings_follow_the_pointer_into_walls() {
+        let (mut state, view, wall) = one_wall();
+        let window = state.project().default_type(Category::Window).unwrap();
+        let g = geom(&state, wall);
+        let (frame, cursor) = on_face(&g, 3.3, -1.0);
+        let aimed = aim(&state, view, &frame, cursor, 1.0);
+        let Some(Aim::Wall(w)) = aimed else { panic!("aimed into the wall: {aimed:?}") };
+        assert_eq!(w.host, wall);
+        assert!((w.placement.offset - 3.3).abs() < 1e-3, "{w:?}");
+        assert_eq!(w.side, -1.0);
+        let before = state.project().elements.len();
+        click_hosted(&mut state, Category::Window, window, &Aim::Wall(w));
+        assert_eq!(state.project().elements.len(), before + 1, "{}", state.message);
+        let new = state.selection.iter().next().copied().unwrap();
+        let e = state.project().element(new).unwrap();
+        assert!(matches!(&e.kind, ElementKind::Window(h) if h.host == wall && h.flip_facing));
+        // Over the window just placed the wall is still aimed into.
+        state.session.view_geometry(view);
+        let (frame, cursor) = on_face(&geom(&state, wall), 3.3, 1.0);
+        assert!(matches!(aim(&state, view, &frame, cursor, 1.0), Some(Aim::Wall(w)) if w.host == wall));
+    }
+
+    /// Off any wall the ghost stands free (on the work plane when nothing is
+    /// under the pointer), and a click places nothing.
+    #[test]
+    fn off_walls_the_ghost_is_free_and_nothing_is_placed() {
+        let (mut state, view, _) = one_wall();
+        let door = state.project().default_type(Category::Door).unwrap();
+        // Looking down at the ground away from the wall.
+        let z = state.work_level().map_or(0.0, |l| state.project().level_elevation(l));
+        let ground = DVec3::new(4.0, -6.0, z);
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let camera = CameraState { target: ground, yaw_deg: 0.0, pitch_deg: 60.0, distance: 5.0 };
+        let frame = Frame::new(rect, camera);
+        let aimed = aim(&state, view, &frame, rect.center(), 0.9).unwrap();
+        let Aim::Free { at, why } = aimed.clone() else { panic!("{aimed:?}") };
+        assert!(at.distance(ground) < 1e-3, "{at}");
+        assert_eq!(why, "hint-hosted");
+        let before = state.project().elements.len();
+        click_hosted(&mut state, Category::Door, door, &aimed);
+        assert_eq!(state.project().elements.len(), before);
+        assert_eq!(state.message, t!("hint-hosted"));
+    }
+
+    /// Issue #304: the Niche tool places niches in the face of the wall the
+    /// pointer is on.
+    #[test]
+    fn the_niche_tool_places_niches_in_the_face_aimed_at() {
+        let (mut state, view, wall) = one_wall();
+        crate::actions::activate_category_tool(&mut state, Category::Niche);
+        let niche = state.project().default_type(Category::Niche).expect("a niche type");
+        let tool = state.tool.clone();
+        assert!(matches!(tool, Tool::Hosted { category: Category::Niche, type_id } if type_id == niche));
+        assert_eq!(tool.key(), "tool-niche");
+        let width = state.project().element_type(niche).and_then(|t| t.opening_size()).unwrap().0;
+        for (u, side) in [(2.0, 1.0), (6.0, -1.0)] {
+            state.session.view_geometry(view);
+            let (frame, cursor) = on_face(&geom(&state, wall), u, side);
+            let aimed = aim(&state, view, &frame, cursor, width).unwrap();
+            let before = state.project().elements.len();
+            click_hosted(&mut state, Category::Niche, niche, &aimed);
+            assert_eq!(state.project().elements.len(), before + 1, "{aimed:?}");
+            let new = state.selection.iter().next().copied().unwrap();
+            let e = state.project().element(new).unwrap();
+            assert!(matches!(&e.kind, ElementKind::Niche(h) if h.host == wall && h.flip_facing == (side < 0.0)));
+        }
+        // The wall is recessed, not opened, by them.
+        let after = &state.session.geometry().walls[&wall];
+        assert!(after.openings.is_empty());
+        assert_eq!(after.recesses.len(), 2);
+    }
+
+    /// The ghost is the opening's pieces, as the model builds them, about
+    /// its outline in the wall.
+    #[test]
+    fn ghosts_are_the_pieces_of_the_opening() {
+        let (state, _, _) = one_wall();
+        let door = state.project().default_type(Category::Door).unwrap();
+        let (w, h) = state.project().element_type(door).and_then(|t| t.opening_size()).unwrap();
+        let edges = ghost_edges(state.project(), (Category::Door, door), (w, h), 0.1, (false, false));
+        assert!(!edges.is_empty());
+        let points = edges.iter().flat_map(|(a, b)| [*a, *b]);
+        let (lo, hi) = points.fold((DVec3::INFINITY, DVec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        assert!(((lo.x + hi.x) * 0.5 - w * 0.5).abs() < 0.05, "centered in the opening: {lo} {hi}");
+        assert!(lo.z.abs() < 0.1 && (hi.z - h).abs() < 0.2, "from the sill to the head: {lo} {hi}");
+        // A niche's outline runs from its face to the back of its recess.
+        let faces = Faces { half: 0.1, side: -1.0, depth: Some(0.05) };
+        assert_eq!(faces.ys(), [-0.1, -0.05]);
+        assert_eq!(Faces { depth: None, ..faces }.ys(), [-0.1, 0.1]);
+    }
+}

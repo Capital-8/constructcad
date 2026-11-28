@@ -730,10 +730,11 @@ fn place_and_read_sill(state: &mut AppState) -> f64 {
     };
     let walls = state.session.geom().walls.iter().filter(|(_, g)| clear(g));
     let (wall, g) = walls.max_by(|a, b| a.1.length.total_cmp(&b.1.length)).unwrap();
-    let (wall, point) = (*wall, g.world(g.length * 0.5, g.half));
-    let tool = state.tool.clone();
+    let placement = crate::opening_place::Placement { offset: g.length * 0.5, snapped: None, outside: false };
+    let aim = crate::place3d::Aim::Wall(crate::place3d::InWall { host: *wall, placement, side: 1.0 });
+    let crate::tools::Tool::Hosted { category, type_id } = state.tool.clone() else { panic!("a hosted tool") };
     let before = state.project().elements.len();
-    crate::tools::place_opening_3d(state, &tool, wall, point);
+    crate::place3d::click_hosted(state, category, type_id, &aim);
     assert_eq!(state.project().elements.len(), before + 1, "{}", state.message);
     let placed = state.selection.iter().next().copied().unwrap();
     state.project().element(placed).and_then(|e| e.as_hosted()).map(|h| h.sill_height).unwrap()
