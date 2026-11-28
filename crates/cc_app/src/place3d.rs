@@ -1,16 +1,18 @@
-//! Placing in the 3D view (issue #544): the ghost of a door, window or
-//! niche follows the pointer and snaps into the wall under it, with the
-//! temporary dimensions from its center to the wall's ends and the typed
-//! distances of the plan tool; off any wall that takes it, the ghost stands
-//! greyed where the pointer is, and a click places nothing. Openings are
-//! made through the same engine commands as in plans.
+//! Placing and drawing in the 3D view (issue #544): the ghost of a door,
+//! window or niche follows the pointer and snaps into the wall under it,
+//! with the temporary dimensions from its center to the wall's ends and the
+//! typed distances of the plan tool; off any wall that takes it, the ghost
+//! stands greyed where the pointer is, and a click places nothing. Walls are
+//! drawn point after point on the plane of the work level, snapped as in
+//! plans, with their ghost and temporary dimension. Both are made through
+//! the same engine commands as in plans.
 
 use crate::modify3d::{Frame, PlaneXf, pick_element, ray_plane_z};
 use crate::opening_place::{self, Placement};
 use crate::paint::PREVIEW;
 use crate::state::AppState;
 use crate::t;
-use crate::tools::Tool;
+use crate::tools::{Tool, WallMode};
 use cc_core::{Category, ElementId, ElementKind, ElementTypeId, LevelId, Project, ViewId};
 use egui::{Color32, Painter, Pos2, Response, Stroke, Ui};
 use glam::{DVec2, DVec3};
@@ -21,9 +23,9 @@ const FREE_HALF: f64 = 0.075;
 /// Ghost edges drawn at most.
 const MAX_GHOST_EDGES: usize = 20_000;
 
-/// Whether `tool` places in the 3D view (it then takes the clicks there).
+/// Whether `tool` places or draws in the 3D view (it then takes the clicks there).
 pub fn works_in_3d(tool: &Tool) -> bool {
-    matches!(tool, Tool::Hosted { .. })
+    matches!(tool, Tool::Hosted { .. } | Tool::Wall { .. })
 }
 
 /// What a ghost's edges were built for: the revision, the type, the wall's
@@ -40,8 +42,10 @@ pub struct Cache {
 
 /// Run the active tool in a 3D view (after the scene is painted).
 pub fn handle(ui: &Ui, resp: &Response, painter: &Painter, state: &mut AppState, view_id: ViewId, frame: Frame) {
-    if let Tool::Hosted { category, type_id } = state.tool.clone() {
-        hosted(ui, resp, painter, state, (view_id, frame), category, type_id);
+    match state.tool.clone() {
+        Tool::Hosted { category, type_id } => hosted(ui, resp, painter, state, (view_id, frame), category, type_id),
+        Tool::Wall { type_id } => wall(ui, resp, painter, state, frame, type_id),
+        _ => {}
     }
 }
 
@@ -315,6 +319,113 @@ fn paint_ghost(
     }
 }
 
+/// The wall tool's point under the pointer at `cursor`: where its ray meets
+/// the plane of `level`, snapped as in plans (the level's model points, the
+/// acquired ones, angle steps and rounded lengths; Shift keeps the main
+/// axis from the chain's anchor), and that plane as the pointer sees it.
+pub(crate) fn wall_pick(
+    state: &mut AppState,
+    frame: &Frame,
+    cursor: Pos2,
+    level: LevelId,
+    shift: bool,
+) -> Option<(crate::tools::Snap, PlaneXf)> {
+    let z = state.project().level_elevation(level);
+    let hit = ray_plane_z(frame.ray(cursor), z)?;
+    let plane = PlaneXf::new(*frame, z, hit);
+    let anchor = state.interaction.anchor;
+    let none = Default::default();
+    let s = crate::tools::snap_on_level(state, Some(level), hit.truncate(), anchor, &[], plane.ppm, shift, &none);
+    Some((s, plane))
+}
+
+/// A click (or Enter after a typed value) of the wall tool at `p`: the
+/// chain's first point, else the straight wall from its anchor, made and
+/// chained as in plans.
+pub(crate) fn wall_click(state: &mut AppState, level: LevelId, type_id: ElementTypeId, p: DVec2) {
+    match state.interaction.anchor {
+        None => state.interaction.anchor = Some(p),
+        Some(a) if a.distance(p) > 0.01 => crate::tools::place_wall_segment(state, level, type_id, a, p),
+        Some(_) => {}
+    }
+}
+
+/// The height the walls drawn reach: the options bar's top level when it
+/// is above `z`, else `z` plus the wall height.
+fn wall_top(state: &AppState, z: f64) -> f64 {
+    match state.wall_top_level.and_then(|l| state.project().level(l)) {
+        Some(l) if l.elevation > z + 1e-6 => l.elevation,
+        _ => z + state.wall_height,
+    }
+}
+
+/// Walls: drawn on the work level's plane (see [`AppState::work_level`]),
+/// point after point as in plans, with the ghost of the wall and its
+/// temporary dimension; the Line mode only (the others draw in plans).
+fn wall(ui: &Ui, resp: &Response, painter: &Painter, state: &mut AppState, frame: Frame, type_id: ElementTypeId) {
+    // Space swaps the sides of the walls drawn next, as in plans.
+    if resp.hovered() && ui.input(|i| i.key_pressed(egui::Key::Space)) {
+        state.interaction.wall_flip = !state.interaction.wall_flip;
+        state.message = t!("msg-wall-side-flipped");
+    }
+    if state.wall_mode != WallMode::Line {
+        if resp.clicked() {
+            state.message = t!("msg-plan-only");
+        }
+        return;
+    }
+    let (Some(level), Some(cursor)) = (state.work_level(), resp.hover_pos()) else { return };
+    let shift = ui.input(|i| i.modifiers.shift);
+    let Some((s, plane)) = wall_pick(state, &frame, cursor, level, shift) else { return };
+    crate::tools::draw_snap(painter, &plane, s);
+    let mut p = s.point;
+    if let Some(a) = state.interaction.anchor {
+        if !state.typed.is_empty() {
+            p = state.typed.apply(a, p, state.interaction.prev_dir);
+        }
+        let (center, half) = crate::tools::wall_body(state, type_id);
+        paint_wall_ghost(painter, &frame, (a, p), (plane.z, wall_top(state, plane.z)), center, half);
+        let side = (center + half).max(0.0);
+        crate::tools::temp_dimension(painter, &plane, a, p, state.interaction.prev_dir, Some(&state.typed), side);
+    }
+    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter)) && !state.typed.is_empty();
+    if resp.clicked() || enter {
+        wall_click(state, level, type_id, p);
+    }
+}
+
+/// The ghost of a straight wall drawn from `a` to `b`, from `z0` up to
+/// `z1`: its location line and its body, `half` either side of its
+/// centerline `center` to the left of the line.
+fn paint_wall_ghost(
+    painter: &Painter,
+    frame: &Frame,
+    (a, b): (DVec2, DVec2),
+    (z0, z1): (f64, f64),
+    center: f64,
+    half: f64,
+) {
+    let line = |p: DVec3, q: DVec3, w: f32| {
+        if let Some((sp, sq)) = frame.segment(p, q) {
+            painter.line_segment([sp, sq], Stroke::new(w, PREVIEW));
+        }
+    };
+    line(a.extend(z0), b.extend(z0), 1.0);
+    let left = (b - a).normalize_or_zero().perp();
+    let faces = [center + half, center - half].map(|v| (a + left * v, b + left * v));
+    for z in [z0, z1] {
+        for (p, q) in faces {
+            line(p.extend(z), q.extend(z), 1.5);
+        }
+        line(faces[0].0.extend(z), faces[1].0.extend(z), 1.5);
+        line(faces[0].1.extend(z), faces[1].1.extend(z), 1.5);
+    }
+    for (p, q) in faces {
+        line(p.extend(z0), p.extend(z1), 1.5);
+        line(q.extend(z0), q.extend(z1), 1.5);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,5 +554,64 @@ mod tests {
         let faces = Faces { half: 0.1, side: -1.0, depth: Some(0.05) };
         assert_eq!(faces.ys(), [-0.1, -0.05]);
         assert_eq!(Faces { depth: None, ..faces }.ys(), [-0.1, 0.1]);
+    }
+
+    /// Issue #544: the wall tool picks its points on the work level's plane
+    /// in a 3D view, snapped as in plans, and makes chained walls through
+    /// the plan tool's command.
+    #[test]
+    fn walls_are_drawn_on_the_work_plane() {
+        let (mut state, view, first) = one_wall();
+        state.active_view = Some(view);
+        let wall_type = state.project().default_type(Category::Wall).unwrap();
+        state.set_tool(Tool::Wall { type_id: wall_type });
+        let level = state.work_level().unwrap();
+        assert_eq!(Some(level), state.project().levels.first().map(|l| l.id), "no plan was active yet");
+        let z = state.project().level_elevation(level);
+        // Looking down at a free spot away from the wall.
+        let spot = DVec3::new(3.0, -5.0, z);
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let frame = Frame::new(rect, CameraState { target: spot, yaw_deg: 20.0, pitch_deg: 50.0, distance: 12.0 });
+        let (s, plane) = wall_pick(&mut state, &frame, rect.center(), level, false).unwrap();
+        assert!((plane.z - z).abs() < 1e-9);
+        // A free point, rounded to the zoom's step, where the ray meets the plane.
+        assert!(s.is_free() && s.point.distance(spot.truncate()) < 0.3, "{:?}", s.point);
+        let a = s.point;
+        let b = a + DVec2::new(4.0, 0.0);
+        let before = state.project().elements.len();
+        wall_click(&mut state, level, wall_type, a);
+        assert_eq!(state.project().elements.len(), before, "the first point makes nothing");
+        wall_click(&mut state, level, wall_type, b);
+        wall_click(&mut state, level, wall_type, b + DVec2::new(0.0, 3.0));
+        assert_eq!(state.project().elements.len(), before + 2, "{}", state.message);
+        let made = |p: DVec2, q: DVec2| {
+            state.project().elements.values().any(|e| {
+                e.level == level && e.as_wall().is_some_and(|w| w.start.distance(p) < 1e-9 && w.end.distance(q) < 1e-9)
+            })
+        };
+        assert!(made(a, b) && made(b, b + DVec2::new(0.0, 3.0)));
+        assert_eq!(state.interaction.anchor, Some(b + DVec2::new(0.0, 3.0)), "the chain goes on");
+        // Near the end of a wall on screen, the point snaps to it.
+        state.session.view_geometry(view);
+        let start = state.project().element(first).and_then(|e| e.as_wall()).unwrap().start;
+        let near = frame.screen(start.extend(z)).unwrap() + egui::vec2(1.0, -1.0);
+        let (s, _) = wall_pick(&mut state, &frame, near, level, false).unwrap();
+        assert!(s.point.distance(start) < 1e-9, "{:?} for {start}", s.point);
+    }
+
+    /// The work level is the active plan's, then that of the plan last active.
+    #[test]
+    fn the_work_level_is_the_last_plan_s() {
+        let (mut state, view, _) = one_wall();
+        let plans: Vec<(ViewId, LevelId)> =
+            state.project().views.values().filter_map(|v| v.level().map(|l| (v.id, l))).collect();
+        let (plan, level) = *plans.last().unwrap();
+        state.active_view = Some(plan);
+        state.sync();
+        assert_eq!(state.work_level(), Some(level));
+        state.active_view = Some(view);
+        state.sync();
+        assert_eq!(state.active_level(), None);
+        assert_eq!(state.work_level(), Some(level));
     }
 }

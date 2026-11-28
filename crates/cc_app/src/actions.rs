@@ -249,12 +249,10 @@ pub fn activate_category_tool(state: &mut AppState, category: Category) {
     }
     match Tool::for_category(state.project(), category) {
         Some(tool) => {
-            // Doors and windows also go on walls clicked in a 3D view.
-            let in_3d = matches!(tool, Tool::Hosted { .. })
-                && state
-                    .active_view
-                    .and_then(|v| state.project().view(v))
-                    .is_some_and(|v| matches!(v.kind, cc_core::ViewKind::ThreeD { .. }));
+            // Doors, windows and niches also go in walls in a 3D view, and
+            // walls are drawn there (see `place3d`).
+            let in_3d = crate::place3d::works_in_3d(&tool) && crate::modify3d::active_3d(state);
+            let hosted = matches!(tool, Tool::Hosted { .. });
             state.set_tool(tool);
             let in_plan = state.active_level().is_some();
             // Pipes and conduits show only in the plans of their discipline:
@@ -266,7 +264,8 @@ pub fn activate_category_tool(state: &mut AppState, category: Category) {
             }
             state.message = match () {
                 _ if in_plan => String::new(),
-                _ if in_3d => t!("hint-hosted"),
+                _ if in_3d && hosted => t!("hint-hosted"),
+                _ if in_3d => String::new(),
                 _ => t!("msg-open-plan"),
             };
         }
