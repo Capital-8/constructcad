@@ -496,6 +496,13 @@ mod tests {
     use super::*;
     use cc_core::CameraState;
 
+    /// A camera looking at `target`, the other settings as the default
+    /// camera's (so these tests keep building when the camera gains fields).
+    #[allow(clippy::needless_update)]
+    fn camera(target: DVec3, yaw_deg: f64, pitch_deg: f64, distance: f64) -> CameraState {
+        CameraState { target, yaw_deg, pitch_deg, distance, ..Default::default() }
+    }
+
     /// A project with one wall 8 m long along X from the origin (its left
     /// face toward +Y), and its 3D view.
     fn one_wall() -> (AppState, ViewId, ElementId) {
@@ -517,7 +524,7 @@ mod tests {
     fn looking_at(p: DVec3, toward: DVec2) -> (Frame, Pos2) {
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
         let yaw = toward.x.atan2(toward.y).to_degrees();
-        let camera = CameraState { target: p, yaw_deg: yaw, pitch_deg: 8.0, distance: 3.0 };
+        let camera = camera(p, yaw, 8.0, 3.0);
         (Frame::new(rect, camera), rect.center())
     }
 
@@ -594,7 +601,7 @@ mod tests {
         let z = state.work_level().map_or(0.0, |l| state.project().level_elevation(l));
         let ground = DVec3::new(4.0, -6.0, z);
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
-        let camera = CameraState { target: ground, yaw_deg: 0.0, pitch_deg: 60.0, distance: 5.0 };
+        let camera = camera(ground, 0.0, 60.0, 5.0);
         let frame = Frame::new(rect, camera);
         let aimed = aim(&state, view, &frame, rect.center(), 0.9).unwrap();
         let Aim::Free { at, why } = aimed.clone() else { panic!("{aimed:?}") };
@@ -668,7 +675,7 @@ mod tests {
         // Looking down at a free spot away from the wall.
         let spot = DVec3::new(3.0, -5.0, z);
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
-        let frame = Frame::new(rect, CameraState { target: spot, yaw_deg: 20.0, pitch_deg: 50.0, distance: 12.0 });
+        let frame = Frame::new(rect, camera(spot, 20.0, 50.0, 12.0));
         let (s, plane) = wall_pick(&mut state, &frame, rect.center(), level, false).unwrap();
         assert!((plane.z - z).abs() < 1e-9);
         // A free point, rounded to the zoom's step, where the ray meets the plane.
