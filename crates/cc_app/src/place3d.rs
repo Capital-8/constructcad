@@ -1,7 +1,9 @@
 //! Placing and drawing in the 3D view (issue #544): the ghost of a door,
 //! window or niche follows the pointer and snaps into the wall under it,
 //! with the temporary dimensions from its center to the wall's ends and the
-//! typed distances of the plan tool; off any wall that takes it, the ghost
+//! typed distances of the plan tool, its center or edges lining up with
+//! those of the wall's other openings (a dashed guide shows which); off any
+//! wall that takes it, the ghost
 //! stands greyed where the pointer is, and a click places nothing. Walls are
 //! drawn point after point on the plane of the work level, snapped as in
 //! plans, with their ghost and temporary dimension. Both are made through
@@ -13,7 +15,9 @@ use crate::paint::PREVIEW;
 use crate::state::AppState;
 use crate::t;
 use crate::tools::{Tool, WallMode};
+use cc_core::cad::CadSnap;
 use cc_core::{Category, ElementId, ElementKind, ElementTypeId, LevelId, Project, ViewId};
+use cc_geom::WallGeom;
 use egui::{Color32, Painter, Pos2, Response, Stroke, Ui};
 use glam::{DVec2, DVec3};
 use std::sync::Arc;
@@ -68,13 +72,53 @@ pub(crate) struct InWall {
     /// The face the pointer is on (1 the wall's left, -1 its right), which
     /// the opening faces, as in plans.
     pub side: f64,
+    /// The other opening of the wall it lines up with.
+    pub guide: Option<Guide>,
+}
+
+/// An opening of the wall another one lines up with: where along the wall
+/// (`u`, its edge or center lined up) and its bottom and top.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Guide {
+    pub u: f64,
+    pub z0: f64,
+    pub z1: f64,
+}
+
+/// The lines across wall `g` at the edges and the centers of its openings
+/// and niches: the snap features an opening placed in it lines up with
+/// (see [`opening_place::place`]), as plans line openings up with the
+/// marks of a drawing.
+pub(crate) fn opening_lines(g: &WallGeom) -> CadSnap {
+    let reach = g.half + 0.01;
+    let lines = spans(g)
+        .flat_map(|(u0, u1, _, _)| [u0, (u0 + u1) * 0.5, u1])
+        .map(|u| (g.world(u, -reach), g.world(u, reach)))
+        .collect();
+    CadSnap { lines, ..Default::default() }
+}
+
+/// The openings and niches of `g`: `(u0, u1, z0, z1)`.
+fn spans(g: &WallGeom) -> impl Iterator<Item = (f64, f64, f64, f64)> + '_ {
+    let openings = g.openings.iter().map(|o| (o.u0, o.u1, o.z0, o.z1));
+    openings.chain(g.recesses.iter().map(|r| (r.u0, r.u1, r.z0, r.z1)))
+}
+
+/// The opening of `g` that `placement` lined up with, if any.
+pub(crate) fn lined_up(g: &WallGeom, placement: &Placement) -> Option<Guide> {
+    let (u, _) = g.local(placement.snapped?.point);
+    spans(g)
+        .find(|(u0, u1, _, _)| [*u0, (*u0 + *u1) * 0.5, *u1].iter().any(|x| (x - u).abs() < 1e-6))
+        .map(|(_, _, z0, z1)| Guide { u, z0, z1 })
 }
 
 /// Where an opening `width` wide goes for the pointer at `cursor`: into the
 /// wall under it (a door or window under it stands for its wall), placed
 /// as the plan tool places it ([`opening_place::place`]: kept inside the
-/// wall, at the typed distances); else free on what is under the pointer
-/// or on the work plane. `None` when the pointer is on nothing at all.
+/// wall, at the typed distances, its center or an edge lined up with those
+/// of the wall's other openings within the snap distance); else free on
+/// what is under the pointer or on the work plane. `None` when the pointer
+/// is on nothing at all.
 pub(crate) fn aim(state: &AppState, view_id: ViewId, frame: &Frame, cursor: Pos2, width: f64) -> Option<Aim> {
     let ray = frame.ray(cursor);
     let project = state.project();
@@ -98,10 +142,11 @@ pub(crate) fn aim(state: &AppState, view_id: ViewId, frame: &Frame, cursor: Pos2
     };
     let (u, v) = g.local(p.truncate());
     let r = crate::tools::SNAP_PX / frame.ppm_at(p);
-    let Some(placement) = opening_place::place(g, width, (u, v), &Default::default(), r, &state.typed) else {
+    let Some(placement) = opening_place::place(g, width, (u, v), &opening_lines(g), r, &state.typed) else {
         return Some(Aim::Free { at: p, why: "msg-wall-too-short" });
     };
-    Some(Aim::Wall(InWall { host, placement, side: if v < 0.0 { -1.0 } else { 1.0 } }))
+    let guide = lined_up(g, &placement);
+    Some(Aim::Wall(InWall { host, placement, side: if v < 0.0 { -1.0 } else { 1.0 }, guide }))
 }
 
 /// A click (or Enter after a typed distance) with the opening aimed: it is
@@ -151,6 +196,9 @@ fn hosted(
             let stand = Stand { origin: origin + dir * (offset - size.0 * 0.5), dir, normal, z: g.base_z + sill };
             let faces = Faces { half, side: w.side, depth };
             paint_ghost(painter, &frame, &stand, &edges, size, faces, PREVIEW);
+            if let Some(guide) = w.guide {
+                paint_guide(painter, &frame, g, w.side, guide, (stand.z, stand.z + size.1));
+            }
             // The temporary dimensions on the floor, beside the face the pointer is on.
             let plane = PlaneXf::new(frame, g.base_z, g.world(offset, 0.0).extend(g.base_z));
             opening_place::paint_dimensions(painter, &plane, g, offset, w.side, &state.typed);
@@ -286,6 +334,23 @@ impl Faces {
             Some(d) => [self.side * self.half, self.side * (self.half - d.min(2.0 * self.half))],
             None => [-self.half, self.half],
         }
+    }
+}
+
+/// The guide of an opening lined up with `guide`: a dashed upright line on
+/// the face `side` of `g`, through the other opening and the ghost (from
+/// `z0` to `z1`), as plans draw the line an opening lines up with.
+fn paint_guide(painter: &Painter, frame: &Frame, g: &WallGeom, side: f64, guide: Guide, (z0, z1): (f64, f64)) {
+    let at = g.world(guide.u, side * (g.half + 0.005));
+    let (lo, hi) = (guide.z0.min(z0), guide.z1.max(z1));
+    let reach = 0.15;
+    let Some((a, b)) = frame.segment(at.extend(lo - reach), at.extend(hi + reach)) else { return };
+    let stroke = Stroke::new(1.0, crate::tools::TEMP_DIM);
+    painter.extend(egui::Shape::dashed_line(&[a, b], stroke, 4.0, 3.0));
+    // Where it leaves the opening lined up with, as a guide's origin in plans.
+    let mid = (guide.z0 + guide.z1) * 0.5;
+    if let Some(c) = frame.screen(at.extend(mid)) {
+        painter.circle_stroke(c, 3.0, stroke);
     }
 }
 
@@ -485,6 +550,38 @@ mod tests {
         state.session.view_geometry(view);
         let (frame, cursor) = on_face(&geom(&state, wall), 3.3, 1.0);
         assert!(matches!(aim(&state, view, &frame, cursor, 1.0), Some(Aim::Wall(w)) if w.host == wall));
+    }
+
+    /// Issue #544: the opening placed lines up with the center or the edges
+    /// of the wall's other openings near the pointer, and says which one.
+    #[test]
+    fn openings_line_up_with_the_others_in_the_wall() {
+        let (mut state, view, wall) = one_wall();
+        let args =
+            cc_engine::commands::create::HostedArgs { wall: Some(wall.0), offset: Some(2.0), ..Default::default() };
+        state.session.run(cc_engine::commands::create::WindowCreate { args }).unwrap();
+        state.session.view_geometry(view);
+        let g = geom(&state, wall);
+        let o = g.openings.first().cloned().unwrap();
+        // The lines across the wall at its edges and center.
+        let us: Vec<f64> = opening_lines(&g).lines.iter().map(|(a, b)| g.local((*a + *b) * 0.5).0).collect();
+        let expected = [o.u0, (o.u0 + o.u1) * 0.5, o.u1];
+        assert!(us.iter().zip(expected).all(|(u, e)| (u - e).abs() < 1e-9), "{us:?}");
+        // An opening aimed a little beside the window's center lines up with it.
+        let (frame, cursor) = on_face(&g, 2.03, -1.0);
+        let Some(Aim::Wall(w)) = aim(&state, view, &frame, cursor, 0.7) else { panic!("aimed into the wall") };
+        assert!((w.placement.offset - 2.0).abs() < 1e-9, "{w:?}");
+        let guide = w.guide.expect("the window it lines up with");
+        assert!((guide.u - 2.0).abs() < 1e-9 && guide.z0 == o.z0 && guide.z1 == o.z1, "{guide:?}");
+        // Its edge lines up with the window's edge.
+        let (frame, cursor) = on_face(&g, o.u1 + 0.35 + 0.02, -1.0);
+        let Some(Aim::Wall(w)) = aim(&state, view, &frame, cursor, 0.7) else { panic!("aimed into the wall") };
+        assert!((w.placement.offset - (o.u1 + 0.35)).abs() < 1e-9, "{w:?}");
+        assert!(w.guide.is_some_and(|g| (g.u - o.u1).abs() < 1e-9));
+        // Away from it, the pointer is followed and nothing is lined up.
+        let (frame, cursor) = on_face(&g, 5.5, -1.0);
+        let Some(Aim::Wall(w)) = aim(&state, view, &frame, cursor, 0.7) else { panic!("aimed into the wall") };
+        assert!((w.placement.offset - 5.5).abs() < 1e-3 && w.guide.is_none(), "{w:?}");
     }
 
     /// Off any wall the ghost stands free (on the work plane when nothing is
