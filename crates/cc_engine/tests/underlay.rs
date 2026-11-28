@@ -70,9 +70,10 @@ fn plans_show_another_level_under_them() {
     run(&mut s, "view_set", json!({"view": upper, "params": up}));
     let seen_up = underlay(&mut s, upper).0;
     assert!(seen_up > 0 && seen_up != screen, "{seen_up} vs {screen}");
-    // Nothing is above to show when the level above is empty.
-    let first_id = level_id(&mut s, &first);
-    let above = json!({"underlay": {"above": {"level": {"Level": first_id}}}});
+    // Nothing is above to show when the level above is empty (the first
+    // floor is not: its plan sees the stair that arrives at it, issue #549).
+    let top = run(&mut s, "level_create", json!({"name": "Cobertura"}))["id"].as_u64().unwrap();
+    let above = json!({"underlay": {"above": {"level": {"Level": top}}}});
     run(&mut s, "view_set", json!({"view": lower, "params": above}));
     assert_eq!(underlay(&mut s, lower).0, 0);
     // A level that does not exist is refused.

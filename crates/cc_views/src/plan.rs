@@ -569,8 +569,27 @@ fn draw_plan(d: &mut Drawing2D, plan: &MeshPlan, ceiling: bool, id: ElementId, c
     plan.above.iter().for_each(|&(a, b)| d.line(a, b, LineStyle::Hidden, id));
 }
 
+/// Whether a stair or a ramp of another level, or a railing along one, shows
+/// in the plan of a level at `level_z` cut at `cut_z`: it starts below the
+/// cut plane and reaches up to the level's floor, so the plan of the level it
+/// arrives at sees it through the opening in its floor (issue 549), and the
+/// plan of a level it passes through sees it to the cut, dashed beyond.
+fn rises_into(project: &Project, e: &cc_core::Element, (level_z, cut_z): (f64, f64)) -> bool {
+    let host = match &e.kind {
+        ElementKind::Railing(r) => r.stair.and_then(|s| project.element(s.host)),
+        _ => Some(e),
+    };
+    let (base, top) = match host.map(|h| (h, &h.kind)) {
+        Some((h, ElementKind::Stair(st))) => project.stair_span(h, st),
+        Some((h, ElementKind::Ramp(r))) => project.ramp_span(h, r),
+        _ => return false,
+    };
+    base <= cut_z && top >= level_z - 1e-6
+}
+
 /// Foundations, beams, stairs, ramps and railings of `level` as seen from the
-/// cut plane (columns: [`draw_columns`]).
+/// cut plane (columns: [`draw_columns`]), and the stairs and ramps of other
+/// levels that rise into its plan (see [`rises_into`]).
 fn draw_structure(
     d: &mut Drawing2D,
     project: &Project,
@@ -580,7 +599,11 @@ fn draw_structure(
     spacing: f64,
     structural: bool,
 ) {
-    for e in project.elements.values().filter(|e| e.level == level && (!structural || is_structural(e))) {
+    let level_z = project.level_elevation(level);
+    let shown = |e: &&cc_core::Element| {
+        (!structural || is_structural(e)) && (e.level == level || rises_into(project, e, (level_z, cut_z)))
+    };
+    for e in project.elements.values().filter(shown) {
         let id = Some(e.id);
         let data = project.element_type(e.type_id).map(|t| &t.data);
         match (&e.kind, data) {
