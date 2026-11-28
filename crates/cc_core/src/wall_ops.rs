@@ -483,12 +483,14 @@ impl EditCtx<'_> {
         if let ElementKind::Grid(g) = &mut second.kind {
             g.name = format!("{}'", g.name);
         }
-        // The part of a wall's profile past the split, from the new wall's
-        // start (the first part is cut at its new end when the edit ends).
-        if let ElementKind::Wall(w) = &mut second.kind
-            && let Some(profile) = w.profile.take()
-        {
-            w.profile = profile.refit(len, t, len - t);
+        // A wall's profile cut at the split: each part its share, from its own start
+        // (what runs on past the wall's ends stays with the part at that end).
+        let profiles = match &original.kind {
+            ElementKind::Wall(w) => w.profile.as_ref().map(|profile| profile.split(len, t)),
+            _ => None,
+        };
+        if let (ElementKind::Wall(w), Some((_, after))) = (&mut second.kind, &profiles) {
+            w.profile = after.clone();
         }
         set_line(&mut second, p, b);
         if let (Some(c), Some(bulge)) = (arc, bulge_mut(&mut second)) {
@@ -504,6 +506,9 @@ impl EditCtx<'_> {
         }
         if let Some(el) = self.element_mut(id) {
             set_line(el, a, p);
+            if let (ElementKind::Wall(w), Some((before, _))) = (&mut el.kind, &profiles) {
+                w.profile = before.clone();
+            }
             if let (Some(c), Some(bulge)) = (arc, bulge_mut(el)) {
                 *bulge = c.bulge_between(0.0, t);
             }

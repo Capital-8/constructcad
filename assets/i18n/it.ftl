@@ -4107,7 +4107,7 @@ tx-wall-profile = Profilo del muro
 wall-profile-invalid = Il profilo richiede almeno tre punti.
 wall-profile-too-large = Il profilo ha troppi punti.
 wall-profile-not-monotone = Una linea verticale attraversa il profilo più di due volte (segnato): deve essere una linea inferiore e una superiore lungo il muro.
-wall-profile-out-of-bounds = Il profilo supera le estremità del muro, o va troppo sotto o sopra la sua base (segnato).
+wall-profile-out-of-bounds = Il profilo supera troppo le estremità del muro, o va troppo sotto o sopra la sua base (segnato).
 wall-profile-no-area = Il profilo non racchiude alcuna area.
 
 ## Wall layer extents

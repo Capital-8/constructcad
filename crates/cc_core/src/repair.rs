@@ -797,7 +797,7 @@ impl Project {
             repairs += w.curtain.repair(&is_component);
         }
         // Wall profiles (see `crate::wall_profile`): only on straight walls that are not curtain
-        // walls; a bad one goes, one past the wall's end is cut there; a wall with a profile keeps
+        // walls; a bad one goes, one too far past the wall's ends is cut; a wall with a profile keeps
         // it and lets go of a roof its top was attached to.
         let curtain_types: std::collections::BTreeSet<crate::ElementTypeId> =
             self.types.values().filter(|t| t.curtain().is_some()).map(|t| t.id).collect();

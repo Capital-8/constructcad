@@ -14,18 +14,22 @@
 //! monotone along the wall: every vertical line inside its extent crosses it
 //! twice, so it is a bottom chain and a top chain between its start and its
 //! end ([`Chains`]; vertical ends and steps are allowed). It has no holes
-//! (doors and windows open a wall), lies within the wall's length, and
-//! reaches no further than [`MAX_BELOW`] below and [`MAX_ABOVE`] above the
-//! base. Only straight walls that are not curtain walls take one, and a wall
-//! with a profile is not attached to a roof (repair keeps the profile and
-//! drops the attachment).
+//! (doors and windows open a wall), may stop short of the wall's ends or run
+//! on past them along its line (no further than [`MAX_PAST`]), and reaches
+//! no further than [`MAX_BELOW`] below and [`MAX_ABOVE`] above the base.
+//! Only straight walls that are not curtain walls take one, and a wall with
+//! a profile is not attached to a roof (repair keeps the profile and drops
+//! the attachment).
 //!
 //! With a profile the wall's body is the outline extruded across its
 //! thickness: the profile replaces `height` and the top constraint for the
-//! body's shape, which stay its nominal box. When the wall's length changes
+//! body's shape, which stay its nominal box, and the body runs along the
+//! wall's line as far as the profile does. When the wall's length changes
 //! the profile stays where it was along the wall (a moved start shifts it
 //! back), what falls past the wall's ends is cut off at them, and a profile
-//! that reached an end follows that end when the wall grows there
+//! that reached an end follows that end when the wall grows there; what a
+//! profile holds at or past an end it runs on past goes with that end, and
+//! what that end passes over as the wall shrinks is left out
 //! ([`WallProfile::refit`]); a profile left with nothing is dropped.
 
 use crate::sketch::{JOIN_TOL, Sketch, SketchCurve, SketchError};
@@ -41,6 +45,9 @@ pub const MAX_BELOW: f64 = 100.0;
 
 /// The highest a profile reaches above the wall's base, meters.
 pub const MAX_ABOVE: f64 = 1000.0;
+
+/// The farthest a profile runs on past either end of its wall, meters.
+pub const MAX_PAST: f64 = 100.0;
 
 /// The least extent of a profile along the wall, meters.
 pub const MIN_LENGTH: f64 = 0.01;
@@ -73,7 +80,7 @@ pub enum ProfileError {
     TooLarge,
     /// A vertical line crosses the outline more than twice near here.
     NotMonotone(DVec2),
-    /// The outline runs past the wall's ends or the height bounds here.
+    /// The outline runs too far past the wall's ends or the height bounds here.
     OutOfBounds(DVec2),
     /// The outline encloses (almost) nothing.
     NoArea,
@@ -119,7 +126,7 @@ impl std::fmt::Display for ProfileError {
             ),
             ProfileError::OutOfBounds(p) => write!(
                 f,
-                "the profile runs past the wall's ends or more than {MAX_BELOW} m below or {MAX_ABOVE} m above its base{}",
+                "the profile runs more than {MAX_PAST} m past the wall's ends or more than {MAX_BELOW} m below or {MAX_ABOVE} m above its base{}",
                 at(p)
             ),
             ProfileError::NoArea => write!(f, "the profile encloses no area"),
@@ -266,7 +273,8 @@ fn clip_half(poly: &[DVec2], inside: impl Fn(DVec2) -> bool, cut: impl Fn(DVec2,
     out
 }
 
-/// The polygon between the vertical lines `u = lo` and `u = hi`.
+/// The polygon between the vertical lines `u = lo` and `u = hi` (an
+/// infinite bound cuts nothing).
 fn clip_polygon(poly: &[DVec2], lo: f64, hi: f64) -> Vec<DVec2> {
     let at_u = |u: f64| {
         move |a: DVec2, b: DVec2| {
@@ -274,23 +282,42 @@ fn clip_polygon(poly: &[DVec2], lo: f64, hi: f64) -> Vec<DVec2> {
             DVec2::new(u, a.y + (b.y - a.y) * t)
         }
     };
-    let left = clip_half(poly, |p| p.x >= lo, at_u(lo));
-    clip_half(&left, |p| p.x <= hi, at_u(hi))
+    let left = if lo.is_finite() { clip_half(poly, |p| p.x >= lo, at_u(lo)) } else { poly.to_vec() };
+    if hi.is_finite() { clip_half(&left, |p| p.x <= hi, at_u(hi)) } else { left }
 }
 
-/// `c` with the ends at `u = from` moved to `u = to` (lines and arcs; `None`
-/// for other curves that touch that line).
-fn stretch_curve(c: &SketchCurve, from: f64, to: f64) -> Option<SketchCurve> {
-    let moved = |p: DVec2| if (p.x - from).abs() <= TOL { DVec2::new(to, p.y) } else { p };
+/// `c` with its points moved along the wall to `place(u)` (`None`: the
+/// point is left out): a line's or an arc's ends each on their own (the arc
+/// keeps its bulge), another curve whole when all its points move alike.
+/// `None` when the curve cannot follow (a point of it left out, or points
+/// of a curve that is not a line or an arc moving apart).
+fn place_curve(c: &SketchCurve, place: &dyn Fn(f64) -> Option<f64>) -> Option<SketchCurve> {
+    let at = |p: DVec2| place(p.x).map(|u| DVec2::new(u, p.y));
     match *c {
-        SketchCurve::Line { a, b } => Some(SketchCurve::Line { a: moved(a), b: moved(b) }),
-        SketchCurve::Arc { a, b, bulge } => Some(SketchCurve::Arc { a: moved(a), b: moved(b), bulge }),
-        ref other => other.points().iter().all(|p| (p.x - from).abs() > TOL).then(|| other.clone()),
+        SketchCurve::Line { a, b } => Some(SketchCurve::Line { a: at(a)?, b: at(b)? }),
+        SketchCurve::Arc { a, b, bulge } => {
+            if c.points().iter().any(|p| place(p.x).is_none()) {
+                return None;
+            }
+            Some(SketchCurve::Arc { a: at(a)?, b: at(b)?, bulge })
+        }
+        ref other => {
+            let pts = other.points();
+            let first = pts.first()?;
+            let shift = place(first.x)? - first.x;
+            if !pts.iter().all(|p| place(p.x).is_some_and(|u| (u - p.x - shift).abs() <= 1e-9)) {
+                return None;
+            }
+            let mut moved = other.clone();
+            moved.transform(&PlanTransform::translate(DVec2::new(shift, 0.0)));
+            Some(moved)
+        }
     }
 }
 
-/// The parts of `c` between `u = lo` and `u = hi`; `None` when a curve that
-/// crosses those lines cannot be cut (a whole circle or ellipse).
+/// The parts of `c` between `u = lo` and `u = hi` (an infinite bound cuts
+/// nothing); `None` when a curve that crosses those lines cannot be cut (a
+/// whole circle or ellipse).
 fn clip_curve(c: &SketchCurve, lo: f64, hi: f64) -> Option<Vec<SketchCurve>> {
     use crate::sketch_edit::{between, crossings, param, span};
     let pts = c.points();
@@ -304,7 +331,7 @@ fn clip_curve(c: &SketchCurve, lo: f64, hi: f64) -> Option<Vec<SketchCurve>> {
     }
     let end = span(c)?;
     let mut ts: Vec<f64> = Vec::new();
-    for u in [lo, hi] {
+    for u in [lo, hi].into_iter().filter(|u| u.is_finite()) {
         let line = SketchCurve::Line { a: DVec2::new(u, 0.0), b: DVec2::new(u, 1.0) };
         for x in crossings(c, &line) {
             if let Some(t) = param(c, x).filter(|t| *t > TOL && *t < end - TOL) {
@@ -329,8 +356,9 @@ fn clip_curve(c: &SketchCurve, lo: f64, hi: f64) -> Option<Vec<SketchCurve>> {
     Some(out)
 }
 
-/// The curves cut to between `u = lo` and `u = hi`, closed again along
-/// those lines; `None` when that makes no closed outline.
+/// The curves cut to between `u = lo` and `u = hi` (an infinite bound cuts
+/// nothing), closed again along those lines; `None` when that makes no
+/// closed outline.
 fn clip_sketch(sketch: &Sketch, lo: f64, hi: f64) -> Option<Sketch> {
     let mut curves = Vec::new();
     for c in &sketch.curves {
@@ -342,7 +370,7 @@ fn clip_sketch(sketch: &Sketch, lo: f64, hi: f64) -> Option<Sketch> {
         ends.iter().copied().filter(|p| ends.iter().filter(|q| q.distance(*p) <= JOIN_TOL).count() == 1).collect();
     let mut closing = Vec::new();
     let mut used = 0;
-    for u in [lo, hi] {
+    for u in [lo, hi].into_iter().filter(|u| u.is_finite()) {
         let mut on: Vec<DVec2> = open.iter().copied().filter(|p| (p.x - u).abs() <= 10.0 * TOL).collect();
         on.sort_by(|a, b| a.y.total_cmp(&b.y));
         if !on.len().is_multiple_of(2) {
@@ -434,8 +462,10 @@ impl WallProfile {
         if n > MAX_POINTS {
             return Err(ProfileError::TooLarge);
         }
-        if let Some(p) =
-            self.outline.iter().find(|p| p.x < -TOL || p.x > length + TOL || p.y < -MAX_BELOW || p.y > MAX_ABOVE)
+        if let Some(p) = self
+            .outline
+            .iter()
+            .find(|p| p.x < -MAX_PAST - TOL || p.x > length + MAX_PAST + TOL || p.y < -MAX_BELOW || p.y > MAX_ABOVE)
         {
             return Err(ProfileError::OutOfBounds(*p));
         }
@@ -507,62 +537,77 @@ impl WallProfile {
         Self { outline, sketch }
     }
 
+    /// The profile with each point moved along the wall to `place(u)`
+    /// (`None`: left out) and cut at `u = lo` and `u = hi` (an infinite bound
+    /// cuts nothing), for a wall `length` long: along its curves when they can
+    /// follow, else along the outline (the curves dropped). `None` when that
+    /// makes no profile.
+    fn moved(&self, place: &dyn Fn(f64) -> Option<f64>, lo: f64, hi: f64, length: f64) -> Option<Self> {
+        let along_sketch = self.sketch.as_ref().and_then(|s| {
+            let curves = s.curves.iter().map(|c| place_curve(c, place)).collect::<Option<Vec<_>>>()?;
+            let s = clip_sketch(&Sketch { curves }, lo, hi)?;
+            Self::from_sketch(s, length).ok()
+        });
+        along_sketch.or_else(|| {
+            let pts: Vec<DVec2> = self.outline.iter().filter_map(|p| place(p.x).map(|u| DVec2::new(u, p.y))).collect();
+            Self::from_outline(clip_polygon(&pts, lo, hi), length).ok()
+        })
+    }
+
     /// The profile of a wall `old_length` long whose start moved `shift`
     /// along it (forward positive) and which is now `new_length` long: it
     /// stays where it was along the wall; where it reached an end and the
     /// wall now runs on past it, it follows that end; what lies past the
-    /// wall's ends is cut off at them. `None` when nothing is left.
+    /// wall's ends is cut off at them. At an end the profile runs on past,
+    /// what it holds at or past that end goes with it (keeping its distance
+    /// from it) and nothing is cut there: as the wall grows the profile
+    /// stretches, and as it shrinks the points the end passes over are left
+    /// out. `None` when nothing is left.
     pub fn refit(&self, old_length: f64, shift: f64, new_length: f64) -> Option<Self> {
         if !(old_length.is_finite() && shift.is_finite() && new_length.is_finite()) || new_length < MIN_LENGTH {
             return None;
         }
         let (umin, umax) = self.span();
+        let (past_start, past_end) = (umin < -TOL, umax > old_length + TOL);
         let (old_start, old_end) = (-shift, old_length - shift);
         let (lo, hi) = (0.0, new_length);
-        let grew_start = umin <= TOL && old_start > lo + TOL;
-        let grew_end = umax >= old_length - TOL && old_end < hi - TOL;
-        let fit_points = |pts: &[DVec2]| -> Vec<DVec2> {
-            let moved: Vec<DVec2> = pts
-                .iter()
-                .map(|p| {
-                    let u = p.x - shift;
-                    let u = if grew_start && (u - old_start).abs() <= TOL {
-                        lo
-                    } else if grew_end && (u - old_end).abs() <= TOL {
-                        hi
-                    } else {
-                        u
-                    };
-                    DVec2::new(u, p.y)
-                })
-                .collect();
-            clip_polygon(&moved, lo, hi)
-        };
-        // Along the curves when they can follow, else along the outline.
-        let along_sketch = self.sketch.as_ref().and_then(|s| {
-            let mut s = s.clone();
-            s.transform(&PlanTransform::translate(DVec2::new(-shift, 0.0)));
-            let mut curves = Vec::with_capacity(s.curves.len());
-            for c in &s.curves {
-                let mut c = c.clone();
-                if grew_start {
-                    c = stretch_curve(&c, old_start, lo)?;
-                }
-                if grew_end {
-                    c = stretch_curve(&c, old_end, hi)?;
-                }
-                curves.push(c);
+        let grew_start = !past_start && umin <= TOL && old_start > lo + TOL;
+        let grew_end = !past_end && umax >= old_length - TOL && old_end < hi - TOL;
+        let place = |u: f64| {
+            // At or past an end the profile runs on past: with that end.
+            if past_start && u <= TOL {
+                return Some(u);
             }
-            let s = clip_sketch(&Sketch { curves }, lo, hi)?;
-            Self::from_sketch(s, new_length).ok()
-        });
-        along_sketch.or_else(|| Self::from_outline(fit_points(&self.outline), new_length).ok())
+            if past_end && u >= old_length - TOL {
+                return Some(u - old_length + new_length);
+            }
+            let at = u - shift;
+            // Passed over by such an end as the wall shrank there.
+            if (past_start && at <= lo + TOL) || (past_end && at >= hi - TOL) {
+                return None;
+            }
+            Some(if grew_start && (at - old_start).abs() <= TOL {
+                lo
+            } else if grew_end && (at - old_end).abs() <= TOL {
+                hi
+            } else {
+                at
+            })
+        };
+        let lo = if past_start { f64::NEG_INFINITY } else { lo };
+        let hi = if past_end { f64::INFINITY } else { hi };
+        self.moved(&place, lo, hi, new_length)
     }
 
     /// The parts of the profile of a wall `length` long split `at` along
-    /// it: before (from the wall's start) and after (from the split).
+    /// it: before (from the wall's start) and after (from the split), each
+    /// cut at the split; what runs on past the wall's start stays with the
+    /// first and what runs on past its end with the second.
     pub fn split(&self, length: f64, at: f64) -> (Option<Self>, Option<Self>) {
-        (self.refit(length, 0.0, at), self.refit(length, at, length - at))
+        let fits = |l: f64| l.is_finite() && l >= MIN_LENGTH;
+        let before = fits(at).then(|| self.moved(&Some, f64::NEG_INFINITY, at, at)).flatten();
+        let after = fits(length - at).then(|| self.moved(&|u| Some(u - at), 0.0, f64::INFINITY, length - at)).flatten();
+        (before, after)
     }
 
     /// Drop a sketch that no longer makes the outline (edited without it), or
@@ -576,18 +621,21 @@ impl WallProfile {
     }
 
     /// Repair a profile read from a file for a wall `length` long: an
-    /// invalid sketch goes, an outline past the wall's end is cut there.
-    /// Returns the number of repairs, or `None` when the profile must go.
+    /// invalid sketch goes, an outline too far past the wall's ends is cut
+    /// [`MAX_PAST`] past them. Returns the number of repairs, or `None` when
+    /// the profile must go.
     pub fn repair(&mut self, length: f64) -> Option<usize> {
         let mut repairs = usize::from(self.drop_stale_sketch());
         if self.check(length).is_ok() {
             return Some(repairs);
         }
-        // Points a little past the ends, or past the end of a wall made shorter outside this program.
+        // Points too far past the ends, or past those of a wall made much shorter outside this program.
         let in_bounds = self.outline.iter().all(|p| p.is_finite() && p.y >= -MAX_BELOW && p.y <= MAX_ABOVE);
         if in_bounds
             && self.outline.len() <= MAX_POINTS
-            && let Some(fitted) = self.refit(length, 0.0, length)
+            && length.is_finite()
+            && length >= MIN_LENGTH
+            && let Some(fitted) = self.moved(&Some, -MAX_PAST, length + MAX_PAST, length)
         {
             *self = fitted;
             repairs += 1;
@@ -682,9 +730,9 @@ mod tests {
         // An open outline.
         let open = Sketch { curves: vec![line(v(0.0, 0.0), v(4.0, 0.0)), line(v(4.0, 0.0), v(4.0, 3.0))] };
         assert!(matches!(WallProfile::from_sketch(open, 4.0), Err(ProfileError::Sketch(SketchError::OpenEnd(_)))));
-        // Past the wall's end, or far below its base.
-        let long = poly(&[(0.0, 0.0), (5.0, 0.0), (5.0, 3.0), (0.0, 3.0)]);
-        assert!(matches!(WallProfile::from_outline(long, 4.0), Err(ProfileError::OutOfBounds(p)) if p.x == 5.0));
+        // Too far past the wall's end, or far below its base.
+        let long = poly(&[(0.0, 0.0), (105.0, 0.0), (105.0, 3.0), (0.0, 3.0)]);
+        assert!(matches!(WallProfile::from_outline(long, 4.0), Err(ProfileError::OutOfBounds(p)) if p.x == 105.0));
         let deep = poly(&[(0.0, -200.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)]);
         assert!(matches!(WallProfile::from_outline(deep, 4.0), Err(ProfileError::OutOfBounds(_))));
         // Nothing to it.
@@ -774,6 +822,74 @@ mod tests {
     }
 
     #[test]
+    fn profiles_may_run_on_past_the_ends() {
+        // Issue #545: the end slanting out past the wall's end, the top back to the start.
+        let slanted = WallProfile::from_outline(poly(&[(0.0, 0.0), (6.0, 0.0), (7.2, 3.5), (0.0, 3.0)]), 6.0).unwrap();
+        assert_eq!(slanted.span(), (0.0, 7.2));
+        let c = slanted.chains().unwrap();
+        assert!(same(&c.bottom, &[(0.0, 6.0, 0.0, 0.0), (6.0, 7.2, 0.0, 3.5)]), "{:?}", c.bottom);
+        assert!(same(&c.top, &[(0.0, 7.2, 3.0, 3.5)]), "{:?}", c.top);
+        // Before the start, drawn with curves.
+        let before = Sketch::from_polygons(&poly(&[(-1.5, 0.0), (6.0, 0.0), (6.0, 3.0), (-1.5, 3.0)]), &[]);
+        let before = WallProfile::from_sketch(before, 6.0).unwrap();
+        assert_eq!(before.span(), (-1.5, 6.0));
+        assert!(before.sketch.is_some());
+        // A window past the end fits where the profile holds it.
+        assert!(slanted.holds(6.2, 6.4, 1.2, 3.0));
+        // Mirrored, the part past the end runs on before the start.
+        let r = slanted.reversed(6.0);
+        assert!((r.span().0 + 1.2).abs() < 1e-9 && (r.span().1 - 6.0).abs() < 1e-9, "{:?}", r.span());
+    }
+
+    #[test]
+    fn what_runs_on_past_an_end_goes_with_it() {
+        let slanted = WallProfile::from_outline(poly(&[(0.0, 0.0), (6.0, 0.0), (7.2, 3.5), (0.0, 3.0)]), 6.0).unwrap();
+        // Longer: the part at and past the end follows it, the top stretched.
+        let long = slanted.refit(6.0, 0.0, 8.0).unwrap();
+        let c = long.chains().unwrap();
+        assert!(same(&c.bottom, &[(0.0, 8.0, 0.0, 0.0), (8.0, 9.2, 0.0, 3.5)]), "{:?}", c.bottom);
+        assert!(same(&c.top, &[(0.0, 9.2, 3.0, 3.5)]), "{:?}", c.top);
+        // And back: the same profile, so dragging an end out and back changes nothing.
+        let back = long.refit(8.0, 0.0, 6.0).unwrap().chains().unwrap();
+        assert!(same(&back.bottom, &[(0.0, 6.0, 0.0, 0.0), (6.0, 7.2, 0.0, 3.5)]), "{:?}", back.bottom);
+        assert!(same(&back.top, &[(0.0, 7.2, 3.0, 3.5)]), "{:?}", back.top);
+        // Shorter: what the end passes over is left out, what ran on past it stays past it.
+        let stepped =
+            poly(&[(0.0, 0.0), (7.0, 0.0), (7.0, 3.0), (5.0, 3.0), (5.0, 4.0), (2.0, 4.0), (2.0, 3.5), (0.0, 3.5)]);
+        let stepped = WallProfile::from_outline(stepped, 6.0).unwrap();
+        let short = stepped.refit(6.0, 0.0, 4.0).unwrap();
+        let c = short.chains().unwrap();
+        assert_eq!(c.span(), (0.0, 5.0));
+        assert!(same(&c.top, &[(0.0, 2.0, 3.5, 3.5), (2.0, 5.0, 4.0, 3.0)]), "{:?}", c.top);
+        // Before the start: the start moved back 2 m keeps it 1.5 m before; moved forward 1 m too.
+        let before = Sketch::from_polygons(&poly(&[(-1.5, 0.0), (6.0, 0.0), (6.0, 3.0), (-1.5, 3.0)]), &[]);
+        let before = WallProfile::from_sketch(before, 6.0).unwrap();
+        let grown = before.refit(6.0, -2.0, 8.0).unwrap();
+        assert_eq!(grown.span(), (-1.5, 8.0));
+        assert!(grown.sketch.as_ref().is_some_and(|s| s.makes(&grown.outline, &[])), "the curves follow");
+        let shrunk = before.refit(6.0, 1.0, 5.0).unwrap();
+        assert_eq!(shrunk.span(), (-1.5, 5.0));
+        assert!((shrunk.area() - 6.5 * 3.0).abs() < 1e-9, "{}", shrunk.area());
+        // The other end, reached and not passed, is cut and followed as before.
+        assert_eq!(before.refit(6.0, 0.0, 4.0).unwrap().span(), (-1.5, 4.0));
+        assert_eq!(before.refit(6.0, 0.0, 9.0).unwrap().span(), (-1.5, 9.0));
+    }
+
+    #[test]
+    fn a_split_leaves_what_runs_on_past_an_end_with_its_part() {
+        let both = poly(&[(-1.0, 0.0), (7.0, 0.0), (7.0, 3.0), (-1.0, 3.0)]);
+        let both = WallProfile::from_outline(both, 6.0).unwrap();
+        let (a, b) = both.split(6.0, 2.0);
+        assert_eq!(a.unwrap().span(), (-1.0, 2.0));
+        assert_eq!(b.unwrap().span(), (0.0, 5.0));
+        // A profile wholly past the split goes to the second part only.
+        let late = WallProfile::from_outline(poly(&[(3.0, 0.0), (7.0, 0.0), (7.0, 3.0), (3.0, 3.0)]), 6.0).unwrap();
+        let (a, b) = late.split(6.0, 2.0);
+        assert!(a.is_none());
+        assert_eq!(b.unwrap().span(), (1.0, 5.0));
+    }
+
+    #[test]
     fn hostile_profiles_are_repaired_or_dropped() {
         let mut nan = WallProfile { outline: poly(&[(0.0, 0.0), (4.0, f64::NAN), (0.0, 3.0)]), sketch: None };
         assert_eq!(nan.repair(4.0), None);
@@ -781,10 +897,14 @@ mod tests {
         assert_eq!(huge.repair(4.0), None);
         let mut many = WallProfile { outline: vec![v(0.0, 0.0); MAX_POINTS + 1], sketch: None };
         assert_eq!(many.repair(4.0), None);
-        // A wall made shorter: cut at its end.
-        let mut long = WallProfile { outline: poly(&[(0.0, 0.0), (6.0, 0.0), (6.0, 3.0), (0.0, 3.0)]), sketch: None };
-        assert_eq!(long.repair(4.0), Some(1));
-        assert_eq!(long.span(), (0.0, 4.0));
+        // Running on past the wall's end is a profile; too far past it, it is cut there.
+        let mut past = WallProfile { outline: poly(&[(0.0, 0.0), (6.0, 0.0), (6.0, 3.0), (0.0, 3.0)]), sketch: None };
+        assert_eq!(past.repair(4.0), Some(0));
+        assert_eq!(past.span(), (0.0, 6.0));
+        let far = poly(&[(-300.0, 0.0), (300.0, 0.0), (300.0, 3.0), (-300.0, 3.0)]);
+        let mut far = WallProfile { outline: far, sketch: None };
+        assert_eq!(far.repair(4.0), Some(1));
+        assert_eq!(far.span(), (-MAX_PAST, 4.0 + MAX_PAST));
         // A sketch that draws something else goes; the outline stays.
         let mut stale = WallProfile::sloped(4.0, (0.0, 0.0), (3.0, 3.0)).unwrap();
         stale.outline[2].y = 2.0;
@@ -889,6 +1009,31 @@ mod project_tests {
         let (a, b) = (top(&doc, id), top(&doc, new));
         assert!(a.len() == 1 && near(a[0].1, 2.0) && near(a[0].3, 3.0 - 2.0 / 6.0), "{a:?}");
         assert!(b.len() == 1 && near(b[0].1, 4.0) && near(b[0].2, 3.0 - 2.0 / 6.0) && near(b[0].3, 2.0), "{b:?}");
+        assert_eq!(doc.project.repairs_needed(), 0);
+        // What runs on past the wall's end stays with the part at that end.
+        let (mut doc, id) = doc_with_wall(Wall { profile: Some(past_end()), ..sloped_wall() });
+        let new = doc.edit("split", |e| e.split(id, DVec2::new(2.0, 0.0))).unwrap();
+        assert_eq!(profile(&doc, id).unwrap().span(), (0.0, 2.0));
+        let after = profile(&doc, new).unwrap().span();
+        assert!(near(after.0, 0.0) && near(after.1, 5.2), "{after:?}");
+    }
+
+    /// Issue #545: the end edge slanting out 1.2 m past the end of a 6 m wall.
+    fn past_end() -> WallProfile {
+        let pts = vec![DVec2::new(0.0, 0.0), DVec2::new(6.0, 0.0), DVec2::new(7.2, 3.5), DVec2::new(0.0, 3.0)];
+        WallProfile::from_outline(pts, 6.0).unwrap()
+    }
+
+    #[test]
+    fn dragging_an_end_carries_what_runs_on_past_it() {
+        let (mut doc, id) = doc_with_wall(Wall { profile: Some(past_end()), ..sloped_wall() });
+        doc.edit("end", |e| e.move_endpoint(id, false, DVec2::new(9.0, 0.0))).unwrap();
+        let span = profile(&doc, id).unwrap().span();
+        assert!(near(span.0, 0.0) && near(span.1, 10.2), "{span:?}");
+        doc.edit("end", |e| e.move_endpoint(id, false, DVec2::new(6.0, 0.0))).unwrap();
+        let back = profile(&doc, id).unwrap();
+        let span = back.span();
+        assert!(near(span.0, 0.0) && near(span.1, 7.2) && near(back.area(), past_end().area()), "{back:?}");
         assert_eq!(doc.project.repairs_needed(), 0);
     }
 
