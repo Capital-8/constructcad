@@ -114,6 +114,59 @@ fn a_profile_shorter_than_its_wall_builds_only_its_stretch() {
     assert!(xs.iter().all(|x| (1.0 - 1e-9..=4.0 + 1e-9).contains(x)), "{xs:?}");
 }
 
+/// Issue #545: a profile running on past the wall's ends carries the body on
+/// along its line, capped square where it stops.
+#[test]
+fn a_profile_past_the_ends_runs_the_body_on() {
+    let mut doc = Document::new(Project::from_template());
+    // 1 m before the start; the end edge slanting out 1.2 m past the end up to 3.5 m.
+    let past = outline(&[(-1.0, 0.0), (6.0, 0.0), (7.2, 3.5), (-1.0, 3.0)], 6.0);
+    let id = add(&mut doc, Category::Wall, wall((0.0, 0.0), (6.0, 0.0), Some(past)));
+    let g = ModelGeometry::build(&doc.project);
+    let t = thickness(&doc, id);
+    // The outline's area (shoelace).
+    let area = (6.0 * 3.5 + 7.2 * 3.0 + 3.5 + 3.0) / 2.0;
+    close(g.volume(id), area * t, "volume");
+    close(mesh_volume(&g, id), area * t, "closed mesh, both ends capped");
+    let (lo, hi) = g.body_of(id).filter_map(crate::Solid::bounds).next().unwrap();
+    close(lo.x, -1.0, "before the start");
+    close(hi.x, 7.2, "past the end");
+    close(hi.z, 3.5, "highest point");
+    let w = &g.walls[&id];
+    let xs: Vec<f64> = w.footprint().iter().map(|p| p.x).collect();
+    assert!(xs.iter().any(|x| (x + 1.0).abs() < 1e-9) && xs.iter().any(|x| (x - 7.2).abs() < 1e-9), "{xs:?}");
+    // A plan cut at 3.2 m crosses it from where the top is above the cut to past the end.
+    let solid: Vec<(f64, f64)> = w
+        .cut_columns(3.2)
+        .iter()
+        .filter(|c| c.is_solid_at(3.2))
+        .map(|c| (c.left.0.max(c.right.0), c.left.1.min(c.right.1)))
+        .collect();
+    let (from, to) =
+        (solid.iter().map(|s| s.0).fold(f64::INFINITY, f64::min), solid.iter().map(|s| s.1).fold(0.0, f64::max));
+    // The top (3 m at -1, 3.5 m at 7.2) passes 3.2 m at u = -1 + 0.4 * 8.2 = 2.28; the end edge at 6 + 1.2 * 3.2 / 3.5.
+    close(from, 2.28, "cut from where the top rises above the plane");
+    close(to, 6.0 + 1.2 * 3.2 / 3.5, "to the slanted end edge");
+}
+
+#[test]
+fn an_end_a_profile_runs_on_past_joins_nothing() {
+    let mut doc = Document::new(Project::from_template());
+    let past = outline(&[(0.0, 0.0), (6.0, 0.0), (7.2, 3.5), (0.0, 3.0)], 6.0);
+    let a = add(&mut doc, Category::Wall, wall((0.0, 0.0), (6.0, 0.0), Some(past)));
+    let b = add(&mut doc, Category::Wall, wall((6.0, 0.0), (6.0, 4.0), None));
+    let c = add(&mut doc, Category::Wall, wall((0.0, 4.0), (0.0, 0.0), None));
+    let g = ModelGeometry::build(&doc.project);
+    assert!(!g.walls[&a].end_joined && !g.walls[&b].start_joined, "past the corner: no join there");
+    assert!(g.walls[&a].start_joined && g.walls[&c].end_joined, "the start the profile reaches joins");
+    let t = thickness(&doc, a);
+    let area = (6.0 * 3.5 + 7.2 * 3.0) / 2.0;
+    let mut closed = g.walls[&a].clone();
+    (closed.start_joined, closed.end_joined) = (false, false);
+    close(closed.to_solid([0; 3]).volume(), g.volume(a), "closed mesh and analytic volume");
+    assert!((g.volume(a) - area * t).abs() < 0.2 * t * t * 3.5, "{} vs {}", g.volume(a), area * t);
+}
+
 #[test]
 fn doors_inside_the_body_cut_it_and_the_others_are_left_out() {
     let mut doc = Document::new(Project::from_template());

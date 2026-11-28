@@ -10,7 +10,8 @@ use std::collections::BTreeMap;
 
 const FRAME: f64 = 0.05;
 
-/// How close to an end of its wall an elevation profile must come to reach it (meters).
+/// How close to an end of its wall an elevation profile must come to reach it, and
+/// how far past it it must run to run on past it (meters).
 const END_REACH: f64 = 1e-3;
 
 /// Shading color of door and window frames.
@@ -1148,7 +1149,7 @@ impl ModelGeometry {
                 lines[i].join_end = false;
             }
             // Elevation profiles of straight walls that are not curtain walls, in
-            // absolute heights; an end a profile stops short of joins nothing.
+            // absolute heights; an end a profile stops short of or runs on past joins nothing.
             let profiles: Vec<Option<Chains>> = walls
                 .iter()
                 .enumerate()
@@ -1164,8 +1165,8 @@ impl ModelGeometry {
                 .collect();
             for (line, chains) in lines.iter_mut().zip(&profiles) {
                 let Some(span) = chains.as_ref().map(Chains::span) else { continue };
-                line.join_start &= span.0 <= END_REACH;
-                line.join_end &= span.1 >= line.start.distance(line.end) - END_REACH;
+                line.join_start &= span.0.abs() <= END_REACH;
+                line.join_end &= (span.1 - line.start.distance(line.end)).abs() <= END_REACH;
             }
             // Each wall's layers as `(v_from, v_to, material)` from the left face
             // inward, and the offsets of its core's faces.
@@ -1242,13 +1243,14 @@ impl ModelGeometry {
                     (global(resolve_join(&local, me, true)), global(resolve_join(&local, me, false)))
                 };
                 let mut g = WallGeom::new(e.id, lines[i].clone(), base_z, top_z, start_join, end_join, layers);
-                // A profile short of an end: the body ends square where it does.
+                // A profile short of an end or running on past it along the wall's line: the
+                // body ends square where it does.
                 if let Some(c) = &chains {
                     let (a, b) = c.span();
-                    if a > END_REACH {
+                    if a.abs() > END_REACH {
                         g.start_ext = (a, a);
                     }
-                    if b < g.length - END_REACH {
+                    if (b - g.length).abs() > END_REACH {
                         g.end_ext = (b, b);
                     }
                 }

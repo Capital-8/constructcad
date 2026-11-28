@@ -7716,8 +7716,8 @@ fn edit_wall_profile_follows_the_selected_wall() {
 
 /// Issue #306: the wall's profile opens on its nominal rectangle in the
 /// profile canvas; a sloped top finishes in one undo step and leaves the
-/// sketch; Cancel changes nothing; an outline past the wall's end stays open
-/// with the reason; *Reset Profile* takes the profile off.
+/// sketch; Cancel changes nothing; an outline too far past the wall's end
+/// stays open with the reason; *Reset Profile* takes the profile off.
 #[test]
 fn a_wall_profile_is_sketched_in_its_own_canvas() {
     use glam::DVec2;
@@ -7753,9 +7753,10 @@ fn a_wall_profile_is_sketched_in_its_own_canvas() {
     assert!(wall_profile(harness.state(), wall).is_none());
     assert_eq!(harness.state().session.doc.undo_depth(), depth);
 
-    // Past the wall's end: refused, the sketch stays with the reason.
+    // Too far past the wall's end (a little past it is a profile, #545): refused, the sketch stays with the reason.
     assert!(crate::wall_profile_ui::open(harness.state_mut(), wall));
-    let past = [DVec2::ZERO, DVec2::new(7.0, 0.0), DVec2::new(7.0, 3.0), DVec2::new(0.0, 3.0)];
+    let far = 6.0 + cc_core::wall_profile::MAX_PAST + 1.0;
+    let past = [DVec2::ZERO, DVec2::new(far, 0.0), DVec2::new(far, 3.0), DVec2::new(0.0, 3.0)];
     harness.state_mut().sketch.as_mut().unwrap().curves = cc_core::sketch::Sketch::from_polygons(&past, &[]).curves;
     harness.run();
     harness.get_by_role_and_label(Role::Button, &t!("sketch-finish-mode")).click();
