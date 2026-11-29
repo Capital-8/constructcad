@@ -2309,7 +2309,7 @@ No parameters.
 
 ### `element_set`
 
-*edit* — Change an element: its level (doors and windows of a wall follow it), type (of the same category), mark, comments, and any of its `params` as `element_get` shows them (merged: only the fields given change, e.g. `{"height": 2.8}` for a wall or `{"shape": {"Gable": {"slope": 0.5, "ridge_deg": 0}}}` for a roof). The edit is refused if it would leave the model invalid.
+*edit* — Change an element: its level (doors and windows of a wall follow it), type (of the same category), mark, comments, and any of its `params` as `element_get` shows them (merged: only the fields given change, e.g. `{"height": 2.8}` for a wall or `{"shape": {"Gable": {"slope": 0.5, "ridge_deg": 0}}}` for a roof). The edit is refused if it would leave the model invalid, or if `params` names a field the element does not have.
 
 | Parameter | Type | | Description |
 |---|---|---|---|

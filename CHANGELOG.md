@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `element_set`, `type_set` and `view_set` refuse a field in `params` that the element, type or view does not have (`unknown field \`layout.spacingg\``), at any depth, instead of dropping it silently and reporting success; a typo or an option of another version no longer looks applied.
 - PDF exports embed Inter for lines with a character that came out as `?` and that Inter can display, so Cyrillic, Greek and symbols such as `№` and `™` can be read and copied.
 
 ## [0.15.0] - 2026-11-26

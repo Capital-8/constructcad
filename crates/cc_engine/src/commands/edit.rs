@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 /// as `element_get` shows them (merged: only the fields given change, e.g.
 /// `{"height": 2.8}` for a wall or `{"shape": {"Gable": {"slope": 0.5,
 /// "ridge_deg": 0}}}` for a roof). The edit is refused if it would leave the
-/// model invalid.
+/// model invalid, or if `params` names a field the element does not have.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ElementSet {
