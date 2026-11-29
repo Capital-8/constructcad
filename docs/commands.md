@@ -1127,7 +1127,7 @@ No parameters.
 
 ### `bar_tag_create`
 
-*edit* — Tag a reinforcement set in a plan, an elevation or a section: a text such as `25 N1 Ø12.5 c/12 C=500` (the count, the mark, the diameter in millimeters, the spacing in centimeters for sets with one, the length of one bar in centimeters, `C=var` when they differ; a set of several marks shows its first and `+`), derived from the set each time; `multiplier` writes `2x` first for a set repeated on both faces. The view draws the set's bars as thin lines (dots where seen end-on), so the tag points at them. The tag goes with its view and its set. A project gets a bar tag type (2.5 mm text) with its first tag; `element_get` gives the text (`derived.text`) and `element_set` changes the tag's `params`.
+*edit* — Tag a reinforcement set in a plan, an elevation or a section: a text such as `25 N1 Ø12.5 c/12 C=500` (the count, the mark, the diameter in millimeters, the spacing in centimeters for sets with one, the length of one bar in centimeters, `C=var` when they differ; a set of several marks shows its first and `+`, or with `marks: all` every mark, runs joined: `N25, N35–N48`), derived from the set each time; `multiplier` writes `2x` first for a set repeated on both faces, and `prefix` and `suffix` frame the text (`INF … `, `… SUP`) to tell layers apart. The view draws the set's bars as thin lines (dots where seen end-on), so the tag points at them. The tag goes with its view and its set. A project gets a bar tag type (2.5 mm text) with its first tag; `element_get` gives the text (`derived.text`) and `element_set` changes the tag's `params`.
 
 | Parameter | Type | | Description |
 |---|---|---|---|
@@ -1135,9 +1135,12 @@ No parameters.
 | `set` | integer | required | The reinforcement set (or shaped bars) to tag. |
 | `view` | id or name | required | View id or name: a floor or ceiling plan, an elevation or a section. |
 | `leader` | [x, y] | optional | Where a leader from the text points (default: no leader). |
+| `marks` | string | optional | The marks of a set with several: `first` (the first and `+`, the default) or `all` (every mark, runs of consecutive numbers joined: `N25, N35–N48`). |
 | `multiplier` | integer | optional | How many times the set is repeated: 2 writes `2x` first (1 to 100; default 1). |
 | `parts` | object | optional | The parts of the text to write, `{count, mark, diameter, spacing, length}`, each true or false (default: all). |
+| `prefix` | string | optional | Text written first, such as `INF` (one line, at most 32 characters). |
 | `rotation_deg` | number | optional | Angle of the text, degrees counter-clockwise (default 0). |
+| `suffix` | string | optional | Text written last, such as `SUP` (one line, at most 32 characters). |
 | `type` | id or name | optional | Bar tag type id or name (default: the default bar tag type). |
 
 ### `connections_create`
