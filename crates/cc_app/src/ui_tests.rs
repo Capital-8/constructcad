@@ -202,6 +202,28 @@ fn icon_gallery_snapshots() {
     results.unwrap();
 }
 
+/// #564: the window has no system title bar; the ribbon's first row and
+/// the home screen carry the window buttons, and the title names the file.
+#[test]
+fn the_title_row_has_the_window_buttons() {
+    let buttons = [t!("window-minimize"), t!("window-maximize"), t!("window-close")];
+    let state = sample_state();
+    let title = crate::title_bar::title(&state);
+    assert!(title.starts_with("ConstructCraft — "), "{title}");
+    let harness = ribbon_harness(state, 1100.0);
+    for label in &buttons {
+        harness.get_by_role_and_label(Role::Button, label);
+    }
+    let mut state = sample_state();
+    state.show_home = true;
+    let harness = themed_harness(state, egui::vec2(900.0, 500.0), egui::Theme::Light, |ui, state| {
+        crate::home::show(ui, state);
+    });
+    for label in &buttons {
+        harness.get_by_role_and_label(Role::Button, label);
+    }
+}
+
 /// A ribbon wider than the window scrolls with arrows at its ends.
 #[test]
 fn narrow_ribbon_scrolls() {

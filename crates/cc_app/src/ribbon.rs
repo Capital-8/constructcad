@@ -974,16 +974,10 @@ pub fn ribbon(ui: &mut Ui, state: &mut AppState) {
     let sketch = sketching(state);
     // Measured first: rows wider than the window grow the Ui's rectangle.
     let full_width = ui.available_width();
-    // Quick access toolbar at the top left, where desktop applications keep it.
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 1.0;
-        ui.add_space(2.0);
-        let (mark, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-        if let Some(logo) = theme::logo(ui.ctx()) {
-            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            ui.painter().image(logo.id(), mark, uv, egui::Color32::WHITE);
-        }
-        ui.add_space(8.0);
+    // Quick access toolbar at the top left, where desktop applications keep
+    // it, in the window's title row.
+    let title = crate::title_bar::title(state);
+    crate::title_bar::row(ui, &title, |ui| {
         let divider = |ui: &mut Ui| {
             let (div, _) = ui.allocate_exact_size(vec2(9.0, 18.0), Sense::hover());
             ui.painter().vline(div.center().x, div.y_range(), Stroke::new(1.0, PALETTE.border));
