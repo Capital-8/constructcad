@@ -488,6 +488,33 @@ fn wall_tool_draw_modes_are_in_its_modify_tab() {
     assert_eq!(harness.state().ribbon_tab, RibbonTab::Architecture, "back to the tab shown before");
 }
 
+/// The Component tool opens *Modify | Place Component*, whose highlighted
+/// Component group makes, loads or browses for components; leaving the tool
+/// goes back to the tab shown before.
+#[test]
+fn component_tool_opens_its_modify_tab() {
+    use crate::commands::UiCommand;
+    use crate::tools::Tool;
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Architecture;
+    let table = state.project().types_of(cc_core::Category::Component).map(|t| t.id).next().unwrap();
+    state.set_tool(Tool::Component { type_id: table });
+    assert_eq!(state.ribbon_tab, RibbonTab::Modify);
+    let mut harness = ribbon_harness(state, 2400.0);
+    let tool = crate::i18n::tr("tool-component");
+    let title = format!("{} | {}", t!("ribbon-modify"), t!("ribbon-place-tool", "tool" => tool));
+    assert!(harness.query_by_label(&title).is_some(), "the tab names the tool");
+    for command in [UiCommand::NewComponent, UiCommand::LoadComponent, UiCommand::ComponentLibrary] {
+        let label = command.label(harness.state());
+        assert!(harness.query_by_label(&label).is_some(), "{label}");
+    }
+    harness.get_by_role_and_label(Role::Button, &UiCommand::ComponentLibrary.label(harness.state())).click();
+    harness.run();
+    assert!(harness.state().dialogs.library.is_some(), "the library opens");
+    harness.state_mut().set_tool(Tool::Select);
+    assert_eq!(harness.state().ribbon_tab, RibbonTab::Architecture, "back to the tab shown before");
+}
+
 /// The Detail Line tool opens *Modify | Place Detail Line*: its Draw group
 /// picks the shape, the Line Style group the style; the options bar keeps
 /// Chain (lines) or Sides (polygons); leaving the tool goes back.

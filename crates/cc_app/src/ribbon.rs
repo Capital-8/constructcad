@@ -1518,6 +1518,13 @@ fn modify_tab(ui: &mut Ui, state: &mut AppState) {
             });
         });
     }
+    // The Component tool's: make, load or browse for the component it places.
+    if matches!(state.tool, Tool::Component { .. }) {
+        let caption = actions::t_category(cc_core::Category::Component);
+        group_with(ui, caption, true, None, |ui| {
+            command_buttons(ui, state, &[NewComponent, LoadComponent, ComponentLibrary])
+        });
+    }
     // What edits only the selected categories (and the active sheet), highlighted.
     for (caption, list) in commands::contextual(state) {
         group_with(ui, caption, true, None, |ui| command_buttons(ui, state, &list));
@@ -1527,7 +1534,7 @@ fn modify_tab(ui: &mut Ui, state: &mut AppState) {
 /// Whether `tool` has its own *Modify | Place …* tab, with its drawing
 /// modes, that the ribbon opens while it is active.
 pub fn places(tool: &Tool) -> bool {
-    matches!(tool, Tool::Wall { .. } | Tool::DetailLine)
+    matches!(tool, Tool::Wall { .. } | Tool::DetailLine | Tool::Component { .. })
 }
 
 /// The Modify tab's title: "Modify | Place Wall" while such a tool is
