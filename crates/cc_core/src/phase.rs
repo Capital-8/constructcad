@@ -254,6 +254,9 @@ impl Category {
                 | Category::BarTag
                 | Category::Tag
                 | Category::ViewMark
+                | Category::SectionMark
+                | Category::ElevationMark
+                | Category::CalloutMark
                 | Category::DetailComponent
                 | Category::Grid
                 | Category::Level

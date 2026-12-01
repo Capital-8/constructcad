@@ -339,6 +339,9 @@ impl ScheduleField {
             | Category::BarTag
             | Category::Tag
             | Category::ViewMark
+            | Category::SectionMark
+            | Category::ElevationMark
+            | Category::CalloutMark
             | Category::CadImport
             | Category::TitleBlock => {
                 return Vec::new();
@@ -412,6 +415,9 @@ impl ScheduleField {
             | Category::BarTag
             | Category::Tag
             | Category::ViewMark
+            | Category::SectionMark
+            | Category::ElevationMark
+            | Category::CalloutMark
             | Category::CadImport
             | Category::TitleBlock => Vec::new(),
         }

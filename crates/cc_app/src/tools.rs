@@ -445,6 +445,9 @@ impl Tool {
             | Category::Level
             | Category::Tag
             | Category::ViewMark
+            | Category::SectionMark
+            | Category::ElevationMark
+            | Category::CalloutMark
             | Category::CadImport
             | Category::TitleBlock
             | Category::SteelBuilding

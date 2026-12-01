@@ -83,10 +83,18 @@ pub enum Category {
     /// View mark types: how plans mark sections and elevations (see
     /// [`crate::view_mark`]).
     ViewMark,
+    /// The marks of sections in plans, as a view-graphics category: hiding
+    /// it hides them (they are drawn by their views, not by elements).
+    SectionMark,
+    /// The markers of elevations in plans, as a view-graphics category.
+    ElevationMark,
+    /// The callouts of detail and drafting views in their parent views, as
+    /// a view-graphics category.
+    CalloutMark,
 }
 
 impl Category {
-    pub const ALL: [Category; 44] = [
+    pub const ALL: [Category; 47] = [
         Category::Wall,
         Category::Door,
         Category::Window,
@@ -121,6 +129,9 @@ impl Category {
         Category::DetailComponent,
         Category::LevelMark,
         Category::BarTag,
+        Category::SectionMark,
+        Category::ElevationMark,
+        Category::CalloutMark,
         Category::CadImport,
         Category::Mass,
         Category::Shaft,
@@ -212,6 +223,12 @@ impl Category {
         Category::MODEL.contains(&self)
     }
 
+    /// Whether the category is that of the marks views draw of other views
+    /// (sections, elevations and callouts), which no element belongs to.
+    pub fn is_view_mark(self) -> bool {
+        matches!(self, Category::SectionMark | Category::ElevationMark | Category::CalloutMark)
+    }
+
     /// Translation key for the category name.
     pub fn key(self) -> &'static str {
         match self {
@@ -233,6 +250,9 @@ impl Category {
             Category::TitleBlock => "category-title-block",
             Category::Tag => "category-tag",
             Category::ViewMark => "category-view-mark",
+            Category::SectionMark => "category-section-mark",
+            Category::ElevationMark => "category-elevation-mark",
+            Category::CalloutMark => "category-callout-mark",
             Category::Column => "category-column",
             Category::Beam => "category-beam",
             Category::Stair => "category-stair",

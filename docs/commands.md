@@ -2434,7 +2434,7 @@ No parameters.
 
 ### `view_mark_type_create`
 
-*edit* — Create a view mark type: how plans mark sections (`kind: "section"`) or elevations (`"elevation"`). `style` changes the kind's default style (the marks plans have always drawn), shaped like `params.style` in `type_get`: `head` (diameter, paper mm; 0 draws it 0.5 m across in the model, as elevation markers always were), `symbol` (`Circle`, `Hexagon`, `Rectangle`, `RoundedRectangle`, `Ellipse`, `Diamond`, `Triangle`, `Underline`, `None`, or `{"Component": id}` of a detail component drawn at paper size, a component meter being 1000 paper mm, its texts' fields filled in), `split` (a line across the head), `top`, `bottom` (the texts in the head's halves) and `label` (beside it), each `{text, size}` with `{Number}` (the drawing's number on its sheet, else its letter), `{Sheet}` (its sheet's number, else a dash), `{Name}` and `{Letter}` (the last word of the name), `arrow` (`Filled`, `Narrow`, `Open`, `None`), `heads` (the ends of a section line with a head: `End`, `Start`, `Both`, `None`), `line_weight` (mm), `color` and `arrow_color` ([r, g, b]). A section or an elevation is marked with its own type (`view_set` `mark_type`), else the project's first of its kind, else the default style; `type_set` changes a mark type.
+*edit* — Create a view mark type: how plans mark sections (`kind: "section"`) or elevations (`"elevation"`). `style` changes the kind's default style (the marks plans have always drawn), shaped like `params.style` in `type_get`: `head` (diameter, paper mm; 0 draws it 0.5 m across in the model, as elevation markers always were), `symbol` (`Circle`, `Hexagon`, `Rectangle`, `RoundedRectangle`, `Ellipse`, `Diamond`, `Triangle`, `Underline`, `None`, or `{"Component": id}` of a detail component drawn at paper size, a component meter being 1000 paper mm, its texts' fields filled in), `split` (a line across the head), `top`, `bottom` (the texts in the head's halves) and `label` (beside it), each `{text, size}` with `{Number}` (the drawing's number on its sheet, else a dash), `{Sheet}` (its sheet's number, else a dash), `{Name}` and `{Letter}` (the last word of the name), `arrow` (`Filled`, `Narrow`, `Open`, `None`), `heads` (the ends of a section line with a head: `End`, `Start`, `Both`, `None`), `line_weight` (mm), `color` and `arrow_color` ([r, g, b]). A section or an elevation is marked with its own type (`view_set` `mark_type`), else the project's first of its kind, else the default style; `type_set` changes a mark type.
 
 | Parameter | Type | | Description |
 |---|---|---|---|
@@ -3712,7 +3712,7 @@ No parameters.
 
 ### `view_graphics_get`
 
-*query* — The visibility/graphics of a view (or of a view template): every category's visibility and overrides, the applied filters in order, the element overrides and hidden elements, the view's template and what it controls, and what is temporarily hidden or isolated. Overrides are objects like `{"cut_lines": {"color": [255, 0, 0], "weight": 0.5, "pattern": "Dash"}, "projection_lines": {..}, "cut_fill": {"color": [..], "pattern": "Solid"}, "surface_fill": {..}, "halftone": true, "transparency": 0.5}` (absent attributes are not overridden). Walls also give `layers`, the cut lines of their layers by function (see `view_graphics_set`).
+*query* — The visibility/graphics of a view (or of a view template): every category's visibility and overrides, the applied filters in order, the element overrides and hidden elements, the views whose marks it hides (`hidden_marks`, see `element_hide_in_view`), the view's template and what it controls, and what is temporarily hidden or isolated. Overrides are objects like `{"cut_lines": {"color": [255, 0, 0], "weight": 0.5, "pattern": "Dash"}, "projection_lines": {..}, "cut_fill": {"color": [..], "pattern": "Solid"}, "surface_fill": {..}, "halftone": true, "transparency": 0.5}` (absent attributes are not overridden). Walls also give `layers`, the cut lines of their layers by function (see `view_graphics_set`).
 
 | Parameter | Type | | Description |
 |---|---|---|---|
@@ -3721,11 +3721,11 @@ No parameters.
 
 ### `view_graphics_set`
 
-*edit* — Show or hide a category in a view (or view template) and change its graphic overrides: `overrides` is merged into the current ones (`null` resets one attribute; see `view_graphics_get`), `reset` clears them first; `layers` does the same for the cut lines of a wall's layers by their function, its subcategories. Refused when the view's template controls its categories.
+*edit* — Show or hide a category in a view (or view template) and change its graphic overrides: `overrides` is merged into the current ones (`null` resets one attribute; see `view_graphics_get`), `reset` clears them first; `layers` does the same for the cut lines of a wall's layers by their function, its subcategories. The marks a view draws of other views have categories too: `sectionmark` (sections in plans), `elevationmark` (elevation markers in plans) and `calloutmark` (callouts in their parent views); they only show or hide those marks (their overrides do not change them). Refused when the view's template controls its categories.
 
 | Parameter | Type | | Description |
 |---|---|---|---|
-| `category` | string | required | Category (`wall`, `door`, `room`, `dimension`…). |
+| `category` | string | required | Category (`wall`, `door`, `room`, `dimension`…, `sectionmark`, `elevationmark`, `calloutmark`). |
 | `layers` | JSON | optional | The cut lines of the category's layers by function (its subcategories; walls only), merged like `overrides`: `{"structure": {"weight": 0.7}, "finish": {"color": [128, 128, 128], "weight": 0.18}}`, with `substrate`, `insulation` and `membrane` too; a layer line takes them over the category's lines, under the element's own, filters and phase. |
 | `overrides` | JSON | optional | Overrides to merge. |
 | `reset` | boolean | optional | Clear the category's overrides (and its layers' lines) before merging. |
@@ -3746,11 +3746,11 @@ No parameters.
 
 ### `element_hide_in_view`
 
-*edit* — Hide elements in one view (`hidden: false` shows them again). Hidden elements stay in the model and in other views.
+*edit* — Hide elements in one view (`hidden: false` shows them again). Hidden elements stay in the model and in other views. The id of a section, an elevation or a view with a callout hides the mark the view draws of it (a section's mark or an elevation's marker in a plan, a callout in its parent) in this view only; the result lists them in `hidden_marks`.
 
 | Parameter | Type | | Description |
 |---|---|---|---|
-| `ids` | [id, …] | required | Element ids. |
+| `ids` | [id, …] | required | Element ids, or ids of sections, elevations and callout views whose marks to hide. |
 | `view` | id or name | required | View id or name. |
 | `hidden` | boolean | optional | Hide (default) or unhide. |
 

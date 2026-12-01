@@ -116,18 +116,20 @@ pub fn plan_of(
     scale: u32,
     drawn: (DetailLevel, VisualStyle),
 ) -> Drawing2D {
-    plan_drawing(project, geom, level, cut_height, (ceiling, structural), (scale, &BTreeMap::new()), drawn)
+    let marks = (scale, &BTreeMap::new(), &cc_core::ViewGraphics::default());
+    plan_drawing(project, geom, level, cut_height, (ceiling, structural), marks, drawn)
 }
 
 /// [`plan_of`] with the elevation markers moved by `marks` (a plan's
-/// [`cc_core::View::mark_offsets`]).
+/// [`cc_core::View::mark_offsets`]) and shown as its `graphics` say
+/// ([`cc_core::ViewGraphics::shows_mark`]).
 pub(crate) fn plan_drawing(
     project: &Project,
     geom: &ModelGeometry,
     level: LevelId,
     cut_height: f64,
     (ceiling, structural): (bool, bool),
-    (scale, marks): (u32, &BTreeMap<ViewId, DVec2>),
+    (scale, marks, graphics): (u32, &BTreeMap<ViewId, DVec2>, &cc_core::ViewGraphics),
     (detail, style): (DetailLevel, VisualStyle),
 ) -> Drawing2D {
     let shown = |e: &cc_core::Element| !structural || is_structural(e);
@@ -244,6 +246,7 @@ pub(crate) fn plan_drawing(
             // A detail view of an elevation is drawn as a callout in it, not here.
             if let ViewKind::Elevation { direction } = v.kind
                 && !v.is_detail()
+                && graphics.shows_mark(cc_core::Category::ElevationMark, v.id)
             {
                 let offset = marks.get(&v.id).copied().filter(|o| o.is_finite()).unwrap_or(DVec2::ZERO);
                 elevation_mark(&mut d, project, v, (lo, hi), direction.look(), (scale, offset));
@@ -283,6 +286,9 @@ fn elevation_mark(
     draw_head(d, project, &style, &fields, (c, look, r), (24, scale));
     d.marks.push(crate::MarkHandle { view: view.id, center: c, half: DVec2::splat(1.6 * r), offset });
 }
+
+/// The number and the sheet of a view on no sheet, in its marks.
+pub(crate) const UNPLACED: &str = "-";
 
 /// Radius of a mark's head at 1:`scale`, meters.
 fn head_radius(style: &MarkStyle, scale: u32) -> f64 {
@@ -1343,12 +1349,14 @@ fn ceiling_grid(d: &mut Drawing2D, boundary: &[DVec2], id: cc_core::ElementId) {
 }
 
 /// The marks of every section in a plan at 1:`scale`, as their mark types
-/// say, each listed in `d.sections` to be picked, moved and flipped.
-pub(crate) fn section_marks(d: &mut Drawing2D, project: &Project, scale: u32) {
+/// say, each listed in `d.sections` to be picked, moved and flipped; those
+/// the plan's `graphics` hide are left out.
+pub(crate) fn section_marks(d: &mut Drawing2D, project: &Project, scale: u32, graphics: &cc_core::ViewGraphics) {
     for v in project.views.values() {
         // A detail view of a section is drawn as a callout in it, not here.
         if let ViewKind::Section { start, end, depth, segments } = v.kind
             && !v.is_detail()
+            && graphics.shows_mark(cc_core::Category::SectionMark, v.id)
             && let Some(style) = project.mark_style(v)
         {
             let fields = MarkFields::of(project, v);
@@ -1359,8 +1367,8 @@ pub(crate) fn section_marks(d: &mut Drawing2D, project: &Project, scale: u32) {
 }
 
 /// What a section head shows: the drawing's number on its sheet and the
-/// sheet's number, or, while the section is on no sheet, the last word of
-/// its name (its letter, as in "Section A") over a dash.
+/// sheet's number, or, while the section is on no sheet, a dash over a
+/// dash (never a word of its name, which need not be a letter: #574).
 pub(crate) fn section_labels(project: &Project, view: &cc_core::View) -> (String, String) {
     for sheet in project.views.values() {
         if let ViewKind::Sheet { number, viewports, .. } = &sheet.kind
@@ -1369,8 +1377,7 @@ pub(crate) fn section_labels(project: &Project, view: &cc_core::View) -> (String
             return ((i + 1).to_string(), number.clone());
         }
     }
-    let short = view.name.split_whitespace().last().unwrap_or_default();
-    (short.chars().take(4).collect(), "-".into())
+    (UNPLACED.into(), UNPLACED.into())
 }
 
 /// The pieces of a section line drawn between its heads: the whole line, or
