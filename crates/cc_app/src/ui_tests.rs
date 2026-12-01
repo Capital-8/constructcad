@@ -9554,3 +9554,51 @@ fn the_view_bar_sets_detail_style_and_scale() {
     let bar = crate::canvas::ViewBar::of(&state, sheet);
     assert!(bar.scale.is_none() && bar.detail.is_none() && bar.style.is_none());
 }
+
+/// Issue #577: the home screen lists the component files used last; a click opens one in the
+/// component environment over a new project when none is open, and New Component opens its
+/// dialog.
+#[test]
+fn home_components_open_in_the_component_environment() {
+    let mut state = sample_state();
+    let dir = std::env::temp_dir().join(format!("ccad-home-components-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let door = state
+        .project()
+        .component_types()
+        .find(|t| t.category() == cc_core::Category::Door)
+        .and_then(|t| match &t.data {
+            cc_core::TypeData::Component { component, .. } => Some(component.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let path = dir.join("porta.ccomp");
+    state.session.run(cc_engine::commands::io::ComponentSave { component: door, path: path.clone() }).unwrap();
+    crate::actions::run_pending(&mut state, crate::state::PendingAction::Close);
+    state.recent_components = vec![path.clone()];
+    assert!(!state.project_open && state.show_home);
+    let draw: fn(&mut egui::Ui, &mut AppState) = |ui, state| {
+        if state.show_home {
+            crate::home::show(ui, state);
+        }
+        crate::new_component_dialog::show(ui.ctx(), state);
+    };
+    let mut harness = themed_harness(state, egui::vec2(1000.0, 700.0), egui::Theme::Light, draw);
+    harness.get_by_label("porta").click();
+    harness.run();
+    crate::jobs::wait(harness.state_mut());
+    let state = harness.state();
+    assert!(state.project_open && !state.show_home, "a new project holds it");
+    let env = state.component_env.as_ref().expect("the component environment is open");
+    assert_eq!(state.project().element_type(env.type_id).map(|t| t.category()), Some(cc_core::Category::Door));
+
+    // New Component from the home screen of an open project: its dialog, over that project.
+    let mut state = harness.into_state();
+    state.component_env = None;
+    state.show_home = true;
+    let mut harness = themed_harness(state, egui::vec2(1000.0, 700.0), egui::Theme::Light, draw);
+    harness.get_by_label(&t!("action-new-component")).click();
+    harness.run();
+    assert!(harness.state().dialogs.new_component.is_some() && !harness.state().show_home);
+    let _ = std::fs::remove_dir_all(&dir);
+}

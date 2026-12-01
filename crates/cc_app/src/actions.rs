@@ -445,7 +445,10 @@ pub fn save_component(state: &mut AppState, name: &str) {
         path.set_extension("ccomp");
     }
     match state.session.run(io::ComponentSave { component: name.to_string(), path: path.clone() }) {
-        Ok(_) => state.message = t!("msg-exported", "path" => path.display()),
+        Ok(_) => {
+            crate::home::push_recent(&mut state.recent_components, &path, state.prefs.recent_count);
+            state.message = t!("msg-exported", "path" => path.display());
+        }
         Err(e) => state.dialogs.error = Some(t!("msg-component-save-failed", "error" => e.message)),
     }
 }
@@ -469,6 +472,46 @@ pub fn load_component_path(state: &mut AppState, path: std::path::PathBuf) {
     };
     let finish: crate::jobs::Finish = Box::new(|state, result, _| component_loaded(state, result));
     crate::jobs::start(state, t!("job-loading-component"), path, crate::jobs::Base::Current, run, finish);
+}
+
+/// The home screen's *Open Component*: pick a `.ccomp` file and edit it (see [`edit_component_file`]).
+pub fn open_component_file(state: &mut AppState) {
+    let dialog = rfd::FileDialog::new().add_filter(t!("file-filter-component"), &["ccomp"]);
+    let Some(path) = dialog.pick_file() else { return };
+    edit_component_file(state, path);
+}
+
+/// Edit the component file at `path` from the home screen: it joins the open project (a new one
+/// when none is open) and opens in the component environment, where *Save Component* writes it.
+pub fn edit_component_file(state: &mut AppState, path: std::path::PathBuf) {
+    ensure_project(state);
+    crate::home::push_recent(&mut state.recent_components, &path, state.prefs.recent_count);
+    let file = path.clone();
+    let run = move |s: &mut cc_engine::Session| s.run(io::ComponentLoad { path: file });
+    let finish: crate::jobs::Finish = Box::new(|state, result, _| {
+        let first = result.as_ref().ok().and_then(|out| out["types"].get(0)?.as_u64());
+        match first {
+            Some(first) => crate::component_env::open_on(state, cc_core::ElementTypeId(first), None),
+            None => component_loaded(state, result),
+        }
+    });
+    crate::jobs::start(state, t!("job-loading-component"), path, crate::jobs::Base::Current, run, finish);
+}
+
+/// The home screen's *New Component*: the New Component dialog over the open project (a new one
+/// when none is open).
+pub fn new_component_from_home(state: &mut AppState) {
+    ensure_project(state);
+    crate::new_component_dialog::open(state);
+}
+
+/// Leave the home screen for the open project, or for a new one (of the measurement system the
+/// New Project dialog picks first) when none is open.
+fn ensure_project(state: &mut AppState) {
+    if !state.project_open {
+        run_pending(state, PendingAction::New(state.prefs.new_project_system));
+    }
+    state.show_home = false;
 }
 
 /// Load a component prepared by a Plugin API 3 catalog provider (e.g. `gltf_component_load`).
