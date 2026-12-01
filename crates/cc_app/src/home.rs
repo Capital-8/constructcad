@@ -30,6 +30,16 @@ fn sample_name(name: &str) -> Option<&'static str> {
 }
 
 pub fn show(ui: &mut Ui, state: &mut AppState) {
+    // The window's title row (the window has no system title bar).
+    let title = crate::title_bar::title(state);
+    egui::Panel::top("home-title-bar")
+        .frame(
+            egui::Frame::new()
+                .fill(PALETTE.panel)
+                .stroke(Stroke::new(1.0, PALETTE.border))
+                .inner_margin(egui::Margin::symmetric(10, 4)),
+        )
+        .show(ui, |ui| crate::title_bar::row(ui, &title, |_| {}));
     egui::Panel::left("home-sidebar")
         .frame(egui::Frame::new().fill(PALETTE.surface).inner_margin(egui::Margin::symmetric(24, 24)))
         .resizable(false)
