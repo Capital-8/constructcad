@@ -82,8 +82,7 @@ fn new_view(state: &mut AppState, kind: &str, level: Option<LevelId>, category: 
         end: None,
         depth: None,
         direction: None,
-        scale: None,
-        panel: None,
+        ..Default::default()
     };
     let id = run(state, command).as_ref().and_then(view_id)?;
     state.open_view(id);
