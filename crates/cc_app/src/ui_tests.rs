@@ -9481,3 +9481,28 @@ fn switching_the_projection_is_an_edit_of_the_3d_view() {
     crate::view3d::set_home(&mut state, view, None);
     assert!(matches!(state.project().view(view).unwrap().kind, cc_core::ViewKind::ThreeD { home: None, .. }));
 }
+
+/// A view takes a scale that is not in the list (#562): *Custom…* opens a field, 1:30 typed and
+/// confirmed with Enter sets it, and the list then shows it.
+#[test]
+fn a_view_takes_a_custom_scale() {
+    let mut state = sample_state();
+    let plan = sample_view(&state, cc_core::View::is_plan);
+    state.active_view = Some(plan);
+    let draw: fn(&mut egui::Ui, &mut AppState) = |ui, state| crate::properties::show(ui, state);
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, draw);
+    let scale = harness.state().project().view(plan).unwrap().scale;
+    let shown = cc_core::scale::label(cc_core::MeasurementSystem::Metric, scale);
+    harness.query_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(shown.as_str())).unwrap().click();
+    harness.run();
+    harness.get_by_label(&t!("scale-custom")).click();
+    harness.run();
+    harness.run();
+    let field = harness.query_all_by_role(Role::TextInput).find(|n| n.is_focused());
+    field.expect("the custom scale field has the focus").type_text("1:30");
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().project().view(plan).unwrap().scale, 30);
+    assert!(harness.query_all_by_role(Role::ComboBox).any(|n| n.value().as_deref() == Some("1:30")));
+}
