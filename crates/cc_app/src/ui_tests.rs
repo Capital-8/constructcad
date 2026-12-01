@@ -204,15 +204,18 @@ fn icon_gallery_snapshots() {
 
 /// #564: the window has no system title bar; the ribbon's first row and
 /// the home screen carry the window buttons, and the title names the file.
+/// On macOS the system draws them, so the app draws none.
 #[test]
 fn the_title_row_has_the_window_buttons() {
     let buttons = [t!("window-minimize"), t!("window-maximize"), t!("window-close")];
+    let own = crate::title_bar::own_buttons();
     let state = sample_state();
     let title = crate::title_bar::title(&state);
     assert!(title.starts_with("ConstructCraft — "), "{title}");
     let harness = ribbon_harness(state, 1100.0);
     for label in &buttons {
-        harness.get_by_role_and_label(Role::Button, label);
+        let found = harness.query_by_role_and_label(Role::Button, label).is_some();
+        assert_eq!(found, own, "ribbon: {label}");
     }
     let mut state = sample_state();
     state.show_home = true;
@@ -220,7 +223,8 @@ fn the_title_row_has_the_window_buttons() {
         crate::home::show(ui, state);
     });
     for label in &buttons {
-        harness.get_by_role_and_label(Role::Button, label);
+        let found = harness.query_by_role_and_label(Role::Button, label).is_some();
+        assert_eq!(found, own, "home: {label}");
     }
 }
 
