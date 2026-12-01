@@ -211,7 +211,7 @@ pub(crate) fn plan_drawing(
         draw_pieces(&mut d, &components, cut_z, ceiling, cover.as_mut());
     }
     if !structural && !ceiling {
-        draw_masses(&mut d, project, geom, level, cut_z);
+        draw_masses(&mut d, project, geom, level, cut_z, scale);
     }
     draw_shafts(&mut d, project, level, cut_z);
     if !ceiling {
@@ -504,22 +504,52 @@ fn draw_pieces(d: &mut Drawing2D, pieces: &[PlanPiece], cut_z: f64, ceiling: boo
 
 /// Conceptual masses in a floor plan: those on its level or cut by its cut
 /// plane, as their body cuts and shows (see [`draw_mesh`]), with the mass
-/// floor of the level and its area.
-fn draw_masses(d: &mut Drawing2D, project: &Project, geom: &ModelGeometry, level: LevelId, cut_z: f64) {
+/// floor of the level and what the mass's `plan_label` writes: the floor's
+/// area, the mass's volume or both, one line under the other.
+fn draw_masses(d: &mut Drawing2D, project: &Project, geom: &ModelGeometry, level: LevelId, cut_z: f64, scale: u32) {
+    const TEXT_MM: f64 = 2.5;
     for (id, g) in &geom.masses {
-        let own = project.element(*id).is_some_and(|e| e.level == level);
+        let Some(el) = project.element(*id) else { continue };
+        let own = el.level == level;
         if !own && !(g.z_range.0 <= cut_z && cut_z <= g.z_range.1) {
             continue;
         }
         draw_mesh(d, &g.faces, &[], cut_z, false, *id);
-        if let Some(floor) = g.floors.iter().find(|f| f.level == level) {
+        let label = match &el.kind {
+            cc_core::ElementKind::Mass(m) => m.plan_label,
+            _ => cc_core::mass::MassLabel::default(),
+        };
+        let floor = g.floors.iter().find(|f| f.level == level);
+        if let Some(floor) = floor {
             d.polyline(&floor.outline, true, LineStyle::Thin, Some(*id));
-            let n = floor.outline.len().max(1) as f64;
-            let center = floor.outline.iter().copied().sum::<DVec2>() / n;
+        }
+        let mut lines = Vec::new();
+        if label.area()
+            && let Some(floor) = floor
+        {
+            lines.push(crate::format::area(floor.area));
+        }
+        // The volume shows where the mass has a floor on this level, or on the level it stands on.
+        if label.volume() && (floor.is_some() || own) {
+            lines.push(crate::format::volume(g.volume));
+        }
+        let outline = match (floor, &el.kind) {
+            (Some(f), _) => f.outline.clone(),
+            (None, cc_core::ElementKind::Mass(m)) => m.section(0.0),
+            _ => continue,
+        };
+        if lines.is_empty() || outline.is_empty() {
+            continue;
+        }
+        let center = outline.iter().copied().sum::<DVec2>() / outline.len() as f64;
+        // Lines 1.6 text heights apart (in model meters at the view's scale), centered on the floor.
+        let step = 1.6 * TEXT_MM * scale.max(1) as f64 / 1000.0;
+        let first = (lines.len() - 1) as f64 * step / 2.0;
+        for (i, text) in lines.into_iter().enumerate() {
             d.prims.push(crate::Prim::Text {
-                pos: center,
-                text: crate::format::area(floor.area),
-                size: 2.5,
+                pos: center + DVec2::new(0.0, first - i as f64 * step),
+                text,
+                size: TEXT_MM,
                 anchor: crate::Anchor::Center,
                 angle: 0.0,
                 element: Some(*id),

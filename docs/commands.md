@@ -1422,6 +1422,7 @@ No parameters.
 | `height` | number | optional | Height above the base, meters (default: up to the level above, else 3; 10'-0" in imperial projects). |
 | `level` | id or name | optional | Level id or name (default: the lowest level). |
 | `outline` | [[x, y], …] | optional | Base outline `[[x, y], …]` in plan, closed (at least three points); or `curves`. |
+| `plan_label` | string | optional | What floor plans write on the mass: `area` (of the mass floor, the default), `volume`, `area_and_volume` or `none`. |
 | `top` | [[x, y], …] | optional | Top outline of a loft `[[x, y], …]` (default: the base outline, an extrusion). |
 | `top_inset` | number | optional | Loft to the base outline set in by this distance, meters (instead of `top`). |
 | `type` | id or name | optional | Type id or name (default: the category's default type). |

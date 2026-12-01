@@ -2003,6 +2003,22 @@ fn mass_props(ui: &mut Ui, state: &mut AppState, el: &Element, m: &cc_core::mass
             readonly_row(ui, &t!("col-floor-area"), format::area(g.floor_area()));
             readonly_row(ui, &t!("prop-volume"), format::volume(g.volume));
         }
+        // What floor plans write on the mass (#563).
+        let mut label = m.plan_label;
+        row(ui, &t!("prop-mass-plan-label"), |ui| {
+            egui::ComboBox::from_id_salt(("mass-plan-label", id.0)).selected_text(tr(label.key())).show_ui(ui, |ui| {
+                for l in cc_core::mass::MassLabel::ALL {
+                    ui.selectable_value(&mut label, l, tr(l.key()));
+                }
+            });
+        });
+        if label != m.plan_label {
+            modify(state, id, "mass-plan-label", |e| {
+                if let ElementKind::Mass(m) = &mut e.kind {
+                    m.plan_label = label;
+                }
+            });
+        }
     });
 }
 
