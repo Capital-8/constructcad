@@ -9506,3 +9506,51 @@ fn a_view_takes_a_custom_scale() {
     assert_eq!(harness.state().project().view(plan).unwrap().scale, 30);
     assert!(harness.query_all_by_role(Role::ComboBox).any(|n| n.value().as_deref() == Some("1:30")));
 }
+
+/// Issue #565: the view bar of a plan sets its detail level, visual style and scale (the usual
+/// ones and any other typed in its menu); a 3D view's bar has no scale.
+#[test]
+fn the_view_bar_sets_detail_style_and_scale() {
+    use crate::i18n::tr;
+    let project = sample_state().session.doc.project;
+    let plan = project.views_of(cc_core::ViewCategory::FloorPlan).next().unwrap().id;
+    let mut harness = tabs_harness(&[plan]);
+    harness.run();
+    let view = |h: &Harness<'static, Tabs>| h.state().state.project().view(plan).unwrap().clone();
+
+    harness.get_by_label(&t!("prop-detail-level")).click();
+    harness.run();
+    harness.get_by_label(&tr(cc_core::DetailLevel::Fine.key())).click();
+    harness.run();
+    assert_eq!(view(&harness).detail, cc_core::DetailLevel::Fine);
+
+    harness.get_by_label(&t!("prop-visual-style")).click();
+    harness.run();
+    harness.get_by_label(&tr(cc_core::VisualStyle::Wireframe.key())).click();
+    harness.run();
+    assert_eq!(view(&harness).style(), cc_core::VisualStyle::Wireframe);
+
+    harness.get_by_label(&t!("prop-scale")).click();
+    harness.run();
+    harness.get_by_label("1:20").click();
+    harness.run();
+    assert_eq!(view(&harness).scale, 20);
+    // Any other scale, typed in the menu's field.
+    harness.get_by_label(&t!("prop-scale")).click();
+    harness.run();
+    harness.query_all_by_role(Role::TextInput).next().unwrap().click();
+    harness.run();
+    harness.query_all_by_role(Role::TextInput).next().unwrap().type_text("1:30");
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(view(&harness).scale, 30);
+
+    let state = sample_state();
+    let three_d = project.views_of(cc_core::ViewCategory::ThreeD).next().unwrap().id;
+    let bar = crate::canvas::ViewBar::of(&state, three_d);
+    assert!(bar.scale.is_none() && bar.detail.is_some() && bar.style.is_some());
+    let sheet = project.views_of(cc_core::ViewCategory::Sheet).next().unwrap().id;
+    let bar = crate::canvas::ViewBar::of(&state, sheet);
+    assert!(bar.scale.is_none() && bar.detail.is_none() && bar.style.is_none());
+}

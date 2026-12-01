@@ -50,6 +50,8 @@ pub enum Icon {
     Sheet,
     TitleBlock,
     ZoomFit,
+    DetailLevel,
+    VisualStyle,
     ProjectInfo,
     SiteLocation,
     Levels,
@@ -223,7 +225,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 206] = [
+    pub const ALL: [Icon; 208] = [
         Icon::New,
         Icon::Open,
         Icon::Save,
@@ -261,6 +263,8 @@ impl Icon {
         Icon::Sheet,
         Icon::TitleBlock,
         Icon::ZoomFit,
+        Icon::DetailLevel,
+        Icon::VisualStyle,
         Icon::ProjectInfo,
         Icon::SiteLocation,
         Icon::Levels,
@@ -472,6 +476,8 @@ impl Icon {
             Icon::Sheet => include_str!("../../../assets/icons/ui/sheet.svg"),
             Icon::TitleBlock => include_str!("../../../assets/icons/ui/title-block.svg"),
             Icon::ZoomFit => include_str!("../../../assets/icons/ui/zoom-fit.svg"),
+            Icon::DetailLevel => include_str!("../../../assets/icons/ui/detail-level.svg"),
+            Icon::VisualStyle => include_str!("../../../assets/icons/ui/visual-style.svg"),
             Icon::ProjectInfo => include_str!("../../../assets/icons/ui/project-info.svg"),
             Icon::SiteLocation => include_str!("../../../assets/icons/ui/site-location.svg"),
             Icon::Levels => include_str!("../../../assets/icons/ui/levels.svg"),
