@@ -1114,7 +1114,10 @@ pub fn analytical(project: &Project, geom: &ModelGeometry, camera: &CameraState)
     for m in &model.members {
         let style = match m.kind {
             cc_geom::analytical::MemberKind::Column => crate::LineStyle::Cut,
-            cc_geom::analytical::MemberKind::Beam => crate::LineStyle::Projection,
+            // A rigid link drawn as the beam it belongs to.
+            cc_geom::analytical::MemberKind::Beam | cc_geom::analytical::MemberKind::Link => {
+                crate::LineStyle::Projection
+            }
         };
         // An arc member in short chords.
         let pts: Vec<DVec2> = model.points(m, cc_core::arc::ARC_STEP).iter().map(|p| frame.project(*p)).collect();
