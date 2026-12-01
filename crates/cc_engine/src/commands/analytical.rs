@@ -19,8 +19,8 @@ use std::path::PathBuf;
 /// profile `material`, the `axes` of the section properties and every unit;
 /// a column top that only beams frame into ends on their axis.
 /// Version 5: an arc beam framed off its arc into a column keeps its arc and
-/// a rigid `link` member joins its end to the column node; a column's node is
-/// its section's centroid.
+/// a rigid `link` member joins its end to the column node; an annular-sector
+/// column's node is its section's centroid.
 const FORMAT: u32 = 5;
 
 /// Most straight members `arc_segments` may split an arc member into.
@@ -206,8 +206,8 @@ fn material_json(p: &cc_core::Project, name: &str) -> Value {
 /// `center`, `radius`, `sweep` in degrees) and the arc's `length`. An arc
 /// beam framed into a column whose axis is off its arc ends on the arc
 /// nearest the axis, and a member of `kind` `link` (`rigid`, no section)
-/// joins that end to the column's node. A column's node is its section's
-/// centroid (off the insertion point for an annular sector or a sketch).
+/// joins that end to the column's node. An annular-sector column's node is
+/// its section's centroid (off its insertion point, the middle of its box).
 /// `materials` lists the members' materials with their `modulus`,
 /// `shear_modulus`, `poisson`, `density` and strengths (SI units, null where unknown).
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]

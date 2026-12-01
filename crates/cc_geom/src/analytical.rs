@@ -11,9 +11,9 @@
 //! programs that only take those. An arc beam framed into (or running over)
 //! a column whose axis is off its arc keeps its arc: it ends at the point of
 //! the arc nearest the axis, and a rigid link ([`MemberKind::Link`]) joins
-//! that point to the column's node. A column's axis is its section's
-//! centroid, which is off the insertion point for shapes not symmetric about
-//! it (an annular sector, an angle, a sketch). A column whose top only beams
+//! that point to the column's node. The axis of an annular-sector column is
+//! its section's centroid, off its insertion point (the middle of the
+//! section's box); other columns stand on their insertion point. A column whose top only beams
 //! frame into, within their depth, ends on the highest beam's axis, so no
 //! piece of column is left standing above the joint.
 
@@ -217,11 +217,15 @@ impl Line {
     }
 }
 
-/// The analytical axis of a column in plan: its section's centroid, placed
-/// as the column places its section (the insertion point when the type has
-/// no section).
+/// The analytical axis of a column in plan: for an annular sector, its
+/// section's centroid, placed as the column places its section; else the
+/// insertion point, where models place other shapes on purpose (a truss's
+/// channel posts on its panel points).
 fn column_axis(project: &Project, type_id: cc_core::ElementTypeId, c: &cc_core::Column) -> DVec2 {
-    let centroid = project.element_type(type_id).and_then(|t| project.type_section_centroid(&t.data));
+    let centroid = project
+        .element_type(type_id)
+        .filter(|t| project.type_sector(&t.data).is_some())
+        .and_then(|t| project.type_section_centroid(&t.data));
     match centroid.filter(|o| o.length() > 1e-9) {
         Some(o) => {
             let rot =
