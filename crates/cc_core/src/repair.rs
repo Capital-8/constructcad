@@ -2,7 +2,7 @@
 //! invalid numbers and dangling references are removed or reset so the rest
 //! of the program can rely on a consistent model.
 
-use crate::{Element, ElementKind, Project, TypeData, ViewKind, WallTop};
+use crate::{Element, ElementKind, Project, TypeData, ViewId, ViewKind, WallTop};
 use glam::DVec2;
 
 fn finite(values: &[f64]) -> bool {
@@ -995,8 +995,11 @@ impl Project {
         let level_ids: std::collections::BTreeSet<_> = self.levels.iter().map(|l| l.id).collect();
         let elements = &self.elements;
         let exists = |id: crate::ElementId| elements.contains_key(&id);
+        let marked: std::collections::BTreeSet<ViewId> =
+            self.views.values().filter(|v| v.mark_category().is_some()).map(|v| v.id).collect();
         for view in self.views.values_mut() {
             repairs += view.graphics.repair(&self.filters, Some(&exists));
+            repairs += view.graphics.repair_hidden_marks(&|id| marked.contains(&id));
             repairs += crate::tag::repair_view_tags(view, elements, &self.types);
             repairs += crate::view_mark::repair_view_marks(view, &elevations, &self.types);
             repairs += crate::level_head::repair_view_level_heads(view, &level_ids);

@@ -654,6 +654,8 @@ impl<'a> EditCtx<'a> {
                     None => {}
                 }
                 new.graphics.repair(&p.filters, Some(&|id| p.elements.contains_key(&id)));
+                // Hidden marks of deleted views (or of views that lost their mark) go.
+                new.graphics.repair_hidden_marks(&|id| p.views.get(&id).is_some_and(|v| v.mark_category().is_some()));
                 // Tags of deleted elements (and fittings of deleted runs) and deleted tag types go.
                 crate::tag::repair_view_tags(&mut new, &p.elements, &p.types);
                 // Mark types and moved markers of deleted types and views go.
