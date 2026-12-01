@@ -689,7 +689,22 @@ fn draw_structure(
     }
 }
 
-/// Columns of `level` as seen from the cut plane. They are drawn after the
+/// Whether the column `e` shows in the plan of `level` cut at `cut_z`: a
+/// column of the level, or one of another level that stands below the cut
+/// plane and reaches above the level's floor, so the plan sees it cut (a
+/// column from a level below to one above, issue 573) or below the cut. A
+/// column of a level below that ends at this level's floor is not seen.
+pub(crate) fn column_in_plan(project: &Project, e: &cc_core::Element, level: LevelId, cut_z: f64) -> bool {
+    if e.level == level {
+        return true;
+    }
+    let ElementKind::Column(c) = &e.kind else { return false };
+    let (base, top) = project.column_span(e, c);
+    base <= cut_z && top > project.level_elevation(level) + 1e-6
+}
+
+/// Columns of `level` as seen from the cut plane, and those of other levels
+/// that pass through it (see [`column_in_plan`]). They are drawn after the
 /// walls, so a column standing in or crossing a wall shows whole over the
 /// wall's cut; a wall joined with an architectural column still cuts it, as
 /// [`crate::joins::merge`] paints the cutting element over the one it cuts.
@@ -700,13 +715,16 @@ fn draw_columns(
     (cut_z, spacing, detail): (f64, f64, DetailLevel),
     structural: bool,
 ) {
-    for e in project.elements.values().filter(|e| e.level == level && (!structural || is_structural(e))) {
+    for e in project.elements.values().filter(|e| !structural || is_structural(e)) {
         let id = Some(e.id);
         let (ElementKind::Column(c), Some(data @ TypeData::Column { .. })) =
             (&e.kind, project.element_type(e.type_id).map(|t| &t.data))
         else {
             continue;
         };
+        if !column_in_plan(project, e, level, cut_z) {
+            continue;
+        }
         let Some(section) = cc_geom::section::detailed(project, data, detail) else { continue };
         let (outer, holes) = cc_geom::section::column_body(&section, c.position, c.rotation_deg);
         let (base, top) = project.column_span(e, c);
