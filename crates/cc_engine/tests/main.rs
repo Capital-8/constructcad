@@ -18,6 +18,7 @@ mod cad_explode;
 mod callouts;
 mod camera_projection;
 mod column_sections;
+mod columns_through_plans;
 mod commands;
 mod component_env;
 mod component_script;

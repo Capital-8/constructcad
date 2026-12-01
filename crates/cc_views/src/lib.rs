@@ -152,7 +152,8 @@ pub fn generate_temporary(
                     types: &view.tag_types,
                     label,
                 };
-                annotate::structure_tags_in(&mut d, &ctx, *level);
+                let cut_z = project.level_elevation(*level) + cut_height;
+                annotate::structure_tags_in(&mut d, &ctx, *level, cut_z);
             }
             d
         }
