@@ -2003,6 +2003,22 @@ fn mass_props(ui: &mut Ui, state: &mut AppState, el: &Element, m: &cc_core::mass
             readonly_row(ui, &t!("col-floor-area"), format::area(g.floor_area()));
             readonly_row(ui, &t!("prop-volume"), format::volume(g.volume));
         }
+        // What floor plans write on the mass (#563).
+        let mut label = m.plan_label;
+        row(ui, &t!("prop-mass-plan-label"), |ui| {
+            egui::ComboBox::from_id_salt(("mass-plan-label", id.0)).selected_text(tr(label.key())).show_ui(ui, |ui| {
+                for l in cc_core::mass::MassLabel::ALL {
+                    ui.selectable_value(&mut label, l, tr(l.key()));
+                }
+            });
+        });
+        if label != m.plan_label {
+            modify(state, id, "mass-plan-label", |e| {
+                if let ElementKind::Mass(m) = &mut e.kind {
+                    m.plan_label = label;
+                }
+            });
+        }
     });
 }
 
@@ -3333,15 +3349,7 @@ fn view_sections(ui: &mut Ui, state: &mut AppState, id: ViewId) {
             if crate::graphics_dialog::controlled(state, id, "scale") {
                 readonly_row(ui, &t!("prop-scale"), cc_core::scale::label(system, scale));
             } else {
-                row(ui, &t!("prop-scale"), |ui| {
-                    egui::ComboBox::from_id_salt(("scale", id.0))
-                        .selected_text(cc_core::scale::label(system, scale))
-                        .show_ui(ui, |ui| {
-                            for &s in cc_core::scale::choices(system) {
-                                ui.selectable_value(&mut scale, s, cc_core::scale::label(system, s));
-                            }
-                        });
-                });
+                row(ui, &t!("prop-scale"), |ui| crate::scale_picker::show(ui, ("view", id.0), system, &mut scale));
             }
             if scale != view.scale {
                 crate::engine_edit::view(state, id, None, |v| v.scale = scale);

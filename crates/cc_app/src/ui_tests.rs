@@ -9481,3 +9481,124 @@ fn switching_the_projection_is_an_edit_of_the_3d_view() {
     crate::view3d::set_home(&mut state, view, None);
     assert!(matches!(state.project().view(view).unwrap().kind, cc_core::ViewKind::ThreeD { home: None, .. }));
 }
+
+/// A view takes a scale that is not in the list (#562): *Custom…* opens a field, 1:30 typed and
+/// confirmed with Enter sets it, and the list then shows it.
+#[test]
+fn a_view_takes_a_custom_scale() {
+    let mut state = sample_state();
+    let plan = sample_view(&state, cc_core::View::is_plan);
+    state.active_view = Some(plan);
+    let draw: fn(&mut egui::Ui, &mut AppState) = |ui, state| crate::properties::show(ui, state);
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, draw);
+    let scale = harness.state().project().view(plan).unwrap().scale;
+    let shown = cc_core::scale::label(cc_core::MeasurementSystem::Metric, scale);
+    harness.query_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(shown.as_str())).unwrap().click();
+    harness.run();
+    harness.get_by_label(&t!("scale-custom")).click();
+    harness.run();
+    harness.run();
+    let field = harness.query_all_by_role(Role::TextInput).find(|n| n.is_focused());
+    field.expect("the custom scale field has the focus").type_text("1:30");
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().project().view(plan).unwrap().scale, 30);
+    assert!(harness.query_all_by_role(Role::ComboBox).any(|n| n.value().as_deref() == Some("1:30")));
+}
+
+/// Issue #565: the view bar of a plan sets its detail level, visual style and scale (the usual
+/// ones and any other typed in its menu); a 3D view's bar has no scale.
+#[test]
+fn the_view_bar_sets_detail_style_and_scale() {
+    use crate::i18n::tr;
+    let project = sample_state().session.doc.project;
+    let plan = project.views_of(cc_core::ViewCategory::FloorPlan).next().unwrap().id;
+    let mut harness = tabs_harness(&[plan]);
+    harness.run();
+    let view = |h: &Harness<'static, Tabs>| h.state().state.project().view(plan).unwrap().clone();
+
+    harness.get_by_label(&t!("prop-detail-level")).click();
+    harness.run();
+    harness.get_by_label(&tr(cc_core::DetailLevel::Fine.key())).click();
+    harness.run();
+    assert_eq!(view(&harness).detail, cc_core::DetailLevel::Fine);
+
+    harness.get_by_label(&t!("prop-visual-style")).click();
+    harness.run();
+    harness.get_by_label(&tr(cc_core::VisualStyle::Wireframe.key())).click();
+    harness.run();
+    assert_eq!(view(&harness).style(), cc_core::VisualStyle::Wireframe);
+
+    harness.get_by_label(&t!("prop-scale")).click();
+    harness.run();
+    harness.get_by_label("1:20").click();
+    harness.run();
+    assert_eq!(view(&harness).scale, 20);
+    // Any other scale, typed in the menu's field.
+    harness.get_by_label(&t!("prop-scale")).click();
+    harness.run();
+    harness.query_all_by_role(Role::TextInput).next().unwrap().click();
+    harness.run();
+    harness.query_all_by_role(Role::TextInput).next().unwrap().type_text("1:30");
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(view(&harness).scale, 30);
+
+    let state = sample_state();
+    let three_d = project.views_of(cc_core::ViewCategory::ThreeD).next().unwrap().id;
+    let bar = crate::canvas::ViewBar::of(&state, three_d);
+    assert!(bar.scale.is_none() && bar.detail.is_some() && bar.style.is_some());
+    let sheet = project.views_of(cc_core::ViewCategory::Sheet).next().unwrap().id;
+    let bar = crate::canvas::ViewBar::of(&state, sheet);
+    assert!(bar.scale.is_none() && bar.detail.is_none() && bar.style.is_none());
+}
+
+/// Issue #577: the home screen lists the component files used last; a click opens one in the
+/// component environment over a new project when none is open, and New Component opens its
+/// dialog.
+#[test]
+fn home_components_open_in_the_component_environment() {
+    let mut state = sample_state();
+    let dir = std::env::temp_dir().join(format!("ccad-home-components-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let door = state
+        .project()
+        .component_types()
+        .find(|t| t.category() == cc_core::Category::Door)
+        .and_then(|t| match &t.data {
+            cc_core::TypeData::Component { component, .. } => Some(component.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let path = dir.join("porta.ccomp");
+    state.session.run(cc_engine::commands::io::ComponentSave { component: door, path: path.clone() }).unwrap();
+    crate::actions::run_pending(&mut state, crate::state::PendingAction::Close);
+    state.recent_components = vec![path.clone()];
+    assert!(!state.project_open && state.show_home);
+    let draw: fn(&mut egui::Ui, &mut AppState) = |ui, state| {
+        if state.show_home {
+            crate::home::show(ui, state);
+        }
+        crate::new_component_dialog::show(ui.ctx(), state);
+    };
+    let mut harness = themed_harness(state, egui::vec2(1000.0, 700.0), egui::Theme::Light, draw);
+    harness.get_by_label("porta").click();
+    harness.run();
+    crate::jobs::wait(harness.state_mut());
+    let state = harness.state();
+    assert!(state.project_open && !state.show_home, "a new project holds it");
+    let env = state.component_env.as_ref().expect("the component environment is open");
+    assert_eq!(state.project().element_type(env.type_id).map(|t| t.category()), Some(cc_core::Category::Door));
+
+    // New Component from the home screen of an open project: its dialog, over that project.
+    let mut state = harness.into_state();
+    state.component_env = None;
+    state.show_home = true;
+    let mut harness = themed_harness(state, egui::vec2(1000.0, 700.0), egui::Theme::Light, draw);
+    harness.get_by_label(&t!("action-new-component")).click();
+    harness.run();
+    assert!(harness.state().dialogs.new_component.is_some() && !harness.state().show_home);
+    let _ = std::fs::remove_dir_all(&dir);
+}
