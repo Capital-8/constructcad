@@ -1,6 +1,7 @@
 # Microsoft Store package (MSIX)
 
-ConstructCraft is published in the Microsoft Store as an MSIX package: the same
+ConstructCraft is published in the Microsoft Store (Store ID `9N1CS68Z2KXH`,
+<https://apps.microsoft.com/detail/9N1CS68Z2KXH>) as an MSIX package: the same
 `constructcraft.exe` and `ccad.exe` as the `.zip` and the `.msi`, the documents, the sample
 project and the logos of `Assets/`.
 
@@ -33,6 +34,9 @@ management > **Product identity**:
 | `MSIX_IDENTITY_NAME` | Package/Identity/Name | `12345Publisher.ConstructCraft` |
 | `MSIX_PUBLISHER` | Package/Identity/Publisher (the whole `CN=...` string) | `CN=01234567-89AB-CDEF-0123-456789ABCDEF` |
 | `MSIX_PUBLISHER_DISPLAY_NAME` | Package/Properties/PublisherDisplayName | `ConstructCraft` |
+
+The values live only in the repository variables, never in committed files. Non-ASCII
+characters (an accented publisher name) are fine: the manifest is written as UTF-8.
 
 ## Building locally
 
