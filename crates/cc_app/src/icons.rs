@@ -24,6 +24,7 @@ pub enum Icon {
     Door,
     Window,
     Niche,
+    WallOpening,
     Floor,
     Ceiling,
     Roof,
@@ -223,7 +224,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 206] = [
+    pub const ALL: [Icon; 207] = [
         Icon::New,
         Icon::Open,
         Icon::Save,
@@ -235,6 +236,7 @@ impl Icon {
         Icon::Door,
         Icon::Window,
         Icon::Niche,
+        Icon::WallOpening,
         Icon::Floor,
         Icon::Ceiling,
         Icon::Roof,
@@ -446,6 +448,7 @@ impl Icon {
             Icon::Door => include_str!("../../../assets/icons/ui/door.svg"),
             Icon::Window => include_str!("../../../assets/icons/ui/window.svg"),
             Icon::Niche => include_str!("../../../assets/icons/ui/niche.svg"),
+            Icon::WallOpening => include_str!("../../../assets/icons/ui/wall_opening.svg"),
             Icon::Floor => include_str!("../../../assets/icons/ui/floor.svg"),
             Icon::Ceiling => include_str!("../../../assets/icons/ui/ceiling.svg"),
             Icon::Roof => include_str!("../../../assets/icons/ui/roof.svg"),

@@ -1599,6 +1599,7 @@ pub fn template_default(key: &str) -> &'static str {
         "tpl-conn-hot-water" => "Água quente",
         "tpl-comp-window" => "Janela",
         "tpl-comp-niche" => "Nicho",
+        "tpl-comp-wall-opening" => "Abertura",
         "tpl-param-sill" => "Peitoril",
         "tpl-piece-frame" => "Batente",
         "tpl-piece-leaf" => "Folha",

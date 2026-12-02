@@ -440,9 +440,10 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
                 let (base, top) = project.shaft_span(e, s);
                 Value::Length(top - base)
             }
-            (ElementKind::Door(_) | ElementKind::Window(_) | ElementKind::Niche(_), _) => {
-                ty.and_then(|t| t.opening_size()).map_or(Value::Missing, |(_, h)| Value::Length(h))
-            }
+            (
+                ElementKind::Door(_) | ElementKind::Window(_) | ElementKind::Niche(_) | ElementKind::WallOpening(_),
+                _,
+            ) => ty.and_then(|t| t.opening_size()).map_or(Value::Missing, |(_, h)| Value::Length(h)),
             (_, Some(TypeData::Railing { height, .. })) => Value::Length(*height),
             (_, Some(TypeData::CableTray { height, .. })) => Value::Size(*height),
             (ElementKind::Component(_), _) => {
@@ -451,7 +452,11 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
             _ => Value::Missing,
         },
         F::Width => match ty.map(|t| &t.data) {
-            _ if matches!(e.kind, ElementKind::Door(_) | ElementKind::Window(_) | ElementKind::Niche(_)) => {
+            _ if matches!(
+                e.kind,
+                ElementKind::Door(_) | ElementKind::Window(_) | ElementKind::Niche(_) | ElementKind::WallOpening(_)
+            ) =>
+            {
                 ty.and_then(|t| t.opening_size()).map_or(Value::Missing, |(w, _)| Value::Length(w))
             }
             Some(TypeData::Stair { width, .. } | TypeData::Ramp { width, .. }) => Value::Length(*width),

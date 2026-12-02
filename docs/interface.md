@@ -302,6 +302,14 @@ Curtain walls are walls of a curtain type (a project without one gets one from t
 - IFC export writes a niche as an `IfcOpeningElement` of predefined type `RECESS`, as deep as the niche, voiding its wall (`IfcRelVoidsElement`), with its sizes in the `ConstructCAD_Niche` property set. Import does not read niches back yet.
 - A niche that would overlap a door, a window or another niche of its wall cuts nothing. Niches are rectangular; arched tops, and pieces of their own (a shelf, a lining), are not available yet.
 
+## Wall openings
+
+*Architecture → Build → Wall Opening* (shortcut **WO**; also in *Modify | Walls* with walls selected) cuts a plain rectangular hole through a wall: a passage with no door leaf, window or frame. Click a wall in a plan (or in a 3D view) and the opening is placed there, previewed like a door. The first one brings a wall opening type, 90 × 210 cm from the floor (3'-0" × 7'-0" in imperial projects). The *Sill Height* field of the options bar sets the height of the bottom of the openings placed next, as for windows.
+
+- The properties palette has the opening's distance along the wall, its sill and head height, and its *Width* and *Height*. A wall opening's size is its type's: a new width or height gives that opening the wall opening type of its new size (made when there is none), so the other openings keep theirs. `wall_opening_create` (with `width`, `height`, `sill`), `wall_opening_set` and `wall_opening_type_create` do the same from the command line.
+- The wall opens through as it does for a door: it is split around the hole, its volume and area are less the hole's. Plans show a gap where the cut passes through the opening, with its head dashed along both faces (none when the opening runs up to the top of the wall); one wholly above the cut shows its jambs dashed across the wall. Elevations, sections and 3D views show the hole. It follows its wall, is copied, phased and deleted with it, and a schedule of the *Wall Openings* category lists each one with its size, sill and host.
+- IFC export writes a wall opening as an `IfcOpeningElement` (`OPENING`) voiding its wall, named after its type, with no filling, and its sizes in the `ConstructCAD_WallOpening` property set. Wall openings are rectangular; arched heads are not available yet.
+
 ## Shafts
 
 *Architecture → Floors & Roofs → Shaft* (`SF`) sketches the outline of a vertical opening (a duct chase, a lift or stair shaft, a light well) in a plan, like a floor's outline; it rises from its level to the highest level above (or a level or height set in its properties). A project without a shaft type gets one the first time.

@@ -113,6 +113,7 @@ mod wall_flip;
 mod wall_framing;
 mod wall_layer_extents;
 mod wall_location_joins;
+mod wall_opening;
 mod wall_profiles;
 mod wall_rebar;
 mod window_operation;

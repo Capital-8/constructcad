@@ -24,7 +24,9 @@ fn top_ok(top: WallTop) -> bool {
 fn element_is_valid(e: &Element) -> bool {
     match &e.kind {
         ElementKind::Wall(w) => finite(&[w.base_offset, w.height]) && finite_points(&[w.start, w.end]) && top_ok(w.top),
-        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => finite(&[h.offset, h.sill_height]),
+        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
+            finite(&[h.offset, h.sill_height])
+        }
         ElementKind::Floor(f) => f.height_offset.is_finite() && f.boundary.len() >= 3 && finite_points(&f.boundary),
         ElementKind::Ceiling(c) => c.height_offset.is_finite() && c.boundary.len() >= 3 && finite_points(&c.boundary),
         ElementKind::Roof(r) => {
@@ -473,7 +475,10 @@ impl Project {
                     let level_ok = self.level(e.level).is_some();
                     let host_ok = match &e.kind {
                         // A spline wall hosts none yet.
-                        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => {
+                        ElementKind::Door(h)
+                        | ElementKind::Window(h)
+                        | ElementKind::Niche(h)
+                        | ElementKind::WallOpening(h) => {
                             self.element(h.host).and_then(|w| w.as_wall()).is_some_and(|w| w.spline.is_none())
                         }
                         // Wall bars in walls, slab bars in floors and foundation

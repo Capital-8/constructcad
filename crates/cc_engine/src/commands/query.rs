@@ -489,6 +489,16 @@ pub(crate) fn element_json(s: &mut Session, id: ElementId) -> Option<Value> {
         derived.insert("face".into(), json!(if r.side > 0.0 { "left" } else { "right" }));
         derived.insert("volume".into(), json!(wall.recess_volume(r)));
     }
+    // A wall opening: the hole as the wall was cut (none when it lies outside a profiled wall).
+    if let ElementKind::WallOpening(h) = &e.kind
+        && let Some((wall, o)) =
+            geom.walls.get(&h.host).and_then(|w| w.openings.iter().find(|o| o.element == id).map(|o| (w, o)))
+    {
+        derived.insert("width".into(), json!(o.u1 - o.u0));
+        derived.insert("height".into(), json!(o.z1 - o.z0));
+        derived.insert("sill".into(), json!(o.z0 - wall.base_z));
+        derived.insert("area".into(), json!((o.u1 - o.u0) * (o.z1 - o.z0)));
+    }
     // A foundation's plan area, exact for arc strips and slabs drawn with curves.
     if let Some(f) = geom.foundations.get(&id) {
         derived.entry("area").or_insert_with(|| json!(f.area()));

@@ -864,6 +864,56 @@ fn the_niche_tool_takes_a_sill_and_the_door_tool_none() {
     assert!(harness.query_by_label(&t!("prop-flip-hand")).is_some(), "the door's options are there");
 }
 
+/// Issue #567: the Wall Opening button of the ribbon picks the tool (making
+/// the project's first wall opening type), a click on a wall places a hole
+/// there, and its width typed in the palette resizes that opening alone.
+#[test]
+fn the_wall_opening_tool_places_holes_resized_in_the_palette() {
+    use cc_core::Category;
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Architecture;
+    assert!(state.project().default_type(Category::WallOpening).is_none());
+    let mut harness = ribbon_harness(state, 1600.0);
+    let label = crate::commands::UiCommand::Place(Category::WallOpening).label(harness.state());
+    assert_eq!(label, t!("tool-wall-opening"));
+    harness.get_by_role_and_label(Role::Button, &label).click();
+    harness.run();
+    let state = harness.state_mut();
+    let ty = state.project().default_type(Category::WallOpening).expect("a wall opening type was made");
+    assert!(
+        matches!(state.tool, crate::tools::Tool::Hosted { category: Category::WallOpening, type_id } if type_id == ty)
+    );
+    let sill = place_and_read_sill(state);
+    assert!(sill.abs() < 1e-9, "from the floor: {sill}");
+    let placed = state.selection.iter().next().copied().unwrap();
+    assert!(matches!(state.project().element(placed).unwrap().kind, cc_core::ElementKind::WallOpening(_)));
+    let host = state.project().element(placed).and_then(|e| e.as_hosted()).unwrap().host;
+    assert!(state.session.geometry().walls[&host].openings.iter().any(|o| o.element == placed));
+
+    // The palette: no hand or facing, the width typed in.
+    let mut state = std::mem::replace(harness.state_mut(), sample_state());
+    state.set_tool(crate::tools::Tool::Select);
+    state.selection = [placed].into_iter().collect();
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    assert!(harness.query_by_label(&t!("prop-flip-hand")).is_none());
+    let width = length_with_unit(harness.state(), 0.9);
+    let field = harness.query_all_by_role(Role::SpinButton).find(|n| n.value().as_deref() == Some(width.as_str()));
+    field.unwrap_or_else(|| panic!("a width field showing {width}")).focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::SpinButton).find(|n| n.is_focused()).unwrap().type_text(&length_text(1.2));
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let state = harness.state_mut();
+    let new_type = state.project().element(placed).unwrap().type_id;
+    assert_ne!(new_type, ty, "a type of the new size");
+    let (w, h) = state.project().element_type(new_type).and_then(|t| t.opening_size()).unwrap();
+    assert!((w - 1.2).abs() < 1e-9 && (h - 2.1).abs() < 1e-9, "{w} x {h}");
+}
+
 /// The options bar of the window and niche tools, written as PNG files to
 /// the folder `CC_RENDER_SILL_OPTION` names, for review.
 #[test]

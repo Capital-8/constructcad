@@ -77,6 +77,9 @@ pub enum Category {
     Connection,
     /// Niches: recesses in one face of a wall, hosted like doors and windows.
     Niche,
+    /// Wall openings: plain holes through a wall (passages with no door or
+    /// frame), hosted like doors and windows.
+    WallOpening,
     /// Tag types: what plans write by doors, windows, rooms, columns, beams
     /// and footings (see [`crate::tag`]); their tags are drawn with their element.
     Tag,
@@ -94,11 +97,12 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Category; 47] = [
+    pub const ALL: [Category; 48] = [
         Category::Wall,
         Category::Door,
         Category::Window,
         Category::Niche,
+        Category::WallOpening,
         Category::Floor,
         Category::Ceiling,
         Category::Roof,
@@ -161,11 +165,12 @@ impl Category {
     };
 
     /// Categories with physical elements (shown in legends and 3D).
-    pub const MODEL: [Category; 24] = [
+    pub const MODEL: [Category; 25] = [
         Category::Wall,
         Category::Door,
         Category::Window,
         Category::Niche,
+        Category::WallOpening,
         Category::Floor,
         Category::Ceiling,
         Category::Roof,
@@ -189,11 +194,12 @@ impl Category {
     ];
 
     /// Categories that can be listed in a schedule.
-    pub const SCHEDULABLE: [Category; 27] = [
+    pub const SCHEDULABLE: [Category; 28] = [
         Category::Wall,
         Category::Door,
         Category::Window,
         Category::Niche,
+        Category::WallOpening,
         Category::Floor,
         Category::Ceiling,
         Category::Roof,
@@ -236,6 +242,7 @@ impl Category {
             Category::Door => "category-door",
             Category::Window => "category-window",
             Category::Niche => "category-niche",
+            Category::WallOpening => "category-wall-opening",
             Category::Floor => "category-floor",
             Category::Ceiling => "category-ceiling",
             Category::Roof => "category-roof",

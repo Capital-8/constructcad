@@ -1308,6 +1308,23 @@ fn draw_openings(
                     swing(d, g, (o.u0 + o.u1) * 0.5, hinge, (leaf, LineStyle::Hidden, scale), side, id);
                 }
             }
+            // A plain hole: the cut wall's ends at its jambs show the gap; its head, above the
+            // cut, is dashed along both faces. One wholly above the cut (the wall drawn whole
+            // under it) has its jambs dashed across the wall.
+            ElementKind::WallOpening(_) if !ceiling => {
+                // Above the cut: hidden lines with longer dashes, as for niches.
+                let overhead = Some(crate::Pen { pattern: Some(cc_core::LinePattern::Dash), ..Default::default() });
+                let head_shown = o.z1 < g.top_z - 1e-6;
+                if o.z0 > cut_z {
+                    for u in [o.u0, o.u1] {
+                        d.line_pen(g.world(u, -g.half), g.world(u, g.half), LineStyle::Hidden, overhead, id);
+                    }
+                } else if o.z1 >= cut_z && head_shown {
+                    for v in [-g.half, g.half] {
+                        d.polyline_pen(&g.path(o.u0, o.u1, v), false, LineStyle::Hidden, overhead, id);
+                    }
+                }
+            }
             _ => {}
         }
     }
