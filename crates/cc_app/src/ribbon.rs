@@ -26,6 +26,7 @@ pub fn category_icon(category: Category) -> Icon {
         Category::Door => Icon::Door,
         Category::Window => Icon::Window,
         Category::Niche => Icon::Niche,
+        Category::WallOpening => Icon::WallOpening,
         Category::Floor => Icon::Floor,
         Category::Ceiling => Icon::Ceiling,
         Category::Roof => Icon::Roof,
@@ -95,6 +96,7 @@ fn tool_icon(tool: &Tool) -> Icon {
         Tool::AttachTop => Icon::AttachTop,
         Tool::JoinRoof => Icon::RoofJoin,
         Tool::Paste => Icon::Paste,
+        Tool::PlaceGroup { .. } => Icon::Group,
         Tool::Dimension { mode, .. } => dimension_icon(*mode),
         Tool::MatchType => Icon::MatchType,
         Tool::Demolish => Icon::Demolish,
@@ -1269,7 +1271,7 @@ fn architecture_tab(ui: &mut Ui, state: &mut AppState) {
     use Category::*;
     let buttons = |list: &[Category]| list.iter().map(|c| place(*c)).collect::<Vec<_>>();
     group(ui, t!("group-build"), |ui| {
-        command_buttons(ui, state, &buttons(&[Wall, Door, Window, Niche]));
+        command_buttons(ui, state, &buttons(&[Wall, Door, Window, Niche, WallOpening]));
         command_button(ui, state, UiCommand::CurtainGrid);
     });
     group(ui, t!("group-horizontal"), |ui| command_buttons(ui, state, &buttons(&[Floor, Ceiling, Roof, Shaft])));
@@ -2256,6 +2258,10 @@ pub fn options_bar(ui: &mut Ui, state: &mut AppState) {
             }
             Tool::Paste => {
                 ui.label(theme::muted(t!("hint-paste")));
+            }
+            Tool::PlaceGroup { group } => {
+                let name = state.project().groups.get(&group).map(|g| g.name.clone()).unwrap_or_default();
+                ui.label(theme::muted(t!("hint-place-group", "name" => name)));
             }
             Tool::MatchType => {
                 ui.label(theme::muted(t!("hint-match-type")));

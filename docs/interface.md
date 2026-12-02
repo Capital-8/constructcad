@@ -174,6 +174,16 @@ The field at the top of the properties palette (*Search properties*) keeps the r
 
 With several elements of one category selected, the properties palette shows their *Type* and *Level* (*Base Constraint* for walls, columns, stairs, ramps and shafts) and the parameters they share: the walls' *Location Line*, the base offset, the *Top Constraint* (unconnected, or up to a level; walls made unconnected keep their height) with its offset or the *Unconnected Height*, sill height, overhang, rotation, *Structural*, *Room Bounding*, the walls' joins at their ends, flips, and the identity data (*Mark* and *Comments*). A value that differs among them shows *‹varies›* (an indeterminate box for on/off ones); choosing or typing one sets it on all of them in one undo step (the command `elements_set`; types through `elements_set_type`). A mixed selection shows how many of each category and *Delete*.
 
+## Groups
+
+*Modify → Group* (GP) groups the selected elements: picking one of them picks them all, so they move, copy and rotate together. A group has a name, unique in the project; *Group N* until it is renamed. With a group selected, Modify (and the right-click menu) shows a highlighted *Group* group:
+
+- **Edit Group** starts editing it: a pick takes one element alone, members included. **Add to Group** puts the selected elements into it (an element of another group leaves that one) and **Remove from Group** takes the selected members out; a group left empty is deleted. **Finish Group** ends the editing and selects the group again. Outside Edit Group, *Add to Group* also works on a selection that holds one group and other elements.
+- **Rename Group** opens a small dialog; the *Group* section at the top of the properties palette shows the name of the selected group, changed there too, and how many elements it holds.
+- **Place Group** places copies of it like a component: in a plan the copy follows the cursor and each click places one on the plan's level (Esc ends). Each copy is a new group named after the original with a number (*Kitchen 2*, *Kitchen 3*), which remembers the group it came from; the doors and windows of copied walls come along. Copies are independent: changing one does not change the others.
+
+The project browser lists the groups under **Groups**, by name with how many elements each holds. A click selects one; its right-click menu selects, places (in a plan), edits, renames, ungroups or deletes it (*Delete* takes its elements along; *Ungroup* keeps them). Commands: `group_create`, `group_rename`, `group_add`, `group_remove`, `group_ungroup`, `group_delete`, `group_place`, `groups_list`.
+
 ## Selecting in 3D views
 
 With the Select tool, a click picks the element under the pointer (Ctrl adds or removes it). Shift+drag draws a selection box, as in plans: dragged to the right it is a window and takes the elements wholly inside it; dragged to the left it is a crossing and also takes those it touches. Elements behind others count too; hidden ones do not. Ctrl keeps the current selection and adds to it. With *Dragging in 3D views selects* on in *Preferences → Drawing & navigation*, a plain left drag draws the box and Shift+drag orbits instead.
@@ -304,6 +314,14 @@ Curtain walls are walls of a curtain type (a project without one gets one from t
 - IFC export writes a niche as an `IfcOpeningElement` of predefined type `RECESS`, as deep as the niche, voiding its wall (`IfcRelVoidsElement`), with its sizes in the `ConstructCAD_Niche` property set. Import does not read niches back yet.
 - A niche that would overlap a door, a window or another niche of its wall cuts nothing. Niches are rectangular; arched tops, and pieces of their own (a shelf, a lining), are not available yet.
 
+## Wall openings
+
+*Architecture → Build → Wall Opening* (shortcut **WO**; also in *Modify | Walls* with walls selected) cuts a plain rectangular hole through a wall: a passage with no door leaf, window or frame. Click a wall in a plan (or in a 3D view) and the opening is placed there, previewed like a door. The first one brings a wall opening type, 90 × 210 cm from the floor (3'-0" × 7'-0" in imperial projects). The *Sill Height* field of the options bar sets the height of the bottom of the openings placed next, as for windows.
+
+- The properties palette has the opening's distance along the wall, its sill and head height, and its *Width* and *Height*. A wall opening's size is its type's: a new width or height gives that opening the wall opening type of its new size (made when there is none), so the other openings keep theirs. `wall_opening_create` (with `width`, `height`, `sill`), `wall_opening_set` and `wall_opening_type_create` do the same from the command line.
+- The wall opens through as it does for a door: it is split around the hole, its volume and area are less the hole's. Plans show a gap where the cut passes through the opening, with its head dashed along both faces (none when the opening runs up to the top of the wall); one wholly above the cut shows its jambs dashed across the wall. Elevations, sections and 3D views show the hole. It follows its wall, is copied, phased and deleted with it, and a schedule of the *Wall Openings* category lists each one with its size, sill and host.
+- IFC export writes a wall opening as an `IfcOpeningElement` (`OPENING`) voiding its wall, named after its type, with no filling, and its sizes in the `ConstructCAD_WallOpening` property set. Wall openings are rectangular; arched heads are not available yet.
+
 ## Shafts
 
 *Architecture → Floors & Roofs → Shaft* (`SF`) sketches the outline of a vertical opening (a duct chase, a lift or stair shaft, a light well) in a plan, like a floor's outline; it rises from its level to the highest level above (or a level or height set in its properties). A project without a shaft type gets one the first time.
@@ -338,6 +356,15 @@ The wall tool (*Architecture → Build → Wall*, `WA`) opens the **Modify | Pla
 - **Drawing**: click the points the wall passes through (they snap like any wall point; after the first one a typed length + Enter places the next). Click the last point again, double-click or press Enter or Esc to make the wall, in one undo step, as Esc ends a chain of straight walls; Backspace takes back the last point, and the next Esc leaves the tool. The tool stays on for the next wall. While drawing, the preview shows the wall's faces and its length; a curve that bends too tightly for the wall's thickness, has a corner or crosses itself is drawn in red with the place marked and the reason beside the cursor, and Enter then leaves the wall unmade and says why in the status bar (Esc says why too and drops the points).
 - **Editing**: a selected spline wall has a grip on each point it passes through; dragging one moves it with its handles (the curve keeps its direction there), in one undo step, and a curve that would make no wall is refused with the reason. The end grips stretch the curve's ends. Split cuts the curve where it is clicked and Offset copies it along the curve; the properties show its length (no arc angle).
 - Doors, windows and niches are not placed in spline walls yet (their tools say so over one), and trim, extend, align, an elevation profile and an attached top refuse them. A curved spline wall is no mirror axis.
+
+## Slanted walls
+
+A wall's properties have a *Cross-section* in the *Geometry* section: *Vertical* (the default) or *Slanted*. A slanted wall leans its whole body, every layer, by its *Angle from vertical* (degrees, at most 75 either way) about its base: a positive angle leans it toward its exterior face, a negative one toward its interior face. The layers keep their thicknesses measured horizontally, so the plan shows the wall as thick at any height; its volume is that of the upright wall and its area in schedules is measured up the slope. `wall_create` and `element_set` take `cross_section` and `slant_angle`.
+
+- **Views**: the 3D view, elevations and sections show the leaning body. A plan cuts the wall where it stands at the cut height (its section moved by the height times the tangent of the angle) and draws the foot of the face that leans out below the cut, with its ends, as projection.
+- **Doors, windows and niches** lean with the wall: they open or recess the leaning body.
+- **Joins**: walls join at their base as upright walls do; above it a slanted wall leans away from (or into) the walls it meets, with no cleanup.
+- Arc, spline and curtain walls, walls with an elevation profile or an attached top stand upright; a slanted wall takes no reinforcement or framing yet. The commands refuse these with the reason.
 
 ## Strip footings and ground beams
 

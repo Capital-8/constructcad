@@ -132,11 +132,23 @@ pub struct Project {
 }
 
 /// Elements kept together: selecting one selects them all. An element
-/// belongs to one group at most.
+/// belongs to one group at most; names are unique (the commands that name
+/// groups refuse a taken one) and a group is never empty.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     pub name: String,
     pub members: std::collections::BTreeSet<ElementId>,
+    /// The group this one was placed as a copy of (the first of a chain:
+    /// a copy of a copy names the original), while that group exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::GroupId>,
+}
+
+impl Group {
+    /// A group of `members` named `name`, placed from no other group.
+    pub fn new(name: String, members: std::collections::BTreeSet<ElementId>) -> Self {
+        Self { name, members, source: None }
+    }
 }
 
 impl Project {
@@ -1196,6 +1208,12 @@ impl Project {
         self.groups.iter().find(|(_, g)| g.members.contains(&id)).map(|(gid, _)| *gid)
     }
 
+    /// The group named `name` (trimmed).
+    pub fn group_named(&self, name: &str) -> Option<crate::GroupId> {
+        let name = name.trim();
+        self.groups.iter().find(|(_, g)| g.name == name).map(|(id, _)| *id)
+    }
+
     /// `ids` plus every member of the groups they belong to.
     pub fn with_groups(&self, ids: impl IntoIterator<Item = ElementId>) -> std::collections::BTreeSet<ElementId> {
         let mut out = std::collections::BTreeSet::new();
@@ -1599,6 +1617,7 @@ pub fn template_default(key: &str) -> &'static str {
         "tpl-conn-hot-water" => "Água quente",
         "tpl-comp-window" => "Janela",
         "tpl-comp-niche" => "Nicho",
+        "tpl-comp-wall-opening" => "Abertura",
         "tpl-param-sill" => "Peitoril",
         "tpl-piece-frame" => "Batente",
         "tpl-piece-leaf" => "Folha",

@@ -36,7 +36,7 @@ cargo run -p cc_ifc --example export_ifc -- examples/casa_simples.ccad out.ifc
 python scripts/validate_ifc.py out.ifc
 ```
 
-CI (`.github/workflows/ci.yml`) runs fmt, clippy + tests (`cargo nextest run --profile ci`, then the doctests with `cargo test --doc`) on Linux (x86_64 and arm64)/Windows/macOS, clippy and tests of the crates with an `rvt` feature with it on (Linux), the IFC validation job (exports `examples/casa_simples.ccad`, `crates/cc_ifc/tests/fixtures/features.ccad`, `structure.ccad`, `mep.ccad`, `arcs.ccad`, `roofs.ccad`, `roof_joins.ccad`, `phases.ccad`, `topography.ccad`, `curtains.ccad`, `profiles.ccad`, `connections.ccad`, `wall_profiles.ccad`, `spline_walls.ccad`, `attached_walls.ccad` and `pipes.ccad`), and a DCO check on PRs: commits must be signed off (`git commit -s`).
+CI (`.github/workflows/ci.yml`) runs fmt, clippy + tests (`cargo nextest run --profile ci`, then the doctests with `cargo test --doc`) on Linux (x86_64 and arm64)/Windows/macOS, clippy and tests of the crates with an `rvt` feature with it on (Linux), the IFC validation job (exports `examples/casa_simples.ccad`, `crates/cc_ifc/tests/fixtures/features.ccad`, `structure.ccad`, `mep.ccad`, `arcs.ccad`, `roofs.ccad`, `roof_joins.ccad`, `phases.ccad`, `topography.ccad`, `curtains.ccad`, `profiles.ccad`, `connections.ccad`, `wall_profiles.ccad`, `spline_walls.ccad`, `slanted_walls.ccad`, `attached_walls.ccad` and `pipes.ccad`), and a DCO check on PRs: commits must be signed off (`git commit -s`).
 
 ## Architecture
 
@@ -61,9 +61,9 @@ The crates in one line each:
 
 The detailed notes (types, functions, invariants, commands and app entry points of each feature) live in `docs/architecture/`, one file per area. **Before working on a feature, read the file that covers it** (or search the folder for the type or command name). **When a change adds or alters a feature, update its bullet there** (a new feature gets a new bullet in the file of its area), and add the topic to this list; do not put feature details in this file, which must stay under 40,000 characters.
 
-- [`docs/architecture/core.md`](docs/architecture/core.md) — cc_core, Components, Component reference planes and dimensions, cc_engine, Measurement systems, Visual programming graphs, cc_plugins, Plugin development, cc_cli, Material libraries.
+- [`docs/architecture/core.md`](docs/architecture/core.md) — cc_core, Components, Component reference planes and dimensions, cc_engine, Groups, Measurement systems, Visual programming graphs, cc_plugins, Plugin development, cc_cli, Material libraries.
 - [`docs/architecture/geometry.md`](docs/architecture/geometry.md) — cc_geom, cc_render, Joined pieces.
-- [`docs/architecture/walls.md`](docs/architecture/walls.md) — Curtain walls, Wall profiles, Spline walls, Niches, Wall flip, Wall draw shapes. 
+- [`docs/architecture/walls.md`](docs/architecture/walls.md) — Curtain walls, Wall profiles, Spline walls, Slanted walls, Niches, Wall openings, Wall flip, Wall draw shapes. 
 - [`docs/architecture/elements.md`](docs/architecture/elements.md) — Sketches, Roof coverings and framing, Roof joins, Conceptual masses, Terrain, Building pads, Shafts, Swept profiles.
 - [`docs/architecture/structure.md`](docs/architecture/structure.md) — Piles and pile caps, Structural profiles, Structure by material, Steel buildings, Member hosts and trusses, Bracing, Wall framing, Connections, Analytical model.
 - [`docs/architecture/reinforcement.md`](docs/architecture/reinforcement.md) — Bar marks and bending schedule, Reinforcement in plans, elevations and sections, Wall reinforcement, Slab reinforcement, Strip footings with a beam and curved rafts, Pile caps and piles.

@@ -174,6 +174,16 @@ O campo no topo da paleta de propriedades (*Buscar propriedade*) mantém as linh
 
 Com vários elementos de uma categoria selecionados, a paleta de propriedades mostra *Tipo* e *Nível* (*Restrição de base* em paredes, pilares, escadas, rampas e shafts) e os parâmetros que eles têm em comum: a *Linha de localização* das paredes, o deslocamento da base, a *Restrição superior* (desconectada, ou até um nível; paredes que passam a desconectadas mantêm a altura) com seu deslocamento ou a *Altura desconectada*, peitoril, beiral, rotação, *Estrutural*, *Delimita ambientes*, a união das paredes nas pontas, inversões e os dados de identidade (*Marca* e *Comentários*). Um valor que difere entre eles aparece como *‹vários›* (uma caixa indeterminada nos de ligar e desligar); escolher ou digitar um valor o aplica a todos num só passo de desfazer (o comando `elements_set`; tipos por `elements_set_type`). Uma seleção de categorias diferentes mostra quantos há de cada uma e *Excluir*.
 
+## Grupos
+
+*Modificar → Agrupar* (GP) agrupa os elementos selecionados: escolher um deles escolhe todos, de modo que se movem, copiam e giram juntos. Um grupo tem um nome, único no projeto; *Grupo N* até ser renomeado. Com um grupo selecionado, a aba Modificar (e o menu do clique direito) mostra um grupo *Grupo* destacado:
+
+- **Editar grupo** inicia a edição: um clique escolhe um elemento sozinho, membros inclusive. **Adicionar ao grupo** coloca nele os elementos selecionados (um elemento de outro grupo sai daquele) e **Retirar do grupo** tira os membros selecionados; um grupo que fica vazio é excluído. **Concluir grupo** encerra a edição e seleciona o grupo de novo. Fora da edição, *Adicionar ao grupo* também funciona numa seleção que tem um grupo e outros elementos.
+- **Renomear grupo** abre uma pequena caixa de diálogo; a seção *Grupo* no alto das propriedades mostra o nome do grupo selecionado, que também pode ser mudado ali, e quantos elementos ele tem.
+- **Inserir grupo** insere cópias dele como um componente: numa planta a cópia acompanha o cursor e cada clique insere uma no nível da planta (Esc encerra). Cada cópia é um novo grupo com o nome do original e um número (*Cozinha 2*, *Cozinha 3*), que guarda o grupo de onde veio; as portas e janelas das paredes copiadas vêm junto. As cópias são independentes: mudar uma não muda as outras.
+
+O navegador de projeto lista os grupos em **Grupos**, pelo nome com quantos elementos cada um tem. Um clique seleciona o grupo; o menu do clique direito seleciona, insere (numa planta), edita, renomeia, desagrupa ou exclui (*Excluir* leva os elementos junto; *Desagrupar* os mantém). Comandos: `group_create`, `group_rename`, `group_add`, `group_remove`, `group_ungroup`, `group_delete`, `group_place`, `groups_list`.
+
 ## Selecionar em vistas 3D
 
 Com a ferramenta Selecionar, um clique escolhe o elemento sob o cursor (Ctrl soma ou retira). Shift+arrastar desenha uma caixa de seleção, como nas plantas: arrastada para a direita é uma janela e pega os elementos inteiramente dentro dela; para a esquerda é um cruzamento e pega também os que ela toca. Elementos atrás de outros contam; os ocultos, não. Ctrl mantém a seleção atual e soma a ela. Com *Arrastar na vista 3D seleciona* ligado em *Preferências → Desenho e navegação*, arrastar com o botão esquerdo desenha a caixa e Shift+arrastar orbita.
@@ -304,6 +314,14 @@ Cortinas de vidro são paredes de um tipo cortina (um projeto sem tipo cortina g
 - A exportação IFC grava o nicho como um `IfcOpeningElement` de tipo predefinido `RECESS`, com a profundidade do nicho, abrindo a parede (`IfcRelVoidsElement`), e as medidas no conjunto de propriedades `ConstructCAD_Niche`. A importação ainda não lê nichos de volta.
 - Um nicho que se sobreporia a uma porta, a uma janela ou a outro nicho da mesma parede não corta nada. Os nichos são retangulares; topo em arco e peças próprias (prateleira, forro) ainda não estão disponíveis.
 
+## Aberturas em parede
+
+*Arquitetura → Construir → Abertura em parede* (atalho **WO**; também em *Modificar | Paredes* com paredes selecionadas) abre um vão retangular que atravessa a parede: uma passagem sem folha de porta, janela nem batente. Clique numa parede em planta (ou numa vista 3D) e a abertura é inserida ali, com a prévia de uma porta. A primeira traz um tipo de abertura em parede, de 90 × 210 cm a partir do piso (3'-0" × 7'-0" em projetos imperiais). O campo *Peitoril* da barra de opções define a altura da base das próximas aberturas, como nas janelas.
+
+- A paleta de propriedades tem a distância da abertura ao longo da parede, o peitoril e a altura da verga, e a *Largura* e a *Altura*. As medidas de uma abertura são as do seu tipo: uma nova largura ou altura dá a essa abertura o tipo de abertura em parede da nova medida (criado se não houver), e as demais aberturas mantêm as suas. `wall_opening_create` (com `width`, `height`, `sill`), `wall_opening_set` e `wall_opening_type_create` fazem o mesmo pela linha de comando.
+- A parede é atravessada como numa porta: é dividida em volta do vão, e o volume e a área descontam o vão. As plantas mostram a interrupção onde o corte passa pela abertura, com a verga tracejada nas duas faces (nenhuma quando a abertura vai até o topo da parede); uma abertura toda acima do corte mostra os batentes tracejados através da parede. Elevações, cortes e vistas 3D mostram o vão. Ela acompanha a parede, é copiada, faseada e excluída com ela, e um quantitativo da categoria *Aberturas em parede* lista cada uma com medidas, peitoril e parede.
+- A exportação IFC escreve a abertura como um `IfcOpeningElement` (`OPENING`) que vaza a parede, com o nome do tipo, sem preenchimento, e as medidas no conjunto de propriedades `ConstructCAD_WallOpening`. As aberturas são retangulares; vergas em arco ainda não estão disponíveis.
+
 ## Shafts
 
 *Arquitetura → Pisos e coberturas → Shaft* (`SF`) esboça em planta o contorno de uma abertura vertical (um shaft de instalações, um poço de elevador ou de escada, um vazio de iluminação), como o contorno de um piso; ela sobe do seu nível até o nível mais alto acima (ou até um nível ou altura definidos nas propriedades). Um projeto sem tipo de shaft ganha um na primeira vez.
@@ -338,6 +356,15 @@ A ferramenta de parede (*Arquitetura → Construir → Parede*, `WA`) abre a aba
 - **Desenho**: clique os pontos por onde a parede passa (eles se prendem como qualquer ponto de parede; depois do primeiro, um comprimento digitado + Enter coloca o próximo). Clique de novo no último ponto, dê um duplo clique ou tecle Enter ou Esc para criar a parede, num passo de desfazer, como Esc termina uma sequência de paredes retas; Backspace remove o último ponto, e o Esc seguinte sai da ferramenta. A ferramenta continua ativa para a próxima parede. Durante o desenho, a prévia mostra as faces da parede e o seu comprimento; uma curva que dobra demais para a espessura da parede, tem um canto ou cruza a si mesma aparece em vermelho, com o lugar marcado e o motivo ao lado do cursor, e o Enter então não cria a parede e diz por quê na barra de status (o Esc também diz por quê e descarta os pontos).
 - **Edição**: uma parede em spline selecionada tem uma alça em cada ponto por onde passa; arrastar uma move o ponto com as suas alças de tangência (a curva mantém a direção ali), num passo de desfazer, e uma curva que não daria parede é recusada com o motivo. As alças das extremidades esticam as pontas da curva. Dividir corta a curva onde ela é clicada e Deslocar a copia ao longo da curva; as propriedades mostram o comprimento (sem ângulo de arco).
 - Portas, janelas e nichos ainda não são colocados em paredes em spline (as ferramentas avisam ao passar sobre uma), e aparar, estender, alinhar, perfil de elevação e topo preso as recusam. Uma parede em spline curva não serve de eixo de espelhamento.
+
+## Paredes inclinadas
+
+As propriedades de uma parede têm uma *Seção transversal* na seção *Geometria*: *Vertical* (o padrão) ou *Inclinada*. Uma parede inclinada inclina o corpo todo, todas as camadas, pelo seu *Ângulo a partir da vertical* (graus, no máximo 75 para cada lado) em torno da base: um ângulo positivo a inclina para a face externa, um negativo para a face interna. As camadas mantêm as espessuras medidas na horizontal, de modo que a planta mostra a parede com a mesma espessura em qualquer altura; o volume é o da parede vertical e a área nas tabelas é medida ao longo da inclinação. `wall_create` e `element_set` recebem `cross_section` e `slant_angle`.
+
+- **Vistas**: a vista 3D, as elevações e os cortes mostram o corpo inclinado. A planta corta a parede onde ela está na altura de corte (a seção deslocada pela altura vezes a tangente do ângulo) e desenha em projeção o pé da face que se projeta abaixo do corte, com as extremidades.
+- **Portas, janelas e nichos** se inclinam com a parede: abrem ou rebaixam o corpo inclinado.
+- **Uniões**: as paredes se unem na base como as verticais; acima dela uma parede inclinada se afasta (ou entra) das paredes que encontra, sem limpeza.
+- Paredes em arco, em spline e paredes-cortina, paredes com perfil de elevação ou topo anexado ficam verticais; uma parede inclinada ainda não recebe armadura nem estruturação. Os comandos recusam esses casos dizendo o motivo.
 
 ## Sapatas corridas e vigas baldrame
 

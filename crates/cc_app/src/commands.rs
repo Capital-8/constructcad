@@ -224,6 +224,18 @@ pub enum UiCommand {
     RemovePaint,
     Group,
     Ungroup,
+    /// Edit the selected group: its members can be picked one by one.
+    EditGroup,
+    /// End Edit Group.
+    FinishGroup,
+    /// Put the selected elements into the group (the one being edited, or
+    /// the one the selection touches).
+    AddToGroup,
+    /// Take the selected members out of the group being edited.
+    RemoveFromGroup,
+    RenameGroup,
+    /// Place copies of the selected group with clicks.
+    PlaceGroup,
     /// Explode the selected imported drawing into native 2D elements.
     Explode,
     Pin,
@@ -306,11 +318,12 @@ pub const DEVICE_TOOLS: [cc_core::DeviceKind; 4] = [
 ];
 
 /// Model categories placed by a tool of their own (dimensions and text have their own commands).
-const PLACED: [Category; 26] = [
+const PLACED: [Category; 27] = [
     Category::Wall,
     Category::Door,
     Category::Window,
     Category::Niche,
+    Category::WallOpening,
     Category::Floor,
     Category::Ceiling,
     Category::Roof,
@@ -472,6 +485,12 @@ impl UiCommand {
             RemovePaint,
             Group,
             Ungroup,
+            EditGroup,
+            FinishGroup,
+            AddToGroup,
+            RemoveFromGroup,
+            RenameGroup,
+            PlaceGroup,
             Explode,
             Pin,
             Unpin,
@@ -684,6 +703,12 @@ impl UiCommand {
             JoinGeometry => Icon::JoinGeometry,
             Group => Icon::Group,
             Ungroup => Icon::Ungroup,
+            EditGroup => Icon::GroupEdit,
+            FinishGroup => Icon::Finish,
+            AddToGroup => Icon::GroupAdd,
+            RemoveFromGroup => Icon::GroupRemove,
+            RenameGroup => Icon::Rename,
+            PlaceGroup => Icon::Group,
             Explode => Icon::Explode,
             UnjoinGeometry => Icon::UnjoinGeometry,
             JoinRoof | UnjoinRoof => Icon::RoofJoin,
@@ -760,6 +785,7 @@ impl UiCommand {
             | MepSchedules
             | PanelDiagram
             | NewTitleBlock
+            | PlaceGroup
             | CreateDetailComponent => Some(Badge::New),
             ImportIfc | ImportCad | ImportImage | ImportSkp | ImportObj | ImportGltf | LoadComponent => {
                 Some(Badge::Import)
@@ -921,6 +947,12 @@ impl UiCommand {
             JoinGeometry => t!("tool-join-geometry"),
             Group => t!("action-group"),
             Ungroup => t!("action-ungroup"),
+            EditGroup => t!("action-edit-group"),
+            FinishGroup => t!("action-finish-group"),
+            AddToGroup => t!("action-add-to-group"),
+            RemoveFromGroup => t!("action-remove-from-group"),
+            RenameGroup => t!("action-rename-group"),
+            PlaceGroup => t!("action-place-group"),
             Explode => t!("action-explode"),
             UnjoinGeometry => t!("tool-unjoin-geometry"),
             JoinRoof => t!("tool-join-roof"),
@@ -1171,6 +1203,12 @@ impl UiCommand {
             JoinGeometry => t!("cmd-desc-join-geometry"),
             Group => t!("cmd-desc-group"),
             Ungroup => t!("cmd-desc-ungroup"),
+            EditGroup => t!("cmd-desc-edit-group"),
+            FinishGroup => t!("cmd-desc-finish-group"),
+            AddToGroup => t!("cmd-desc-add-to-group"),
+            RemoveFromGroup => t!("cmd-desc-remove-from-group"),
+            RenameGroup => t!("cmd-desc-rename-group"),
+            PlaceGroup => t!("cmd-desc-place-group"),
             Explode => t!("cmd-desc-explode"),
             UnjoinGeometry => t!("cmd-desc-unjoin-geometry"),
             JoinRoof => t!("cmd-desc-join-roof"),
@@ -1281,6 +1319,7 @@ impl UiCommand {
             Place(Category::Wall) => "WA",
             Place(Category::Door) => "DR",
             Place(Category::Window) => "WN",
+            Place(Category::WallOpening) => "WO",
             Place(Category::Floor) => "SB",
             Place(Category::Ceiling) => "FO",
             Place(Category::Roof) => "TE",
@@ -1388,6 +1427,7 @@ impl UiCommand {
             Place(Category::Door) => "door_create",
             Place(Category::Window) => "window_create",
             Place(Category::Niche) => "niche_create",
+            Place(Category::WallOpening) => "wall_opening_create",
             Place(Category::Floor) => "floor_create",
             Place(Category::Ceiling) => "ceiling_create",
             Place(Category::Roof) => "roof_create",
@@ -1487,6 +1527,10 @@ impl UiCommand {
             Measure => "measure",
             Group => "group_create",
             Ungroup => "group_ungroup",
+            AddToGroup => "group_add",
+            RemoveFromGroup => "group_remove",
+            RenameGroup => "group_rename",
+            PlaceGroup => "group_place",
             Explode => "cad_explode",
             UnjoinGeometry => "geometry_unjoin",
             JoinRoof => "roof_join",
@@ -1630,7 +1674,7 @@ impl UiCommand {
             Place(Category::Pad) if !actions::terrain_on_level(state) => Some(t!("why-no-terrain")),
             // Valves go on pipes.
             Place(Category::Valve) if project.elements_of(Category::Pipe).next().is_none() => Some(t!("why-no-pipes")),
-            // A project without a ramp, mass, sweep, shaft, terrain, pad, cable tray or valve type gets
+            // A project without a ramp, mass, sweep, shaft, terrain, pad, cable tray, valve or wall opening type gets
             // one when the tool starts.
             Place(category)
                 if !matches!(
@@ -1643,6 +1687,7 @@ impl UiCommand {
                         | Category::Pad
                         | Category::CableTray
                         | Category::Valve
+                        | Category::WallOpening
                 ) && Tool::for_category(project, category).is_none() =>
             {
                 Some(t!("msg-no-type"))
@@ -1713,6 +1758,14 @@ impl UiCommand {
                 Some(t!("why-select-mass"))
             }
             Ungroup if !state.selection.iter().any(|id| project.group_of(*id).is_some()) => Some(t!("why-no-group")),
+            EditGroup | RenameGroup | PlaceGroup if crate::group_ui::target(state).is_none() => {
+                Some(t!("why-no-group"))
+            }
+            EditGroup if crate::group_ui::editing(state).is_some() => Some(t!("why-group-editing")),
+            PlaceGroup if state.active_level().is_none() => Some(t!("msg-plan-only")),
+            FinishGroup if crate::group_ui::editing(state).is_none() => Some(t!("why-group-not-editing")),
+            AddToGroup => crate::group_ui::add_refusal(state),
+            RemoveFromGroup => crate::group_ui::remove_refusal(state),
             Explode if crate::cad_ui::selected_import(state).is_none() => Some(t!("why-select-cad")),
             Paste if state.clipboard.is_empty() => Some(t!("why-clipboard-empty")),
             CreateSimilar if similar_tool(state).is_none() => Some(t!("why-create-similar")),
@@ -1852,6 +1905,8 @@ impl UiCommand {
             Paint => *tool == Tool::Paint { remove: false },
             RemovePaint => *tool == Tool::Paint { remove: true },
             Paste => *tool == Tool::Paste,
+            PlaceGroup => matches!(tool, Tool::PlaceGroup { .. }),
+            EditGroup => crate::group_ui::editing(state).is_some(),
             MatchType => *tool == Tool::MatchType,
             Demolish => *tool == Tool::Demolish,
             CurtainGrid => *tool == Tool::CurtainGrid,
@@ -1907,6 +1962,7 @@ fn place_label(category: Category) -> String {
         Category::Door => t!("tool-door"),
         Category::Window => t!("tool-window"),
         Category::Niche => t!("tool-niche"),
+        Category::WallOpening => t!("tool-wall-opening"),
         Category::Floor => t!("tool-floor"),
         Category::Ceiling => t!("tool-ceiling"),
         Category::Roof => t!("tool-roof"),
@@ -1963,6 +2019,7 @@ fn place_description(category: Category) -> String {
         Category::Door => t!("cmd-desc-door"),
         Category::Window => t!("cmd-desc-window"),
         Category::Niche => t!("cmd-desc-niche"),
+        Category::WallOpening => t!("cmd-desc-wall-opening"),
         Category::Floor => t!("cmd-desc-floor"),
         Category::Ceiling => t!("cmd-desc-ceiling"),
         Category::Roof => t!("cmd-desc-roof"),
@@ -2110,7 +2167,9 @@ pub fn contextual(state: &AppState) -> Vec<(String, Vec<UiCommand>)> {
             list.push(EditBoundary);
         }
         list.extend_from_slice(match category {
-            Category::Wall => &[FlipWalls, AttachTop, DetachTop, EditWallProfile, ResetWallProfile][..],
+            Category::Wall => {
+                &[FlipWalls, AttachTop, DetachTop, EditWallProfile, ResetWallProfile, Place(Category::WallOpening)][..]
+            }
             Category::Roof => &[JoinRoof, UnjoinRoof],
             Category::Grid => &[AlignGridEnds],
             Category::Sweep => &[EditProfile],
@@ -2131,6 +2190,12 @@ pub fn contextual(state: &AppState) -> Vec<(String, Vec<UiCommand>)> {
         if !list.is_empty() {
             groups.push((actions::t_category(category), list));
         }
+    }
+    // The group being edited, or the one the selection touches.
+    if crate::group_ui::editing(state).is_some() {
+        groups.push((t!("group-group"), vec![FinishGroup, AddToGroup, RemoveFromGroup, RenameGroup]));
+    } else if crate::group_ui::target(state).is_some() {
+        groups.push((t!("group-group"), vec![EditGroup, AddToGroup, RenameGroup, PlaceGroup]));
     }
     if crate::title_block_env::sheet_title_block(state).is_some() {
         groups.push((t!("prop-title-block"), vec![EditTitleBlock]));
@@ -2332,6 +2397,12 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
             actions::new_schedule(state, Category::Beam);
         }
         Ungroup => crate::actions::ungroup_selection(state),
+        EditGroup => crate::group_ui::edit_target(state),
+        FinishGroup => crate::group_ui::finish(state),
+        AddToGroup => crate::group_ui::add_selection(state),
+        RemoveFromGroup => crate::group_ui::remove_selection(state),
+        RenameGroup => crate::group_ui::rename_target(state),
+        PlaceGroup => crate::group_ui::place_target(state),
         Explode => crate::cad_ui::explode_selected(state),
         Dimension(mode) => {
             if let Some(Tool::Dimension { type_id, .. }) = Tool::for_category(state.project(), Category::Dimension) {

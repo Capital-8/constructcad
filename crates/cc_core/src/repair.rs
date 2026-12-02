@@ -24,7 +24,9 @@ fn top_ok(top: WallTop) -> bool {
 fn element_is_valid(e: &Element) -> bool {
     match &e.kind {
         ElementKind::Wall(w) => finite(&[w.base_offset, w.height]) && finite_points(&[w.start, w.end]) && top_ok(w.top),
-        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => finite(&[h.offset, h.sill_height]),
+        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
+            finite(&[h.offset, h.sill_height])
+        }
         ElementKind::Floor(f) => f.height_offset.is_finite() && f.boundary.len() >= 3 && finite_points(&f.boundary),
         ElementKind::Ceiling(c) => c.height_offset.is_finite() && c.boundary.len() >= 3 && finite_points(&c.boundary),
         ElementKind::Roof(r) => {
@@ -473,7 +475,10 @@ impl Project {
                     let level_ok = self.level(e.level).is_some();
                     let host_ok = match &e.kind {
                         // A spline wall hosts none yet.
-                        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => {
+                        ElementKind::Door(h)
+                        | ElementKind::Window(h)
+                        | ElementKind::Niche(h)
+                        | ElementKind::WallOpening(h) => {
                             self.element(h.host).and_then(|w| w.as_wall()).is_some_and(|w| w.spline.is_none())
                         }
                         // Wall bars in walls, slab bars in floors and foundation
@@ -645,6 +650,14 @@ impl Project {
         let before = self.groups.len();
         self.groups.retain(|_, g| !g.members.is_empty());
         repairs += before - self.groups.len();
+        // A copy's source is another group that exists.
+        let group_ids: std::collections::BTreeSet<crate::GroupId> = self.groups.keys().copied().collect();
+        for (id, group) in self.groups.iter_mut() {
+            if group.source.is_some_and(|s| s == *id || !group_ids.contains(&s)) {
+                group.source = None;
+                repairs += 1;
+            }
+        }
         // Component overrides and imported properties must be finite.
         for e in self.elements.values_mut() {
             if let ElementKind::Component(c) = &mut e.kind {
@@ -819,6 +832,8 @@ impl Project {
                 repairs += 1;
             }
         }
+        // Slanted walls: an angle past the limit is reset; a wall that cannot lean stands upright.
+        repairs += self.repair_wall_slants();
         // Systems: circuits fed by a missing board lose it, voltages are positive;
         // elements drop references to missing systems (a pipe keeps one system).
         for system in self.systems.values_mut() {
@@ -1251,6 +1266,47 @@ fn repair_scripted(def: &mut crate::ComponentDef) -> usize {
 mod tests {
     use crate::{Category, Element, ElementId, ElementKind, Hosted, Project, ProjectField, Wall};
     use glam::DVec2;
+
+    #[test]
+    fn group_sources_that_are_gone_or_themselves_are_dropped() {
+        let mut p = Project::from_template();
+        let level = p.levels[0].id;
+        let type_id = p.default_type(Category::Wall).unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let id = ElementId(p.alloc_id());
+            let e = Element {
+                id,
+                level,
+                type_id,
+                mark: String::new(),
+                comments: String::new(),
+                kind: ElementKind::Wall(Wall::default()),
+                uid: Default::default(),
+                phase_created: Default::default(),
+                phase_demolished: None,
+                design_option: None,
+                paints: Vec::new(),
+                plugin_data: Default::default(),
+            };
+            p.elements.insert(id, e);
+            ids.push(id);
+        }
+        assert_eq!(p.repair(), 0);
+        let (a, b) = (crate::GroupId(p.alloc_id()), crate::GroupId(p.alloc_id()));
+        let mut first = crate::Group::new("A".into(), [ids[0]].into_iter().collect());
+        first.source = Some(a);
+        let mut second = crate::Group::new("B".into(), [ids[1]].into_iter().collect());
+        second.source = Some(crate::GroupId(u64::MAX));
+        p.groups.insert(a, first);
+        p.groups.insert(b, second);
+        assert_eq!(p.repair(), 2);
+        assert!(p.groups.values().all(|g| g.source.is_none()));
+        // A source that exists stays.
+        p.groups.get_mut(&b).unwrap().source = Some(a);
+        assert_eq!(p.repair(), 0);
+        assert_eq!(p.groups[&b].source, Some(a));
+    }
 
     #[test]
     fn project_fields_drop_empty_and_repeated_names() {

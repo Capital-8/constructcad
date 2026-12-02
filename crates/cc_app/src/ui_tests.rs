@@ -472,6 +472,19 @@ fn ribbon_buttons_are_accessible() {
     for node in harness.query_all_by_role(Role::Button) {
         found.insert(node.accesskit_node().label().unwrap_or_default());
     }
+    // A selected group, and the group being edited, add the Group commands.
+    for edit in [false, true] {
+        let (mut state, g) = grouped_state();
+        crate::group_ui::select(&mut state, g);
+        if edit {
+            crate::group_ui::edit(&mut state, g);
+        }
+        state.ribbon_tab = RibbonTab::Modify;
+        let harness = ribbon_harness(state, 2400.0);
+        for node in harness.query_all_by_role(Role::Button) {
+            found.insert(node.accesskit_node().label().unwrap_or_default());
+        }
+    }
     let state = sample_state();
     // Zoom to Fit lives in each view's bar (and ZE), not in a tab.
     let hidden = [UiCommand::CommandPalette, UiCommand::ToggleRibbon, UiCommand::ZoomFit];
@@ -862,6 +875,56 @@ fn the_niche_tool_takes_a_sill_and_the_door_tool_none() {
     harness.run();
     assert!(harness.query_by_label(&t!("prop-sill")).is_none());
     assert!(harness.query_by_label(&t!("prop-flip-hand")).is_some(), "the door's options are there");
+}
+
+/// Issue #567: the Wall Opening button of the ribbon picks the tool (making
+/// the project's first wall opening type), a click on a wall places a hole
+/// there, and its width typed in the palette resizes that opening alone.
+#[test]
+fn the_wall_opening_tool_places_holes_resized_in_the_palette() {
+    use cc_core::Category;
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Architecture;
+    assert!(state.project().default_type(Category::WallOpening).is_none());
+    let mut harness = ribbon_harness(state, 1600.0);
+    let label = crate::commands::UiCommand::Place(Category::WallOpening).label(harness.state());
+    assert_eq!(label, t!("tool-wall-opening"));
+    harness.get_by_role_and_label(Role::Button, &label).click();
+    harness.run();
+    let state = harness.state_mut();
+    let ty = state.project().default_type(Category::WallOpening).expect("a wall opening type was made");
+    assert!(
+        matches!(state.tool, crate::tools::Tool::Hosted { category: Category::WallOpening, type_id } if type_id == ty)
+    );
+    let sill = place_and_read_sill(state);
+    assert!(sill.abs() < 1e-9, "from the floor: {sill}");
+    let placed = state.selection.iter().next().copied().unwrap();
+    assert!(matches!(state.project().element(placed).unwrap().kind, cc_core::ElementKind::WallOpening(_)));
+    let host = state.project().element(placed).and_then(|e| e.as_hosted()).unwrap().host;
+    assert!(state.session.geometry().walls[&host].openings.iter().any(|o| o.element == placed));
+
+    // The palette: no hand or facing, the width typed in.
+    let mut state = std::mem::replace(harness.state_mut(), sample_state());
+    state.set_tool(crate::tools::Tool::Select);
+    state.selection = [placed].into_iter().collect();
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    assert!(harness.query_by_label(&t!("prop-flip-hand")).is_none());
+    let width = length_with_unit(harness.state(), 0.9);
+    let field = harness.query_all_by_role(Role::SpinButton).find(|n| n.value().as_deref() == Some(width.as_str()));
+    field.unwrap_or_else(|| panic!("a width field showing {width}")).focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::SpinButton).find(|n| n.is_focused()).unwrap().type_text(&length_text(1.2));
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let state = harness.state_mut();
+    let new_type = state.project().element(placed).unwrap().type_id;
+    assert_ne!(new_type, ty, "a type of the new size");
+    let (w, h) = state.project().element_type(new_type).and_then(|t| t.opening_size()).unwrap();
+    assert!((w - 1.2).abs() < 1e-9 && (h - 2.1).abs() < 1e-9, "{w} x {h}");
 }
 
 /// The options bar of the window and niche tools, written as PNG files to
@@ -5290,6 +5353,16 @@ fn every_dialog_keeps_its_body_inside() {
         ("obj import".into(), Box::new(|s| s.dialogs.obj_import = Some(std::path::PathBuf::from("a model.obj")))),
         ("gltf import".into(), Box::new(|s| s.dialogs.obj_import = Some(std::path::PathBuf::from("a model.glb")))),
         ("grid frame".into(), Box::new(crate::grid_frame_ui::open)),
+        (
+            "group rename".into(),
+            Box::new(|s| {
+                let g = make_group(s, "A group with a rather long name to rename");
+                crate::group_ui::open_rename(s, g);
+                if let Some(d) = s.dialogs.group_rename.as_mut() {
+                    d.error = Some(t!("msg-group-name-taken", "name" => d.name.clone()));
+                }
+            }),
+        ),
         ("steel building".into(), Box::new(crate::steel_building_ui::open)),
         (
             "wall framing".into(),
@@ -8126,6 +8199,51 @@ fn a_spline_walls_palette_shows_its_length_only() {
     assert!(harness.query_by_label(&t!("section-wall-profile")).is_none());
 }
 
+/// Issue #546: a wall's palette picks its cross-section; slanted, it shows
+/// its angle from the vertical, which leans the wall.
+#[test]
+fn a_walls_palette_slants_it() {
+    use cc_core::wall_slant::CrossSection;
+    let mut state = sample_state();
+    let level = state.project().levels[0].id.0;
+    let args = serde_json::json!({"level": level, "start": [100, 110], "end": [106, 110]});
+    let wall = cc_core::ElementId(state.session.execute("wall_create", args).unwrap()["id"].as_u64().unwrap());
+    state.set_tool(crate::tools::Tool::Select);
+    state.selection = [wall].into_iter().collect();
+    let the_wall =
+        |h: &Harness<'static, AppState>| h.state().project().element(wall).unwrap().as_wall().unwrap().clone();
+    let mut harness = wall_palette_harness(state);
+    harness.run();
+    // The angle reads `0.0°` (half-degree steps); the arc angle `0°`.
+    let zero_spins = |h: &Harness<'static, AppState>| {
+        h.query_all_by_role(Role::SpinButton).filter(|n| n.value().as_deref() == Some("0.0°")).count()
+    };
+    let before = zero_spins(&harness);
+
+    let vertical = t!("wall-section-vertical");
+    let combo = harness.query_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(vertical.as_str()));
+    combo.expect("the cross-section combo").click();
+    harness.run();
+    harness.get_by_label(&t!("wall-section-slanted")).click();
+    harness.run();
+    assert_eq!(the_wall(&harness).cross_section, CrossSection::Slanted);
+    assert_eq!((before, zero_spins(&harness)), (0, 1), "the angle row");
+    // Type an angle into it.
+    harness
+        .query_all_by_role(Role::SpinButton)
+        .find(|n| n.value().as_deref() == Some("0.0°"))
+        .expect("the angle")
+        .focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::SpinButton).find(|n| n.is_focused()).unwrap().type_text("12");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let w = the_wall(&harness);
+    assert!((w.slant_angle - 12.0).abs() < 1e-9 && w.is_slanted(), "{}", w.slant_angle);
+    assert!(harness.state().session.geom().walls[&wall].slant > 0.2);
+}
+
 /// Trim/extend refuses a spline wall with the localized reason in the status bar.
 #[test]
 fn trimming_a_spline_wall_says_why_not() {
@@ -9601,4 +9719,123 @@ fn home_components_open_in_the_component_environment() {
     harness.run();
     assert!(harness.state().dialogs.new_component.is_some() && !harness.state().show_home);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two walls of the sample grouped as `name`.
+fn make_group(state: &mut AppState, name: &str) -> cc_core::GroupId {
+    let walls: Vec<u64> = state.project().elements_of(cc_core::Category::Wall).map(|e| e.id.0).take(2).collect();
+    let out = state.session.execute("group_create", serde_json::json!({"ids": walls, "name": name})).unwrap();
+    cc_core::GroupId(out["id"].as_u64().unwrap())
+}
+
+/// The sample with a group of two walls named "Pair".
+fn grouped_state() -> (AppState, cc_core::GroupId) {
+    let mut state = sample_state();
+    let g = make_group(&mut state, "Pair");
+    (state, g)
+}
+
+/// The project browser lists the groups (issue #568): a click selects one,
+/// its menu renames it (in a dialog) and deletes it with its elements.
+#[test]
+fn the_browser_lists_groups_and_their_menu_acts_on_them() {
+    let (state, g) = grouped_state();
+    let mut harness = themed_harness(state, egui::vec2(400.0, 1400.0), egui::Theme::Light, |ui, state| {
+        egui::ScrollArea::vertical().show(ui, |ui| crate::browser::show(ui, state));
+        crate::dialogs::show(ui.ctx(), state);
+    });
+    harness.run();
+    assert!(harness.query_by_label(&format!("{}  ", t!("browser-groups"))).is_some(), "the Groups node");
+    harness.get_by_label("Pair  ").click();
+    harness.run();
+    let members = harness.state().project().groups[&g].members.clone();
+    assert_eq!(harness.state().selection, members, "a click selects the group");
+
+    harness.get_by_label("Pair  ").click_secondary();
+    harness.run();
+    harness.get_by_label(&format!("{}…", t!("browser-rename"))).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_some());
+    let name = t!("col-name");
+    let field = harness.get_by_role_and_label(Role::TextInput, &name);
+    field.focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.get_by_role_and_label(Role::TextInput, &t!("col-name")).type_text("Pair twin");
+    harness.run();
+    harness.get_by_label(&t!("action-ok")).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_none(), "{:?}", harness.state().dialogs.group_rename);
+    assert_eq!(harness.state().project().groups[&g].name, "Pair twin");
+
+    let before = harness.state().project().elements.len();
+    harness.get_by_label("Pair twin  ").click_secondary();
+    harness.run();
+    harness.get_by_label(&t!("browser-delete")).click();
+    harness.run();
+    assert!(harness.state().project().groups.is_empty());
+    assert!(harness.state().project().elements.len() < before, "the walls went with the group");
+    assert!(harness.query_by_label(&format!("{}  ", t!("browser-groups"))).is_none(), "no groups, no node");
+}
+
+/// With a group selected, Modify holds Edit Group, Rename Group and Place
+/// Group; Edit Group lets one member be picked and taken out, and Finish
+/// ends it. The properties palette names the group and renames it.
+#[test]
+fn the_modify_tab_edits_and_renames_the_selected_group() {
+    let (mut state, g) = grouped_state();
+    crate::group_ui::select(&mut state, g);
+    state.ribbon_tab = RibbonTab::Modify;
+    let mut harness = themed_harness(state, egui::vec2(2400.0, 760.0), egui::Theme::Light, |ui, state| {
+        crate::ribbon::ribbon(ui, state);
+        crate::dialogs::show(ui.ctx(), state);
+    });
+    for label in
+        [t!("action-edit-group"), t!("action-rename-group"), t!("action-place-group"), t!("action-add-to-group")]
+    {
+        assert!(harness.query_by_role_and_label(Role::Button, &label).is_some(), "{label}");
+    }
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("action-finish-group")).is_none());
+    harness.get_by_role_and_label(Role::Button, &t!("action-rename-group")).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_some());
+    harness.get_by_label(&t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_none());
+
+    harness.get_by_role_and_label(Role::Button, &t!("action-edit-group")).click();
+    harness.run();
+    assert_eq!(crate::group_ui::editing(harness.state()), Some(g));
+    assert_eq!(harness.state().ribbon_tab, RibbonTab::Modify);
+    let member = *harness.state().project().groups[&g].members.first().unwrap();
+    harness.state_mut().selection = [member].into_iter().collect();
+    harness.state_mut().follow_selection();
+    harness.run();
+    assert_eq!(harness.state().selection.len(), 1, "a member alone");
+    harness.get_by_role_and_label(Role::Button, &t!("action-remove-from-group")).click();
+    harness.run();
+    assert!(!harness.state().project().groups[&g].members.contains(&member));
+    harness.get_by_role_and_label(Role::Button, &t!("action-finish-group")).click();
+    harness.run();
+    assert_eq!(crate::group_ui::editing(harness.state()), None);
+    assert_eq!(harness.state().selection, harness.state().project().groups[&g].members);
+}
+
+/// The properties palette names a selected group; the name is changed there.
+#[test]
+fn the_properties_palette_renames_the_selected_group() {
+    let (mut state, g) = grouped_state();
+    crate::group_ui::select(&mut state, g);
+    let mut harness = themed_harness(state, egui::vec2(360.0, 900.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    let field = harness.query_all_by_role(Role::TextInput).find(|n| n.value().as_deref() == Some("Pair"));
+    field.expect("the group's name is shown").focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::TextInput).find(|n| n.is_focused()).unwrap().type_text("Bath");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().project().groups[&g].name, "Bath");
 }

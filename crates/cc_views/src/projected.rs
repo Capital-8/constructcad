@@ -621,7 +621,9 @@ pub fn render(
             let wall = geom
                 .walls
                 .get(&solid.element)
-                .filter(|g| cut.is_some() && !solid.secondary && g.curtain.is_none() && g.layers.len() > 1);
+                .filter(|g| cut.is_some() && !solid.secondary && g.curtain.is_none() && g.layers.len() > 1)
+                // (A slanted wall's cut is one region: its layers are not split along the lean.)
+                .filter(|g| g.slant == 0.0);
             // So does a layered floor's or roof's, its thickness measured
             // vertically (as their bodies are built), seen in an upright view.
             let slab = cut

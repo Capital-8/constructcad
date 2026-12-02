@@ -51,6 +51,7 @@ impl Command for ElementSet {
         // A spline wall given another type alone: the curve must fit the new thickness.
         if let (Some(t), None, cc_core::ElementKind::Wall(w)) = (type_id, &kind, &element.kind) {
             super::wall_spline::check_wall(p, Some(id), t, w)?;
+            super::wall_slant::check_wall(p, Some(id), t, w)?;
         }
         let hosted: Vec<_> = p.hosted_by(id).map(|h| h.id).collect();
         edit(s, t!("tx-modify"), |e| {
@@ -129,9 +130,13 @@ fn patched(
             super::create::check_bulge(w.bulge)?;
             super::create::check_arc(p, type_id.unwrap_or(element.type_id), w)?;
             super::wall_spline::check_wall(p, Some(element.id), type_id.unwrap_or(element.type_id), w)?;
+            super::wall_slant::check_wall(p, Some(element.id), type_id.unwrap_or(element.type_id), w)?;
         }
         // Doors, windows and niches stay out of spline walls.
-        cc_core::ElementKind::Door(h) | cc_core::ElementKind::Window(h) | cc_core::ElementKind::Niche(h) => {
+        cc_core::ElementKind::Door(h)
+        | cc_core::ElementKind::Window(h)
+        | cc_core::ElementKind::Niche(h)
+        | cc_core::ElementKind::WallOpening(h) => {
             super::wall_spline::refuse(p, h.host, "doors, windows and niches are not placed in spline walls yet")?;
         }
         cc_core::ElementKind::Beam(b) => {

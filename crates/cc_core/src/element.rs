@@ -43,6 +43,10 @@ pub enum ElementKind {
     /// A recess in one face of its host wall (the left one; the right with
     /// `flip_facing`), as deep as its type says: see [`crate::openings`].
     Niche(Hosted),
+    /// A plain hole through its host wall (a passage with no door or
+    /// frame), as wide and tall as its type says: see
+    /// [`crate::openings::wall_opening_def`].
+    WallOpening(Hosted),
     Floor(Floor),
     Ceiling(Ceiling),
     Roof(Roof),
@@ -117,6 +121,7 @@ impl Element {
             ElementKind::Door(_) => Category::Door,
             ElementKind::Window(_) => Category::Window,
             ElementKind::Niche(_) => Category::Niche,
+            ElementKind::WallOpening(_) => Category::WallOpening,
             ElementKind::Floor(_) => Category::Floor,
             ElementKind::Ceiling(_) => Category::Ceiling,
             ElementKind::Roof(_) => Category::Roof,
@@ -249,14 +254,18 @@ impl Element {
 
     pub fn as_hosted(&self) -> Option<&Hosted> {
         match &self.kind {
-            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => Some(h),
+            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
+                Some(h)
+            }
             _ => None,
         }
     }
 
     pub fn as_hosted_mut(&mut self) -> Option<&mut Hosted> {
         match &mut self.kind {
-            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => Some(h),
+            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
+                Some(h)
+            }
             _ => None,
         }
     }
@@ -436,6 +445,7 @@ impl Element {
             ElementKind::Door(_)
             | ElementKind::Window(_)
             | ElementKind::Niche(_)
+            | ElementKind::WallOpening(_)
             | ElementKind::Rebar(_)
             | ElementKind::Valve(_)
             | ElementKind::Connection(_) => {}
@@ -537,6 +547,13 @@ pub struct Wall {
     /// [`crate::wall_spline`]); the wall then has no bulge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spline: Option<crate::wall_spline::WallSpline>,
+    /// Upright or leaning (see [`crate::wall_slant`]).
+    #[serde(default, skip_serializing_if = "crate::wall_slant::CrossSection::is_vertical")]
+    pub cross_section: crate::wall_slant::CrossSection,
+    /// A slanted wall's lean from the vertical, degrees: positive toward its
+    /// exterior (left) face, negative toward its interior face.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub slant_angle: f64,
 }
 
 impl Default for Wall {
@@ -557,6 +574,8 @@ impl Default for Wall {
             curtain: Default::default(),
             profile: None,
             spline: None,
+            cross_section: Default::default(),
+            slant_angle: 0.0,
         }
     }
 }

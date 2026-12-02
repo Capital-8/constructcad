@@ -93,6 +93,7 @@ jobs:
           cargo run --locked -p cc_ifc --example export_ifc -- crates/cc_ifc/tests/fixtures/connections.ccad target/ifc/connections.ifc
           cargo run --locked -p cc_ifc --example export_ifc -- crates/cc_ifc/tests/fixtures/wall_profiles.ccad target/ifc/wall_profiles.ifc
           cargo run --locked -p cc_ifc --example export_ifc -- crates/cc_ifc/tests/fixtures/spline_walls.ccad target/ifc/spline_walls.ifc
+          cargo run --locked -p cc_ifc --example export_ifc -- crates/cc_ifc/tests/fixtures/slanted_walls.ccad target/ifc/slanted_walls.ifc
           cargo run --locked -p cc_ifc --example export_ifc -- crates/cc_ifc/tests/fixtures/attached_walls.ccad target/ifc/attached_walls.ifc
           cargo run --locked -p cc_ifc --example export_ifc -- crates/cc_ifc/tests/fixtures/pipes.ccad target/ifc/pipes.ifc
           cargo run --locked -p cc_ifc --example export_ifc -- crates/cc_ifc/tests/fixtures/classes.ifc target/ifc/classes.ifc
@@ -112,6 +113,7 @@ jobs:
           python scripts/validate_ifc.py target/ifc/connections.ifc
           python scripts/validate_ifc.py target/ifc/wall_profiles.ifc
           python scripts/validate_ifc.py target/ifc/spline_walls.ifc
+          python scripts/validate_ifc.py target/ifc/slanted_walls.ifc
           python scripts/validate_ifc.py target/ifc/attached_walls.ifc
           python scripts/validate_ifc.py target/ifc/pipes.ifc
           python scripts/validate_ifc.py target/ifc/classes.ifc

@@ -80,8 +80,10 @@ pub mod view_marks;
 pub mod views;
 pub mod wall_draw;
 pub mod wall_framing;
+pub mod wall_opening;
 pub mod wall_profile;
 pub mod wall_rebar;
+pub(crate) mod wall_slant;
 pub(crate) mod wall_spline;
 
 use crate::error::{EngineError, Result};
