@@ -17,6 +17,10 @@ A single parametric model is the source of truth. Floor plans, ceiling plans, se
 
 ## Download
 
+<a href="https://apps.microsoft.com/detail/9N1CS68Z2KXH?hl=en-us&gl=US"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" width="200"></a>
+
+On Windows, the Microsoft Store installs ConstructCraft and keeps it up to date, and `ccad` runs from any terminal. The files below are the same release outside the Store.
+
 Free, with no account. Each link downloads the newest release:
 
 | System | Download | Install |

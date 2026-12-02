@@ -17,6 +17,10 @@ Um único modelo paramétrico é a fonte da verdade. Plantas, forros, cortes, el
 
 ## Baixar
 
+<a href="https://apps.microsoft.com/detail/9N1CS68Z2KXH?hl=pt-br&gl=BR"><img src="https://get.microsoft.com/images/pt-br%20dark.svg" alt="Baixe na Microsoft" width="200"></a>
+
+No Windows, a Microsoft Store instala o ConstructCraft e o mantém atualizado, e o `ccad` funciona em qualquer terminal. Os arquivos abaixo são a mesma versão fora da Store.
+
 Grátis e sem cadastro. Cada link baixa a versão mais recente:
 
 | Sistema | Baixar | Instalar |
