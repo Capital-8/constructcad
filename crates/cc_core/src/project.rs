@@ -942,6 +942,19 @@ impl Project {
         (base, top.max(base + 0.01))
     }
 
+    /// Bottom and top elevation of a floor slab: its top at its level plus its
+    /// offset, its bottom its type's thickness below.
+    pub fn floor_span(&self, element: &Element, floor: &crate::Floor) -> (f64, f64) {
+        let top = self.level_elevation(element.level) + floor.height_offset;
+        (top - self.thickness_of(element).max(0.0), top)
+    }
+
+    /// The level directly below `id`, if any.
+    pub fn level_below(&self, id: LevelId) -> Option<&Level> {
+        let elevation = self.level_elevation(id);
+        self.levels.iter().filter(|l| l.elevation < elevation - 1e-9).max_by(|a, b| a.elevation.total_cmp(&b.elevation))
+    }
+
     /// Base and top elevation of a stair (the top at least one riser above).
     pub fn stair_span(&self, element: &Element, stair: &crate::Stair) -> (f64, f64) {
         let base = self.level_elevation(element.level) + stair.base_offset;

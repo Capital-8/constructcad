@@ -152,52 +152,39 @@ pub(crate) fn plan_drawing(
         false => component_pieces(project, geom, level, (cut_z, ceiling, detail), cover.as_mut()),
     };
 
+    match ceiling {
+        false => draw_floors(&mut d, project, level, cut_z),
+        true => draw_ceilings(&mut d, project, level),
+    }
     for e in project.elements.values().filter(|e| e.level == level && shown(e)) {
+        let ElementKind::Roof(r) = &e.kind else { continue };
         let id = Some(e.id);
-        match &e.kind {
-            ElementKind::Floor(f) if !ceiling => {
-                d.polyline(&f.boundary, true, LineStyle::Projection, id);
-                for o in f.all_openings() {
-                    d.polyline(o, true, LineStyle::Projection, id);
-                }
+        let joined = geom.roof_joins.get(&e.id).filter(|j| j.active());
+        // Joined to another roof, or cut by one: its outline as the joins left it
+        // (the valleys are drawn with the ridges).
+        for &(a, b) in joined.iter().flat_map(|j| &j.outline_edges) {
+            d.line(a, b, LineStyle::Projection, id);
+        }
+        if joined.is_none() {
+            d.polyline(&cc_geom::roofs::outline(r).points, true, LineStyle::Projection, id);
+        }
+        if r.overhang > 0.0 || r.edge_overhangs.iter().flatten().any(|o| *o > 0.0) {
+            d.polyline(&r.footprint, true, LineStyle::Hidden, id);
+        }
+        // Courtyards: the eaves reach over them by the overhang.
+        for hole in &r.holes {
+            if joined.is_none() {
+                d.polyline(&polygon::offset(hole, -r.overhang), true, LineStyle::Projection, id);
             }
-            ElementKind::Ceiling(c) if ceiling => {
-                d.polyline(&c.boundary, true, LineStyle::Projection, id);
-                ceiling_grid(&mut d, &c.boundary, e.id);
-                for cut in &c.cuts {
-                    d.polyline(cut, true, LineStyle::Projection, id);
-                }
+            if r.overhang > 0.0 {
+                d.polyline(hole, true, LineStyle::Hidden, id);
             }
-            ElementKind::Roof(r) => {
-                let joined = geom.roof_joins.get(&e.id).filter(|j| j.active());
-                // Joined to another roof, or cut by one: its outline as the joins left it
-                // (the valleys are drawn with the ridges).
-                for &(a, b) in joined.iter().flat_map(|j| &j.outline_edges) {
-                    d.line(a, b, LineStyle::Projection, id);
-                }
-                if joined.is_none() {
-                    d.polyline(&cc_geom::roofs::outline(r).points, true, LineStyle::Projection, id);
-                }
-                if r.overhang > 0.0 || r.edge_overhangs.iter().flatten().any(|o| *o > 0.0) {
-                    d.polyline(&r.footprint, true, LineStyle::Hidden, id);
-                }
-                // Courtyards: the eaves reach over them by the overhang.
-                for hole in &r.holes {
-                    if joined.is_none() {
-                        d.polyline(&polygon::offset(hole, -r.overhang), true, LineStyle::Projection, id);
-                    }
-                    if r.overhang > 0.0 {
-                        d.polyline(hole, true, LineStyle::Hidden, id);
-                    }
-                }
-                for cut in r.cuts.iter().filter(|_| joined.is_none()) {
-                    d.polyline(cut, true, LineStyle::Projection, id);
-                }
-                for &(a, b) in geom.roof_ridges.get(&e.id).into_iter().flatten() {
-                    d.line(a, b, LineStyle::Projection, id);
-                }
-            }
-            _ => {}
+        }
+        for cut in r.cuts.iter().filter(|_| joined.is_none()) {
+            d.polyline(cut, true, LineStyle::Projection, id);
+        }
+        for &(a, b) in geom.roof_ridges.get(&e.id).into_iter().flatten() {
+            d.line(a, b, LineStyle::Projection, id);
         }
     }
     if !ceiling && !structural {
@@ -648,6 +635,73 @@ fn slabs_below(project: &Project, cut_z: f64) -> Vec<Slab<'_>> {
         .filter(|(top, f)| top.is_finite() && *top <= cut_z + 1e-6 && f.boundary.len() >= 3)
         .map(|(top, f)| (top, std::iter::once(&f.boundary).chain(f.all_openings()).collect()))
         .collect()
+}
+
+/// How the floor plan of `level` cut at `cut_z` sees the floor `e`, by its
+/// elevation, whichever level holds it (issue 607): as projection when its
+/// top lies at or under the cut plane and above the level below (the plan's
+/// depth), or when the cut plane passes through it; dashed, overhead, when
+/// it lies over the cut plane and its underside below the level above (the
+/// top of the plan's range); `None` when the plan does not see it.
+pub(crate) fn floor_in_plan(project: &Project, e: &cc_core::Element, level: LevelId, cut_z: f64) -> Option<LineStyle> {
+    let ElementKind::Floor(f) = &e.kind else { return None };
+    let (bottom, top) = project.floor_span(e, f);
+    if !(bottom.is_finite() && top.is_finite()) {
+        return None;
+    }
+    let depth = project.level_below(level).map_or(f64::NEG_INFINITY, |l| l.elevation);
+    let range_top = project.level_above(level).map_or(f64::INFINITY, |l| l.elevation);
+    if top <= cut_z + 1e-6 {
+        (top > depth + 1e-6).then_some(LineStyle::Projection)
+    } else if bottom <= cut_z {
+        Some(LineStyle::Projection)
+    } else {
+        (bottom < range_top - 1e-6).then_some(LineStyle::Hidden)
+    }
+}
+
+/// The floors the floor plan of `level` cut at `cut_z` sees (see
+/// [`floor_in_plan`]): their outlines and openings, those under the cut
+/// plane only where no floor above them and under the cut lies over them.
+fn draw_floors(d: &mut Drawing2D, project: &Project, level: LevelId, cut_z: f64) {
+    let slabs = slabs_below(project, cut_z);
+    for e in project.elements.values() {
+        let (ElementKind::Floor(f), Some(style)) = (&e.kind, floor_in_plan(project, e, level, cut_z)) else {
+            continue;
+        };
+        let id = Some(e.id);
+        let start = d.prims.len();
+        for ring in std::iter::once(&f.boundary).chain(f.all_openings()) {
+            d.polyline(ring, true, style, id);
+        }
+        if style == LineStyle::Projection {
+            let top = project.floor_span(e, f).1;
+            let covering: Vec<&[&Vec<DVec2>]> =
+                slabs.iter().filter(|(z, _)| *z > top + 1e-6).map(|(_, r)| r.as_slice()).collect();
+            hide_under_slabs(d, start, &covering);
+        }
+    }
+}
+
+/// The ceilings the ceiling plan of `level` sees, by their elevation,
+/// whichever level holds them: those whose underside lies from the level up
+/// to (not at) the level above.
+fn draw_ceilings(d: &mut Drawing2D, project: &Project, level: LevelId) {
+    let level_z = project.level_elevation(level);
+    let range_top = project.level_above(level).map_or(f64::INFINITY, |l| l.elevation);
+    for e in project.elements.values() {
+        let ElementKind::Ceiling(c) = &e.kind else { continue };
+        let bottom = project.level_elevation(e.level) + c.height_offset;
+        if !(bottom.is_finite() && bottom >= level_z - 1e-6 && bottom < range_top - 1e-6) {
+            continue;
+        }
+        let id = Some(e.id);
+        d.polyline(&c.boundary, true, LineStyle::Projection, id);
+        ceiling_grid(d, &c.boundary, e.id);
+        for cut in &c.cuts {
+            d.polyline(cut, true, LineStyle::Projection, id);
+        }
+    }
 }
 
 /// Whether `p` lies within the solid part of a slab of outline and openings
