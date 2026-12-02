@@ -5,9 +5,8 @@
   MSIX_IDENTITY_NAME, MSIX_PUBLISHER and MSIX_PUBLISHER_DISPLAY_NAME; see README.md here)
   and packs it with makeappx.
 
-  Two applications: ConstructCraft (in Start, opens .ccad files, `constructcraft` from a
-  terminal) and the ccad command line (no Start entry, `ccad` from a terminal, a console
-  program). Both are full trust desktop programs, so they need no capability for the
+  One application, ConstructCraft (in Start, opens .ccad files), whose execution alias is
+  the ccad command line (`ccad` from a terminal, a console program). Both are full trust desktop programs, so they need no capability for the
   network (internetClient applies to the AppContainer only).
 -->
 <Package
@@ -43,7 +42,8 @@
   </Resources>
 
   <Applications>
-    <Application Id="ConstructCraft" Executable="constructcraft.exe" EntryPoint="Windows.FullTrustApplication">
+    <Application Id="ConstructCraft" Executable="constructcraft.exe" EntryPoint="Windows.FullTrustApplication"
+      desktop4:SupportsMultipleInstances="true">
       <uap:VisualElements
         DisplayName="ConstructCraft"
         Description="Free and open source BIM authoring"
@@ -63,25 +63,10 @@
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
-        <uap3:Extension Category="windows.appExecutionAlias" Executable="constructcraft.exe" EntryPoint="Windows.FullTrustApplication">
-          <uap3:AppExecutionAlias>
-            <desktop:ExecutionAlias Alias="constructcraft.exe" />
-          </uap3:AppExecutionAlias>
-        </uap3:Extension>
-      </Extensions>
-    </Application>
-
-    <Application Id="ccad" Executable="ccad.exe" EntryPoint="Windows.FullTrustApplication"
-      desktop4:SupportsMultipleInstances="true">
-      <uap:VisualElements
-        DisplayName="ccad"
-        Description="ConstructCraft command line"
-        BackgroundColor="transparent"
-        Square150x150Logo="Assets\Square150x150Logo.png"
-        Square44x44Logo="Assets\Square44x44Logo.png"
-        AppListEntry="none" />
-      <Extensions>
-        <!-- A console program: it runs in the terminal that started it. -->
+        <!-- ccad, a console program: it runs in the terminal that started it. It is an alias of this
+             application rather than an application of its own, since the Store refuses an application
+             with no Start entry unless it has the HeadlessAppBypass waiver; and an
+             application has only one execution alias extension, so ConstructCraft itself has none. -->
         <uap5:Extension Category="windows.appExecutionAlias" Executable="ccad.exe" EntryPoint="Windows.FullTrustApplication">
           <uap5:AppExecutionAlias desktop4:Subsystem="console">
             <uap5:ExecutionAlias Alias="ccad.exe" />
@@ -89,6 +74,7 @@
         </uap5:Extension>
       </Extensions>
     </Application>
+
   </Applications>
 
   <Capabilities>
