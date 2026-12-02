@@ -185,10 +185,14 @@ fn registered_functions_and_modules() {
     assert!(message(&out).contains("no module named"), "{}", message(&out));
 }
 
+/// Sizes past the address space fail before any allocation. A size that
+/// only exceeds the machine's memory is not used: where the system
+/// overcommits (macOS) the allocation succeeds and the run ends at its time
+/// limit instead.
 #[test]
 fn memory_errors_are_errors() {
-    assert!(message(&exec("x = [1] * (10**12)")).contains("MemoryError"));
-    assert!(message(&exec("x = 'x' * (10**12)")).contains("MemoryError"));
+    assert!(message(&exec("x = [1] * (2**62)")).contains("MemoryError"));
+    assert!(message(&exec("x = 'x' * (2**62)")).contains("MemoryError"));
 }
 
 /// RustPython runs bytecode without checking it: code objects come only
