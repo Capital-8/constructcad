@@ -220,8 +220,14 @@ pub(crate) fn plan_drawing(
     }
 
     for (e, _) in project.walls().filter(|(e, _)| e.level == level && shown(e)) {
-        if let Some(g) = geom.walls.get(&e.id) {
+        if let Some(upright) = geom.walls.get(&e.id) {
+            // A slanted wall is cut where it stands at the cut height (or at its base or top when
+            // the cut passes below or above it); what leans out below shows as projection.
+            let g = &*upright.at_height(cut_z.clamp(upright.base_z, upright.top_z));
             draw_wall(&mut d, project, g, cut_z, spacing, detail);
+            if upright.slant != 0.0 {
+                draw_lean(&mut d, upright, g);
+            }
             draw_recesses(&mut d, g, (cut_z, ceiling), &|id| project.element(id).is_some_and(shown));
             if !structural {
                 draw_openings(&mut d, project, geom, g, (ceiling, cut_z), (detail, scale));
@@ -917,6 +923,23 @@ fn draw_ramp(d: &mut Drawing2D, g: &cc_geom::RampGeom, cut_z: f64, element: cc_c
 /// coarse level one plain region), or seen below or above the cut. Where a
 /// layered wall meets another in a T, its core runs on through the other
 /// wall's outer layers to its core (layer cleanup).
+/// What a slanted wall shows below the cut besides its cut (`upright` is
+/// the wall at its base, `cut` where it is drawn): the foot of its face
+/// that turns up, and its ends running from there to the cut, as projection.
+fn draw_lean(d: &mut Drawing2D, upright: &WallGeom, cut: &WallGeom) {
+    let id = Some(upright.element);
+    let v = if upright.slant > 0.0 { -upright.half } else { upright.half };
+    let (u0, u1) =
+        if v < 0.0 { (upright.start_ext.1, upright.end_ext.1) } else { (upright.start_ext.0, upright.end_ext.0) };
+    if cut.origin.distance(upright.origin) < 1e-6 {
+        return;
+    }
+    d.polyline(&upright.path(u0, u1, v), false, LineStyle::Projection, id);
+    for u in [u0, u1] {
+        d.line(upright.world(u, v), cut.world(u, v), LineStyle::Projection, id);
+    }
+}
+
 fn draw_wall(d: &mut Drawing2D, project: &Project, g: &WallGeom, cut_z: f64, spacing: f64, detail: DetailLevel) {
     if let Some(c) = &g.curtain {
         draw_curtain(d, project, g, c, cut_z, spacing, detail);
@@ -1254,8 +1277,11 @@ fn draw_openings(
         if own_symbol {
             if !ceiling {
                 let shown = |p: &&cc_core::component::ComponentPart| p.in_plan && !p.void && p.detail.shows(detail);
+                // (Moved with a slanted wall to where it is cut.)
+                let lean = g.lean_at(cut_z.clamp(g.base_z, g.top_z));
                 for p in geom.opening_fills.get(&e.id).into_iter().flatten().filter(shown) {
-                    d.polyline(&p.footprint, true, LineStyle::Projection, id);
+                    let footprint: Vec<DVec2> = p.footprint.iter().map(|q| *q + lean).collect();
+                    d.polyline(&footprint, true, LineStyle::Projection, id);
                 }
             }
             continue;

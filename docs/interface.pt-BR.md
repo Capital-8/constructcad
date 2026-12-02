@@ -337,6 +337,15 @@ A ferramenta de parede (*Arquitetura → Construir → Parede*, `WA`) abre a aba
 - **Edição**: uma parede em spline selecionada tem uma alça em cada ponto por onde passa; arrastar uma move o ponto com as suas alças de tangência (a curva mantém a direção ali), num passo de desfazer, e uma curva que não daria parede é recusada com o motivo. As alças das extremidades esticam as pontas da curva. Dividir corta a curva onde ela é clicada e Deslocar a copia ao longo da curva; as propriedades mostram o comprimento (sem ângulo de arco).
 - Portas, janelas e nichos ainda não são colocados em paredes em spline (as ferramentas avisam ao passar sobre uma), e aparar, estender, alinhar, perfil de elevação e topo preso as recusam. Uma parede em spline curva não serve de eixo de espelhamento.
 
+## Paredes inclinadas
+
+As propriedades de uma parede têm uma *Seção transversal* na seção *Geometria*: *Vertical* (o padrão) ou *Inclinada*. Uma parede inclinada inclina o corpo todo, todas as camadas, pelo seu *Ângulo a partir da vertical* (graus, no máximo 75 para cada lado) em torno da base: um ângulo positivo a inclina para a face externa, um negativo para a face interna. As camadas mantêm as espessuras medidas na horizontal, de modo que a planta mostra a parede com a mesma espessura em qualquer altura; o volume é o da parede vertical e a área nas tabelas é medida ao longo da inclinação. `wall_create` e `element_set` recebem `cross_section` e `slant_angle`.
+
+- **Vistas**: a vista 3D, as elevações e os cortes mostram o corpo inclinado. A planta corta a parede onde ela está na altura de corte (a seção deslocada pela altura vezes a tangente do ângulo) e desenha em projeção o pé da face que se projeta abaixo do corte, com as extremidades.
+- **Portas, janelas e nichos** se inclinam com a parede: abrem ou rebaixam o corpo inclinado.
+- **Uniões**: as paredes se unem na base como as verticais; acima dela uma parede inclinada se afasta (ou entra) das paredes que encontra, sem limpeza.
+- Paredes em arco, em spline e paredes-cortina, paredes com perfil de elevação ou topo anexado ficam verticais; uma parede inclinada ainda não recebe armadura nem estruturação. Os comandos recusam esses casos dizendo o motivo.
+
 ## Sapatas corridas e vigas baldrame
 
 *Estrutura → Fundação → Baldrames sob paredes* coloca uma sapata corrida sob cada parede selecionada (ou todas as paredes do nível da planta) ao longo do eixo do corpo da parede, com o topo na base da parede; paredes que já têm uma são puladas. Uma parede em arco ganha uma sapata em arco que acompanha a curva (concêntrica com a parede), e não uma sequência de trechos retos, então a planta de fundação mostra a curva e o raio e o volume de concreto é exato.

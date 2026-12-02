@@ -337,6 +337,15 @@ The wall tool (*Architecture → Build → Wall*, `WA`) opens the **Modify | Pla
 - **Editing**: a selected spline wall has a grip on each point it passes through; dragging one moves it with its handles (the curve keeps its direction there), in one undo step, and a curve that would make no wall is refused with the reason. The end grips stretch the curve's ends. Split cuts the curve where it is clicked and Offset copies it along the curve; the properties show its length (no arc angle).
 - Doors, windows and niches are not placed in spline walls yet (their tools say so over one), and trim, extend, align, an elevation profile and an attached top refuse them. A curved spline wall is no mirror axis.
 
+## Slanted walls
+
+A wall's properties have a *Cross-section* in the *Geometry* section: *Vertical* (the default) or *Slanted*. A slanted wall leans its whole body, every layer, by its *Angle from vertical* (degrees, at most 75 either way) about its base: a positive angle leans it toward its exterior face, a negative one toward its interior face. The layers keep their thicknesses measured horizontally, so the plan shows the wall as thick at any height; its volume is that of the upright wall and its area in schedules is measured up the slope. `wall_create` and `element_set` take `cross_section` and `slant_angle`.
+
+- **Views**: the 3D view, elevations and sections show the leaning body. A plan cuts the wall where it stands at the cut height (its section moved by the height times the tangent of the angle) and draws the foot of the face that leans out below the cut, with its ends, as projection.
+- **Doors, windows and niches** lean with the wall: they open or recess the leaning body.
+- **Joins**: walls join at their base as upright walls do; above it a slanted wall leans away from (or into) the walls it meets, with no cleanup.
+- Arc, spline and curtain walls, walls with an elevation profile or an attached top stand upright; a slanted wall takes no reinforcement or framing yet. The commands refuse these with the reason.
+
 ## Strip footings and ground beams
 
 *Structure → Foundation → Ground Beams Under Walls* places a strip footing under each selected wall (or every wall of the plan's level) along the wall's body centerline, its top at the wall's base; walls that already have one are skipped. An arc wall gets an arc strip that follows its curve (concentric with the wall), not a chain of straight pieces, so the foundation plan shows the curve and its radius and the concrete volume is exact.

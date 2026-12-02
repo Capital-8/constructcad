@@ -141,6 +141,11 @@ pub struct WallGeom {
     /// the order of `layers`; empty when every layer spans the whole wall.
     /// With them the body is stepped across the wall ([`Self::bands`]).
     pub layer_extents: Vec<Extent>,
+    /// A slanted wall's lean (see [`cc_core::wall_slant`]): how far its body
+    /// moves along `normal` per meter above `base_z` (`tan` of the angle; 0
+    /// upright). Everything else here describes the upright wall, which
+    /// [`Self::to_solid`] shears; plans cut it where [`Self::at_height`] puts it.
+    pub slant: f64,
 }
 
 /// Where the core of a wall met in a T runs through the outer layers of the
@@ -723,7 +728,25 @@ impl WallGeom {
             profile: None,
             curtain: None,
             layer_extents: Vec::new(),
+            slant: 0.0,
         }
+    }
+
+    /// How far a slanted wall's body has moved in plan at height `z`
+    /// (zero for an upright wall).
+    pub fn lean_at(&self, z: f64) -> DVec2 {
+        if self.slant == 0.0 { DVec2::ZERO } else { self.normal * (self.slant * (z - self.base_z)) }
+    }
+
+    /// The wall as it stands at height `z`, for plans: a slanted wall's
+    /// upright description moved by [`Self::lean_at`] (itself when upright).
+    pub fn at_height(&self, z: f64) -> std::borrow::Cow<'_, Self> {
+        if self.slant == 0.0 {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut g = self.clone();
+        g.origin += self.lean_at(z);
+        std::borrow::Cow::Owned(g)
     }
 
     /// The top of the profile segment that holds `mid`, carried on to `u`
@@ -1321,6 +1344,15 @@ impl WallGeom {
     /// Exterior faces of the wall body (arc faces as smooth facets). A
     /// banded wall's is stepped across it (see [`Self::bands`]).
     pub fn to_solid(&self, color: [u8; 3]) -> Solid {
+        let mut s = self.upright_solid(color);
+        if self.slant != 0.0 {
+            s.shear(self.base_z, self.normal * self.slant);
+        }
+        s
+    }
+
+    /// The body of the wall standing upright (before a slanted wall's shear).
+    fn upright_solid(&self, color: [u8; 3]) -> Solid {
         if self.is_banded() {
             return self.banded_solid(color);
         }

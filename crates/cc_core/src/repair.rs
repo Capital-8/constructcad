@@ -819,6 +819,8 @@ impl Project {
                 repairs += 1;
             }
         }
+        // Slanted walls: an angle past the limit is reset; a wall that cannot lean stands upright.
+        repairs += self.repair_wall_slants();
         // Systems: circuits fed by a missing board lose it, voltages are positive;
         // elements drop references to missing systems (a pipe keeps one system).
         for system in self.systems.values_mut() {

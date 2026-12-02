@@ -1347,6 +1347,12 @@ impl Command for WallAttach {
                         id.0
                     )));
                 }
+                Some(ElementKind::Wall(w)) if !w.cross_section.is_vertical() && target.is_some() => {
+                    return Err(EngineError::invalid(format!(
+                        "wall {} is a slanted wall: its top is not attached to a roof, ceiling or floor",
+                        id.0
+                    )));
+                }
                 Some(ElementKind::Wall(w)) if w.profile.is_some() && target.is_some() => {
                     return Err(EngineError::invalid(format!(
                         "wall {} has an elevation profile, which sets its top: remove it (wall_profile_remove) to attach the top",

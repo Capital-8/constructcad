@@ -8126,6 +8126,51 @@ fn a_spline_walls_palette_shows_its_length_only() {
     assert!(harness.query_by_label(&t!("section-wall-profile")).is_none());
 }
 
+/// Issue #546: a wall's palette picks its cross-section; slanted, it shows
+/// its angle from the vertical, which leans the wall.
+#[test]
+fn a_walls_palette_slants_it() {
+    use cc_core::wall_slant::CrossSection;
+    let mut state = sample_state();
+    let level = state.project().levels[0].id.0;
+    let args = serde_json::json!({"level": level, "start": [100, 110], "end": [106, 110]});
+    let wall = cc_core::ElementId(state.session.execute("wall_create", args).unwrap()["id"].as_u64().unwrap());
+    state.set_tool(crate::tools::Tool::Select);
+    state.selection = [wall].into_iter().collect();
+    let the_wall =
+        |h: &Harness<'static, AppState>| h.state().project().element(wall).unwrap().as_wall().unwrap().clone();
+    let mut harness = wall_palette_harness(state);
+    harness.run();
+    // The angle reads `0.0°` (half-degree steps); the arc angle `0°`.
+    let zero_spins = |h: &Harness<'static, AppState>| {
+        h.query_all_by_role(Role::SpinButton).filter(|n| n.value().as_deref() == Some("0.0°")).count()
+    };
+    let before = zero_spins(&harness);
+
+    let vertical = t!("wall-section-vertical");
+    let combo = harness.query_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(vertical.as_str()));
+    combo.expect("the cross-section combo").click();
+    harness.run();
+    harness.get_by_label(&t!("wall-section-slanted")).click();
+    harness.run();
+    assert_eq!(the_wall(&harness).cross_section, CrossSection::Slanted);
+    assert_eq!((before, zero_spins(&harness)), (0, 1), "the angle row");
+    // Type an angle into it.
+    harness
+        .query_all_by_role(Role::SpinButton)
+        .find(|n| n.value().as_deref() == Some("0.0°"))
+        .expect("the angle")
+        .focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::SpinButton).find(|n| n.is_focused()).unwrap().type_text("12");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let w = the_wall(&harness);
+    assert!((w.slant_angle - 12.0).abs() < 1e-9 && w.is_slanted(), "{}", w.slant_angle);
+    assert!(harness.state().session.geom().walls[&wall].slant > 0.2);
+}
+
 /// Trim/extend refuses a spline wall with the localized reason in the status bar.
 #[test]
 fn trimming_a_spline_wall_says_why_not() {
