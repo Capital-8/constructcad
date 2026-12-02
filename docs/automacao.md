@@ -582,6 +582,41 @@ Argumentos e resultados são JSON: objetos são tabelas com chaves de texto, lis
 
 **O sandbox.** Os scripts rodam num Lua restrito: as bibliotecas `table`, `string`, `math`, `utf8` e `coroutine` e as funções básicas, sem `io`, `os`, `debug`, `package`, `require`, `load`, `dofile` nem `loadfile`. Um script só chega ao projeto pelos comandos, e a arquivos só pelos comandos que os leem ou gravam. Cada execução tem um limite de 500 milhões de instruções Lua, 60 segundos e 256 MB de memória (as funções de texto contam pelo tamanho do texto, a busca de padrões pelos passos, e `string.rep` e `string.gsub` geram no máximo 16 MB); passando deles, ela para com um erro `script` (capturar esse erro com `pcall` não faz o script continuar). Cada comando que um script executa é um passo de desfazer.
 
+## Scripts Python
+
+`ccad python <arquivo>` executa um script Python sobre a sessão, com os mesmos argumentos, saída e comandos de um [script Lua](#scripts-lua). O interpretador é o [RustPython](https://rustpython.github.io/), embutido no ConstructCraft: não é preciso instalar nada. O script chama comandos com `ccad.run`, cujos argumentos são um dict, argumentos nomeados ou os dois; os argumentos do script ficam no dict `ccad.args`; o que ele imprime vai para a saída padrão, e o valor que ele deixa na variável global `result` é impresso como JSON.
+
+[`examples/small_house.py`](../examples/small_house.py) é a casa pequena do exemplo Lua, em Python:
+
+```python
+w = ccad.args.get("width", 8)
+d = ccad.args.get("depth", 6)
+corners = [[0, 0], [w, 0], [w, d], [0, d]]
+outer = [ccad.run("wall_create", start=corners[i], end=corners[(i + 1) % 4], height=2.8)["id"] for i in range(4)]
+ccad.run("door_create", wall=outer[0], offset=w / 4)
+…
+result = {"rooms": len(ccad.run("elements_list", category="room"))}
+```
+
+```sh
+ccad --save-as casa.ccad python examples/small_house.py width=10 depth=7
+```
+
+O módulo `ccad` (uma variável global; `import ccad` também funciona):
+
+| | |
+|---|---|
+| `ccad.run(nome, args=None, **kwargs)` | executa um comando e devolve o resultado; gera `ccad.CommandError` (`e.code`, `e.message`) se ele falhar |
+| `ccad.try_run(nome, args=None, **kwargs)` | o mesmo, mas devolve `(resultado, None)` ou `(None, {"code": …, "message": …})` (`try` é palavra reservada do Python) |
+| `ccad.commands()`, `ccad.describe(nome)` | o catálogo, como no Lua |
+| `ccad.args` | os argumentos do script, um dict |
+| `ccad.json.encode(v)`, `ccad.json.decode(s)` | texto JSON de e para valores Python |
+| `ccad.version`, `ccad.api` | a versão do ConstructCraft e a da API de plugins |
+
+Argumentos e resultados são JSON: `None` é `null`, dicts são objetos (com chaves de texto), listas e tuplas são listas, inteiros precisam caber em 64 bits e números reais ser finitos. Um erro de comando que o script não captura faz o script falhar com o código do próprio comando.
+
+**O sandbox.** O interpretador não tem acesso ao computador: sem `open`, sem `os`, `sys`, `io`, `socket` nem `subprocess`; o código Python pode importar `math`, `cmath`, `itertools`, `ccad` e, em plugins, os módulos do próprio plugin, e nada mais (o resto da biblioteca padrão do Python não vem embutido). Cada execução tem 60 segundos; passando deles, o script é interrompido com um erro `script`, e se ele não para (um laço dentro de uma única chamada de biblioteca) ele é abandonado e o comando falha do mesmo jeito. A recursão para em 1000 chamadas (`RecursionError`), e listas ou textos grandes demais geram `MemoryError`; não há outro limite de memória, como há no Lua. Cada comando que um script executa é um passo de desfazer.
+
 ## Grafos de programação visual
 
 Um grafo (`.ccgraph`, JSON) é um conjunto de nós ligados por fios e
@@ -649,7 +684,7 @@ grafo mínimo:
 
 ## Plugins
 
-Um plugin é uma pasta com um manifesto `plugin.toml` e código Lua que acrescenta comandos ao catálogo. Os comandos dele são listados e executados como os nativos, pelo `ccad run`, por scripts, por scripts Lua e por agentes MCP, e se chamam `<id do plugin>__<comando>` (dois sublinhados, que os nomes nativos nunca têm).
+Um plugin é uma pasta com um manifesto `plugin.toml` e código Lua ou [Python](#plugins-em-python) que acrescenta comandos ao catálogo. Os comandos dele são listados e executados como os nativos, pelo `ccad run`, por scripts, por scripts Lua e por agentes MCP, e se chamam `<id do plugin>__<comando>` (dois sublinhados, que os nomes nativos nunca têm).
 
 ```sh
 ccad --plugins examples/plugins commands                # o catálogo, com os comandos dos plugins
@@ -705,6 +740,29 @@ ccad.command {
 - **Essas regras valem para tudo o que um comando executa:** o motor confere cada comando executado enquanto um comando de plugin roda (o escopo dele), também os nós de um grafo que ele roda com `graph_run`; um nó `plugin_data_set` com o id de outro plugin é recusado como um `ccad.run` direto. Os scripts Lua que o usuário roda (`ccad lua`) não têm restrição.
 - **O sandbox** é o dos [scripts Lua](#scripts-lua), com o limite contado por comando; cada plugin tem o seu próprio estado Lua, que guarda as variáveis entre um comando e outro. `require("a.b")` carrega `a/b.lua` da pasta do plugin (uma vez; arquivos fora da pasta são recusados), e `ccad.plugin` tem o `id`, o `name` e a `version` dele. `ccad.run` só funciona enquanto um comando roda, não enquanto o plugin carrega.
 - **As permissões** são concedidas por quem carrega o plugin: `ccad --plugins` concede o que o manifesto pede, já que você indicou a pasta. `files` deixa os comandos dele trabalharem com qualquer arquivo; `tools` (API 2) deixa que executem os programas externos que o usuário escolhe para as ferramentas dele ([Programas externos](#programas-externos)).
+
+### Plugins em Python
+
+Um plugin pode ser escrito em Python: o manifesto aponta um arquivo principal `.py` (`main = "main.py"`), que registra comandos com `ccad.command` e tratadores com `ccad.on`, como chamada ou como decorador. O nome do comando é, por padrão, o da função, e a descrição, a docstring; `params`, `kind` e `title` são os do Lua. `import nome` carrega `nome.py` da pasta do plugin (uma vez).
+
+```python
+import geometry   # geometry.py na pasta do plugin
+
+@ccad.command(kind="edit", title="Paredes da caixa", params={
+    "properties": {"w": {"type": "number"}, "h": {"type": "number"}},
+    "required": ["w", "h"],
+})
+def box_walls(args):
+    """Quatro paredes em volta de uma caixa."""
+    for a, b in geometry.box(args["w"], args["h"]):
+        ccad.run("wall_create", start=list(a), end=list(b))
+
+@ccad.on("model_changed")
+def changed(event):
+    ccad.data.set(None, {"last": event["command"]})
+```
+
+Plugins em Python têm o que a API 2 dá aos plugins Lua (botões, configurações em `ccad.settings`, traduções, dicas de parâmetros, exportadores e importadores, `ccad.data`, eventos, a permissão `files`) e o [sandbox do Python](#scripts-python), com o tempo de cada comando contado como no Lua (5 segundos para um tratador de evento); `ccad.plugin` guarda `id`, `name` e `version`. Cada plugin mantém o seu interpretador, e as suas variáveis, entre um comando e outro. `ccad.file`, programas externos (`tools`), a rede e os catálogos são, por enquanto, só dos plugins Lua: um plugin Python que os pede é recusado.
 
 ### API de plugins 2: botões, configurações, traduções e dados
 
