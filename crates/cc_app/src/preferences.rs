@@ -725,8 +725,11 @@ fn general(ui: &mut Ui, state: &mut AppState) {
         settings::combo(ui, "language", COMBO_WIDTH, &mut lang, Language::ALL, |l| l.native_name().to_string());
         crate::actions::set_language(state, lang);
     });
-    settings::group(ui, &t!("pref-group-updates"));
-    settings::switch_setting(ui, &t!("update-auto"), Some(&t!("update-auto-hint")), &mut state.prefs.check_updates);
+    // The Store updates its package: there is nothing to turn on or off.
+    if !crate::update::store_install() {
+        settings::group(ui, &t!("pref-group-updates"));
+        settings::switch_setting(ui, &t!("update-auto"), Some(&t!("update-auto-hint")), &mut state.prefs.check_updates);
+    }
     settings::group(ui, &t!("group-import"));
     settings::switch_setting(ui, &t!("label-cad-blocks"), Some(&t!("hint-cad-blocks")), &mut state.prefs.cad_blocks);
 }

@@ -714,6 +714,7 @@ O ConstructCraft avisa quando uma versão mais nova é publicada; ele nunca baix
   | AppImage | Baixa o novo AppImage ao lado do antigo, confere, renomeia por cima do arquivo antigo e oferece *Reiniciar agora* |
   | Instalador do Windows (`.msi`, em Arquivos de Programas) | Baixa e confere o instalador; ele roda quando o ConstructCraft fecha (*Instalar agora* fecha, perguntando antes sobre alterações não salvas; *Ao sair* espera), e o ConstructCraft abre de novo ao terminar |
   | `.zip` do Windows | Baixa e confere o arquivo, coloca o novo `constructcraft.exe` e o `ccad.exe` no lugar (os antigos ficam como `.old` e são apagados na próxima abertura) e oferece *Reiniciar agora* |
+  | Microsoft Store | Nada, e o ConstructCraft nunca verifica: a Store o atualiza (*Verificar atualizações* avisa isso, e a opção de verificação automática não aparece) |
   | App do macOS | Baixa e confere a imagem de disco e a abre: arraste o ConstructCraft para Aplicativos |
   | `.deb` | Nada: o diálogo mostra o comando do `apt`, com Copiar, e *Baixar* pega o pacote |
   | `.tar.gz`, compilação própria | Nada: *Baixar* abre a página da versão |

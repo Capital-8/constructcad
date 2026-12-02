@@ -789,6 +789,7 @@ update-up-to-date = ConstructCraft { $version } to najnowsza wersja.
 update-current = Zainstalowana wersja: { $version }.
 update-failed = Nie udało się sprawdzić aktualizacji. Sprawdź połączenie i spróbuj ponownie później.
 update-disabled = Sprawdzanie aktualizacji jest wyłączone przez zmienną środowiskową { $variable }.
+update-store = Ta kopia została zainstalowana ze sklepu Microsoft Store, który aktualizuje ConstructCraft.
 update-auto = Automatycznie sprawdzaj aktualizacje
 update-auto-hint = Przy uruchomieniu, najwyżej raz dziennie, ConstructCraft pyta GitHub o najnowszą opublikowaną wersję. Nic nie jest pobierane ani instalowane.
 update-now = Aktualizuj teraz

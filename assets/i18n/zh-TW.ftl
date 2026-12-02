@@ -789,6 +789,7 @@ update-up-to-date = ConstructCraft { $version } 已是最新版本。
 update-current = 已安裝版本：{ $version }。
 update-failed = 無法檢查是否有更新。請確認網路連線，稍後再試。
 update-disabled = 環境變數 { $variable } 已停用更新檢查。
+update-store = 此副本由 Microsoft Store 安裝，Microsoft Store 會讓 ConstructCraft 保持最新。
 update-auto = 自動檢查更新
 update-auto-hint = 啟動時，ConstructCraft 最多每天會向 GitHub 查詢一次最新發布版本。此操作不會下載或安裝任何內容。
 update-now = 立即更新
