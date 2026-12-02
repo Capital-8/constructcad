@@ -10,15 +10,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Bar tags can list every mark of a set and take a prefix and a suffix. With `marks: all` a set of several marks writes them all, in natural order, with runs of three or more consecutive numbers joined (`N25, N35–N48`) instead of the first mark and `+`; `prefix` and `suffix` (one line, at most 32 characters) frame the text, so the bottom and top layers of a slab mesh, which otherwise read alike, can be told apart (`INF 29 N35–N48 Ø8 c/15 C=var`). `bar_tag_create` and `element_set` take them. Files are now format 39.
 - Russian unit symbols such as `мм`, `м²` and `м³` in the interface, drawings and exports. Length fields accept both Latin and Cyrillic unit suffixes.
+- Slanted walls (#546). A wall's *Cross-section* can be *Slanted*, with an *Angle from vertical* (up to 75°, positive toward the exterior face): the body is the upright wall sheared about its base, with its doors, windows, niches and openings leaning with it. Plans draw the wall where it stands at the cut height, schedules give its sloped area, and IFC writes the sheared body. `wall_create` and `element_set` take `cross_section` and `slant_angle`; arc, spline, curtain, profiled and attached walls stay vertical. Files are now format 40.
+- Wall openings (#567): a rectangular hole in a wall with no door or window in it (Width, Height, Sill), placed with the *Wall Opening* tool (`WO`, *Architecture → Build*) or `wall_opening_create`, and exported to IFC as an `IfcOpeningElement`. Plans show the gap, with its head dashed when above the cut.
+- Groups (#568). Groups are listed in the project browser (select, place, edit, rename, ungroup, delete), edited in an *Edit Group* mode, placed as copies with the *Place Group* tool, and shown in the properties palette; elements are added to and removed from them. Commands: `group_rename`, `group_add`, `group_remove`, `group_delete`, `group_place`. Copies are independent: editing one does not change the others. Files are now format 41.
+- Orthographic 3D views. A 3D view switches between perspective and orthographic projection from the view cube's right-click menu, *View → Graphics → Switch Projection* or its properties, keeping the size of what is at the target; the menu also saves the current view as the view's home and orients the view to a face or to isometric. Picking, snapping, zoom to fit and `view_render` follow the projection.
+- Doors, windows and niches are placed in 3D views, with their ghost and temporary dimensions as in plans, and walls are drawn in 3D views on the work level's plane. An opening placed in a wall snaps to the centers and edges of the others in it.
+- New sheets follow the last sheet created: same paper, orientation and title block, and the next number in its sequence (`E-01` → `E-02`, `A099` → `A100`), skipping numbers in use (#575). `view_create` with `kind: "sheet"` takes `size`, `number` and `title_block`.
+- Section, elevation and callout marks can be hidden in a view (#574): by category (`sectionmark`, `elevationmark`, `calloutmark` in `view_graphics_set` and Visibility/Graphics) or one at a time, with `element_hide_in_view` given the id of the section, elevation or view.
+- A custom view scale: the scale lists start with *Custom…*, which takes `1:30`, `30` or an imperial scale (#562).
+- Masses can write their area, volume or both in plans (`plan_label` in `mass_create` and `element_set`, #563).
+- The bar in the corner of a view sets its scale, detail level and visual style beside the zoom; a value the view template controls is greyed out (#565).
+- The home screen has a *Components* section: *New Component…*, *Open Component…* and the recent component files, which open in the component environment (#577).
+- The Component tool opens a *Modify | Place Component* tab with *New Component*, *Load Component* and *Component Library* (#550).
+- A Microsoft Store package. Releases build an MSIX package (`.msixupload`) for the Store, in which `ccad` runs from any terminal and `.ccad` files open with ConstructCraft. The Store updates it, so this edition never checks for updates itself.
 
 ### Changed
 
-- The Windows release files (`constructcraft.exe`, `ccad.exe`, the portable `.zip` and the `.msi`) are code-signed through SignPath, with a certificate from SignPath Foundation; the README has the code signing policy.
+- The release workflow is ready to code-sign the Windows release files (`constructcraft.exe`, `ccad.exe`, the portable `.zip` and the `.msi`) through SignPath, with a certificate from SignPath Foundation, once the certificate is issued; until then they are unsigned. The README has the code signing policy.
+- The app draws its own title bar (#564): the icon and the quick access toolbar on the left, the open file's name in the middle and the window buttons on the right. The row moves the window, a double click maximizes it, and the window's edges resize it; macOS keeps its own buttons.
+- A wall profile may run past the wall's ends, up to 100 m, instead of being refused; the part past an end moves with that end when the wall's length changes.
+- The analytical model keeps an arc beam on its own arc where it frames into a column off the arc, joining it to the column with a rigid link (`kind: "link"`), and puts an annular-sector column's node on its section's centroid (analytical format 5, #572).
+- The Type Properties header is laid out in one column, with Duplicate and Rename the same width (#547).
+- PDF exports embed only the glyphs they use, so a page with accented or Cyrillic text weighs kilobytes instead of about 200 KB, and take the characters Inter lacks (Chinese, Japanese, Korean, Lao) from the system's fallback fonts when their license allows embedding.
 
 ### Fixed
 
 - `element_set`, `type_set` and `view_set` refuse a field in `params` that the element, type or view does not have (`unknown field \`layout.spacingg\``), at any depth, instead of dropping it silently and reporting success; a typo or an option of another version no longer looks applied.
 - PDF exports embed Inter for lines with a character that came out as `?` and that Inter can display, so Cyrillic, Greek and symbols such as `№` and `™` can be read and copied.
+- Plans show what reaches them from another level by its height rather than by the level that holds it:
+  - stairs and ramps appear in the plans of the levels they rise to, with the parts under a floor hidden (#549, #603);
+  - columns appear, cut or in projection and tagged, in the plans of the levels they pass through (#573);
+  - floors appear by their elevation: solid when under the cut, dashed overhead when above it, whichever level holds them, and ceiling plans show ceilings the same way (#607).
+- Three or more walls meeting at one point with no two in line are joined there, instead of each keeping a square end that overlapped the others (#601).
+- Large regions are hatched all over, instead of the pattern stopping part-way across a long cut (#557).
+- The mark of a view on no sheet showed the last word of the view's name; it now shows a dash (#574).
 
 ## [0.15.0] - 2026-11-26
 
