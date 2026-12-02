@@ -714,6 +714,7 @@ ConstructCraft tells you when a newer version is published; it never downloads o
   | AppImage | Downloads the new AppImage next to the old one, checks it, renames it over the old file and offers *Restart Now* |
   | Windows installer (`.msi`, under Program Files) | Downloads and checks the installer; it runs when ConstructCraft closes (*Install Now* closes it, asking about unsaved changes first; *On Exit* waits), and ConstructCraft opens again when it is done |
   | Windows `.zip` | Downloads and checks the archive, puts the new `constructcraft.exe` and `ccad.exe` in place (the old ones are kept as `.old` and removed at the next start) and offers *Restart Now* |
+  | Microsoft Store | Nothing, and ConstructCraft never checks: the Store updates it (*Check for Updates* says so, and the automatic check setting is not shown) |
   | macOS app | Downloads and checks the disk image and opens it: drag ConstructCraft to Applications |
   | `.deb` | Nothing: the dialog shows the `apt` command, with Copy, and *Download* gets the package |
   | `.tar.gz`, builds from source | Nothing: *Download* opens the release page |

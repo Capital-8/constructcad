@@ -779,6 +779,7 @@ update-up-to-date = ConstructCraft { $version } ເປັນລຸ້ນໃໝ�
 update-current = ເວີຊັນທີ່ຕິດຕັ້ງຢູ່: { $version }.
 update-failed = ບໍ່ສາມາດກວດສອບການອັບເດດໄດ້. ກະລຸນາກວດສອບການເຊື່ອມຕໍ່ອິນເຕີເນັດ ແລ້ວລອງໃໝ່ອີກຄັ້ງ.
 update-disabled = ການກວດສອບອັບເດດຖືກປິດໄວ້ໂດຍຕົວແປສະພາບແວດລ້ອມ { $variable }.
+update-store = ສຳເນົານີ້ຕິດຕັ້ງຈາກ Microsoft Store, ເຊິ່ງອັບເດດ ConstructCraft ໃຫ້ເອງ.
 update-auto = ກວດສອບລຸ້ນອັບເດດໂດຍອັດຕະໂນມັດ
 update-auto-hint = ເມື່ອເປີດໂປຣແກຣມ, ຢ່າງຫຼາຍສຸດມື້ລະຄັ້ງ, ConstructCraft ຈະສອບຖາມໄປຍັງ GitHub ຫາລຸ້ນຫຼ້າສຸດ. ຈະບໍ່ມີການດາວໂຫຼດ ຫຼື ຕິດຕັ້ງອັດຕະໂນມັດໃດໆທັງສິ້ນ.
 update-now = ອັບເດດດຽວນີ້

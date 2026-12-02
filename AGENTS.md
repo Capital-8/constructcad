@@ -36,7 +36,7 @@ cargo run -p cc_ifc --example export_ifc -- examples/casa_simples.ccad out.ifc
 python scripts/validate_ifc.py out.ifc
 ```
 
-CI (`.github/workflows/ci.yml`) runs fmt, clippy + tests (`cargo nextest run --profile ci`, then the doctests with `cargo test --doc`) on Linux (x86_64 and arm64)/Windows/macOS, clippy and tests of the crates with an `rvt` feature with it on (Linux), the IFC validation job (exports `examples/casa_simples.ccad`, `crates/cc_ifc/tests/fixtures/features.ccad`, `structure.ccad`, `mep.ccad`, `arcs.ccad`, `roofs.ccad`, `roof_joins.ccad`, `phases.ccad`, `topography.ccad`, `curtains.ccad`, `profiles.ccad`, `connections.ccad`, `wall_profiles.ccad`, `spline_walls.ccad`, `slanted_walls.ccad`, `attached_walls.ccad` and `pipes.ccad`), and a DCO check on PRs: commits must be signed off (`git commit -s`).
+CI (`.github/workflows/ci.yml`) runs fmt, clippy + tests (`cargo nextest run --profile ci`, then the doctests with `cargo test --doc`) on Linux (x86_64 and arm64)/Windows/macOS, clippy and tests of the crates with an `rvt` feature with it on (Linux), the IFC validation job (exports `examples/casa_simples.ccad`, `crates/cc_ifc/tests/fixtures/features.ccad`, `structure.ccad`, `mep.ccad`, `arcs.ccad`, `roofs.ccad`, `roof_joins.ccad`, `phases.ccad`, `topography.ccad`, `curtains.ccad`, `profiles.ccad`, `connections.ccad`, `wall_profiles.ccad`, `spline_walls.ccad`, `slanted_walls.ccad`, `attached_walls.ccad` and `pipes.ccad`), a Microsoft Store package check (`msix`: fills `packaging/windows/msix/AppxManifest.xml.in` and packs it with makeappx, on Windows), and a DCO check on PRs: commits must be signed off (`git commit -s`).
 
 ## Architecture
 
@@ -72,7 +72,7 @@ The detailed notes (types, functions, invariants, commands and app entry points 
 - [`docs/architecture/views.md`](docs/architecture/views.md) — cc_views, 3D view projection and home, Schedule definitions, Phases, Design options, Detail levels, Visual styles, View graphics, Drafting views, Callouts and detail views, Interior elevations, Browser organization.
 - [`docs/architecture/annotation.md`](docs/architecture/annotation.md) — Dimensions, Tags, Level marks, Level heads, Detail lines, Line styles and regions, Fill patterns, Detail components, Title blocks.
 - [`docs/architecture/site-sun-render.md`](docs/architecture/site-sun-render.md) — Site location, Sun studies, Rendering.
-- [`docs/architecture/app.md`](docs/architecture/app.md) — cc_app, Online component library (3D CraftHouse), Component thumbnails, Plugin command forms, Plugins tab and plugin settings, Plugin console, reload and developer mode, Plugin jobs and external programs, Tools in the 3D view, Title bar, Component tool tab, Scale picker, View bar, Home components.
+- [`docs/architecture/app.md`](docs/architecture/app.md) — cc_app, Online component library (3D CraftHouse), Component thumbnails, Plugin command forms, Plugins tab and plugin settings, Plugin console, reload and developer mode, Plugin jobs and external programs, Tools in the 3D view, Title bar, Component tool tab, Scale picker, View bar, Home components, Microsoft Store package.
 
 ## UI conventions
 

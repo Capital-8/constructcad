@@ -515,6 +515,9 @@ fn update_report(ctx: &Context, state: &mut AppState) {
             Some(Outcome::Disabled) => {
                 ui.label(t!("update-disabled", "variable" => crate::update::NO_CHECK_ENV));
             }
+            Some(Outcome::Store) => {
+                ui.label(t!("update-store"));
+            }
         },
         |f| {
             if matches!(report, Some(Outcome::Available(_))) {
