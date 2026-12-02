@@ -26,7 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The Windows release files (`constructcraft.exe`, `ccad.exe`, the portable `.zip` and the `.msi`) are code-signed through SignPath, with a certificate from SignPath Foundation; the README has the code signing policy.
+- The release workflow is ready to code-sign the Windows release files (`constructcraft.exe`, `ccad.exe`, the portable `.zip` and the `.msi`) through SignPath, with a certificate from SignPath Foundation, once the certificate is issued; until then they are unsigned. The README has the code signing policy.
 - The app draws its own title bar (#564): the icon and the quick access toolbar on the left, the open file's name in the middle and the window buttons on the right. The row moves the window, a double click maximizes it, and the window's edges resize it; macOS keeps its own buttons.
 - A wall profile may run past the wall's ends, up to 100 m, instead of being refused; the part past an end moves with that end when the wall's length changes.
 - The analytical model keeps an arc beam on its own arc where it frames into a column off the arc, joining it to the column with a rigid link (`kind: "link"`), and puts an annular-sector column's node on its section's centroid (analytical format 5, #572).
