@@ -1,4 +1,4 @@
-use crate::{Drawing2D, LineStyle};
+use crate::{Drawing2D, LineStyle, Prim};
 use cc_core::tag::TagSymbol;
 use cc_core::view_mark::{MarkArrow, MarkStyle};
 use cc_core::{
@@ -575,27 +575,119 @@ fn draw_plan(d: &mut Drawing2D, plan: &MeshPlan, ceiling: bool, id: ElementId, c
     plan.above.iter().for_each(|&(a, b)| d.line(a, b, LineStyle::Hidden, id));
 }
 
+/// The base and top elevations of a stair or a ramp, or of the one a
+/// railing runs along.
+fn rising_span(project: &Project, e: &cc_core::Element) -> Option<(f64, f64)> {
+    let host = match &e.kind {
+        ElementKind::Railing(r) => r.stair.and_then(|s| project.element(s.host)),
+        _ => Some(e),
+    };
+    match host.map(|h| (h, &h.kind)) {
+        Some((h, ElementKind::Stair(st))) => Some(project.stair_span(h, st)),
+        Some((h, ElementKind::Ramp(r))) => Some(project.ramp_span(h, r)),
+        _ => None,
+    }
+}
+
 /// Whether a stair or a ramp of another level, or a railing along one, shows
 /// in the plan of a level at `level_z` cut at `cut_z`: it starts below the
 /// cut plane and reaches up to the level's floor, so the plan of the level it
 /// arrives at sees it through the opening in its floor (issue 549), and the
 /// plan of a level it passes through sees it to the cut, dashed beyond.
 fn rises_into(project: &Project, e: &cc_core::Element, (level_z, cut_z): (f64, f64)) -> bool {
-    let host = match &e.kind {
-        ElementKind::Railing(r) => r.stair.and_then(|s| project.element(s.host)),
-        _ => Some(e),
-    };
-    let (base, top) = match host.map(|h| (h, &h.kind)) {
-        Some((h, ElementKind::Stair(st))) => project.stair_span(h, st),
-        Some((h, ElementKind::Ramp(r))) => project.ramp_span(h, r),
-        _ => return false,
-    };
-    base <= cut_z && top >= level_z - 1e-6
+    rising_span(project, e).is_some_and(|(base, top)| base <= cut_z && top >= level_z - 1e-6)
+}
+
+/// A floor seen from above: the elevation of its top and its outline with
+/// its openings (the shafts' cuts too).
+type Slab<'a> = (f64, Vec<&'a Vec<DVec2>>);
+
+/// The floors a plan cut at `cut_z` sees from above (see [`Slab`]).
+fn slabs_below(project: &Project, cut_z: f64) -> Vec<Slab<'_>> {
+    let floors = project.elements.values().filter_map(|e| match &e.kind {
+        ElementKind::Floor(f) => Some((project.level_elevation(e.level) + f.height_offset, f)),
+        _ => None,
+    });
+    floors
+        .filter(|(top, f)| top.is_finite() && *top <= cut_z + 1e-6 && f.boundary.len() >= 3)
+        .map(|(top, f)| (top, std::iter::once(&f.boundary).chain(f.all_openings()).collect()))
+        .collect()
+}
+
+/// Whether `p` lies within the solid part of a slab of outline and openings
+/// `rings` (even-odd), and not on any of its edges.
+fn under_slab(rings: &[&Vec<DVec2>], p: DVec2) -> bool {
+    let on_edge = rings.iter().any(|ring| {
+        let n = ring.len();
+        (0..n).any(|i| polygon::closest_on_segment(ring[i], ring[(i + 1) % n], p).0.distance(p) < 1e-6)
+    });
+    !on_edge && rings.iter().filter(|ring| polygon::contains(ring, p)).count() % 2 == 1
+}
+
+/// The parts of the line `a..b` no slab of `slabs` lies over, in order from `a`.
+fn outside_slabs(slabs: &[&[&Vec<DVec2>]], a: DVec2, b: DVec2) -> Vec<(DVec2, DVec2)> {
+    let d = b - a;
+    let mut ts = vec![0.0, 1.0];
+    for ring in slabs.iter().flat_map(|rings| rings.iter()) {
+        let n = ring.len();
+        for i in 0..n {
+            let (p, q) = (ring[i], ring[(i + 1) % n]);
+            let e = q - p;
+            let denom = d.perp_dot(e);
+            if denom.abs() < 1e-12 {
+                continue;
+            }
+            let w = p - a;
+            let (t, s) = (w.perp_dot(e) / denom, w.perp_dot(d) / denom);
+            if (0.0..=1.0).contains(&s) && t > 0.0 && t < 1.0 {
+                ts.push(t);
+            }
+        }
+    }
+    ts.sort_by(f64::total_cmp);
+    let mut out: Vec<(DVec2, DVec2)> = Vec::new();
+    for w in ts.windows(2) {
+        let (t0, t1) = (w[0], w[1]);
+        if t1 - t0 < 1e-9 {
+            continue;
+        }
+        let mid = a + d * ((t0 + t1) * 0.5);
+        if slabs.iter().any(|rings| under_slab(rings, mid)) {
+            continue;
+        }
+        let (p, q) = (a + d * t0, a + d * t1);
+        match out.last_mut() {
+            Some(last) if last.1.distance(p) < 1e-9 => last.1 = q,
+            _ => out.push((p, q)),
+        }
+    }
+    out
+}
+
+/// Hide what `slabs` lie over among the primitives `d` drew from `start` on
+/// (issue 603): the parts of lines under them, and texts placed under them.
+fn hide_under_slabs(d: &mut Drawing2D, start: usize, slabs: &[&[&Vec<DVec2>]]) {
+    if slabs.is_empty() || start >= d.prims.len() {
+        return;
+    }
+    for prim in d.prims.split_off(start) {
+        match prim {
+            Prim::Line { a, b, style, element, pen } => {
+                for (a, b) in outside_slabs(slabs, a, b) {
+                    d.prims.push(Prim::Line { a, b, style, element, pen });
+                }
+            }
+            Prim::Text { pos, .. } if slabs.iter().any(|rings| under_slab(rings, pos)) => {}
+            other => d.prims.push(other),
+        }
+    }
 }
 
 /// Foundations, beams, stairs, ramps and railings of `level` as seen from the
 /// cut plane (columns: [`draw_columns`]), and the stairs and ramps of other
-/// levels that rise into its plan (see [`rises_into`]).
+/// levels that rise into its plan (see [`rises_into`]) where no floor above
+/// their base lies over them: through the openings of the floor they arrive
+/// at (issue 603).
 fn draw_structure(
     d: &mut Drawing2D,
     project: &Project,
@@ -609,9 +701,16 @@ fn draw_structure(
     let shown = |e: &&cc_core::Element| {
         (!structural || is_structural(e)) && (e.level == level || rises_into(project, e, (level_z, cut_z)))
     };
+    let slabs = slabs_below(project, cut_z);
     for e in project.elements.values().filter(shown) {
         let id = Some(e.id);
         let data = project.element_type(e.type_id).map(|t| &t.data);
+        // A stair, ramp or railing of another level: the floors above its base hide it.
+        let start = d.prims.len();
+        let covering: Vec<&[&Vec<DVec2>]> = match (e.level != level).then(|| rising_span(project, e)).flatten() {
+            Some((base, _)) => slabs.iter().filter(|(top, _)| *top > base + 1e-6).map(|(_, r)| r.as_slice()).collect(),
+            None => Vec::new(),
+        };
         match (&e.kind, data) {
             (ElementKind::Foundation(_), Some(TypeData::Foundation { .. })) => {
                 // Foundations lie under the floor: dashed, unless the cut plane passes through them.
@@ -686,6 +785,7 @@ fn draw_structure(
             }
             _ => {}
         }
+        hide_under_slabs(d, start, &covering);
     }
 }
 
