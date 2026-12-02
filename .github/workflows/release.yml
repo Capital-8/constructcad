@@ -41,7 +41,10 @@ jobs:
             archive: tar.gz
             arch: aarch64
             deb_arch: arm64
-          - os: macos-latest
+          # Cross-compiled on an Intel runner: the Apple silicon runners are often out of
+          # capacity ("not acquired by Runner"), which held up the 0.16.0 release. The
+          # binary is never run here (build-dmg.sh only copies, signs ad hoc and packs it).
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             archive: tar.gz
           - os: macos-latest
