@@ -86,6 +86,7 @@ mod section_marks;
 mod shaft;
 mod sheet_numbers;
 mod skp;
+mod slab_plans;
 mod slab_rebar;
 mod slanted_walls;
 mod spline_walls;
