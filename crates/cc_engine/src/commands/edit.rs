@@ -133,7 +133,10 @@ fn patched(
             super::wall_slant::check_wall(p, Some(element.id), type_id.unwrap_or(element.type_id), w)?;
         }
         // Doors, windows and niches stay out of spline walls.
-        cc_core::ElementKind::Door(h) | cc_core::ElementKind::Window(h) | cc_core::ElementKind::Niche(h) => {
+        cc_core::ElementKind::Door(h)
+        | cc_core::ElementKind::Window(h)
+        | cc_core::ElementKind::Niche(h)
+        | cc_core::ElementKind::WallOpening(h) => {
             super::wall_spline::refuse(p, h.host, "doors, windows and niches are not placed in spline walls yet")?;
         }
         cc_core::ElementKind::Beam(b) => {

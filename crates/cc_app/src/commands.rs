@@ -306,11 +306,12 @@ pub const DEVICE_TOOLS: [cc_core::DeviceKind; 4] = [
 ];
 
 /// Model categories placed by a tool of their own (dimensions and text have their own commands).
-const PLACED: [Category; 26] = [
+const PLACED: [Category; 27] = [
     Category::Wall,
     Category::Door,
     Category::Window,
     Category::Niche,
+    Category::WallOpening,
     Category::Floor,
     Category::Ceiling,
     Category::Roof,
@@ -1281,6 +1282,7 @@ impl UiCommand {
             Place(Category::Wall) => "WA",
             Place(Category::Door) => "DR",
             Place(Category::Window) => "WN",
+            Place(Category::WallOpening) => "WO",
             Place(Category::Floor) => "SB",
             Place(Category::Ceiling) => "FO",
             Place(Category::Roof) => "TE",
@@ -1388,6 +1390,7 @@ impl UiCommand {
             Place(Category::Door) => "door_create",
             Place(Category::Window) => "window_create",
             Place(Category::Niche) => "niche_create",
+            Place(Category::WallOpening) => "wall_opening_create",
             Place(Category::Floor) => "floor_create",
             Place(Category::Ceiling) => "ceiling_create",
             Place(Category::Roof) => "roof_create",
@@ -1630,7 +1633,7 @@ impl UiCommand {
             Place(Category::Pad) if !actions::terrain_on_level(state) => Some(t!("why-no-terrain")),
             // Valves go on pipes.
             Place(Category::Valve) if project.elements_of(Category::Pipe).next().is_none() => Some(t!("why-no-pipes")),
-            // A project without a ramp, mass, sweep, shaft, terrain, pad, cable tray or valve type gets
+            // A project without a ramp, mass, sweep, shaft, terrain, pad, cable tray, valve or wall opening type gets
             // one when the tool starts.
             Place(category)
                 if !matches!(
@@ -1643,6 +1646,7 @@ impl UiCommand {
                         | Category::Pad
                         | Category::CableTray
                         | Category::Valve
+                        | Category::WallOpening
                 ) && Tool::for_category(project, category).is_none() =>
             {
                 Some(t!("msg-no-type"))
@@ -1907,6 +1911,7 @@ fn place_label(category: Category) -> String {
         Category::Door => t!("tool-door"),
         Category::Window => t!("tool-window"),
         Category::Niche => t!("tool-niche"),
+        Category::WallOpening => t!("tool-wall-opening"),
         Category::Floor => t!("tool-floor"),
         Category::Ceiling => t!("tool-ceiling"),
         Category::Roof => t!("tool-roof"),
@@ -1963,6 +1968,7 @@ fn place_description(category: Category) -> String {
         Category::Door => t!("cmd-desc-door"),
         Category::Window => t!("cmd-desc-window"),
         Category::Niche => t!("cmd-desc-niche"),
+        Category::WallOpening => t!("cmd-desc-wall-opening"),
         Category::Floor => t!("cmd-desc-floor"),
         Category::Ceiling => t!("cmd-desc-ceiling"),
         Category::Roof => t!("cmd-desc-roof"),
@@ -2110,7 +2116,9 @@ pub fn contextual(state: &AppState) -> Vec<(String, Vec<UiCommand>)> {
             list.push(EditBoundary);
         }
         list.extend_from_slice(match category {
-            Category::Wall => &[FlipWalls, AttachTop, DetachTop, EditWallProfile, ResetWallProfile][..],
+            Category::Wall => {
+                &[FlipWalls, AttachTop, DetachTop, EditWallProfile, ResetWallProfile, Place(Category::WallOpening)][..]
+            }
             Category::Roof => &[JoinRoof, UnjoinRoof],
             Category::Grid => &[AlignGridEnds],
             Category::Sweep => &[EditProfile],

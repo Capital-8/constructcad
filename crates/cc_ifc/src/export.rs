@@ -31,6 +31,9 @@ const OPENING_CLEARANCE: f64 = 0.05;
 /// wall it is in and the volume it takes out.
 pub const NICHE_PSET: &str = "ConstructCAD_Niche";
 
+/// Property set of a wall opening's opening element: its width, height and sill.
+pub const WALL_OPENING_PSET: &str = "ConstructCAD_WallOpening";
+
 /// Names of a connection's parts (and of their types).
 const PLATE: &str = "Plate";
 const BOLT: &str = "Bolt";
@@ -3320,14 +3323,24 @@ impl<'a> Exporter<'a> {
         let shape = self.shape(vec![body], None);
         let gid = self.guid(&format!("opening-{}", e.id));
         let n = Value::Null;
+        // A wall opening is the opening alone, named after its type.
+        let plain = matches!(e.kind, ElementKind::WallOpening(_));
+        let name = if plain { project.type_name(e.type_id) } else { "Opening" };
         let opening = self.w.add(
             "IFCOPENINGELEMENT",
-            args![gid, n.clone(), "Opening", n.clone(), n.clone(), placement, shape, n, Value::Enum("OPENING")],
+            args![gid, n.clone(), name, n.clone(), n.clone(), placement, shape, n, Value::Enum("OPENING")],
         );
         let gid = self.guid(&format!("voids-{}", e.id));
         self.w.add("IFCRELVOIDSELEMENT", args![gid, Value::Null, Value::Null, Value::Null, wall, opening]);
         // A curtain wall standing in the wall is written on its own: the wall only opens.
         if matches!(e.kind, ElementKind::Wall(_)) {
+            return;
+        }
+        // A wall opening has no filling: its sizes go in a property set of the opening.
+        if plain {
+            let length = |v: f64| Value::Typed("IFCLENGTHMEASURE", Box::new(Value::Real(v)));
+            let props = vec![("Width", length(width)), ("Height", length(height)), ("Sill", length(o.z0 - g.base_z))];
+            self.property_set(&format!("wall-opening-{}", e.id), WALL_OPENING_PSET, vec![opening], props);
             return;
         }
 
@@ -4286,11 +4299,12 @@ fn component_entity(def: &cc_core::ComponentDef) -> (&'static str, &'static str,
         cc_core::ComponentKind::Plumbing => ("IFCSANITARYTERMINAL", "NOTDEFINED"),
         cc_core::ComponentKind::Lighting => ("IFCLIGHTFIXTURE", "NOTDEFINED"),
         cc_core::ComponentKind::Electrical => ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED"),
-        // A niche is written as its wall's opening, never as a product of its own.
+        // Niches and wall openings are written as their walls' openings, never as products of their own.
         cc_core::ComponentKind::Generic
         | cc_core::ComponentKind::TitleBlock
         | cc_core::ComponentKind::Detail
-        | cc_core::ComponentKind::Niche => ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED"),
+        | cc_core::ComponentKind::Niche
+        | cc_core::ComponentKind::WallOpening => ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED"),
         cc_core::ComponentKind::Door => ("IFCDOOR", "DOOR"),
         cc_core::ComponentKind::Window => ("IFCWINDOW", "WINDOW"),
     };

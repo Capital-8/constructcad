@@ -43,6 +43,10 @@ pub enum ElementKind {
     /// A recess in one face of its host wall (the left one; the right with
     /// `flip_facing`), as deep as its type says: see [`crate::openings`].
     Niche(Hosted),
+    /// A plain hole through its host wall (a passage with no door or
+    /// frame), as wide and tall as its type says: see
+    /// [`crate::openings::wall_opening_def`].
+    WallOpening(Hosted),
     Floor(Floor),
     Ceiling(Ceiling),
     Roof(Roof),
@@ -117,6 +121,7 @@ impl Element {
             ElementKind::Door(_) => Category::Door,
             ElementKind::Window(_) => Category::Window,
             ElementKind::Niche(_) => Category::Niche,
+            ElementKind::WallOpening(_) => Category::WallOpening,
             ElementKind::Floor(_) => Category::Floor,
             ElementKind::Ceiling(_) => Category::Ceiling,
             ElementKind::Roof(_) => Category::Roof,
@@ -249,14 +254,18 @@ impl Element {
 
     pub fn as_hosted(&self) -> Option<&Hosted> {
         match &self.kind {
-            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => Some(h),
+            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
+                Some(h)
+            }
             _ => None,
         }
     }
 
     pub fn as_hosted_mut(&mut self) -> Option<&mut Hosted> {
         match &mut self.kind {
-            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => Some(h),
+            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
+                Some(h)
+            }
             _ => None,
         }
     }
@@ -436,6 +445,7 @@ impl Element {
             ElementKind::Door(_)
             | ElementKind::Window(_)
             | ElementKind::Niche(_)
+            | ElementKind::WallOpening(_)
             | ElementKind::Rebar(_)
             | ElementKind::Valve(_)
             | ElementKind::Connection(_) => {}

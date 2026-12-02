@@ -71,6 +71,28 @@ fn level_row(ui: &mut Ui, state: &mut AppState, el: &Element) {
     }
 }
 
+/// The width or the height (`field`) of wall opening `id`, now `value`. The
+/// value is sent when the drag stops or the typed value is entered, not at
+/// every step of a drag: each new size takes (or makes) a type.
+fn wall_opening_size_row(ui: &mut Ui, state: &mut AppState, id: ElementId, field: &str, value: f64) {
+    let key = ui.make_persistent_id(("wall-opening-size", id.0, field));
+    let mut v = ui.data(|m| m.get_temp::<f64>(key)).unwrap_or(value);
+    let label = if field == "width" { t!("col-width") } else { t!("col-height") };
+    let r = row(ui, &label, |ui| ui.add(crate::properties::length_drag(&mut v).speed(0.01)));
+    if r.changed() {
+        ui.data_mut(|m| m.insert_temp(key, v));
+    }
+    if r.drag_stopped() || r.lost_focus() {
+        let pending = ui.data_mut(|m| m.remove_temp::<f64>(key));
+        if let Some(v) = pending.filter(|v| v.is_finite() && (v - value).abs() > 1e-9) {
+            let (width, height) = if field == "width" { (Some(v), None) } else { (None, Some(v)) };
+            let command =
+                cc_engine::commands::wall_opening::WallOpeningSet { ids: vec![id.0], width, height, sill: None };
+            actions::run_command(state, command);
+        }
+    }
+}
+
 /// The value of a dimension: typing a new one (Enter) moves what it measures.
 fn dimension_value_row(ui: &mut Ui, state: &mut AppState, id: ElementId, d: &cc_core::Dimension) {
     let current = match d.kind {
@@ -317,7 +339,7 @@ fn multi_edit(ui: &mut Ui, state: &mut AppState, category: Category) {
             actions::run_command(state, command);
         }
         // The level, for elements that stand on one (doors and windows follow their walls).
-        if !matches!(category, Category::Door | Category::Window | Category::Niche) {
+        if !matches!(category, Category::Door | Category::Window | Category::Niche | Category::WallOpening) {
             let level0 = elements[0].level;
             let same_level = elements.iter().all(|e| e.level == level0);
             let mut level = same_level.then_some(level0);
@@ -652,7 +674,7 @@ fn element_props(ui: &mut Ui, state: &mut AppState, id: ElementId) {
             }
             crate::curtain_ui::palette_rows(ui, state, &el, w);
         }
-        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => {
+        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
             section(ui, "constraints", t!("section-constraints"), |ui| {
                 readonly_row(ui, &t!("prop-level"), state.project().level_name(el.level).to_string());
                 let host = state.project().element(h.host).map(|w| w.id.to_string()).unwrap_or_default();
@@ -678,28 +700,37 @@ fn element_props(ui: &mut Ui, state: &mut AppState, id: ElementId) {
                     });
                 }
             });
-            section(ui, "orientation", t!("section-orientation"), |ui| {
-                for (label, field, value) in
-                    [(t!("prop-flip-facing"), "ff", h.flip_facing), (t!("prop-flip-hand"), "fh", h.flip_hand)]
-                {
-                    let mut v = value;
-                    if row(ui, &label, |ui| crate::table::checkbox(ui, &mut v)).changed() {
-                        crate::engine_edit::element(state, id, None, |x| {
-                            if let Some(h) = x.as_hosted_mut() {
-                                if field == "ff" {
-                                    h.flip_facing = v;
-                                } else {
-                                    h.flip_hand = v;
+            // A wall opening is a plain hole: it faces neither way and has no hand.
+            if category != Category::WallOpening {
+                section(ui, "orientation", t!("section-orientation"), |ui| {
+                    for (label, field, value) in
+                        [(t!("prop-flip-facing"), "ff", h.flip_facing), (t!("prop-flip-hand"), "fh", h.flip_hand)]
+                    {
+                        let mut v = value;
+                        if row(ui, &label, |ui| crate::table::checkbox(ui, &mut v)).changed() {
+                            crate::engine_edit::element(state, id, None, |x| {
+                                if let Some(h) = x.as_hosted_mut() {
+                                    if field == "ff" {
+                                        h.flip_facing = v;
+                                    } else {
+                                        h.flip_hand = v;
+                                    }
                                 }
-                            }
-                        });
+                            });
+                        }
                     }
-                }
-            });
+                });
+            }
             if let Some((w, hh)) = state.project().element_type(el.type_id).and_then(|t| t.opening_size()) {
                 section(ui, "dimensions", t!("section-dimensions"), |ui| {
-                    readonly_row(ui, &t!("col-width"), format::length(w));
-                    readonly_row(ui, &t!("col-height"), format::length(hh));
+                    // A wall opening's size is edited here: the engine gives it the type of its new size.
+                    if category == Category::WallOpening {
+                        wall_opening_size_row(ui, state, id, "width", w);
+                        wall_opening_size_row(ui, state, id, "height", hh);
+                    } else {
+                        readonly_row(ui, &t!("col-width"), format::length(w));
+                        readonly_row(ui, &t!("col-height"), format::length(hh));
+                    }
                 });
             }
         }

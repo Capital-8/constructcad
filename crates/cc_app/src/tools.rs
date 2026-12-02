@@ -202,6 +202,7 @@ impl Tool {
             Tool::Wall { .. } => "tool-wall",
             Tool::Hosted { category: Category::Door, .. } => "tool-door",
             Tool::Hosted { category: Category::Niche, .. } => "tool-niche",
+            Tool::Hosted { category: Category::WallOpening, .. } => "tool-wall-opening",
             Tool::Hosted { .. } => "tool-window",
             Tool::Sketch { category: Category::Ceiling, .. } => "tool-ceiling",
             Tool::Sketch { category: Category::Roof, .. } => "tool-roof",
@@ -409,7 +410,9 @@ impl Tool {
         let type_id = project.default_type(category)?;
         Some(match category {
             Category::Wall => Tool::Wall { type_id },
-            Category::Door | Category::Window | Category::Niche => Tool::Hosted { category, type_id },
+            Category::Door | Category::Window | Category::Niche | Category::WallOpening => {
+                Tool::Hosted { category, type_id }
+            }
             Category::Floor
             | Category::Ceiling
             | Category::Roof
@@ -4167,9 +4170,9 @@ fn wall_under(
 }
 
 /// Whether the hosted tool of `category` takes a sill in the options bar
-/// (windows and niches; doors stand on the floor).
+/// (windows, niches and wall openings; doors stand on the floor).
 pub(crate) fn takes_sill(category: Category) -> bool {
-    matches!(category, Category::Window | Category::Niche)
+    matches!(category, Category::Window | Category::Niche | Category::WallOpening)
 }
 
 /// The sills the options bar accepts, meters: those niche types may have,
@@ -4304,6 +4307,18 @@ pub(crate) fn create_opening(
                 sill: args.sill,
                 type_ref: args.type_ref,
                 flip_facing: args.flip_facing,
+            },
+        ),
+        // A wall opening has no hand or facing: a hole through the wall.
+        Category::WallOpening => run_create(
+            state,
+            cc_engine::commands::wall_opening::WallOpeningCreate {
+                wall: args.wall,
+                offset: args.offset,
+                point: None,
+                sill: args.sill,
+                type_ref: args.type_ref,
+                ..Default::default()
             },
         ),
         _ => run_create(state, create::WindowCreate { args }),

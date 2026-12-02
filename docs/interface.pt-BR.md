@@ -304,6 +304,14 @@ Cortinas de vidro são paredes de um tipo cortina (um projeto sem tipo cortina g
 - A exportação IFC grava o nicho como um `IfcOpeningElement` de tipo predefinido `RECESS`, com a profundidade do nicho, abrindo a parede (`IfcRelVoidsElement`), e as medidas no conjunto de propriedades `ConstructCAD_Niche`. A importação ainda não lê nichos de volta.
 - Um nicho que se sobreporia a uma porta, a uma janela ou a outro nicho da mesma parede não corta nada. Os nichos são retangulares; topo em arco e peças próprias (prateleira, forro) ainda não estão disponíveis.
 
+## Aberturas em parede
+
+*Arquitetura → Construir → Abertura em parede* (atalho **WO**; também em *Modificar | Paredes* com paredes selecionadas) abre um vão retangular que atravessa a parede: uma passagem sem folha de porta, janela nem batente. Clique numa parede em planta (ou numa vista 3D) e a abertura é inserida ali, com a prévia de uma porta. A primeira traz um tipo de abertura em parede, de 90 × 210 cm a partir do piso (3'-0" × 7'-0" em projetos imperiais). O campo *Peitoril* da barra de opções define a altura da base das próximas aberturas, como nas janelas.
+
+- A paleta de propriedades tem a distância da abertura ao longo da parede, o peitoril e a altura da verga, e a *Largura* e a *Altura*. As medidas de uma abertura são as do seu tipo: uma nova largura ou altura dá a essa abertura o tipo de abertura em parede da nova medida (criado se não houver), e as demais aberturas mantêm as suas. `wall_opening_create` (com `width`, `height`, `sill`), `wall_opening_set` e `wall_opening_type_create` fazem o mesmo pela linha de comando.
+- A parede é atravessada como numa porta: é dividida em volta do vão, e o volume e a área descontam o vão. As plantas mostram a interrupção onde o corte passa pela abertura, com a verga tracejada nas duas faces (nenhuma quando a abertura vai até o topo da parede); uma abertura toda acima do corte mostra os batentes tracejados através da parede. Elevações, cortes e vistas 3D mostram o vão. Ela acompanha a parede, é copiada, faseada e excluída com ela, e um quantitativo da categoria *Aberturas em parede* lista cada uma com medidas, peitoril e parede.
+- A exportação IFC escreve a abertura como um `IfcOpeningElement` (`OPENING`) que vaza a parede, com o nome do tipo, sem preenchimento, e as medidas no conjunto de propriedades `ConstructCAD_WallOpening`. As aberturas são retangulares; vergas em arco ainda não estão disponíveis.
+
 ## Shafts
 
 *Arquitetura → Pisos e coberturas → Shaft* (`SF`) esboça em planta o contorno de uma abertura vertical (um shaft de instalações, um poço de elevador ou de escada, um vazio de iluminação), como o contorno de um piso; ela sobe do seu nível até o nível mais alto acima (ou até um nível ou altura definidos nas propriedades). Um projeto sem tipo de shaft ganha um na primeira vez.
