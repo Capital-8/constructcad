@@ -224,6 +224,18 @@ pub enum UiCommand {
     RemovePaint,
     Group,
     Ungroup,
+    /// Edit the selected group: its members can be picked one by one.
+    EditGroup,
+    /// End Edit Group.
+    FinishGroup,
+    /// Put the selected elements into the group (the one being edited, or
+    /// the one the selection touches).
+    AddToGroup,
+    /// Take the selected members out of the group being edited.
+    RemoveFromGroup,
+    RenameGroup,
+    /// Place copies of the selected group with clicks.
+    PlaceGroup,
     /// Explode the selected imported drawing into native 2D elements.
     Explode,
     Pin,
@@ -472,6 +484,12 @@ impl UiCommand {
             RemovePaint,
             Group,
             Ungroup,
+            EditGroup,
+            FinishGroup,
+            AddToGroup,
+            RemoveFromGroup,
+            RenameGroup,
+            PlaceGroup,
             Explode,
             Pin,
             Unpin,
@@ -684,6 +702,12 @@ impl UiCommand {
             JoinGeometry => Icon::JoinGeometry,
             Group => Icon::Group,
             Ungroup => Icon::Ungroup,
+            EditGroup => Icon::GroupEdit,
+            FinishGroup => Icon::Finish,
+            AddToGroup => Icon::GroupAdd,
+            RemoveFromGroup => Icon::GroupRemove,
+            RenameGroup => Icon::Rename,
+            PlaceGroup => Icon::Group,
             Explode => Icon::Explode,
             UnjoinGeometry => Icon::UnjoinGeometry,
             JoinRoof | UnjoinRoof => Icon::RoofJoin,
@@ -760,6 +784,7 @@ impl UiCommand {
             | MepSchedules
             | PanelDiagram
             | NewTitleBlock
+            | PlaceGroup
             | CreateDetailComponent => Some(Badge::New),
             ImportIfc | ImportCad | ImportImage | ImportSkp | ImportObj | ImportGltf | LoadComponent => {
                 Some(Badge::Import)
@@ -921,6 +946,12 @@ impl UiCommand {
             JoinGeometry => t!("tool-join-geometry"),
             Group => t!("action-group"),
             Ungroup => t!("action-ungroup"),
+            EditGroup => t!("action-edit-group"),
+            FinishGroup => t!("action-finish-group"),
+            AddToGroup => t!("action-add-to-group"),
+            RemoveFromGroup => t!("action-remove-from-group"),
+            RenameGroup => t!("action-rename-group"),
+            PlaceGroup => t!("action-place-group"),
             Explode => t!("action-explode"),
             UnjoinGeometry => t!("tool-unjoin-geometry"),
             JoinRoof => t!("tool-join-roof"),
@@ -1171,6 +1202,12 @@ impl UiCommand {
             JoinGeometry => t!("cmd-desc-join-geometry"),
             Group => t!("cmd-desc-group"),
             Ungroup => t!("cmd-desc-ungroup"),
+            EditGroup => t!("cmd-desc-edit-group"),
+            FinishGroup => t!("cmd-desc-finish-group"),
+            AddToGroup => t!("cmd-desc-add-to-group"),
+            RemoveFromGroup => t!("cmd-desc-remove-from-group"),
+            RenameGroup => t!("cmd-desc-rename-group"),
+            PlaceGroup => t!("cmd-desc-place-group"),
             Explode => t!("cmd-desc-explode"),
             UnjoinGeometry => t!("cmd-desc-unjoin-geometry"),
             JoinRoof => t!("cmd-desc-join-roof"),
@@ -1487,6 +1524,10 @@ impl UiCommand {
             Measure => "measure",
             Group => "group_create",
             Ungroup => "group_ungroup",
+            AddToGroup => "group_add",
+            RemoveFromGroup => "group_remove",
+            RenameGroup => "group_rename",
+            PlaceGroup => "group_place",
             Explode => "cad_explode",
             UnjoinGeometry => "geometry_unjoin",
             JoinRoof => "roof_join",
@@ -1713,6 +1754,14 @@ impl UiCommand {
                 Some(t!("why-select-mass"))
             }
             Ungroup if !state.selection.iter().any(|id| project.group_of(*id).is_some()) => Some(t!("why-no-group")),
+            EditGroup | RenameGroup | PlaceGroup if crate::group_ui::target(state).is_none() => {
+                Some(t!("why-no-group"))
+            }
+            EditGroup if crate::group_ui::editing(state).is_some() => Some(t!("why-group-editing")),
+            PlaceGroup if state.active_level().is_none() => Some(t!("msg-plan-only")),
+            FinishGroup if crate::group_ui::editing(state).is_none() => Some(t!("why-group-not-editing")),
+            AddToGroup => crate::group_ui::add_refusal(state),
+            RemoveFromGroup => crate::group_ui::remove_refusal(state),
             Explode if crate::cad_ui::selected_import(state).is_none() => Some(t!("why-select-cad")),
             Paste if state.clipboard.is_empty() => Some(t!("why-clipboard-empty")),
             CreateSimilar if similar_tool(state).is_none() => Some(t!("why-create-similar")),
@@ -1852,6 +1901,8 @@ impl UiCommand {
             Paint => *tool == Tool::Paint { remove: false },
             RemovePaint => *tool == Tool::Paint { remove: true },
             Paste => *tool == Tool::Paste,
+            PlaceGroup => matches!(tool, Tool::PlaceGroup { .. }),
+            EditGroup => crate::group_ui::editing(state).is_some(),
             MatchType => *tool == Tool::MatchType,
             Demolish => *tool == Tool::Demolish,
             CurtainGrid => *tool == Tool::CurtainGrid,
@@ -2132,6 +2183,12 @@ pub fn contextual(state: &AppState) -> Vec<(String, Vec<UiCommand>)> {
             groups.push((actions::t_category(category), list));
         }
     }
+    // The group being edited, or the one the selection touches.
+    if crate::group_ui::editing(state).is_some() {
+        groups.push((t!("group-group"), vec![FinishGroup, AddToGroup, RemoveFromGroup, RenameGroup]));
+    } else if crate::group_ui::target(state).is_some() {
+        groups.push((t!("group-group"), vec![EditGroup, AddToGroup, RenameGroup, PlaceGroup]));
+    }
     if crate::title_block_env::sheet_title_block(state).is_some() {
         groups.push((t!("prop-title-block"), vec![EditTitleBlock]));
     }
@@ -2332,6 +2389,12 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
             actions::new_schedule(state, Category::Beam);
         }
         Ungroup => crate::actions::ungroup_selection(state),
+        EditGroup => crate::group_ui::edit_target(state),
+        FinishGroup => crate::group_ui::finish(state),
+        AddToGroup => crate::group_ui::add_selection(state),
+        RemoveFromGroup => crate::group_ui::remove_selection(state),
+        RenameGroup => crate::group_ui::rename_target(state),
+        PlaceGroup => crate::group_ui::place_target(state),
         Explode => crate::cad_ui::explode_selected(state),
         Dimension(mode) => {
             if let Some(Tool::Dimension { type_id, .. }) = Tool::for_category(state.project(), Category::Dimension) {

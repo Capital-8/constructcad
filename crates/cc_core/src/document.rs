@@ -328,7 +328,18 @@ impl<'a> EditCtx<'a> {
                 for group in self.project.groups.values_mut() {
                     group.members.remove(&id);
                 }
-                self.project.groups.retain(|_, g| !g.members.is_empty());
+                self.prune_groups();
+            }
+        }
+    }
+
+    /// Drop empty groups, and the sources of copies whose source went.
+    fn prune_groups(&mut self) {
+        self.project.groups.retain(|_, g| !g.members.is_empty());
+        let ids: std::collections::BTreeSet<crate::GroupId> = self.project.groups.keys().copied().collect();
+        for group in self.project.groups.values_mut() {
+            if group.source.is_some_and(|s| !ids.contains(&s)) {
+                group.source = None;
             }
         }
     }
@@ -517,8 +528,8 @@ impl<'a> EditCtx<'a> {
         for group in self.project.groups.values_mut() {
             group.members.retain(|m| !members.contains(m));
         }
-        self.project.groups.retain(|_, g| !g.members.is_empty());
-        self.project.groups.insert(id, crate::Group { name, members });
+        self.project.groups.insert(id, crate::Group::new(name, members));
+        self.prune_groups();
         id
     }
 
@@ -529,6 +540,63 @@ impl<'a> EditCtx<'a> {
         }
         self.touch_settings();
         self.project.groups.remove(&id);
+        self.prune_groups();
+        true
+    }
+
+    /// Rename a group; returns whether it exists. Callers keep names unique.
+    pub fn rename_group(&mut self, id: crate::GroupId, name: String) -> bool {
+        if !self.project.groups.contains_key(&id) {
+            return false;
+        }
+        self.touch_settings();
+        if let Some(group) = self.project.groups.get_mut(&id) {
+            group.name = name;
+        }
+        true
+    }
+
+    /// Record the group `id` was placed as a copy of.
+    pub fn set_group_source(&mut self, id: crate::GroupId, source: Option<crate::GroupId>) {
+        if !self.project.groups.contains_key(&id) || source == Some(id) {
+            return;
+        }
+        self.touch_settings();
+        if let Some(group) = self.project.groups.get_mut(&id) {
+            group.source = source;
+        }
+        self.prune_groups();
+    }
+
+    /// Put `members` into group `id`, taking them out of any other group
+    /// (a group left empty goes); returns whether the group exists.
+    pub fn add_to_group(&mut self, id: crate::GroupId, members: &std::collections::BTreeSet<ElementId>) -> bool {
+        if !self.project.groups.contains_key(&id) {
+            return false;
+        }
+        self.touch_settings();
+        for (gid, group) in self.project.groups.iter_mut() {
+            if *gid == id {
+                group.members.extend(members.iter().copied());
+            } else {
+                group.members.retain(|m| !members.contains(m));
+            }
+        }
+        self.prune_groups();
+        true
+    }
+
+    /// Take `members` out of group `id` (a group left empty goes); returns
+    /// whether the group exists.
+    pub fn remove_from_group(&mut self, id: crate::GroupId, members: &std::collections::BTreeSet<ElementId>) -> bool {
+        if !self.project.groups.contains_key(&id) {
+            return false;
+        }
+        self.touch_settings();
+        if let Some(group) = self.project.groups.get_mut(&id) {
+            group.members.retain(|m| !members.contains(m));
+        }
+        self.prune_groups();
         true
     }
 

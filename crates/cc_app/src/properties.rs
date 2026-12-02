@@ -176,6 +176,8 @@ fn body_rows(ui: &mut Ui, state: &mut AppState) {
             view_props(ui, state, section);
             return;
         }
+        // A selected group (or the one being edited): its name first.
+        crate::group_ui::property_rows(ui, state);
         match state.selection.len() {
             0 => match state.active_view {
                 Some(v) => view_props(ui, state, v),

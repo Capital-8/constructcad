@@ -21,7 +21,8 @@ use std::path::Path;
 /// of format 36 wrote a view's side alone and still read.
 /// 38: a column's `base_support` (fixed or pinned), which older builds would drop.
 /// 39: a bar tag's `marks`, `prefix` and `suffix`, which older builds would drop.
-pub const FORMAT_VERSION: u32 = 39;
+/// 42: a group's `source` (the group it was placed as a copy of), which older builds would drop.
+pub const FORMAT_VERSION: u32 = 42;
 
 /// Largest project file read, bytes (pictures and textures are kept in it).
 pub const MAX_FILE_BYTES: u64 = 1 << 30;

@@ -472,6 +472,19 @@ fn ribbon_buttons_are_accessible() {
     for node in harness.query_all_by_role(Role::Button) {
         found.insert(node.accesskit_node().label().unwrap_or_default());
     }
+    // A selected group, and the group being edited, add the Group commands.
+    for edit in [false, true] {
+        let (mut state, g) = grouped_state();
+        crate::group_ui::select(&mut state, g);
+        if edit {
+            crate::group_ui::edit(&mut state, g);
+        }
+        state.ribbon_tab = RibbonTab::Modify;
+        let harness = ribbon_harness(state, 2400.0);
+        for node in harness.query_all_by_role(Role::Button) {
+            found.insert(node.accesskit_node().label().unwrap_or_default());
+        }
+    }
     let state = sample_state();
     // Zoom to Fit lives in each view's bar (and ZE), not in a tab.
     let hidden = [UiCommand::CommandPalette, UiCommand::ToggleRibbon, UiCommand::ZoomFit];
@@ -5290,6 +5303,16 @@ fn every_dialog_keeps_its_body_inside() {
         ("obj import".into(), Box::new(|s| s.dialogs.obj_import = Some(std::path::PathBuf::from("a model.obj")))),
         ("gltf import".into(), Box::new(|s| s.dialogs.obj_import = Some(std::path::PathBuf::from("a model.glb")))),
         ("grid frame".into(), Box::new(crate::grid_frame_ui::open)),
+        (
+            "group rename".into(),
+            Box::new(|s| {
+                let g = make_group(s, "A group with a rather long name to rename");
+                crate::group_ui::open_rename(s, g);
+                if let Some(d) = s.dialogs.group_rename.as_mut() {
+                    d.error = Some(t!("msg-group-name-taken", "name" => d.name.clone()));
+                }
+            }),
+        ),
         ("steel building".into(), Box::new(crate::steel_building_ui::open)),
         (
             "wall framing".into(),
@@ -9480,4 +9503,123 @@ fn switching_the_projection_is_an_edit_of_the_3d_view() {
     );
     crate::view3d::set_home(&mut state, view, None);
     assert!(matches!(state.project().view(view).unwrap().kind, cc_core::ViewKind::ThreeD { home: None, .. }));
+}
+
+/// Two walls of the sample grouped as `name`.
+fn make_group(state: &mut AppState, name: &str) -> cc_core::GroupId {
+    let walls: Vec<u64> = state.project().elements_of(cc_core::Category::Wall).map(|e| e.id.0).take(2).collect();
+    let out = state.session.execute("group_create", serde_json::json!({"ids": walls, "name": name})).unwrap();
+    cc_core::GroupId(out["id"].as_u64().unwrap())
+}
+
+/// The sample with a group of two walls named "Pair".
+fn grouped_state() -> (AppState, cc_core::GroupId) {
+    let mut state = sample_state();
+    let g = make_group(&mut state, "Pair");
+    (state, g)
+}
+
+/// The project browser lists the groups (issue #568): a click selects one,
+/// its menu renames it (in a dialog) and deletes it with its elements.
+#[test]
+fn the_browser_lists_groups_and_their_menu_acts_on_them() {
+    let (state, g) = grouped_state();
+    let mut harness = themed_harness(state, egui::vec2(400.0, 1400.0), egui::Theme::Light, |ui, state| {
+        egui::ScrollArea::vertical().show(ui, |ui| crate::browser::show(ui, state));
+        crate::dialogs::show(ui.ctx(), state);
+    });
+    harness.run();
+    assert!(harness.query_by_label(&format!("{}  ", t!("browser-groups"))).is_some(), "the Groups node");
+    harness.get_by_label("Pair  ").click();
+    harness.run();
+    let members = harness.state().project().groups[&g].members.clone();
+    assert_eq!(harness.state().selection, members, "a click selects the group");
+
+    harness.get_by_label("Pair  ").click_secondary();
+    harness.run();
+    harness.get_by_label(&format!("{}…", t!("browser-rename"))).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_some());
+    let name = t!("col-name");
+    let field = harness.get_by_role_and_label(Role::TextInput, &name);
+    field.focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.get_by_role_and_label(Role::TextInput, &t!("col-name")).type_text("Pair twin");
+    harness.run();
+    harness.get_by_label(&t!("action-ok")).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_none(), "{:?}", harness.state().dialogs.group_rename);
+    assert_eq!(harness.state().project().groups[&g].name, "Pair twin");
+
+    let before = harness.state().project().elements.len();
+    harness.get_by_label("Pair twin  ").click_secondary();
+    harness.run();
+    harness.get_by_label(&t!("browser-delete")).click();
+    harness.run();
+    assert!(harness.state().project().groups.is_empty());
+    assert!(harness.state().project().elements.len() < before, "the walls went with the group");
+    assert!(harness.query_by_label(&format!("{}  ", t!("browser-groups"))).is_none(), "no groups, no node");
+}
+
+/// With a group selected, Modify holds Edit Group, Rename Group and Place
+/// Group; Edit Group lets one member be picked and taken out, and Finish
+/// ends it. The properties palette names the group and renames it.
+#[test]
+fn the_modify_tab_edits_and_renames_the_selected_group() {
+    let (mut state, g) = grouped_state();
+    crate::group_ui::select(&mut state, g);
+    state.ribbon_tab = RibbonTab::Modify;
+    let mut harness = themed_harness(state, egui::vec2(2400.0, 760.0), egui::Theme::Light, |ui, state| {
+        crate::ribbon::ribbon(ui, state);
+        crate::dialogs::show(ui.ctx(), state);
+    });
+    for label in
+        [t!("action-edit-group"), t!("action-rename-group"), t!("action-place-group"), t!("action-add-to-group")]
+    {
+        assert!(harness.query_by_role_and_label(Role::Button, &label).is_some(), "{label}");
+    }
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("action-finish-group")).is_none());
+    harness.get_by_role_and_label(Role::Button, &t!("action-rename-group")).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_some());
+    harness.get_by_label(&t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_none());
+
+    harness.get_by_role_and_label(Role::Button, &t!("action-edit-group")).click();
+    harness.run();
+    assert_eq!(crate::group_ui::editing(harness.state()), Some(g));
+    assert_eq!(harness.state().ribbon_tab, RibbonTab::Modify);
+    let member = *harness.state().project().groups[&g].members.first().unwrap();
+    harness.state_mut().selection = [member].into_iter().collect();
+    harness.state_mut().follow_selection();
+    harness.run();
+    assert_eq!(harness.state().selection.len(), 1, "a member alone");
+    harness.get_by_role_and_label(Role::Button, &t!("action-remove-from-group")).click();
+    harness.run();
+    assert!(!harness.state().project().groups[&g].members.contains(&member));
+    harness.get_by_role_and_label(Role::Button, &t!("action-finish-group")).click();
+    harness.run();
+    assert_eq!(crate::group_ui::editing(harness.state()), None);
+    assert_eq!(harness.state().selection, harness.state().project().groups[&g].members);
+}
+
+/// The properties palette names a selected group; the name is changed there.
+#[test]
+fn the_properties_palette_renames_the_selected_group() {
+    let (mut state, g) = grouped_state();
+    crate::group_ui::select(&mut state, g);
+    let mut harness = themed_harness(state, egui::vec2(360.0, 900.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    let field = harness.query_all_by_role(Role::TextInput).find(|n| n.value().as_deref() == Some("Pair"));
+    field.expect("the group's name is shown").focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::TextInput).find(|n| n.is_focused()).unwrap().type_text("Bath");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().project().groups[&g].name, "Bath");
 }

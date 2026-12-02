@@ -41,6 +41,7 @@ mod gltf;
 mod gltf_export;
 mod graph;
 mod graphics;
+mod groups;
 mod image;
 mod imperial_text;
 mod interior_elevations;

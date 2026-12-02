@@ -172,6 +172,16 @@ O campo no topo da paleta de propriedades (*Buscar propriedade*) mantém as linh
 
 Com vários elementos de uma categoria selecionados, a paleta de propriedades mostra *Tipo* e *Nível* (*Restrição de base* em paredes, pilares, escadas, rampas e shafts) e os parâmetros que eles têm em comum: a *Linha de localização* das paredes, o deslocamento da base, a *Restrição superior* (desconectada, ou até um nível; paredes que passam a desconectadas mantêm a altura) com seu deslocamento ou a *Altura desconectada*, peitoril, beiral, rotação, *Estrutural*, *Delimita ambientes*, a união das paredes nas pontas, inversões e os dados de identidade (*Marca* e *Comentários*). Um valor que difere entre eles aparece como *‹vários›* (uma caixa indeterminada nos de ligar e desligar); escolher ou digitar um valor o aplica a todos num só passo de desfazer (o comando `elements_set`; tipos por `elements_set_type`). Uma seleção de categorias diferentes mostra quantos há de cada uma e *Excluir*.
 
+## Grupos
+
+*Modificar → Agrupar* (GP) agrupa os elementos selecionados: escolher um deles escolhe todos, de modo que se movem, copiam e giram juntos. Um grupo tem um nome, único no projeto; *Grupo N* até ser renomeado. Com um grupo selecionado, a aba Modificar (e o menu do clique direito) mostra um grupo *Grupo* destacado:
+
+- **Editar grupo** inicia a edição: um clique escolhe um elemento sozinho, membros inclusive. **Adicionar ao grupo** coloca nele os elementos selecionados (um elemento de outro grupo sai daquele) e **Retirar do grupo** tira os membros selecionados; um grupo que fica vazio é excluído. **Concluir grupo** encerra a edição e seleciona o grupo de novo. Fora da edição, *Adicionar ao grupo* também funciona numa seleção que tem um grupo e outros elementos.
+- **Renomear grupo** abre uma pequena caixa de diálogo; a seção *Grupo* no alto das propriedades mostra o nome do grupo selecionado, que também pode ser mudado ali, e quantos elementos ele tem.
+- **Inserir grupo** insere cópias dele como um componente: numa planta a cópia acompanha o cursor e cada clique insere uma no nível da planta (Esc encerra). Cada cópia é um novo grupo com o nome do original e um número (*Cozinha 2*, *Cozinha 3*), que guarda o grupo de onde veio; as portas e janelas das paredes copiadas vêm junto. As cópias são independentes: mudar uma não muda as outras.
+
+O navegador de projeto lista os grupos em **Grupos**, pelo nome com quantos elementos cada um tem. Um clique seleciona o grupo; o menu do clique direito seleciona, insere (numa planta), edita, renomeia, desagrupa ou exclui (*Excluir* leva os elementos junto; *Desagrupar* os mantém). Comandos: `group_create`, `group_rename`, `group_add`, `group_remove`, `group_ungroup`, `group_delete`, `group_place`, `groups_list`.
+
 ## Selecionar em vistas 3D
 
 Com a ferramenta Selecionar, um clique escolhe o elemento sob o cursor (Ctrl soma ou retira). Shift+arrastar desenha uma caixa de seleção, como nas plantas: arrastada para a direita é uma janela e pega os elementos inteiramente dentro dela; para a esquerda é um cruzamento e pega também os que ela toca. Elementos atrás de outros contam; os ocultos, não. Ctrl mantém a seleção atual e soma a ela. Com *Arrastar na vista 3D seleciona* ligado em *Preferências → Desenho e navegação*, arrastar com o botão esquerdo desenha a caixa e Shift+arrastar orbita.

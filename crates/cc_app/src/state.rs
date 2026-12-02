@@ -120,6 +120,8 @@ pub struct Dialogs {
     pub material_library: Option<crate::material_library_dialog::MaterialLibraryDialog>,
     /// *Structure → Grid Frame*.
     pub grid_frame: Option<crate::grid_frame_ui::GridFrameDialog>,
+    /// Rename Group.
+    pub group_rename: Option<crate::group_ui::RenameDialog>,
     /// *Structure → Steel Building*.
     pub steel_building: Option<crate::steel_building_ui::SteelBuildingDialog>,
     /// *Structure → Light Steel Frame / Wood Frame*.
@@ -320,6 +322,8 @@ pub struct AppState {
     pub requested_samples: std::collections::BTreeSet<&'static str>,
     /// Cut or copied elements of this document.
     pub clipboard: crate::clipboard::Clipboard,
+    /// The group being edited and the preview of the group being placed.
+    pub groups: crate::group_ui::Groups,
     /// Command of the views' zoom button (the last one chosen from its menu).
     pub zoom_default: crate::canvas::ZoomCommand,
     /// Value field open over a view (dimension values).
@@ -429,6 +433,7 @@ impl AppState {
             job: None,
             requested_samples: Default::default(),
             clipboard: Default::default(),
+            groups: Default::default(),
             zoom_default: Default::default(),
             seen_selection: Default::default(),
             graph: Default::default(),
@@ -600,8 +605,8 @@ impl AppState {
     /// selection goes back to the tab shown before, if Modify is still shown.
     pub fn follow_selection(&mut self) {
         if self.selection != self.seen_selection {
-            // Picking one member of a group picks the whole group.
-            if self.tool == Tool::Select {
+            // Picking one member of a group picks the whole group (in Edit Group, a member alone).
+            if self.tool == Tool::Select && crate::group_ui::editing(self).is_none() {
                 let whole = self.project().with_groups(self.selection.iter().copied());
                 if whole != self.selection {
                     self.selection = whole;

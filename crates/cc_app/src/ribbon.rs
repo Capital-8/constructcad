@@ -95,6 +95,7 @@ fn tool_icon(tool: &Tool) -> Icon {
         Tool::AttachTop => Icon::AttachTop,
         Tool::JoinRoof => Icon::RoofJoin,
         Tool::Paste => Icon::Paste,
+        Tool::PlaceGroup { .. } => Icon::Group,
         Tool::Dimension { mode, .. } => dimension_icon(*mode),
         Tool::MatchType => Icon::MatchType,
         Tool::Demolish => Icon::Demolish,
@@ -2256,6 +2257,10 @@ pub fn options_bar(ui: &mut Ui, state: &mut AppState) {
             }
             Tool::Paste => {
                 ui.label(theme::muted(t!("hint-paste")));
+            }
+            Tool::PlaceGroup { group } => {
+                let name = state.project().groups.get(&group).map(|g| g.name.clone()).unwrap_or_default();
+                ui.label(theme::muted(t!("hint-place-group", "name" => name)));
             }
             Tool::MatchType => {
                 ui.label(theme::muted(t!("hint-match-type")));
