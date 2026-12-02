@@ -1242,7 +1242,8 @@ impl ModelGeometry {
                     };
                     (global(resolve_join(&local, me, true)), global(resolve_join(&local, me, false)))
                 };
-                let mut g = WallGeom::new(e.id, lines[i].clone(), base_z, top_z, start_join, end_join, layers);
+                let mut g =
+                    WallGeom::new(e.id, lines[i].clone(), base_z, top_z, start_join.clone(), end_join.clone(), layers);
                 // A slanted wall leans about its base; one that cannot lean stands upright.
                 if w.slant_conflict(curtains[i].is_some()).is_none() {
                     g.slant = w.slant();
@@ -1253,9 +1254,11 @@ impl ModelGeometry {
                     let (a, b) = c.span();
                     if a.abs() > END_REACH {
                         g.start_ext = (a, a);
+                        g.start_tip.clear();
                     }
                     if (b - g.length).abs() > END_REACH {
                         g.end_ext = (b, b);
+                        g.end_tip.clear();
                     }
                 }
                 g.core = core;

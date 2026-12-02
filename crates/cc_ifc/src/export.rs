@@ -2875,12 +2875,11 @@ impl<'a> Exporter<'a> {
                 .add("IFCTRIMMEDCURVE", args![circle, vec![self.origin2], vec![end], sense, Value::Enum("CARTESIAN")]);
             (body, axis)
         } else {
-            let profile = [
-                DVec2::new(g.start_ext.1, -h),
-                DVec2::new(g.end_ext.1, -h),
-                DVec2::new(g.end_ext.0, h),
-                DVec2::new(g.start_ext.0, h),
-            ];
+            // With the tip an end carries at a junction of walls, in outline order.
+            let mut profile = vec![DVec2::new(g.start_ext.1, -h), DVec2::new(g.end_ext.1, -h)];
+            profile.extend(&g.end_tip);
+            profile.extend([DVec2::new(g.end_ext.0, h), DVec2::new(g.start_ext.0, h)]);
+            profile.extend(&g.start_tip);
             let body = self.extrude_polygon(&profile, self.identity, self.dir_z, g.top_z - g.base_z);
             let axis_start = self.origin2;
             let axis_end = self.point2(DVec2::new(g.length, 0.0));

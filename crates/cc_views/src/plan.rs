@@ -1103,6 +1103,13 @@ fn draw_wall(d: &mut Drawing2D, project: &Project, g: &WallGeom, cut_z: f64, spa
                     crate::cut::cut_fill(d, project, material, strip, spacing, id);
                 }
             }
+            // The tip of an end at a junction of walls, in the material of the wall's middle layer.
+            let middle = layers.iter().find(|(v0, v1, _)| *v0 >= 0.0 && *v1 <= 0.0).or(layers.first());
+            if let Some((_, _, material)) = middle {
+                for tip in g.column_tips(c) {
+                    crate::cut::cut_fill(d, project, material, tip, spacing, id);
+                }
+            }
             // Interior layer boundaries; the outer faces are drawn below.
             for (k, &(_, v, _)) in layers.iter().take(layers.len().saturating_sub(1)).enumerate() {
                 let (u0, u1) = g.layer_span(c, i, count, v);
