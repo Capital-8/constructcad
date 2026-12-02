@@ -5,9 +5,12 @@ ConstructCraft is published in the Microsoft Store (Store ID `9N1CS68Z2KXH`,
 `constructcraft.exe` and `ccad.exe` as the `.zip` and the `.msi`, the documents, the sample
 project and the logos of `Assets/`.
 
-- `AppxManifest.xml.in`: the manifest template. Two full trust applications: ConstructCraft
-  (Start entry, `.ccad` file association, `constructcraft` alias) and `ccad` (no Start entry, a
-  console alias, so `ccad` runs in the terminal that started it). The `Resources` list (the
+- `AppxManifest.xml.in`: the manifest template. One full trust application, ConstructCraft
+  (Start entry, `.ccad` file association), whose one execution alias is a console alias for
+  `ccad.exe`, so `ccad` runs in the terminal that started it (an application has only one
+  alias extension, so there is no `constructcraft` alias). `ccad` must not be an
+  application of its own: Partner Center refuses an application with `AppListEntry="none"`
+  (a "headless" app) unless the publisher has the HeadlessAppBypass waiver. The `Resources` list (the
   interface's languages) is filled in by the build script.
 - `Assets/`: the logos, made from `assets/icons/app-icon.png` by `make-assets.ps1`. Run it again
   only when the app icon changes (`pwsh packaging/windows/msix/make-assets.ps1`) and commit the
@@ -76,8 +79,8 @@ a `.cer`) into **Local Machine > Trusted People**, then install with
 (`Get-AppxPackage *ConstructCraft* | Remove-AppxPackage`, and the certificate). Do not trust a
 test certificate on a machine you do not own.
 
-What to check: ConstructCraft in Start, `.ccad` files open with it, `constructcraft` and
-`ccad --help` run from a new terminal, *Check for Updates* says the Store updates the app, and
+What to check: ConstructCraft in Start, `.ccad` files open with it, `ccad --help` runs from
+a new terminal, *Check for Updates* says the Store updates the app, and
 `ccad mcp` / `constructcraft --mcp` start the MCP server. Packaged apps write their AppData
 to a per-package location, so preferences and recovery files are separate from those of an MSI
 or `.zip` copy.
