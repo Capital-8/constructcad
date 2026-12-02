@@ -537,6 +537,13 @@ pub struct Wall {
     /// [`crate::wall_spline`]); the wall then has no bulge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spline: Option<crate::wall_spline::WallSpline>,
+    /// Upright or leaning (see [`crate::wall_slant`]).
+    #[serde(default, skip_serializing_if = "crate::wall_slant::CrossSection::is_vertical")]
+    pub cross_section: crate::wall_slant::CrossSection,
+    /// A slanted wall's lean from the vertical, degrees: positive toward its
+    /// exterior (left) face, negative toward its interior face.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub slant_angle: f64,
 }
 
 impl Default for Wall {
@@ -557,6 +564,8 @@ impl Default for Wall {
             curtain: Default::default(),
             profile: None,
             spline: None,
+            cross_section: Default::default(),
+            slant_angle: 0.0,
         }
     }
 }

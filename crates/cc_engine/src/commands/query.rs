@@ -261,6 +261,10 @@ pub(crate) fn element_json(s: &mut Session, id: ElementId) -> Option<Value> {
             if let Some(spline) = super::wall_spline::derived(p, &e, w) {
                 derived.insert("spline".into(), spline);
             }
+            // A slanted wall's lean: angle, how far its top stands out, thickness square to its faces.
+            if let Some(slant) = super::wall_slant::derived(p, &e, w) {
+                derived.insert("slant".into(), slant);
+            }
             derived.insert("height".into(), json!(p.wall_height(&e, w)));
             derived.insert("thickness".into(), json!(p.thickness_of(&e)));
             // The face of its elevation profile: area, lowest and highest points above its base, span.

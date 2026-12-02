@@ -464,6 +464,7 @@ No parameters.
 | `base_offset` | number | optional | Base offset from the level, meters. |
 | `bulge` | number | optional | Arc walls: tan(sweep / 4), positive when the arc turns counter-clockwise from `start` to `end` (1 is a half circle; at most 10 either way). Ignored when `mid` is given. |
 | `control` | [[x, y], …] | optional | Spline walls: the control points of the cubic Bézier segments of the wall line (`p0, c1, c2, p1, c1, c2, p2…`, 3n + 1 of them for n segments, at most 64; as `element_get` shows them in `params.spline.control`), from `start` (`p0`) to `end` (the last), its direction carrying on where segments join. Instead of `through`. |
+| `cross_section` | string | optional | How the body stands: `Vertical` (default) or `Slanted`, leaning by `slant_angle` about its base (straight walls that are not curtain walls, with no profile). |
 | `height` | number | optional | Unconnected height in meters (default 3; 10'-0" in imperial projects). |
 | `level` | id or name | optional | Level id or name (default: the lowest level). |
 | `location_line` | string | optional | Which line of the wall `start`-`end` is: `Centerline` (default), `CoreCenter`, `FinishExterior`, `FinishInterior`, `CoreExterior` or `CoreInterior`. |
@@ -471,6 +472,7 @@ No parameters.
 | `mid` | [x, y] | optional | A point on the arc between the ends: makes an arc wall through the three points. |
 | `profile` | [JSON, …] | optional | An elevation profile (see `wall_profile_set`): the outline of the wall's face as curves in its elevation frame, `[u, z]` meters along `start`→`end` and above its base. Straight walls only. |
 | `radius` | number | optional | Arc walls: the radius in meters, positive when the arc turns counter-clockwise from `start` to `end`, negative clockwise; at least half the distance between the ends. Ignored when `mid` or `bulge` is given. |
+| `slant_angle` | number | optional | Slanted walls: the lean from the vertical in degrees, at most 75 either way: positive toward the exterior (left) face, negative toward the interior face. Given alone, it makes the wall slanted. The layers keep their thicknesses measured horizontally. |
 | `structural` | boolean | optional | A structural wall, one that takes reinforcement (default: as the wall type says; the template's concrete wall types are structural, its masonry and partitions are not). Changing the wall's type later leaves it as it is. |
 | `through` | [[x, y], …] | optional | Spline walls: the points `[x, y]` the wall line passes through between `start` and `end`, in order (at most 63; none makes a straight spline): a smooth curve through them all, whose bends must leave the face inside them a radius of 5 cm at least. |
 | `top_level` | id or name | optional | Level the top is attached to, instead of a height. |

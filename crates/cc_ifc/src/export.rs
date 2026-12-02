@@ -825,6 +825,22 @@ impl<'a> Exporter<'a> {
         self.w.add("IFCEXTRUDEDAREASOLID", args![profile, position, self.dir_z, max.z - min.z])
     }
 
+    /// A box from `min` to `max` (as [`Self::extrude_box`]) whose rectangle
+    /// at `min.z` is extruded along `along` (any direction going up) to
+    /// the height `max.z`: a parallelepiped.
+    fn extrude_box_along(&mut self, min: DVec3, max: DVec3, along: DVec3) -> Id {
+        let center = DVec2::new(min.x + max.x, min.y + max.y) * 0.5;
+        let location = self.point2(center);
+        let position2 = self.w.add("IFCAXIS2PLACEMENT2D", args![location, Value::Null]);
+        let (dx, dy) = (max.x - min.x, max.y - min.y);
+        let profile = self.w.add("IFCRECTANGLEPROFILEDEF", args![Value::Enum("AREA"), Value::Null, position2, dx, dy]);
+        let position = self.placement3(Frame::at(DVec3::new(0.0, 0.0, min.z)));
+        let up = along.z.max(1e-9);
+        let direction = self.direction(along / up);
+        let depth = (max.z - min.z) * (along / up).length();
+        self.w.add("IFCEXTRUDEDAREASOLID", args![profile, position, direction, depth])
+    }
+
     /// Surface style named after `name` with the given shading color.
     fn style(&mut self, name: &str, color: [u8; 3], transparency: f64) -> Id {
         if let Some(&id) = self.styles.get(name) {
@@ -2760,8 +2776,9 @@ impl<'a> Exporter<'a> {
         }
         // A spline wall: no sweep describes it, so its body is a closed shell of facets (its
         // chords, both ends capped) in the storey's frame, with no axis; its layers are its
-        // type's material layer set.
-        if g.spline.is_some() {
+        // type's material layer set. So is a slanted wall's: its upright body sheared, the
+        // openings already through it.
+        if g.spline.is_some() || g.slant != 0.0 {
             let placement = self.local_placement(Some(storey), Frame::at(DVec3::ZERO));
             let mut closed = g.clone();
             closed.start_joined = false;
@@ -2979,7 +2996,7 @@ impl<'a> Exporter<'a> {
         let h = g.half;
         // Layers are listed from the left face (+Y) towards the right (a spline wall has no
         // axis to place them from: its type's layer set stands for it).
-        if g.spline.is_none() {
+        if g.spline.is_none() && g.slant == 0.0 {
             self.layer_usage(e.type_id, product, "AXIS2", h);
         }
 
@@ -3010,6 +3027,9 @@ impl<'a> Exporter<'a> {
             (None, Some(face)) => face,
             (None, None) => (length * height, height),
         };
+        // A slanted wall's faces are longer up their slope.
+        let factor = wall.slant_area_factor();
+        let (gross, opening_area) = (gross * factor, opening_area * factor);
         self.quantities(
             e,
             "Qto_WallBaseQuantities",
@@ -3283,9 +3303,17 @@ impl<'a> Exporter<'a> {
                 (placement, body, Frame::horizontal(DVec3::new(jamb.x, jamb.y, 0.0), x))
             }
             None => {
-                let at = Frame::at(DVec3::new(o.u0, 0.0, o.z0 - g.base_z));
+                // Through a slanted wall the opening leans with it: its foot moved as the wall's at
+                // its sill, extruded along the lean.
+                let lean = g.slant * (o.z0 - g.base_z);
+                let at = Frame::at(DVec3::new(o.u0, lean, o.z0 - g.base_z));
                 let placement = self.local_placement(Some(wall_placement), at);
-                let body = self.extrude_box(DVec3::new(0.0, -reach, 0.0), DVec3::new(width, reach, height));
+                let (min, max) = (DVec3::new(0.0, -reach, 0.0), DVec3::new(width, reach, height));
+                let body = if g.slant == 0.0 {
+                    self.extrude_box(min, max)
+                } else {
+                    self.extrude_box_along(min, max, DVec3::new(0.0, g.slant, 1.0))
+                };
                 (placement, body, Frame::at(DVec3::ZERO))
             }
         };
@@ -3308,8 +3336,10 @@ impl<'a> Exporter<'a> {
         let frame_style = self.style("Frame", FRAME_COLOR, 0.0);
         let mut parts = opening_parts(project, e, width, height, g.half);
         parts.retain(|p| !p.plan_only);
-        // Shapes mix no representation types: with any faceted piece, all pieces are face sets.
-        let tessellated = parts.iter().any(|p| !p.faces.is_empty());
+        // Shapes mix no representation types: with any faceted piece, all pieces are face sets. In
+        // a slanted wall every piece leans as the wall does above the opening's foot.
+        let slant = if g.arc.is_none() { g.slant } else { 0.0 };
+        let tessellated = slant != 0.0 || parts.iter().any(|p| !p.faces.is_empty());
         let mut items = Vec::new();
         for part in parts {
             let item = if tessellated {
@@ -3320,6 +3350,10 @@ impl<'a> Exporter<'a> {
                 } else {
                     part.faces
                 };
+                let faces: Vec<Vec<DVec3>> = faces
+                    .into_iter()
+                    .map(|f| f.into_iter().map(|v| DVec3::new(v.x, v.y + slant * v.z, v.z)).collect())
+                    .collect();
                 let Some(item) = self.face_set(&faces) else { continue };
                 item
             } else {

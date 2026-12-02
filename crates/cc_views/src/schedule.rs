@@ -267,7 +267,8 @@ fn wall_area(project: &Project, e: &Element, w: &cc_core::Wall, cache: &mut Memo
         Some((area, _)) => *area,
         None => project.wall_length(e, w) * project.wall_height(e, w),
     };
-    (gross - openings).max(0.0)
+    // A slanted wall's face is longer up its slope.
+    (gross - openings).max(0.0) * w.slant_area_factor()
 }
 
 /// A section as text: its size, with the profile's letter (I, U, L), a box

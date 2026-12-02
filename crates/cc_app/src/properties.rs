@@ -630,6 +630,7 @@ fn element_props(ui: &mut Ui, state: &mut AppState, id: ElementId) {
                         });
                     }
                     finish(state, &r);
+                    wall_cross_section(ui, state, id, w);
                 }
             });
             section(ui, "dimensions", t!("section-dimensions"), |ui| {
@@ -2924,6 +2925,41 @@ fn roofing_rows(ui: &mut Ui, state: &mut AppState, el: &Element) {
             readonly_row(ui, &t!("col-framing-volume"), format::volume(g.volume()));
         }
     });
+}
+
+/// How a wall's body stands (see `cc_core::wall_slant`): its cross-section
+/// and, slanted, its angle from the vertical.
+fn wall_cross_section(ui: &mut Ui, state: &mut AppState, id: ElementId, w: &cc_core::Wall) {
+    use cc_core::wall_slant::{CrossSection, MAX_SLANT_DEG};
+    let mut shape = w.cross_section;
+    row(ui, &t!("prop-cross-section"), |ui| {
+        egui::ComboBox::from_id_salt(("cross-section", id.0)).selected_text(tr(shape.key())).show_ui(ui, |ui| {
+            for s in CrossSection::ALL {
+                ui.selectable_value(&mut shape, s, tr(s.key()));
+            }
+        });
+    });
+    if shape != w.cross_section {
+        crate::engine_edit::element(state, id, None, |el| {
+            if let ElementKind::Wall(w) = &mut el.kind {
+                w.cross_section = shape;
+            }
+        });
+    }
+    if w.cross_section == CrossSection::Slanted {
+        let mut angle = w.slant_angle;
+        let drag = DragValue::new(&mut angle).speed(0.5).range(-MAX_SLANT_DEG..=MAX_SLANT_DEG).suffix("°");
+        let hint = t!("hint-slant-angle");
+        let r = crate::table::row_tip(ui, &t!("prop-slant-angle"), Some(&hint), |ui| ui.add(drag));
+        if r.changed() {
+            modify(state, id, "slant", |el| {
+                if let ElementKind::Wall(w) = &mut el.kind {
+                    w.slant_angle = angle;
+                }
+            });
+        }
+        finish(state, &r);
+    }
 }
 
 /// Base and top constraints, location line and room bounding of a wall.
