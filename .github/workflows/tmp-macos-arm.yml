@@ -1,0 +1,48 @@
+# TEMPORARY (removed before merge): proves that the release's aarch64-apple-darwin
+# build works on an Intel runner, and builds the missing v0.16.0 Apple silicon files.
+name: Temporary macOS arm64 build
+
+on:
+  push:
+    branches: [ci/macos-arm-on-intel]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: v0.16.0
+  TARGET: aarch64-apple-darwin
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: v0.16.0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin
+      - run: uname -m && cargo build --release --locked -p cc_app -p cc_cli --target "$TARGET"
+      - name: Package
+        shell: bash
+        run: |
+          file "target/$TARGET/release/constructcraft" "target/$TARGET/release/ccad"
+          name="constructcraft-$TAG-$TARGET"
+          mkdir -p "dist/$name"
+          cp README.md README.pt-BR.md LICENSE CHANGELOG.md "dist/$name/"
+          cp examples/casa_simples.ccad "dist/$name/"
+          cp "target/$TARGET/release/constructcraft" "target/$TARGET/release/ccad" "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          rm -rf "dist/$name"
+          packaging/macos/build-dmg.sh "${TAG#v}" "target/$TARGET/release/constructcraft" "dist/$name.dmg"
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: aarch64-apple-darwin
+          if-no-files-found: error
+          path: |
+            dist/*.tar.gz
+            dist/*.dmg
