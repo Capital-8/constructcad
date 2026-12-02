@@ -138,6 +138,10 @@ pub enum Tool {
     AttachTop,
     /// Place the clipboard with a click.
     Paste,
+    /// Place copies of a group with clicks (see [`crate::group_ui`]).
+    PlaceGroup {
+        group: cc_core::GroupId,
+    },
     /// Pick an element, then click others to give them its type.
     MatchType,
     /// Place text notes (options in `AppState::text_options`).
@@ -252,6 +256,7 @@ impl Tool {
             Tool::JoinRoof => "tool-join-roof",
             Tool::AttachTop => "tool-attach-top",
             Tool::Paste => "action-paste",
+            Tool::PlaceGroup { .. } => "action-place-group",
             Tool::MatchType => "tool-match-type",
             Tool::Demolish => "tool-demolish",
             Tool::CurtainGrid => "tool-curtain-grid",
@@ -1884,6 +1889,9 @@ pub fn handle(
             Some(level),
         ) => crate::modify::handle(ui, resp, painter, state, level, xf, drawing, &tool),
         (Tool::Paste, Some(level)) => crate::clipboard::paste_tool(ui, resp, painter, state, view.id, level, xf),
+        (Tool::PlaceGroup { group }, Some(level)) => {
+            crate::group_ui::place_tool(ui, resp, painter, state, *group, view.id, level, xf);
+        }
         (Tool::Component { type_id }, Some(level)) => component_tool(ui, resp, painter, state, level, *type_id, xf),
         (Tool::Pipe { type_id }, Some(level)) => {
             segment_tool(ui, resp, painter, state, level, *type_id, Run::Pipe, xf);

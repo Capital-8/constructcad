@@ -650,6 +650,14 @@ impl Project {
         let before = self.groups.len();
         self.groups.retain(|_, g| !g.members.is_empty());
         repairs += before - self.groups.len();
+        // A copy's source is another group that exists.
+        let group_ids: std::collections::BTreeSet<crate::GroupId> = self.groups.keys().copied().collect();
+        for (id, group) in self.groups.iter_mut() {
+            if group.source.is_some_and(|s| s == *id || !group_ids.contains(&s)) {
+                group.source = None;
+                repairs += 1;
+            }
+        }
         // Component overrides and imported properties must be finite.
         for e in self.elements.values_mut() {
             if let ElementKind::Component(c) = &mut e.kind {
@@ -1258,6 +1266,47 @@ fn repair_scripted(def: &mut crate::ComponentDef) -> usize {
 mod tests {
     use crate::{Category, Element, ElementId, ElementKind, Hosted, Project, ProjectField, Wall};
     use glam::DVec2;
+
+    #[test]
+    fn group_sources_that_are_gone_or_themselves_are_dropped() {
+        let mut p = Project::from_template();
+        let level = p.levels[0].id;
+        let type_id = p.default_type(Category::Wall).unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let id = ElementId(p.alloc_id());
+            let e = Element {
+                id,
+                level,
+                type_id,
+                mark: String::new(),
+                comments: String::new(),
+                kind: ElementKind::Wall(Wall::default()),
+                uid: Default::default(),
+                phase_created: Default::default(),
+                phase_demolished: None,
+                design_option: None,
+                paints: Vec::new(),
+                plugin_data: Default::default(),
+            };
+            p.elements.insert(id, e);
+            ids.push(id);
+        }
+        assert_eq!(p.repair(), 0);
+        let (a, b) = (crate::GroupId(p.alloc_id()), crate::GroupId(p.alloc_id()));
+        let mut first = crate::Group::new("A".into(), [ids[0]].into_iter().collect());
+        first.source = Some(a);
+        let mut second = crate::Group::new("B".into(), [ids[1]].into_iter().collect());
+        second.source = Some(crate::GroupId(u64::MAX));
+        p.groups.insert(a, first);
+        p.groups.insert(b, second);
+        assert_eq!(p.repair(), 2);
+        assert!(p.groups.values().all(|g| g.source.is_none()));
+        // A source that exists stays.
+        p.groups.get_mut(&b).unwrap().source = Some(a);
+        assert_eq!(p.repair(), 0);
+        assert_eq!(p.groups[&b].source, Some(a));
+    }
 
     #[test]
     fn project_fields_drop_empty_and_repeated_names() {

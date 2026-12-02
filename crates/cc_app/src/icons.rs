@@ -32,6 +32,10 @@ pub enum Icon {
     Measure,
     Group,
     Ungroup,
+    GroupEdit,
+    GroupAdd,
+    GroupRemove,
+    Rename,
     Explode,
     SelectInstances,
     Copy,
@@ -226,7 +230,7 @@ pub enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    pub const ALL: [Icon; 209] = [
+    pub const ALL: [Icon; 213] = [
         Icon::New,
         Icon::Open,
         Icon::Save,
@@ -246,6 +250,10 @@ impl Icon {
         Icon::Measure,
         Icon::Group,
         Icon::Ungroup,
+        Icon::GroupEdit,
+        Icon::GroupAdd,
+        Icon::GroupRemove,
+        Icon::Rename,
         Icon::Explode,
         Icon::SelectInstances,
         Icon::Copy,
@@ -460,6 +468,10 @@ impl Icon {
             Icon::Measure => include_str!("../../../assets/icons/ui/measure.svg"),
             Icon::Group => include_str!("../../../assets/icons/ui/group.svg"),
             Icon::Ungroup => include_str!("../../../assets/icons/ui/ungroup.svg"),
+            Icon::GroupEdit => include_str!("../../../assets/icons/ui/group-edit.svg"),
+            Icon::GroupAdd => include_str!("../../../assets/icons/ui/group-add.svg"),
+            Icon::GroupRemove => include_str!("../../../assets/icons/ui/group-remove.svg"),
+            Icon::Rename => include_str!("../../../assets/icons/ui/rename.svg"),
             Icon::Explode => include_str!("../../../assets/icons/ui/explode.svg"),
             Icon::SelectInstances => include_str!("../../../assets/icons/ui/select-instances.svg"),
             Icon::Copy => include_str!("../../../assets/icons/ui/copy.svg"),

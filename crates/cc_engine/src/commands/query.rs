@@ -808,7 +808,9 @@ impl Command for ScheduleTable {
     }
 }
 
-/// The project's groups with their members.
+/// The project's groups, by name: id, name, members, the group each was
+/// placed from (`source`, or null) and its base point (`base`, the low
+/// corner of its members' plan extents, where `group_place` puts `position`).
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GroupsList {}
@@ -817,11 +819,21 @@ impl Command for GroupsList {
     const NAME: &'static str = "groups_list";
     const KIND: CommandKind = CommandKind::Query;
     fn run(self, s: &mut Session) -> Result<Value> {
-        Ok(s.project()
-            .groups
-            .iter()
-            .map(|(id, g)| json!({"id": id.0, "name": g.name, "members": g.members.iter().map(|m| m.0).collect::<Vec<_>>()}))
-            .collect())
+        let mut groups: Vec<(cc_core::GroupId, cc_core::Group)> =
+            s.project().groups.iter().map(|(id, g)| (*id, g.clone())).collect();
+        groups.sort_by(|a, b| a.1.name.cmp(&b.1.name).then(a.0.cmp(&b.0)));
+        let mut out = Vec::new();
+        for (id, g) in groups {
+            let base = super::modify::group_base(s, id).map(|b| [b.x, b.y]);
+            out.push(json!({
+                "id": id.0,
+                "name": g.name,
+                "members": g.members.iter().map(|m| m.0).collect::<Vec<_>>(),
+                "source": g.source.map(|s| s.0),
+                "base": base,
+            }));
+        }
+        Ok(Value::Array(out))
     }
 }
 

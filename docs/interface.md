@@ -174,6 +174,16 @@ The field at the top of the properties palette (*Search properties*) keeps the r
 
 With several elements of one category selected, the properties palette shows their *Type* and *Level* (*Base Constraint* for walls, columns, stairs, ramps and shafts) and the parameters they share: the walls' *Location Line*, the base offset, the *Top Constraint* (unconnected, or up to a level; walls made unconnected keep their height) with its offset or the *Unconnected Height*, sill height, overhang, rotation, *Structural*, *Room Bounding*, the walls' joins at their ends, flips, and the identity data (*Mark* and *Comments*). A value that differs among them shows *‹varies›* (an indeterminate box for on/off ones); choosing or typing one sets it on all of them in one undo step (the command `elements_set`; types through `elements_set_type`). A mixed selection shows how many of each category and *Delete*.
 
+## Groups
+
+*Modify → Group* (GP) groups the selected elements: picking one of them picks them all, so they move, copy and rotate together. A group has a name, unique in the project; *Group N* until it is renamed. With a group selected, Modify (and the right-click menu) shows a highlighted *Group* group:
+
+- **Edit Group** starts editing it: a pick takes one element alone, members included. **Add to Group** puts the selected elements into it (an element of another group leaves that one) and **Remove from Group** takes the selected members out; a group left empty is deleted. **Finish Group** ends the editing and selects the group again. Outside Edit Group, *Add to Group* also works on a selection that holds one group and other elements.
+- **Rename Group** opens a small dialog; the *Group* section at the top of the properties palette shows the name of the selected group, changed there too, and how many elements it holds.
+- **Place Group** places copies of it like a component: in a plan the copy follows the cursor and each click places one on the plan's level (Esc ends). Each copy is a new group named after the original with a number (*Kitchen 2*, *Kitchen 3*), which remembers the group it came from; the doors and windows of copied walls come along. Copies are independent: changing one does not change the others.
+
+The project browser lists the groups under **Groups**, by name with how many elements each holds. A click selects one; its right-click menu selects, places (in a plan), edits, renames, ungroups or deletes it (*Delete* takes its elements along; *Ungroup* keeps them). Commands: `group_create`, `group_rename`, `group_add`, `group_remove`, `group_ungroup`, `group_delete`, `group_place`, `groups_list`.
+
 ## Selecting in 3D views
 
 With the Select tool, a click picks the element under the pointer (Ctrl adds or removes it). Shift+drag draws a selection box, as in plans: dragged to the right it is a window and takes the elements wholly inside it; dragged to the left it is a crossing and also takes those it touches. Elements behind others count too; hidden ones do not. Ctrl keeps the current selection and adds to it. With *Dragging in 3D views selects* on in *Preferences → Drawing & navigation*, a plain left drag draws the box and Shift+drag orbits instead.
