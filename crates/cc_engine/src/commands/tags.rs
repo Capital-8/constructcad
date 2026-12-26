@@ -1,5 +1,5 @@
-//! Tags of elements in plans (see `cc_core::tag`): tag types, and how each
-//! floor or ceiling plan adjusts the tag of an element (moved, turned,
+//! Tags of elements in plans, elevations and sections (see `cc_core::tag`):
+//! tag types, what a view tags, and how each view adjusts the tag of an element (moved, turned,
 //! another type, hidden, its leader).
 
 use super::annotate::MAX_TAG_OFFSET;
@@ -9,21 +9,22 @@ use crate::refs::{self, Point, Ref, point};
 use crate::registry::{Command, CommandKind};
 use crate::session::Session;
 use crate::t;
-use cc_core::tag::{LeaderMode, TagPlacement, TagStyle, TagSymbol, TagTarget, is_detail_component, is_tag_type_of};
-use cc_core::view_mark::MarkKind;
+use cc_core::tag::{
+    LeaderMode, TagPlacement, TagStyle, TagSymbol, TagTarget, is_detail_component, is_projected, is_tag_type_of,
+};
 use cc_core::{ElementId, ElementType, ElementTypeId, Project, TypeData, View, ViewId};
 use glam::DVec2;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A tag target by name: `door`, `window`, `room`, `column`, `beam`,
-/// `foundation` (pad footings and pile caps), `pipe`, `conduit` or `cable_tray`.
+/// `foundation` (pad footings and pile caps), `pipe`, `conduit`, `cable_tray` or `wall`.
 pub(crate) fn target(name: &str) -> Result<TagTarget> {
     TagTarget::from_code(name).ok_or_else(|| {
         EngineError::invalid(format!(
-            "unknown tag target '{name}': use door, window, room, column, beam, foundation, pipe, conduit or cable_tray"
+            "unknown tag target '{name}': use door, window, room, column, beam, foundation, pipe, conduit, cable_tray or wall"
         ))
     })
 }
@@ -94,7 +95,7 @@ fn check_style(p: &Project, style: &TagStyle) -> Result<()> {
 /// always drawn), shaped like `params.style` in `type_get`: `lines` (up to
 /// 8 of `{text, size}`: text with `{Field}` placeholders, a schedule field
 /// by name such as `{Width}`, `{Height}` or `{Comments}`, or `{Mark}`,
-/// `{TypeName}`, `{Name}`, `{Number}`, `{Area}`, `{Section}`, `{Level}`,
+/// `{TypeMark}`, `{TypeName}`, `{Name}`, `{Number}`, `{Area}`, `{Section}`, `{Level}`,
 /// and for pipes, conduits and cable trays `{Systems}` (the systems'
 /// codes), `{Circuits}` (the codes in parentheses), `{DiameterMark}`
 /// (`Ø25`), `{SlopeMark}` (`i = 1 %`, sloped pipes) and `{TraySize}`
@@ -114,7 +115,7 @@ fn check_style(p: &Project, style: &TagStyle) -> Result<()> {
 #[serde(deny_unknown_fields)]
 pub struct TagTypeCreate {
     /// What the type tags: `door`, `window`, `room`, `column`, `beam`,
-    /// `foundation` (pad footings and pile caps), `pipe`, `conduit` or `cable_tray`.
+    /// `foundation` (pad footings and pile caps), `pipe`, `conduit`, `cable_tray` or `wall`.
     pub target: String,
     /// Type name (default: the language's name for the target's tag).
     #[serde(default)]
@@ -161,13 +162,15 @@ impl Command for TagTypeCreate {
     }
 }
 
-/// The plan `r` names (floor or ceiling plans hold tags).
-fn plan(p: &Project, r: &Ref) -> Result<ViewId> {
-    let view = refs::view(p, r)?;
-    if p.view(view).and_then(View::level).is_none() {
-        return Err(EngineError::invalid("tags are adjusted in floor and ceiling plans"));
+/// The view `v` holds tags of `target`: floor and ceiling plans of
+/// anything, elevations and sections of doors, windows and walls.
+fn check_tagged_in(v: &View, target: TagTarget) -> Result<()> {
+    if v.level().is_some() || (is_projected(&v.kind) && TagTarget::PROJECTED.contains(&target)) {
+        return Ok(());
     }
-    Ok(view)
+    Err(EngineError::invalid(
+        "tags are adjusted in floor and ceiling plans, and those of doors, windows and walls in elevations and sections",
+    ))
 }
 
 /// The target of the element `id`, which must be tagged.
@@ -177,7 +180,7 @@ fn tagged(p: &Project, id: u64) -> Result<(ElementId, TagTarget)> {
     let target = TagTarget::of(e, p).ok_or_else(|| {
         EngineError::invalid(format!(
             "element {} has no tag: doors, windows, rooms, columns, beams, pad footings, pile caps, \
-             pipes, conduits and cable trays do",
+             pipes, conduits, cable trays and walls do",
             id.0
         ))
     })?;
@@ -193,14 +196,16 @@ fn tagged_or_grid(p: &Project, raw: u64) -> Result<(ElementId, Option<TagTarget>
     tagged(p, raw).map(|(id, target)| (id, Some(target)))
 }
 
-/// Adjust the tags of elements in a floor or ceiling plan, in one undo
+/// Adjust the tags of elements in a floor or ceiling plan, or those of
+/// doors, windows and walls in an elevation or a section, in one undo
 /// step: move them (`offset` from the default spot or `delta` from where
-/// they are, meters in plan), turn them (`rotation`, degrees
+/// they are, meters in the view's drawing), turn them (`rotation`, degrees
 /// counter-clockwise, instead of the style's orientation), tag them with
 /// another tag type of their target (`type`), hide them (`hidden`) or set
 /// when they get a leader to their element (`leader`: `auto`, when moved;
 /// `always`; `never`). `null` clears a field (`offset` back home); `reset`
-/// clears everything first. Each plan keeps its own adjustments.
+/// clears everything first. Each view keeps its own adjustments. Elevations
+/// and sections tag what `view_set` `tagged` turns on.
 ///
 /// Grids take part too, in plans and in the elevations and sections that
 /// show them: `offset` and `delta` move a grid's end bubble (the top one in
@@ -210,10 +215,10 @@ fn tagged_or_grid(p: &Project, raw: u64) -> Result<(ElementId, Option<TagTarget>
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct TagSet {
-    /// Plan id or name (or an elevation or a section, for grids only).
+    /// View id or name: a plan, or an elevation or a section (for doors, windows, walls and grids).
     pub view: Ref,
     /// Ids of the tagged elements (doors, windows, rooms, columns, beams,
-    /// pad footings, pile caps, pipes, conduits and cable trays) or of grids.
+    /// pad footings, pile caps, pipes, conduits, cable trays and walls) or of grids.
     pub ids: Vec<u64>,
     /// Place the tags `[dx, dy]` meters from their default spot (`null`: back there).
     #[serde(default, deserialize_with = "refs::nullable", skip_serializing_if = "Option::is_none")]
@@ -251,8 +256,8 @@ impl Command for TagSet {
     fn run(self, s: &mut Session) -> Result<Value> {
         let p = s.project();
         let view = refs::view(p, &self.view)?;
-        let in_plan = p.view(view).and_then(View::level).is_some();
-        let projected = p.view(view).is_some_and(|v| MarkKind::of_view(&v.kind).is_some());
+        let shown = p.view(view).ok_or_else(|| EngineError::not_found("view"))?;
+        let shows_grids = shown.level().is_some() || is_projected(&shown.kind);
         if self.ids.is_empty() || self.ids.len() > MAX_IDS {
             return Err(EngineError::invalid(format!("give 1 to {MAX_IDS} element ids")));
         }
@@ -285,11 +290,11 @@ impl Command for TagSet {
         let mut placements: Vec<(ElementId, TagPlacement)> = Vec::new();
         for raw in &self.ids {
             let (id, target) = tagged_or_grid(p, *raw)?;
+            if let Some(target) = target {
+                check_tagged_in(shown, target)?;
+            }
             match target {
-                Some(_) if !in_plan => {
-                    return Err(EngineError::invalid("tags are adjusted in floor and ceiling plans"));
-                }
-                None if !(in_plan || projected) => {
+                None if !shows_grids => {
                     return Err(EngineError::invalid(
                         "grid bubbles are adjusted in floor and ceiling plans, elevations and sections",
                     ));
@@ -366,20 +371,22 @@ fn placement_json(p: &Project, id: ElementId, t: &TagPlacement) -> Value {
     })
 }
 
-/// The tag of an element in a floor or ceiling plan: the plan's
+/// The tag of an element in a floor or ceiling plan, or of a door, a window
+/// or a wall in an elevation or a section: the view's
 /// adjustments (`placement`, see `tag_set`), the tag type it is drawn with
 /// (`type`: null when the project has no tag type of the target and the
 /// default style applies), its `target`, the `texts` its lines write
-/// (empty lines included), whether it is `drawn` (hidden tags and tags
-/// writing nothing are not), and, when drawn, its box (`center`, `half` its
-/// size along and across the tag, meters in plan, and `rotation`,
+/// (empty lines included), whether it is `drawn` (hidden tags, tags writing
+/// nothing and, in elevations and sections, those of elements not seen or
+/// of a target `view_set` `tagged` leaves off are not), and, when drawn, its box (`center`, `half` its
+/// size along and across the tag, meters in the view, and `rotation`,
 /// degrees). For a grid (in a plan, an elevation or a section): its
 /// `placement`, the `ends` with a bubble and the `bubbles` drawn (`start`,
 /// `center`, `radius`).
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct TagGet {
-    /// Plan id or name (or an elevation or a section, for a grid).
+    /// View id or name: a plan, or an elevation or a section (for a door, a window, a wall or a grid).
     pub view: Ref,
     /// Id of the tagged element or of a grid.
     pub id: u64,
@@ -393,8 +400,9 @@ impl Command for TagGet {
         if let (id, None) = tagged_or_grid(p, self.id)? {
             return grid_get(s, &self.view, id);
         }
-        let view = plan(p, &self.view)?;
+        let view = refs::view(p, &self.view)?;
         let (id, target) = tagged(p, self.id)?;
+        check_tagged_in(p.view(view).ok_or_else(|| EngineError::not_found("view"))?, target)?;
         let drawing = s.drawing(view);
         s.geometry();
         let (p, geom) = (s.project(), s.geom());
@@ -413,7 +421,8 @@ impl Command for TagGet {
         let texts: Vec<String> = style.lines.iter().map(|l| cc_views::tag::expand_line(&ctx, e, &l.text)).collect();
         let ty = p.tag_type_for(v, e).map(|t| json!({"id": t.id.0, "name": t.name}));
         let handle = drawing.as_ref().and_then(|d| d.tags.iter().find(|t| t.element == id).copied());
-        let drawn = drawing.as_ref().is_some_and(|d| d.prims.iter().any(|q| q.element() == Some(id)));
+        let drawn =
+            handle.is_some() && drawing.as_ref().is_some_and(|d| d.prims.iter().any(|q| q.element() == Some(id)));
         let shown = !placement.hidden
             && (texts.iter().any(|t| !t.is_empty()) || matches!(style.symbol, TagSymbol::Component(_)));
         Ok(json!({
@@ -436,7 +445,7 @@ impl Command for TagGet {
 fn grid_get(s: &mut Session, r: &Ref, id: ElementId) -> Result<Value> {
     let p = s.project();
     let view = refs::view(p, r)?;
-    let shows = p.view(view).is_some_and(|v| v.level().is_some() || MarkKind::of_view(&v.kind).is_some());
+    let shows = p.view(view).is_some_and(|v| v.level().is_some() || is_projected(&v.kind));
     if !shows {
         return Err(EngineError::invalid("grids are drawn in floor and ceiling plans, elevations and sections"));
     }
@@ -466,7 +475,7 @@ fn grid_get(s: &mut Session, r: &Ref, id: ElementId) -> Result<Value> {
 
 /// A view's tag type per target, as `view_get` shows them.
 pub(crate) fn view_tag_types_json(p: &Project, v: &View) -> Value {
-    if v.level().is_none() {
+    if v.level().is_none() && !is_projected(&v.kind) {
         return Value::Null;
     }
     let map: serde_json::Map<String, Value> = v
@@ -484,19 +493,54 @@ pub(crate) fn apply_view_tag_types(
     v: &View,
     patch: &BTreeMap<String, Option<Ref>>,
 ) -> Result<BTreeMap<TagTarget, ElementTypeId>> {
-    if v.level().is_none() {
-        return Err(EngineError::invalid("only floor and ceiling plans have tag types"));
+    if v.level().is_none() && !is_projected(&v.kind) {
+        return Err(EngineError::invalid("only plans, elevations and sections have tag types"));
     }
     let mut out = v.tag_types.clone();
     for (name, r) in patch {
         let target = target(name)?;
         match r {
             Some(r) => {
+                check_tagged_in(v, target)?;
                 out.insert(target, tag_type(p, target, r)?);
             }
             None => {
                 out.remove(&target);
             }
+        }
+    }
+    Ok(out)
+}
+
+/// What a view tags of the targets it tags only on demand, as `view_get`
+/// shows it (`null` for views with none).
+pub(crate) fn view_tagged_json(v: &View) -> Value {
+    let targets = TagTarget::opt_in(&v.kind);
+    if targets.is_empty() {
+        return Value::Null;
+    }
+    targets
+        .iter()
+        .map(|t| (t.code().to_string(), json!(v.tagged.contains(t))))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+/// What `patch` (target name → on or off) makes of a view's tagged targets.
+pub(crate) fn apply_view_tagged(v: &View, patch: &BTreeMap<String, bool>) -> Result<BTreeSet<TagTarget>> {
+    let mut out = v.tagged.clone();
+    for (name, on) in patch {
+        let target = target(name)?;
+        if !TagTarget::opt_in(&v.kind).contains(&target) {
+            return Err(EngineError::invalid(format!(
+                "tagged takes door, window and wall in elevations and sections and wall in floor plans, \
+                 not '{name}' in this view"
+            )));
+        }
+        if *on {
+            out.insert(target);
+        } else {
+            out.remove(&target);
         }
     }
     Ok(out)

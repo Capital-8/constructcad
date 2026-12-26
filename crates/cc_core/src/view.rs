@@ -671,6 +671,11 @@ pub struct View {
     /// project's first tag type of the target).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub tag_types: std::collections::BTreeMap<crate::tag::TagTarget, crate::ElementTypeId>,
+    /// What this view tags beyond what its kind tags by itself: doors,
+    /// windows and walls in elevations and sections, walls in floor plans
+    /// ([`crate::tag::TagTarget::opt_in`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub tagged: std::collections::BTreeSet<crate::tag::TagTarget>,
     /// Sections and elevations: the view mark type their mark in plans is
     /// drawn with (`None`: the project's first of its kind; see [`crate::view_mark`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -683,6 +688,10 @@ pub struct View {
     /// which ends carry a head, elbows), by level (see [`crate::level_head`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub level_heads: std::collections::BTreeMap<crate::LevelId, crate::level_head::LevelHead>,
+    /// Elevations and sections: how far each grid's line runs in the view
+    /// and which ends carry a bubble, by grid (see [`crate::grid_head`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub grid_heads: std::collections::BTreeMap<crate::ElementId, crate::grid_head::GridHead>,
     /// How much of the elements the view draws (see [`DetailLevel`]).
     #[serde(default, skip_serializing_if = "DetailLevel::is_medium")]
     pub detail: DetailLevel,
@@ -1169,9 +1178,11 @@ impl View {
             tag_offsets: Default::default(),
             tags: Default::default(),
             tag_types: Default::default(),
+            tagged: Default::default(),
             mark_type: None,
             mark_offsets: Default::default(),
             level_heads: Default::default(),
+            grid_heads: Default::default(),
             detail: DetailLevel::Medium,
             visual_style: None,
             crop: None,

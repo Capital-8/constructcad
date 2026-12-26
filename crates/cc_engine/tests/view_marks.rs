@@ -184,11 +184,10 @@ fn elevations_and_sections_move_their_grid_bubbles() {
     run(&mut s, "tag_set", json!({"view": section, "ids": [grid], "offset": [0.5, 0.0]}));
     let after = element_texts(&mut s, section, grid);
     assert!((after[0].0 - before[0].0 - DVec2::new(0.5, 0.0)).length() < 1e-9, "{before:?} {after:?}");
-    // Tags of doors are adjusted in plans only.
-    let wall = run(&mut s, "elements_list", json!({"category": "wall"}))[0]["id"].clone();
-    let door = id(&run(&mut s, "door_create", json!({"wall": wall})));
+    // Tags of columns are adjusted in plans only.
+    let column = id(&run(&mut s, "column_create", json!({"position": [1.0, 1.0]})));
     assert_eq!(
-        fails(&mut s, "tag_set", json!({"view": section, "ids": [door], "hidden": true})),
+        fails(&mut s, "tag_set", json!({"view": section, "ids": [column], "hidden": true})),
         ErrorCode::InvalidArguments
     );
 }

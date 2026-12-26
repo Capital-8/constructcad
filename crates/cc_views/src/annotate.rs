@@ -8,11 +8,11 @@ use crate::tag::{self, Align, TagCtx, TagSpot};
 use crate::{Drawing2D, LineStyle, Pen, format, text_fonts};
 use cc_core::dim_style::DimensionStyle;
 use cc_core::grid::{BubbleEnds, GridStyle};
+use cc_core::grid_head::GridHead;
 use cc_core::tag::{TagPlacement, TagSymbol, TagTarget};
 use cc_core::{Dimension, DimensionKind, ElementKind, LevelId, Project, TypeData, ViewId};
 use cc_geom::ModelGeometry;
 use glam::DVec2;
-use std::collections::BTreeMap;
 
 /// Model meters per paper millimeter at `scale`.
 fn mm(scale: u32) -> f64 {
@@ -139,13 +139,17 @@ pub fn plan_annotations(
             }
             ElementKind::Grid(grid) => {
                 let placement = view.tags.get(&e.id).copied().unwrap_or_default();
-                grid_line(d, project, e, grid, (grid.start, grid.end), (view.scale, placement));
+                let head = GridHead::default();
+                grid_line(d, project, e, grid, (grid.start, grid.end), (view.scale, placement, head));
             }
             _ => {}
         }
     }
     if !ceiling && !structural {
         opening_tags(d, &ctx, level);
+    }
+    if matches!(view.kind, cc_core::ViewKind::FloorPlan { .. }) && !view.kind.is_roof_plan() {
+        crate::view_tags::plan_walls(d, &ctx, view, level, geom);
     }
 }
 
@@ -285,17 +289,20 @@ pub fn grid_style(project: &Project, e: &cc_core::Element, grid: &cc_core::Grid)
 /// The line of the grid `e` from `start` to `end` (in the view's drawing
 /// coordinates) at 1:`scale`, with a bubble at the ends its style says,
 /// each moved as the view's `placement` says (with an elbow leader back to
-/// the line's end) or, when the placement hides them, none.
+/// the line's end) or, when the placement hides them, none. An elevation's
+/// or a section's `head` says which ends get one there and where their
+/// elbows kink.
 fn grid_line(
     d: &mut Drawing2D,
     project: &Project,
     e: &cc_core::Element,
     grid: &cc_core::Grid,
     (start, end): (DVec2, DVec2),
-    (scale, placement): (u32, TagPlacement),
+    (scale, placement, head): (u32, TagPlacement, GridHead),
 ) {
     let id = Some(e.id);
     let (bubble, style, ends) = grid_style(project, e, grid);
+    let ends = head.heads.unwrap_or(ends);
     let dir = (end - start).normalize_or_zero();
     let r = bubble * mm(scale) / 2.0;
     let styled = style.pen.is_some() || style.color.is_some();
@@ -307,21 +314,37 @@ fn grid_line(
         layer: None,
     });
     let pen = styled.then_some(Pen { color: style.color, weight: style.pen, ..Pen::default() });
-    d.line_pen(start, end, LineStyle::Center, line_pen, id);
+    let finite = |o: DVec2| Some(o).filter(|o| o.is_finite()).unwrap_or(DVec2::ZERO);
+    // Where a bubble's elbow with a kink set leaves the line, and the kink.
+    let kink = |shown: bool, tip: DVec2, out: DVec2, offset: DVec2, at: Option<f64>| {
+        let at = at.filter(|a| shown && !placement.hidden && a.is_finite() && offset != DVec2::ZERO)?;
+        let along = offset.dot(out);
+        let aside = (offset - out * along).length();
+        // (Never back past the middle of the line.)
+        let at = at.min((start.distance(end) / 2.0 + along - aside).max(0.0));
+        Some((tip + out * (along - at - aside), tip + offset - out * at))
+    };
+    let (start_offset, end_offset) = (finite(placement.start_offset), finite(placement.offset));
+    let start_kink = kink(ends.at_start(), start, -dir, start_offset, head.bottom_elbow_at);
+    let end_kink = kink(ends.at_end(), end, dir, end_offset, head.top_elbow_at);
+    let line = (start_kink.map_or(start, |k| k.0), end_kink.map_or(end, |k| k.0));
+    d.line_pen(line.0, line.1, LineStyle::Center, line_pen, id);
     if placement.hidden {
         return;
     }
     let bubbles = [
-        (true, ends.at_start(), start, -dir, placement.start_offset),
-        (false, ends.at_end(), end, dir, placement.offset),
+        (true, ends.at_start(), start, -dir, start_offset, start_kink),
+        (false, ends.at_end(), end, dir, end_offset, end_kink),
     ];
-    for (at_start, shown, tip, out, offset) in bubbles {
+    for (at_start, shown, tip, out, offset, kink) in bubbles {
         if !shown {
             continue;
         }
-        let offset = Some(offset).filter(|o| o.is_finite()).unwrap_or(DVec2::ZERO);
         let center = tip + out * r + offset;
-        if offset != DVec2::ZERO {
+        if let Some((from, kink)) = kink {
+            // Slanted from the line to the kink, then along to the bubble.
+            d.polyline_pen(&[from, kink, center - out * r], false, LineStyle::Annotation, pen, id);
+        } else if offset != DVec2::ZERO {
             // An elbow: along the line, across to the bubble, along again.
             let near = center - out * r;
             let run = (near - tip).dot(out).max(0.0) / 3.0;
@@ -363,15 +386,10 @@ const GRID_LEAN: f64 = 0.01;
 /// and between its cut and its depth. They belong to their grid, so the
 /// view's graphics hide them with the category or one by one. The grid's
 /// style draws them, the line's bottom being its start; the view's
-/// `placements` move or hide their bubbles as in plans.
-pub fn projected_grids(
-    d: &mut Drawing2D,
-    project: &Project,
-    frame: &crate::projected::Frame,
-    scale: u32,
-    placements: &BTreeMap<cc_core::ElementId, TagPlacement>,
-) {
-    let mm = mm(scale);
+/// placements (`View::tags`) move or hide their bubbles as in plans, and its
+/// `View::grid_heads` say how far each line runs and which ends get one.
+pub fn projected_grids(d: &mut Drawing2D, project: &Project, frame: &crate::projected::Frame, view: &cc_core::View) {
+    let mm = mm(view.scale);
     let levels = project.levels.iter().map(|l| frame.project(glam::DVec3::new(0.0, 0.0, l.elevation)).y);
     let (lo, hi) = match d.bounds() {
         Some((lo, hi)) => (lo.y, hi.y),
@@ -398,8 +416,12 @@ pub fn projected_grids(
         if frame.near.is_some_and(|n| far < n - 1e-6) || frame.far.is_some_and(|f| near > f + 1e-6) {
             continue;
         }
-        let placement = placements.get(&e.id).copied().unwrap_or_default();
-        grid_line(d, project, e, grid, (DVec2::new(x, bottom), DVec2::new(x, top)), (scale, placement));
+        let placement = view.tags.get(&e.id).copied().unwrap_or_default();
+        let head = view.grid_heads.get(&e.id).copied().unwrap_or_default();
+        let (low, high) = (head.bottom.unwrap_or(bottom), head.top.unwrap_or(top));
+        // (A model grown past an end set by hand would turn the line over.)
+        let (low, high) = if high - low > 1e-6 { (low, high) } else { (bottom, top) };
+        grid_line(d, project, e, grid, (DVec2::new(x, low), DVec2::new(x, high)), (view.scale, placement, head));
     }
 }
 

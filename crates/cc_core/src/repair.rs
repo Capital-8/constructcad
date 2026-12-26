@@ -1146,6 +1146,7 @@ impl Project {
             repairs += crate::tag::repair_view_tags(view, elements, &self.types);
             repairs += crate::view_mark::repair_view_marks(view, &elevations, &self.types);
             repairs += crate::level_head::repair_view_level_heads(view, &level_ids);
+            repairs += crate::grid_head::repair_view_grid_heads(view, elements);
             match view.template.map(|t| self.templates.get(&t)) {
                 Some(None) => {
                     view.template = None;

@@ -52,6 +52,7 @@ pub mod tag;
 pub mod text_fonts;
 mod topography;
 mod trench;
+pub mod view_tags;
 
 pub use annotate::{
     DimensionLayout, HIGHLIGHT_ONLY, dimension_layout, dimension_type, draw_dimension, draw_marks, grid_style,
@@ -271,7 +272,7 @@ pub fn generate_temporary(
             rebar_view::draw_all(&mut d, project, geom, view);
             if let Some(frame) = projected::view_frame(view) {
                 level_heads::draw(&mut d, project, view, &frame);
-                annotate::projected_grids(&mut d, project, &frame, view.scale, &view.tags);
+                annotate::projected_grids(&mut d, project, &frame, view);
             }
             d
         }
@@ -285,7 +286,7 @@ pub fn generate_temporary(
                 joins::merge(project, &mut d);
                 rebar_view::draw_all(&mut d, project, geom, view);
                 level_heads::draw(&mut d, project, view, &r.frame);
-                annotate::projected_grids(&mut d, project, &r.frame, view.scale, &view.tags);
+                annotate::projected_grids(&mut d, project, &r.frame, view);
                 d
             }
             Err(why) => {
@@ -300,7 +301,7 @@ pub fn generate_temporary(
             rebar_view::draw_all(&mut d, project, geom, view);
             if let Some(frame) = projected::view_frame(view) {
                 level_heads::draw(&mut d, project, view, &frame);
-                annotate::projected_grids(&mut d, project, &frame, view.scale, &view.tags);
+                annotate::projected_grids(&mut d, project, &frame, view);
             }
             d
         }
@@ -338,6 +339,16 @@ pub fn generate_temporary(
         }
         // Detail lines, on top of the model and the regions.
         detail::lines(&mut d, project, view.id);
+    }
+    // The doors, windows and walls an elevation or a section tags, over the model and its regions.
+    if cc_core::tag::is_projected(&view.kind)
+        && let Some(frame) = projected::view_frame(view)
+    {
+        let ctx =
+            tag::TagCtx { project, geom, scale: view.scale, placements: &view.tags, types: &view.tag_types, label };
+        let area = crop.filter(|r| r.is_valid() && view.crop_settings.active);
+        let area = area.map(|r| view_tags::Rect { lo: r.min, hi: r.max });
+        view_tags::projected(&mut d, &ctx, view, &frame, area, &mut resolver);
     }
     annotate::dimensions(&mut d, project, view.id, view.scale);
     notes::notes(&mut d, project, view.id, view.scale);

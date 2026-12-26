@@ -4750,7 +4750,7 @@ fn near_grip(state: &AppState, xf: &Xf, pos: Pos2) -> bool {
 const ROTATE_GRIP_GAP: f64 = 14.0;
 
 /// Tags, grid bubbles and elevation markers under the Select tool: tags of
-/// plans (and the grip that turns the tag of the element selected alone)
+/// plans, elevations and sections (and the grip that turns the tag of the element selected alone)
 /// and the markers of elevations in floor plans are dragged to a new spot,
 /// the bubbles of grids in plans, elevations and sections, and the legends
 /// of plans; a right click on a tag, a bubble or an area plan's legend
@@ -4770,8 +4770,8 @@ fn annotation_handles(
     let Some(view_id) = state.active_view else { return false };
     let Some(view) = state.project().view(view_id) else { return false };
     let floor_plan = matches!(view.kind, ViewKind::FloorPlan { .. });
-    let projected = cc_core::view_mark::MarkKind::of_view(&view.kind).is_some();
-    let (tags_ok, bubbles_ok, marks_ok) = (movable, movable || projected, movable && floor_plan);
+    let projected = cc_core::tag::is_projected(&view.kind);
+    let (tags_ok, bubbles_ok, marks_ok) = (movable || projected, movable || projected, movable && floor_plan);
     let levels_ok = cc_core::level_head::shows_levels(&view.kind);
     let shift = ui.input(|i| i.modifiers.shift);
     let raw = resp.hover_pos().map(|p| xf.to_world(p));
@@ -4825,6 +4825,12 @@ fn annotation_handles(
                     crate::actions::run_command(state, TagSet { rotation, ..tag_set(tag.element) });
                 }
             }
+            return true;
+        }
+        Some(Drag::Bubble { bubble, start }) if projected => {
+            let alone = ui.input(|i| i.modifiers.shift);
+            let held = (view_id, bubble);
+            crate::grid_head_ui::drag(painter, xf, state, drawing, held, start, (raw, end), (stopped, alone));
             return true;
         }
         Some(Drag::Bubble { bubble, start }) => {
@@ -5004,7 +5010,14 @@ fn annotation_handles(
     crate::area_ui::legend_menu(resp, state);
     if let Some((view, id)) = state.interaction.tag_menu {
         let mut hide = None;
+        let grid = state.project().element(id).is_some_and(|e| matches!(e.kind, cc_core::ElementKind::Grid(_)))
+            && crate::grid_head_ui::applies(state, view);
+        let mut hide_grid = false;
         let open = resp.context_menu(|ui| {
+            if grid && ui.button(t!("menu-hide-grid")).clicked() {
+                hide_grid = true;
+                ui.close();
+            }
             if ui.button(t!("menu-hide-tag")).clicked() {
                 hide = Some(true);
                 ui.close();
@@ -5016,6 +5029,9 @@ fn annotation_handles(
         });
         if open.is_none() && !resp.secondary_clicked() {
             state.interaction.tag_menu = None;
+        }
+        if hide_grid {
+            crate::grid_head_ui::hide(state, view, id);
         }
         match hide {
             Some(true) => crate::tag_type_ui::hide_tag(state, view, id),
