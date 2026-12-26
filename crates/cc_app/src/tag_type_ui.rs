@@ -20,7 +20,9 @@ use crate::t;
 use crate::table::{readonly_row, row, section};
 use crate::theme::PALETTE;
 use cc_core::grid::{BubbleEnds, GridStyle};
-use cc_core::tag::{LeaderMode, TagLine, TagOrientation, TagStyle, TagSymbol, TagTarget, is_detail_component};
+use cc_core::tag::{
+    LeaderMode, TagLine, TagOrientation, TagStyle, TagSymbol, TagTarget, is_detail_component, is_projected,
+};
 use cc_core::view_mark::{MarkArrow, MarkKind, MarkStyle, MarkText};
 use cc_core::{Category, Element, ElementId, ElementKind, ElementType, ElementTypeId, LinePattern, TypeData, ViewId};
 use cc_engine::Ref;
@@ -41,6 +43,7 @@ pub fn target_label(target: TagTarget) -> String {
         TagTarget::Pipe => t!("tag-target-pipe"),
         TagTarget::Conduit => t!("tag-target-conduit"),
         TagTarget::CableTray => t!("tag-target-cable-tray"),
+        TagTarget::Wall => t!("tag-target-wall"),
     }
 }
 
@@ -130,6 +133,7 @@ fn target_category(target: TagTarget) -> Category {
         TagTarget::Pipe => Category::Pipe,
         TagTarget::Conduit => Category::Conduit,
         TagTarget::CableTray => Category::CableTray,
+        TagTarget::Wall => Category::Wall,
     }
 }
 
@@ -797,13 +801,17 @@ pub fn show(ctx: &Context, state: &mut AppState) {
 
 // --- Properties ---
 
-/// The view where a selected element's tag is adjusted: the active view
-/// when it is a floor or ceiling plan (for grids, also an elevation or a
-/// section).
-fn tag_view(state: &AppState, grid: bool) -> Option<ViewId> {
+/// The view where a selected element's tag (of `target`; `None`: a grid's
+/// bubbles) is adjusted: the active view when it is a floor or ceiling
+/// plan, an elevation or a section that tags it.
+fn tag_view(state: &AppState, target: Option<TagTarget>) -> Option<ViewId> {
     let id = state.active_view?;
     let v = state.project().view(id)?;
-    let fits = v.level().is_some() || (grid && MarkKind::of_view(&v.kind).is_some());
+    let fits = match target {
+        None => v.level().is_some() || is_projected(&v.kind),
+        Some(t) if TagTarget::opt_in(&v.kind).contains(&t) => v.tagged.contains(&t),
+        Some(t) => v.level().is_some() && t != TagTarget::Wall,
+    };
     fits.then_some(id)
 }
 
@@ -818,6 +826,11 @@ fn tag_set_of(view: ViewId, id: ElementId) -> TagSet {
 
 /// Put the tag of `id` in `view` back as the view draws it by default.
 pub fn reset_tag(state: &mut AppState, view: ViewId, id: ElementId) {
+    // An elevation's or a section's grid gets its line's own ends back too.
+    let grid = state.project().element(id).is_some_and(|e| matches!(e.kind, ElementKind::Grid(_)));
+    if grid && crate::grid_head_ui::applies(state, view) {
+        return crate::grid_head_ui::reset(state, view, id);
+    }
     tag_set(state, None, TagSet { reset: true, ..tag_set_of(view, id) });
 }
 
@@ -827,15 +840,14 @@ pub fn hide_tag(state: &mut AppState, view: ViewId, id: ElementId) {
 }
 
 /// The *Tag* section of a selected element that has a tag in the active
-/// view (a tagged element in a plan, a grid in a plan, an elevation or a
-/// section).
+/// view (in a plan, an elevation or a section).
 pub fn element_section(ui: &mut Ui, state: &mut AppState, el: &Element) {
     let grid = matches!(el.kind, ElementKind::Grid(_));
     let target = TagTarget::of(el, state.project());
     if target.is_none() && !grid {
         return;
     }
-    let Some(view) = tag_view(state, grid) else { return };
+    let Some(view) = tag_view(state, target) else { return };
     let id = el.id;
     let placement = state.project().view(view).and_then(|v| v.tags.get(&id).copied()).unwrap_or_default();
     section(ui, "element-tag", t!("section-tag"), |ui| {
@@ -885,7 +897,9 @@ pub fn element_section(ui: &mut Ui, state: &mut AppState, el: &Element) {
                 tag_set(state, None, TagSet { leader: Some(name), ..tag_set_of(view, id) });
             }
         }
-        if let ElementKind::Grid(g) = &el.kind {
+        if grid && crate::grid_head_ui::applies(state, view) {
+            crate::grid_head_ui::rows(ui, state, view, id);
+        } else if let ElementKind::Grid(g) = &el.kind {
             // The grid's own bubble ends, else its type's.
             let mut ends = g.ends;
             let mut options = vec![(None, t!("grid-ends-type"))];
@@ -912,7 +926,8 @@ pub fn element_section(ui: &mut Ui, state: &mut AppState, el: &Element) {
             tag_set(state, None, TagSet { hidden: Some(hidden), ..tag_set_of(view, id) });
         }
         crate::table::button_row(ui, |ui| {
-            if ui.add_enabled(!placement.is_default(), egui::Button::new(t!("action-reset-tag"))).clicked() {
+            let own = state.project().view(view).is_some_and(|v| v.grid_heads.contains_key(&id));
+            if ui.add_enabled(own || !placement.is_default(), egui::Button::new(t!("action-reset-tag"))).clicked() {
                 reset_tag(state, view, id);
             }
         });
@@ -939,13 +954,31 @@ fn view_type_row(
     (value != current).then_some(value)
 }
 
-/// A view's tag rows: the tag type per target of a floor or ceiling plan,
-/// the mark type of a section or an elevation.
+/// A view's tag rows: what it tags on demand, the tag type per target it
+/// tags, and the mark type of a section or an elevation.
 pub fn view_rows(ui: &mut Ui, state: &mut AppState, id: ViewId) {
     let Some(view) = state.project().view(id).cloned() else { return };
-    if view.level().is_some() {
+    let opt_in = TagTarget::opt_in(&view.kind);
+    if !opt_in.is_empty() {
+        section(ui, "view-tagged", t!("section-view-tagged"), |ui| {
+            for &target in opt_in {
+                let mut on = view.tagged.contains(&target);
+                if row(ui, &target_label(target), |ui| crate::table::checkbox(ui, &mut on)).changed() {
+                    crate::engine_edit::view(state, id, None, |v| {
+                        if on {
+                            v.tagged.insert(target);
+                        } else {
+                            v.tagged.remove(&target);
+                        }
+                    });
+                }
+            }
+        });
+    }
+    let targets: &[TagTarget] = if view.level().is_some() { &TagTarget::ALL } else { opt_in };
+    if !targets.is_empty() {
         section(ui, "view-tag-types", t!("section-tag-types"), |ui| {
-            for target in TagTarget::ALL {
+            for &target in targets {
                 let mut options = vec![(None, t!("tag-type-auto"))];
                 options.extend(state.project().tag_types_of(target).map(|t| (Some(t.id), t.name.clone())));
                 let current = view.tag_types.get(&target).copied();
@@ -962,17 +995,16 @@ pub fn view_rows(ui: &mut Ui, state: &mut AppState, id: ViewId) {
                     });
                 }
             }
-        });
-    }
-    if let Some(kind) = MarkKind::of_view(&view.kind)
-        && !view.is_detail()
-    {
-        section(ui, "view-mark-type", t!("section-tag-types"), |ui| {
-            let mut options = vec![(None, t!("tag-type-auto"))];
-            options.extend(state.project().mark_types_of(kind).map(|t| (Some(t.id), t.name.clone())));
-            let label = t!("prop-mark-type");
-            if let Some(new) = view_type_row(ui, &label, ("view-mark-type", id.0), view.mark_type, &options) {
-                crate::engine_edit::view(state, id, None, |v| v.mark_type = new);
+            // How plans mark a section or an elevation.
+            if let Some(kind) = MarkKind::of_view(&view.kind)
+                && !view.is_detail()
+            {
+                let mut options = vec![(None, t!("tag-type-auto"))];
+                options.extend(state.project().mark_types_of(kind).map(|t| (Some(t.id), t.name.clone())));
+                let label = t!("prop-mark-type");
+                if let Some(new) = view_type_row(ui, &label, ("view-mark-type", id.0), view.mark_type, &options) {
+                    crate::engine_edit::view(state, id, None, |v| v.mark_type = new);
+                }
             }
         });
     }
@@ -990,6 +1022,7 @@ fn kind_badge(ui: &mut egui::Ui, kind: Kind) {
         Kind::Tag(TagTarget::Pipe) => Icon::Pipe,
         Kind::Tag(TagTarget::Conduit) => Icon::Conduit,
         Kind::Tag(TagTarget::CableTray) => Icon::CableTray,
+        Kind::Tag(TagTarget::Wall) => Icon::Wall,
         Kind::Mark(MarkKind::Section) => Icon::Section,
         Kind::Mark(MarkKind::Elevation) => Icon::Elevation,
     };

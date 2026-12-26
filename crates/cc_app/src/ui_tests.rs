@@ -9772,6 +9772,120 @@ fn level_heads_are_dragged_and_hidden_in_elevations() {
     assert!(harness.state_mut().drawing(view).unwrap().levels.iter().all(|l| l.level != level));
 }
 
+/// An elevation in the app's canvas, 20 points a meter around the drawing's
+/// middle, with the Select tool: what a drag from a point of the drawing does.
+struct ElevationCanvas {
+    harness: Harness<'static, AppState>,
+    view: cc_core::ViewId,
+}
+
+impl ElevationCanvas {
+    fn xf(state: &mut AppState, rect: egui::Rect) -> crate::paint::Xf {
+        let view = state.active_view.unwrap();
+        let (lo, hi) = state.session.geometry().bounds().unwrap();
+        let projection = state.project().view(view).unwrap().projection().unwrap();
+        let middle = (lo + hi) / 2.0;
+        let origin = projection.project(middle.truncate(), middle.z);
+        crate::paint::Xf { screen: rect.center(), origin, scale: 20.0, turn: glam::DVec2::X }
+    }
+
+    fn new(mut state: AppState) -> Self {
+        let mut views = state.project().views.values();
+        let south = cc_core::ViewKind::Elevation { direction: cc_core::Direction::South };
+        let view = views.find(|v| v.kind == south).unwrap().id;
+        state.active_view = Some(view);
+        state.set_tool(crate::tools::Tool::Select);
+        let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
+            let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+            let xf = Self::xf(state, resp.rect);
+            let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
+            let Some(drawing) = state.drawing(view.id) else { return };
+            crate::tools::handle(ui, &resp, &painter, state, &view, &xf, &drawing);
+        });
+        harness.run();
+        Self { harness, view }
+    }
+
+    fn press(&mut self, pos: egui::Pos2, button: egui::PointerButton, pressed: bool) {
+        let h = &mut self.harness;
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        h.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() });
+        h.run();
+    }
+
+    fn at(&mut self, p: glam::DVec2) -> egui::Pos2 {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0));
+        Self::xf(self.harness.state_mut(), rect).to_screen(p)
+    }
+
+    fn drag(&mut self, from: glam::DVec2, by: egui::Vec2) {
+        let from = self.at(from);
+        self.press(from, egui::PointerButton::Primary, true);
+        for k in 1..=4 {
+            self.harness.input_mut().events.push(egui::Event::PointerMoved(from + by * (k as f32 / 4.0)));
+            self.harness.run();
+        }
+        self.press(from + by, egui::PointerButton::Primary, false);
+    }
+
+    fn view(&self) -> &cc_core::View {
+        self.harness.state().project().view(self.view).unwrap()
+    }
+}
+
+/// The tag of a window an elevation shows is dragged as in plans (issue #775).
+#[test]
+fn tags_are_dragged_in_elevations() {
+    let mut canvas = ElevationCanvas::new(sample_state());
+    let view = canvas.view;
+    let args = serde_json::json!({"view": view.0, "tagged": {"door": true, "window": true}});
+    canvas.harness.state_mut().session.execute("view_set", args).unwrap();
+    canvas.harness.run();
+    let tag = canvas.harness.state_mut().drawing(view).unwrap().tags[0];
+    canvas.drag(tag.center, egui::vec2(20.0, -40.0));
+    let offset = canvas.view().tags[&tag.element].offset;
+    assert!((offset - glam::DVec2::new(1.0, 2.0)).length() < 1e-6, "{offset}");
+}
+
+/// In an elevation a grid's bubble dragged up stretches its line and the
+/// aligned ones (Shift: alone), dragged sideways it gets an elbow, and its
+/// menu puts it back or hides the grid (issue #774).
+#[test]
+fn grid_bubbles_stretch_their_lines_in_elevations() {
+    let mut canvas = ElevationCanvas::new(sample_state());
+    let view = canvas.view;
+    let bubbles = |c: &mut ElevationCanvas| c.harness.state_mut().drawing(view).unwrap().bubbles.clone();
+    let before = bubbles(&mut canvas);
+    assert!(before.len() >= 2, "{before:?}");
+    // 30 points (1.5 m) up: every grid of the view, all aligned.
+    canvas.drag(before[0].center, egui::vec2(2.0, -30.0));
+    for (old, new) in before.iter().zip(bubbles(&mut canvas)) {
+        assert!((new.center - old.center - glam::DVec2::new(0.0, 1.5)).length() < 1e-6, "{old:?} {new:?}");
+    }
+    assert_eq!(canvas.view().grid_heads.len(), before.len());
+    // Sideways: an elbow of that bubble alone; dropped near its line, back onto it.
+    let up = bubbles(&mut canvas);
+    canvas.drag(up[0].center, egui::vec2(-20.0, 3.0));
+    let aside = bubbles(&mut canvas);
+    assert!((aside[0].center - up[0].center + glam::DVec2::X).length() < 1e-6 && aside[1] == up[1]);
+    canvas.drag(aside[0].center, egui::vec2(17.0, 0.0));
+    assert!(bubbles(&mut canvas)[0].center.distance(up[0].center) < 1e-9);
+    // The menu: reset, then hide the grid in the view.
+    let mut menu = |label: String| {
+        let p = bubbles(&mut canvas)[0];
+        let at = canvas.at(p.center);
+        canvas.press(at, egui::PointerButton::Secondary, true);
+        canvas.press(at, egui::PointerButton::Secondary, false);
+        canvas.harness.get_by_label(&label).click();
+        canvas.harness.run();
+        (p.element, bubbles(&mut canvas))
+    };
+    let (_, now) = menu(t!("action-reset-tag"));
+    assert!(now[0].center.distance(before[0].center) < 1e-9 && now[1] == up[1]);
+    let (grid, _) = menu(t!("menu-hide-grid"));
+    assert!(canvas.view().graphics.hidden.contains(&grid));
+}
+
 /// A main gable roof 10 × 8 and a wing 4 wide against its south eave (as
 /// in the engine's roof join tests), away from the sample house.
 fn cross_wing(state: &mut AppState) -> (cc_core::ElementId, cc_core::ElementId) {
