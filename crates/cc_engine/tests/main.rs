@@ -55,6 +55,7 @@ mod gltf_export;
 mod graph;
 mod graphics;
 mod grid_from_walls;
+mod grid_heads;
 mod groups;
 mod hydraulics;
 mod image;

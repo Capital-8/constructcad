@@ -38,6 +38,7 @@ pub mod global_param;
 pub mod graph_binding;
 pub mod graphics;
 pub mod grid;
+pub mod grid_head;
 mod ids;
 pub mod interior;
 pub mod layer_extent;

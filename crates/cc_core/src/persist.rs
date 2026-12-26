@@ -32,8 +32,8 @@ use std::path::Path;
 /// older builds would drop.
 /// 44: trenches and pipe supports, which older builds cannot read.
 /// 45: tag types of walls (`TagTarget::Wall`), which older builds cannot
-/// read, and what elevations, sections and plans tag (`View::tagged`),
-/// which they would drop.
+/// read, and what elevations, sections and plans tag (`View::tagged`) and
+/// how they show each grid (`View::grid_heads`), which they would drop.
 pub const FORMAT_VERSION: u32 = 45;
 
 /// Largest project file read, bytes (pictures and textures are kept in it).

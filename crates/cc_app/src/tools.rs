@@ -4827,6 +4827,12 @@ fn annotation_handles(
             }
             return true;
         }
+        Some(Drag::Bubble { bubble, start }) if projected => {
+            let alone = ui.input(|i| i.modifiers.shift);
+            let held = (view_id, bubble);
+            crate::grid_head_ui::drag(painter, xf, state, drawing, held, start, (raw, end), (stopped, alone));
+            return true;
+        }
         Some(Drag::Bubble { bubble, start }) => {
             if let Some(raw) = raw {
                 let c = xf.to_screen(bubble.center + (raw - start));
@@ -5004,7 +5010,14 @@ fn annotation_handles(
     crate::area_ui::legend_menu(resp, state);
     if let Some((view, id)) = state.interaction.tag_menu {
         let mut hide = None;
+        let grid = state.project().element(id).is_some_and(|e| matches!(e.kind, cc_core::ElementKind::Grid(_)))
+            && crate::grid_head_ui::applies(state, view);
+        let mut hide_grid = false;
         let open = resp.context_menu(|ui| {
+            if grid && ui.button(t!("menu-hide-grid")).clicked() {
+                hide_grid = true;
+                ui.close();
+            }
             if ui.button(t!("menu-hide-tag")).clicked() {
                 hide = Some(true);
                 ui.close();
@@ -5016,6 +5029,9 @@ fn annotation_handles(
         });
         if open.is_none() && !resp.secondary_clicked() {
             state.interaction.tag_menu = None;
+        }
+        if hide_grid {
+            crate::grid_head_ui::hide(state, view, id);
         }
         match hide {
             Some(true) => crate::tag_type_ui::hide_tag(state, view, id),

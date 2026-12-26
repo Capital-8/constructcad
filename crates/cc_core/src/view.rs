@@ -688,6 +688,10 @@ pub struct View {
     /// which ends carry a head, elbows), by level (see [`crate::level_head`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub level_heads: std::collections::BTreeMap<crate::LevelId, crate::level_head::LevelHead>,
+    /// Elevations and sections: how far each grid's line runs in the view
+    /// and which ends carry a bubble, by grid (see [`crate::grid_head`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub grid_heads: std::collections::BTreeMap<crate::ElementId, crate::grid_head::GridHead>,
     /// How much of the elements the view draws (see [`DetailLevel`]).
     #[serde(default, skip_serializing_if = "DetailLevel::is_medium")]
     pub detail: DetailLevel,
@@ -1178,6 +1182,7 @@ impl View {
             mark_type: None,
             mark_offsets: Default::default(),
             level_heads: Default::default(),
+            grid_heads: Default::default(),
             detail: DetailLevel::Medium,
             visual_style: None,
             crop: None,

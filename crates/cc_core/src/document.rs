@@ -800,6 +800,7 @@ impl<'a> EditCtx<'a> {
                     || v.mark_type.is_some()
                     || !v.mark_offsets.is_empty()
                     || !v.level_heads.is_empty()
+                    || !v.grid_heads.is_empty()
             })
             .filter_map(|v| {
                 let mut new = v.clone();
@@ -817,6 +818,8 @@ impl<'a> EditCtx<'a> {
                 crate::view_mark::repair_view_marks(&mut new, &elevations, &p.types);
                 // Heads of deleted levels go.
                 crate::level_head::repair_view_level_heads(&mut new, &level_ids);
+                // Those of deleted grids go.
+                crate::grid_head::repair_view_grid_heads(&mut new, &p.elements);
                 (new != *v).then_some((v.id, new))
             })
             .collect();

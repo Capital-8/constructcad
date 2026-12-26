@@ -826,6 +826,11 @@ fn tag_set_of(view: ViewId, id: ElementId) -> TagSet {
 
 /// Put the tag of `id` in `view` back as the view draws it by default.
 pub fn reset_tag(state: &mut AppState, view: ViewId, id: ElementId) {
+    // An elevation's or a section's grid gets its line's own ends back too.
+    let grid = state.project().element(id).is_some_and(|e| matches!(e.kind, ElementKind::Grid(_)));
+    if grid && crate::grid_head_ui::applies(state, view) {
+        return crate::grid_head_ui::reset(state, view, id);
+    }
     tag_set(state, None, TagSet { reset: true, ..tag_set_of(view, id) });
 }
 
@@ -892,7 +897,9 @@ pub fn element_section(ui: &mut Ui, state: &mut AppState, el: &Element) {
                 tag_set(state, None, TagSet { leader: Some(name), ..tag_set_of(view, id) });
             }
         }
-        if let ElementKind::Grid(g) = &el.kind {
+        if grid && crate::grid_head_ui::applies(state, view) {
+            crate::grid_head_ui::rows(ui, state, view, id);
+        } else if let ElementKind::Grid(g) = &el.kind {
             // The grid's own bubble ends, else its type's.
             let mut ends = g.ends;
             let mut options = vec![(None, t!("grid-ends-type"))];
@@ -919,7 +926,8 @@ pub fn element_section(ui: &mut Ui, state: &mut AppState, el: &Element) {
             tag_set(state, None, TagSet { hidden: Some(hidden), ..tag_set_of(view, id) });
         }
         crate::table::button_row(ui, |ui| {
-            if ui.add_enabled(!placement.is_default(), egui::Button::new(t!("action-reset-tag"))).clicked() {
+            let own = state.project().view(view).is_some_and(|v| v.grid_heads.contains_key(&id));
+            if ui.add_enabled(own || !placement.is_default(), egui::Button::new(t!("action-reset-tag"))).clicked() {
                 reset_tag(state, view, id);
             }
         });

@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Grids in elevations and sections** can be adjusted per view (#774): where their lines end at the top and at the bottom (to fit rows of dimensions above the bubbles), which ends carry a bubble, elbows for grids close together, and grids hidden in the view, by dragging the bubbles, in the properties or with `grid_head_set`.
 - **Tags in elevations and sections** (#775): the doors, windows and walls a view shows are tagged with their live marks when its *Tags shown* properties (`view_set` `tagged`) ask for them, and moved, turned, retyped or hidden as in plans. **Walls** have tags of their own, in floor plans too, writing their type's *Type Mark* by default.
 - The **legend of an area plan** can be dragged anywhere in the plan, hidden, put back beside the areas and given a title, from its right-click menu or the plan's properties (`area_legend_set`).
 - **Whole macros over MCP** (#510): `macro_run` runs a macro with nothing else in between, as one undo step, and takes everything back if a step fails. With `ccad mcp` working in the open app, it waits in line while the app is busy (a dialog, a long task), the oldest first, for `wait` seconds, instead of being refused. `undo` takes the `undo_step` it returns as `step`, and then undoes that run only while it is still the last edit, so several agents and the user can share a project.

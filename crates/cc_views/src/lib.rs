@@ -272,7 +272,7 @@ pub fn generate_temporary(
             rebar_view::draw_all(&mut d, project, geom, view);
             if let Some(frame) = projected::view_frame(view) {
                 level_heads::draw(&mut d, project, view, &frame);
-                annotate::projected_grids(&mut d, project, &frame, view.scale, &view.tags);
+                annotate::projected_grids(&mut d, project, &frame, view);
             }
             d
         }
@@ -286,7 +286,7 @@ pub fn generate_temporary(
                 joins::merge(project, &mut d);
                 rebar_view::draw_all(&mut d, project, geom, view);
                 level_heads::draw(&mut d, project, view, &r.frame);
-                annotate::projected_grids(&mut d, project, &r.frame, view.scale, &view.tags);
+                annotate::projected_grids(&mut d, project, &r.frame, view);
                 d
             }
             Err(why) => {
@@ -301,7 +301,7 @@ pub fn generate_temporary(
             rebar_view::draw_all(&mut d, project, geom, view);
             if let Some(frame) = projected::view_frame(view) {
                 level_heads::draw(&mut d, project, view, &frame);
-                annotate::projected_grids(&mut d, project, &frame, view.scale, &view.tags);
+                annotate::projected_grids(&mut d, project, &frame, view);
             }
             d
         }

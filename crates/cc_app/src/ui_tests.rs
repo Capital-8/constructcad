@@ -9847,6 +9847,45 @@ fn tags_are_dragged_in_elevations() {
     assert!((offset - glam::DVec2::new(1.0, 2.0)).length() < 1e-6, "{offset}");
 }
 
+/// In an elevation a grid's bubble dragged up stretches its line and the
+/// aligned ones (Shift: alone), dragged sideways it gets an elbow, and its
+/// menu puts it back or hides the grid (issue #774).
+#[test]
+fn grid_bubbles_stretch_their_lines_in_elevations() {
+    let mut canvas = ElevationCanvas::new(sample_state());
+    let view = canvas.view;
+    let bubbles = |c: &mut ElevationCanvas| c.harness.state_mut().drawing(view).unwrap().bubbles.clone();
+    let before = bubbles(&mut canvas);
+    assert!(before.len() >= 2, "{before:?}");
+    // 30 points (1.5 m) up: every grid of the view, all aligned.
+    canvas.drag(before[0].center, egui::vec2(2.0, -30.0));
+    for (old, new) in before.iter().zip(bubbles(&mut canvas)) {
+        assert!((new.center - old.center - glam::DVec2::new(0.0, 1.5)).length() < 1e-6, "{old:?} {new:?}");
+    }
+    assert_eq!(canvas.view().grid_heads.len(), before.len());
+    // Sideways: an elbow of that bubble alone; dropped near its line, back onto it.
+    let up = bubbles(&mut canvas);
+    canvas.drag(up[0].center, egui::vec2(-20.0, 3.0));
+    let aside = bubbles(&mut canvas);
+    assert!((aside[0].center - up[0].center + glam::DVec2::X).length() < 1e-6 && aside[1] == up[1]);
+    canvas.drag(aside[0].center, egui::vec2(17.0, 0.0));
+    assert!(bubbles(&mut canvas)[0].center.distance(up[0].center) < 1e-9);
+    // The menu: reset, then hide the grid in the view.
+    let mut menu = |label: String| {
+        let p = bubbles(&mut canvas)[0];
+        let at = canvas.at(p.center);
+        canvas.press(at, egui::PointerButton::Secondary, true);
+        canvas.press(at, egui::PointerButton::Secondary, false);
+        canvas.harness.get_by_label(&label).click();
+        canvas.harness.run();
+        (p.element, bubbles(&mut canvas))
+    };
+    let (_, now) = menu(t!("action-reset-tag"));
+    assert!(now[0].center.distance(before[0].center) < 1e-9 && now[1] == up[1]);
+    let (grid, _) = menu(t!("menu-hide-grid"));
+    assert!(canvas.view().graphics.hidden.contains(&grid));
+}
+
 /// A main gable roof 10 × 8 and a wing 4 wide against its south eave (as
 /// in the engine's roof join tests), away from the sample house.
 fn cross_wing(state: &mut AppState) -> (cc_core::ElementId, cc_core::ElementId) {
