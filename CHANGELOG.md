@@ -67,6 +67,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Dimensions in elevations and sections** tie their ends to floors and ceilings (#781) and follow their height, thickness and outline. Those ends were left free, so a floor-to-ceiling dimension kept its old value when the ceiling moved.
 - IFC import keeps the elevations of **sloping profiles** extruded vertically, such as terrain facets (#776): slabs, footings, ceilings, walls, columns and beams drawn on one came in flattened to their plan, and keep their exact mesh now. A straight wall that slopes along its length comes in as a wall with an elevation profile, with its doors and windows (#777). A slope counts from 1 mm of height, so rounded directions in a file still make native elements, and a roof with a very gentle slope is a shed roof instead of a flat one.
 - Dashed arcs, circles and curves show their dashes on screen: the pattern started again at each of the short chords a curve is drawn with, which looked solid (#754).
 - An elevation, section or plan that takes too much work to find all its sun shadows keeps those it found, and a face that alone passes a limit is left without them, instead of the view dropping every shadow without a word (#731). The view says so with a note in its corner.

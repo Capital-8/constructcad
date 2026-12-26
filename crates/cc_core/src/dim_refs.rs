@@ -38,12 +38,17 @@ pub enum RefAnchor {
     /// On a door or window: `along` its wall from the opening center,
     /// `across` to the left of the wall's line.
     Hosted { along: f64, across: f64 },
+    /// On a floor or ceiling: `along` and `across` (as in `Line`) from edge
+    /// `edge` of its outline, which had `of` points. An outline with another
+    /// number of points no longer resolves it, and the end is tied anew.
+    Edge { edge: usize, of: usize, from_end: bool, along: f64, across: f64 },
     /// A level: the end keeps its position along the view.
     Level,
 }
 
 /// Height of a referenced point: `dz` above the element's base, or above
-/// its top when `from_top` (walls), so it follows height changes.
+/// its top when `from_top` (walls, floors and ceilings), so it follows
+/// height and thickness changes.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RefHeight {
     pub from_top: bool,
@@ -61,9 +66,9 @@ impl DimRef {
 
     pub(crate) fn is_finite(&self) -> bool {
         let anchor = match self.anchor {
-            RefAnchor::Line { along, across, .. } | RefAnchor::Hosted { along, across } => {
-                along.is_finite() && across.is_finite()
-            }
+            RefAnchor::Line { along, across, .. }
+            | RefAnchor::Edge { along, across, .. }
+            | RefAnchor::Hosted { along, across } => along.is_finite() && across.is_finite(),
             RefAnchor::Local { x, y } => x.is_finite() && y.is_finite(),
             RefAnchor::Level => true,
         };
@@ -72,14 +77,17 @@ impl DimRef {
 
     /// The reference to the mirror image of this point once `target` (the
     /// referenced element, already mirrored) went through a mirror: a wall
-    /// is walked the other way, beams, grids, columns and components keep
-    /// their direction, and an opening's frame follows its wall.
+    /// is walked the other way, beams, grids, outlines, columns and components
+    /// keep their direction, and an opening's frame follows its wall.
     pub(crate) fn mirrored(self, target: &ElementKind) -> DimRef {
         let anchor = match (self.anchor, target) {
             (RefAnchor::Line { from_end, along, across }, ElementKind::Wall(_)) => {
                 RefAnchor::Line { from_end: !from_end, along, across }
             }
             (RefAnchor::Line { from_end, along, across }, _) => RefAnchor::Line { from_end, along, across: -across },
+            (RefAnchor::Edge { edge, of, from_end, along, across }, _) => {
+                RefAnchor::Edge { edge, of, from_end, along, across: -across }
+            }
             (RefAnchor::Local { x, y }, _) => RefAnchor::Local { x, y: -y },
             (RefAnchor::Hosted { along, across }, _) => RefAnchor::Hosted { along: -along, across },
             (RefAnchor::Level, _) => RefAnchor::Level,
@@ -100,6 +108,61 @@ impl DimRef {
 fn frame(a: DVec2, b: DVec2) -> Option<(DVec2, DVec2)> {
     let u = (b - a).try_normalize()?;
     Some((u, u.perp()))
+}
+
+/// The outline of a floor or ceiling, the slabs a dimension end can follow.
+fn slab_outline(e: &Element) -> Option<&[DVec2]> {
+    match &e.kind {
+        ElementKind::Floor(f) => Some(&f.boundary),
+        ElementKind::Ceiling(c) => Some(&c.boundary),
+        _ => None,
+    }
+}
+
+/// The edges of a closed outline, in order.
+fn edges(outline: &[DVec2]) -> impl Iterator<Item = (DVec2, DVec2)> + '_ {
+    outline.iter().copied().zip(outline.iter().copied().cycle().skip(1))
+}
+
+fn distance_to_segment(p: DVec2, a: DVec2, b: DVec2) -> f64 {
+    let d = b - a;
+    let t = if d.length_squared() > 0.0 { ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0) } else { 0.0 };
+    p.distance(a + d * t)
+}
+
+/// The anchor of `p` on the edge of `outline` nearest to it.
+fn edge_anchor(outline: &[DVec2], p: DVec2) -> Option<RefAnchor> {
+    let (edge, (a, b)) = edges(outline)
+        .enumerate()
+        .filter(|(_, (a, b))| frame(*a, *b).is_some())
+        .min_by(|(_, (a, b)), (_, (c, d))| distance_to_segment(p, *a, *b).total_cmp(&distance_to_segment(p, *c, *d)))?;
+    let (u, n) = frame(a, b)?;
+    let from_end = p.distance(b) < p.distance(a);
+    let along = if from_end { (p - b).dot(-u) } else { (p - a).dot(u) };
+    Some(RefAnchor::Edge { edge, of: outline.len(), from_end, along, across: (p - a).dot(n) })
+}
+
+/// A point of a slab's outline seen at `x` in a view: the one nearest to the
+/// view's own plane, so the side face a section cuts is the one followed.
+fn outline_point(projection: &Projection, outline: &[DVec2], x: f64) -> Option<DVec2> {
+    const TOL: f64 = 1e-4;
+    let plane = projection.origin + projection.right * x;
+    if edges(outline).any(|(a, b)| distance_to_segment(plane, a, b) < TOL) {
+        return Some(plane);
+    }
+    edges(outline)
+        .filter_map(|(a, b)| {
+            let (xa, xb) = (projection.project(a, 0.0).x, projection.project(b, 0.0).x);
+            if x < xa.min(xb) - TOL || x > xa.max(xb) + TOL {
+                return None;
+            }
+            // An edge seen end on shows at one x: its nearer end.
+            if (xb - xa).abs() < TOL {
+                return Some(if plane.distance(a) <= plane.distance(b) { a } else { b });
+            }
+            Some(a.lerp(b, ((x - xa) / (xb - xa)).clamp(0.0, 1.0)))
+        })
+        .min_by(|p, q| plane.distance(*p).total_cmp(&plane.distance(*q)))
 }
 
 /// How elevations and sections map the model: x along `right` from
@@ -160,6 +223,7 @@ impl Project {
                 let (center, u) = self.opening_frame(h)?;
                 RefAnchor::Hosted { along: (p - center).dot(u), across: (p - center).dot(u.perp()) }
             }
+            ElementKind::Floor(_) | ElementKind::Ceiling(_) => edge_anchor(slab_outline(e)?, p)?,
             _ => return None,
         };
         let r = DimRef { target: RefTarget::Element(id), anchor, z: None };
@@ -175,8 +239,13 @@ impl Project {
             return if view.is_plan() { self.dim_ref_at(id, p) } else { None };
         };
         let e = self.element(id)?;
-        let c = self.base_point(e)?;
-        let plan = c + projection.right * (p.x - projection.project(c, 0.0).x);
+        let plan = match slab_outline(e) {
+            Some(outline) => outline_point(&projection, outline, p.x)?,
+            None => {
+                let c = self.base_point(e)?;
+                c + projection.right * (p.x - projection.project(c, 0.0).x)
+            }
+        };
         let base = self.base_z(e);
         let z = match self.top_z(e) {
             Some(top) if (p.y - top).abs() < (p.y - base).abs() => RefHeight { from_top: true, dz: p.y - top },
@@ -202,6 +271,13 @@ impl Project {
             }
             (RefAnchor::Line { from_end, along, across }, _) => {
                 let (a, b) = crate::wall_ops::line_of(e)?;
+                let (u, n) = frame(a, b)?;
+                let base = if from_end { b - u * along } else { a + u * along };
+                base + n * across
+            }
+            (RefAnchor::Edge { edge, of, from_end, along, across }, _) => {
+                let outline = slab_outline(e).filter(|o| o.len() == of)?;
+                let (a, b) = edges(outline).nth(edge)?;
                 let (u, n) = frame(a, b)?;
                 let base = if from_end { b - u * along } else { a + u * along };
                 base + n * across
@@ -235,6 +311,18 @@ impl Project {
             _ => return None,
         };
         p.is_finite().then_some(p)
+    }
+
+    /// An end on a floor or ceiling whose outline was redrawn with another
+    /// number of points: tied to the outline it has now, where the end is
+    /// along the view, at the same height of the slab.
+    fn retie_to_outline(&self, r: &DimRef, view: &View, current: DVec2) -> Option<(DimRef, DVec2)> {
+        let (RefAnchor::Edge { .. }, Some(h)) = (r.anchor, r.z) else { return None };
+        let e = self.element(r.element()?)?;
+        let z = if h.from_top { self.top_z(e)? } else { self.base_z(e) } + h.dz;
+        let p = DVec2::new(current.x, z);
+        let tied = DimRef { z: r.z, ..self.dim_ref_in_view(view, e.id, p)? };
+        Some((tied, p))
     }
 
     /// A plan point that moves with the element (its line's middle, its
@@ -278,6 +366,7 @@ impl Project {
             ElementKind::Column(c) => level + c.base_offset,
             ElementKind::Component(c) => level + c.base_offset,
             ElementKind::Beam(b) => self.beam_z(e, b).1,
+            ElementKind::Floor(_) | ElementKind::Ceiling(_) => self.slab_span(e).map_or(level, |s| s.0),
             ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
                 let host = self.element(h.host);
                 let wall_base = host.and_then(|x| x.as_wall().map(|w| self.wall_base_z(x, w))).unwrap_or(level);
@@ -291,6 +380,7 @@ impl Project {
     fn top_z(&self, e: &Element) -> Option<f64> {
         match &e.kind {
             ElementKind::Wall(w) => Some(self.wall_top_z(e, w)),
+            ElementKind::Floor(_) | ElementKind::Ceiling(_) => self.slab_span(e).map(|s| s.1),
             _ => None,
         }
     }
@@ -378,7 +468,11 @@ impl crate::EditCtx<'_> {
                     match project.resolve_in_view(reference, view, *end) {
                         Some(p) => *end = p,
                         None if !reference.target_exists(project) => *r = None,
-                        None => {}
+                        None => {
+                            if let Some((tied, p)) = project.retie_to_outline(reference, view, *end) {
+                                (*r, *end) = (Some(tied), p);
+                            }
+                        }
                     }
                 }
                 let (a, b) = (n.a, n.b);
@@ -739,6 +833,31 @@ mod tests {
         doc.edit("mirror", |e| e.transform_elements(&originals, &t));
         for (id, p) in &dims {
             check(&doc, *id, *p);
+        }
+    }
+
+    #[test]
+    fn slab_references_keep_their_points_through_a_mirror_and_a_turn() {
+        let outline = vec![DVec2::ZERO, DVec2::new(4.0, 0.0), DVec2::new(5.0, 3.0), DVec2::new(0.0, 3.0)];
+        for t in [
+            PlanTransform::mirror_across(DVec2::new(7.0, 1.0), DVec2::new(0.3, 1.0)),
+            PlanTransform::rotate_about(DVec2::new(1.0, 2.0), 0.7),
+        ] {
+            let mut doc = sample();
+            let slab = doc.project.elements.values().find(|e| super::slab_outline(e).is_some()).map(|e| e.id).unwrap();
+            doc.edit("outline", |e| match e.element_mut(slab).map(|x| &mut x.kind) {
+                Some(ElementKind::Floor(f)) => f.boundary = outline.clone(),
+                Some(ElementKind::Ceiling(c)) => c.boundary = outline.clone(),
+                other => panic!("{other:?}"),
+            });
+            for p in [DVec2::new(4.5, 1.5), DVec2::new(1.0, 0.0), DVec2::new(0.4, 2.0)] {
+                let r = doc.project.dim_ref_at(slab, p).unwrap();
+                assert!(doc.project.resolve_dim_ref(&r).unwrap().distance(p) < 1e-9);
+                doc.edit("transform", |e| e.transform_elements(&[slab], &t));
+                let after = if t.mirror { r.mirrored(&doc.project.element(slab).unwrap().kind) } else { r };
+                assert!(doc.project.resolve_dim_ref(&after).unwrap().distance(t.apply(p)) < 1e-9, "{p}");
+                doc.undo();
+            }
         }
     }
 

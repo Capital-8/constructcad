@@ -108,7 +108,7 @@ impl Project {
 
     /// Bottom and top elevation of a floor, ceiling or roof (a roof's top
     /// left open: a shaft cuts it when it rises past its base).
-    fn slab_span(&self, element: &Element) -> Option<(f64, f64)> {
+    pub(crate) fn slab_span(&self, element: &Element) -> Option<(f64, f64)> {
         let level = self.level_elevation(element.level);
         let thk = self.element_type(element.type_id).map_or(0.0, |t| t.thickness());
         match &element.kind {

@@ -25,6 +25,9 @@ fn model_view<'a>(p: &'a Project, dim: &Dimension) -> Option<&'a cc_core::View> 
     p.view(dim.view).filter(|v| v.is_plan() || v.projection().is_some())
 }
 
+/// The rank of floors and ceilings: after everything else on the same line.
+const SLAB: u8 = 3;
+
 fn rank(c: Category) -> u8 {
     match c {
         Category::Wall | Category::Column | Category::Grid => 0,
@@ -32,6 +35,12 @@ fn rank(c: Category) -> u8 {
         Category::Component => 2,
         _ => 9,
     }
+}
+
+/// Floors and ceilings: ends follow their faces and sides where the view
+/// shows their height (elevations and sections).
+fn is_slab(c: Category) -> bool {
+    matches!(c, Category::Floor | Category::Ceiling)
 }
 
 /// The element (best ranked) with linework along the line through `p` and `q`.
@@ -57,6 +66,7 @@ fn end_refs(project: &Project, drawing: &Drawing2D, dim: &Dimension) -> [Option<
     let Some(view) = model_view(project, dim) else { return [None, None] };
     // Elements with linework through `p` (within `tol`), best first.
     let at = |p: DVec2, tol: f64, across: Option<DVec2>| -> Option<DimRef> {
+        let slabs = across.is_some() && view.projection().is_some();
         let mut found: Vec<(f64, u8, ElementId)> = drawing
             .prims
             .iter()
@@ -64,19 +74,29 @@ fn end_refs(project: &Project, drawing: &Drawing2D, dim: &Dimension) -> [Option<
                 Prim::Line { a, b, element: Some(e), .. } if point_on_segment(*a, *b, p, tol) => {
                     let along = across.zip((*b - *a).try_normalize()).map_or(0.0, |(d, u)| u.dot(d).abs());
                     let category = project.element(*e)?.category();
-                    (rank(category) < 9).then_some((along, rank(category), *e))
+                    let rank = if slabs && is_slab(category) { SLAB } else { rank(category) };
+                    (rank < 9).then_some((along, rank, *e))
                 }
                 _ => None,
             })
             .collect();
         found.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
-        let element = found.iter().find_map(|(_, _, e)| project.dim_ref_in_view(view, *e, p));
+        let tie = |(_, _, e): &(f64, u8, ElementId)| project.dim_ref_in_view(view, *e, p);
         // In elevations and sections an end on a level line follows the level.
         let level = || {
             let level = project.levels.iter().find(|l| (l.elevation - p.y).abs() < 1e-4)?;
             project.level_ref(view, level.id)
         };
-        element.or_else(level)
+        // A slab on a level line leaves the end to the level, so that a
+        // dimension between levels still drives them; not when the dimension
+        // measures along the level line.
+        let element = || found.iter().filter(|f| f.1 != SLAB).find_map(tie);
+        if across.is_none_or(|d| d.y.abs() > 1e-6)
+            && let Some(level) = level()
+        {
+            return element().or(Some(level));
+        }
+        found.iter().find_map(tie).or_else(level)
     };
     match dim.kind {
         DimensionKind::Aligned | DimensionKind::Linear { .. } | DimensionKind::Ordinate { .. } => {

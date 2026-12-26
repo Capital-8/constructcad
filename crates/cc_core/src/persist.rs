@@ -31,7 +31,9 @@ use std::path::Path;
 /// 43: a conduit type's `flexible` and a pipe series' `transitions`, which
 /// older builds would drop.
 /// 44: trenches and pipe supports, which older builds cannot read.
-pub const FORMAT_VERSION: u32 = 44;
+/// 45: dimension ends on the outline of a floor or ceiling
+/// (`RefAnchor::Edge`), which older builds cannot read.
+pub const FORMAT_VERSION: u32 = 45;
 
 /// Largest project file read, bytes (pictures and textures are kept in it).
 pub const MAX_FILE_BYTES: u64 = 1 << 30;
