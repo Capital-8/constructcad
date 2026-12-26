@@ -4,6 +4,11 @@
 //! of one element ([`TagPlacement`] in `View::tags`) or picks the type it
 //! tags a target with (`View::tag_types`).
 //!
+//! Plans tag their doors, windows, rooms and structure by themselves; the
+//! doors, windows and walls of elevations and sections, and the walls of
+//! floor plans, are tagged where the view asks for it (`View::tagged`, see
+//! [`TagTarget::opt_in`]).
+//!
 //! Tags are not elements: every plan draws them for the elements it shows
 //! (`cc_views::tag`). A tag's text lines are templates whose `{Field}`
 //! placeholders (see [`crate::title_block::field_parts`]) name a schedule
@@ -17,7 +22,7 @@
 //! fittings are not elements, so a view keeps the adjustment of a fitting's
 //! label by the runs meeting there ([`fitting_key`], `View::fitting_placements`).
 
-use crate::{Element, ElementId, ElementKind, ElementType, ElementTypeId, LeaderSymbol, TypeData, View};
+use crate::{Element, ElementId, ElementKind, ElementType, ElementTypeId, LeaderSymbol, TypeData, View, ViewKind};
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -56,10 +61,12 @@ pub enum TagTarget {
     Conduit,
     /// Cable trays, in electrical and communications plans.
     CableTray,
+    /// Walls, in the floor plans, elevations and sections that ask for it.
+    Wall,
 }
 
 impl TagTarget {
-    pub const ALL: [TagTarget; 9] = [
+    pub const ALL: [TagTarget; 10] = [
         TagTarget::Door,
         TagTarget::Window,
         TagTarget::Room,
@@ -69,7 +76,22 @@ impl TagTarget {
         TagTarget::Pipe,
         TagTarget::Conduit,
         TagTarget::CableTray,
+        TagTarget::Wall,
     ];
+
+    /// The targets elevations and sections can tag.
+    pub const PROJECTED: [TagTarget; 3] = [TagTarget::Door, TagTarget::Window, TagTarget::Wall];
+
+    /// The targets a view of `kind` tags only when its `View::tagged` holds
+    /// them: the doors, windows and walls of elevations and sections, and
+    /// the walls of floor plans.
+    pub fn opt_in(kind: &ViewKind) -> &'static [TagTarget] {
+        match kind {
+            ViewKind::FloorPlan { .. } if !kind.is_roof_plan() => &[TagTarget::Wall],
+            _ if is_projected(kind) => &Self::PROJECTED,
+            _ => &[],
+        }
+    }
 
     /// The targets the template carries a tag type of (runs of services
     /// draw their default style until `tag_type_create` makes one, so the
@@ -101,6 +123,7 @@ impl TagTarget {
             ElementKind::Pipe(_) => TagTarget::Pipe,
             ElementKind::Conduit(_) => TagTarget::Conduit,
             ElementKind::CableTray(_) => TagTarget::CableTray,
+            ElementKind::Wall(_) => TagTarget::Wall,
             _ => return None,
         })
     }
@@ -111,7 +134,7 @@ impl TagTarget {
     }
 
     /// The name commands use: `door`, `window`, `room`, `column`, `beam`,
-    /// `foundation`, `pipe`, `conduit`, `cable_tray`.
+    /// `foundation`, `pipe`, `conduit`, `cable_tray`, `wall`.
     pub fn code(self) -> &'static str {
         match self {
             TagTarget::Door => "door",
@@ -123,6 +146,7 @@ impl TagTarget {
             TagTarget::Pipe => "pipe",
             TagTarget::Conduit => "conduit",
             TagTarget::CableTray => "cable_tray",
+            TagTarget::Wall => "wall",
         }
     }
 
@@ -144,6 +168,7 @@ impl TagTarget {
             TagTarget::Pipe => "tpl-tag-pipe",
             TagTarget::Conduit => "tpl-tag-conduit",
             TagTarget::CableTray => "tpl-tag-cable-tray",
+            TagTarget::Wall => "tpl-tag-wall",
         }
     }
 
@@ -172,6 +197,15 @@ impl TagTarget {
                 orientation: TagOrientation::AlongHost,
                 ..TagStyle::default()
             },
+            // The wall type's code (`P1`), read over surface patterns.
+            TagTarget::Wall => TagStyle {
+                lines: vec![line("{TypeMark}", 2.0)],
+                symbol: TagSymbol::Rectangle,
+                fill: true,
+                // The white box fills the rectangle.
+                padding: 0.4,
+                ..TagStyle::default()
+            },
             // Along the run: "AF Ø25", "ES Ø100  i = 1 %", "Ø20 (1, 2)", "300×100 (A)".
             TagTarget::Pipe | TagTarget::Conduit | TagTarget::CableTray => TagStyle {
                 lines: vec![line(
@@ -187,6 +221,12 @@ impl TagTarget {
             },
         }
     }
+}
+
+/// Whether views of this kind look at the model sideways: elevations,
+/// sections and interior elevations, which show grids as vertical lines.
+pub fn is_projected(kind: &ViewKind) -> bool {
+    matches!(kind, ViewKind::Elevation { .. } | ViewKind::Section { .. } | ViewKind::InteriorElevation { .. })
 }
 
 /// One line of a tag: a template of text and `{Field}`s, `size` paper millimeters high.
@@ -461,6 +501,10 @@ pub fn repair_view_tags(
         n += usize::from(!ok);
         ok
     });
+    let opt_in = TagTarget::opt_in(&view.kind);
+    let before = view.tagged.len();
+    view.tagged.retain(|t| opt_in.contains(t));
+    n += before - view.tagged.len();
     if view.fitting_tags && !view.takes_fitting_tags() {
         view.fitting_tags = false;
         n += 1;

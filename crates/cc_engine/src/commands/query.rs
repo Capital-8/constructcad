@@ -745,6 +745,7 @@ pub(crate) fn view_json(s: &Session, id: ViewId) -> Option<Value> {
         "render": serde_json::to_value(&v.render).unwrap_or(Value::Null),
         "shading": if v.kind.takes_sun() { serde_json::to_value(v.shading).unwrap_or(Value::Null) } else { Value::Null },
         "tag_types": super::tags::view_tag_types_json(s.project(), v),
+        "tagged": super::tags::view_tagged_json(v),
         "mark_type": super::view_marks::view_mark_type_json(s.project(), v),
         "level_heads": super::level_heads::view_level_heads_json(s.project(), v),
         "rebar": v.shows_rebar(),

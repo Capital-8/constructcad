@@ -174,6 +174,13 @@ pub fn view(state: &mut AppState, id: ViewId, key: Option<u64>, f: impl FnOnce(&
                 .map(|t| (t.code().to_string(), new.tag_types.get(&t).map(|id| Ref::Id(id.0))))
                 .collect()
         }),
+        tagged: (new.tagged != old.tagged).then(|| {
+            cc_core::tag::TagTarget::ALL
+                .into_iter()
+                .filter(|t| new.tagged.contains(t) != old.tagged.contains(t))
+                .map(|t| (t.code().to_string(), new.tagged.contains(&t)))
+                .collect()
+        }),
         mark_type: (new.mark_type != old.mark_type).then(|| new.mark_type.map(|t| Ref::Id(t.0))),
         rebar: (new.rebar != old.rebar).then_some(new.rebar),
         fitting_tags: (new.fitting_tags != old.fitting_tags).then_some(new.fitting_tags),

@@ -106,7 +106,7 @@ fn default_tag_types_draw_what_plans_always_drew() {
         fails(&mut s, "tag_type_create", json!({"target": "door", "name": door_tag})),
         ErrorCode::InvalidArguments
     );
-    assert_eq!(fails(&mut s, "tag_type_create", json!({"target": "wall"})), ErrorCode::InvalidArguments);
+    assert_eq!(fails(&mut s, "tag_type_create", json!({"target": "roof"})), ErrorCode::InvalidArguments);
     let again = run(&mut s, "tag_type_create", json!({"target": "door"}));
     assert_eq!(again["name"], format!("{template_door_tag} 3"));
 }
@@ -219,9 +219,9 @@ fn plans_move_turn_hide_and_retype_tags() {
         fails(&mut s, "tag_set", json!({"view": three_d["id"], "ids": [door], "hidden": true})),
         ErrorCode::InvalidArguments
     );
-    let wall = s.project().elements.values().find(|e| e.category() == cc_core::Category::Wall).unwrap().id.0;
+    let floor = id(&run(&mut s, "floor_create", json!({"boundary": [[0.0, 0.0], [8.0, 0.0], [8.0, 6.0], [0.0, 6.0]]})));
     assert_eq!(
-        fails(&mut s, "tag_set", json!({"view": plan, "ids": [wall], "hidden": true})),
+        fails(&mut s, "tag_set", json!({"view": plan, "ids": [floor], "hidden": true})),
         ErrorCode::InvalidArguments
     );
     assert_eq!(

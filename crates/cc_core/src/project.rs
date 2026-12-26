@@ -1853,6 +1853,7 @@ pub fn template_default(key: &str) -> &'static str {
         "tpl-tag-pipe" => "Etiqueta de tubulação",
         "tpl-tag-conduit" => "Etiqueta de eletroduto",
         "tpl-tag-cable-tray" => "Etiqueta de eletrocalha",
+        "tpl-tag-wall" => "Etiqueta de parede",
         "tpl-mark-section" => "Marca de corte",
         "tpl-mark-elevation" => "Marca de elevação",
         "tpl-level-head" => "Símbolo de nível",

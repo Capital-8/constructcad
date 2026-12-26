@@ -147,6 +147,9 @@ pub fn plan_annotations(
     if !ceiling && !structural {
         opening_tags(d, &ctx, level);
     }
+    if matches!(view.kind, cc_core::ViewKind::FloorPlan { .. }) && !view.kind.is_roof_plan() {
+        crate::view_tags::plan_walls(d, &ctx, view, level, geom);
+    }
 }
 
 /// A section size: centimeters, without decimals when whole, or inches

@@ -796,6 +796,7 @@ impl<'a> EditCtx<'a> {
                     || !v.fitting_placements.is_empty()
                     || v.fitting_tags
                     || !v.tag_types.is_empty()
+                    || !v.tagged.is_empty()
                     || v.mark_type.is_some()
                     || !v.mark_offsets.is_empty()
                     || !v.level_heads.is_empty()

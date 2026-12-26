@@ -4750,7 +4750,7 @@ fn near_grip(state: &AppState, xf: &Xf, pos: Pos2) -> bool {
 const ROTATE_GRIP_GAP: f64 = 14.0;
 
 /// Tags, grid bubbles and elevation markers under the Select tool: tags of
-/// plans (and the grip that turns the tag of the element selected alone)
+/// plans, elevations and sections (and the grip that turns the tag of the element selected alone)
 /// and the markers of elevations in floor plans are dragged to a new spot,
 /// the bubbles of grids in plans, elevations and sections, and the legends
 /// of plans; a right click on a tag, a bubble or an area plan's legend
@@ -4770,8 +4770,8 @@ fn annotation_handles(
     let Some(view_id) = state.active_view else { return false };
     let Some(view) = state.project().view(view_id) else { return false };
     let floor_plan = matches!(view.kind, ViewKind::FloorPlan { .. });
-    let projected = cc_core::view_mark::MarkKind::of_view(&view.kind).is_some();
-    let (tags_ok, bubbles_ok, marks_ok) = (movable, movable || projected, movable && floor_plan);
+    let projected = cc_core::tag::is_projected(&view.kind);
+    let (tags_ok, bubbles_ok, marks_ok) = (movable || projected, movable || projected, movable && floor_plan);
     let levels_ok = cc_core::level_head::shows_levels(&view.kind);
     let shift = ui.input(|i| i.modifiers.shift);
     let raw = resp.hover_pos().map(|p| xf.to_world(p));
