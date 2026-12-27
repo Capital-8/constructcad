@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-27
+
 ### Fixed
 
 - SVG and PDF exports keep the **weight of each line** (#785): lines of one color and dash pattern but different weights were all written with the weight of the first one drawn.
@@ -862,7 +864,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Closing the last open view tab crashed the application.
 - Per-wall volumes in schedules were wrong for walls joined at corners; they are now computed exactly.
 
-[Unreleased]: https://github.com/francisreboucas/constructcraft/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/francisreboucas/constructcraft/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/francisreboucas/constructcraft/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/francisreboucas/constructcraft/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/francisreboucas/constructcraft/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/francisreboucas/constructcraft/compare/v0.15.0...v0.16.0
