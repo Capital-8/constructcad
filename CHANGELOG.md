@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- SVG and PDF exports keep the **weight of each line** (#785): lines of one color and dash pattern but different weights were all written with the weight of the first one drawn.
+
 ## [0.18.0] - 2026-12-26
 
 ### Changed

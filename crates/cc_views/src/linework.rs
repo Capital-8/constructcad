@@ -4,8 +4,8 @@
 //! what shows: each line less the parts strictly inside an opaque fill
 //! painted after it, the cut fills and the fills of view-owned elements
 //! (the surface fills of the model were only shading and occluders), and
-//! the remaining lines of one layer, color, dash pattern and style merged
-//! where they overlap and chained into polylines where two ends meet.
+//! the remaining lines of one layer, color, weight, dash pattern and style
+//! merged where they overlap and chained into polylines where two ends meet.
 //!
 //! Lengths are drawing units (meters on the view). Points closer than the
 //! tolerance [`tolerance`] gives are one point: a line within it of a fill's
@@ -32,7 +32,7 @@ pub const MAX_SEGMENTS: usize = 2_000_000;
 /// Most cells along each side of the grid that indexes the fills.
 const MAX_GRID_SIDE: usize = 512;
 
-/// A run of connected segments of one layer, color, dash pattern and style.
+/// A run of connected segments of one layer, color, weight, dash pattern and style.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Polyline {
     /// At least two points; a closed one returns from the last to the first.
@@ -108,7 +108,7 @@ fn clean_within(
 /// A drawing on paper (millimeters) as the vector files write it (SVG,
 /// PDF; issue #708): its visible linework without the masks that did the
 /// hiding. Each line less the parts an opaque fill painted after it covers,
-/// the lines of one color, dash pattern and style merged and chained (see
+/// the lines of one color, weight, dash pattern and style merged and chained (see
 /// [`clean`]) into runs of consecutive segments, each run painted where
 /// the last line it takes a piece of was; every other primitive in its
 /// order, but for the fills no one sees: those with no opacity (pick areas) and the white ones over
@@ -494,12 +494,13 @@ fn complement(hidden: &mut [(f64, f64)], gap: f64) -> Vec<(f64, f64)> {
 }
 
 /// What lines must share to merge: the layer, the color, the dash pattern
-/// (as bits) and the style.
+/// and the width on paper (as bits), and the style.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
     layer: String,
     color: [u8; 3],
     dashes: Vec<u64>,
+    width: u64,
     style: u8,
 }
 
@@ -514,6 +515,7 @@ impl Key {
             layer,
             color: resolved.color,
             dashes: resolved.dashes.iter().map(|d| d.to_bits()).collect(),
+            width: resolved.width.to_bits(),
             style: style as u8,
         }
     }
@@ -1027,5 +1029,28 @@ mod tests {
             paper(vec![line([0.0, 0.0], [2.0, 0.0]), line([2.0, 0.0], [0.0, 0.0]), line([1.0, 0.0], [3.0, 0.0])]);
         assert_eq!(prims.len(), 1);
         assert!(matches!(prims[0], Prim::Line { a, b, .. } if a.distance(b) == 3.0));
+    }
+
+    /// Lines that differ only in weight keep their own (#785), also where
+    /// they touch or overlap.
+    #[test]
+    fn on_paper_lines_keep_their_weights() {
+        let weighted = |a, b, w: f64| {
+            let mut l = line(a, b);
+            if let Prim::Line { pen, .. } = &mut l {
+                *pen = Some(Pen { weight: Some(w), ..Default::default() });
+            }
+            l
+        };
+        let lines = vec![
+            weighted([0.0, 0.0], [1.0, 0.0], 0.13),
+            weighted([1.0, 0.0], [2.0, 0.0], 0.25),
+            weighted([0.0, 0.0], [1.0, 0.0], 0.5),
+            weighted([0.0, 1.0], [1.0, 1.0], 1.0),
+        ];
+        assert_eq!(paper(lines.clone()), lines);
+        // A weight that is the style's own is no difference.
+        let own = LineStyle::Projection.pen().0;
+        assert_eq!(paper(vec![line([0.0, 0.0], [1.0, 0.0]), weighted([1.0, 0.0], [2.0, 0.0], own)]).len(), 1);
     }
 }

@@ -284,3 +284,23 @@ fn detail_line_fillet_rounds_a_corner() {
     let same = json!({"a": made[0], "pick_a": [1, 0], "b": made[0], "pick_b": [2, 0], "radius": 1.0});
     assert_eq!(fails(&mut s, "detail_line_fillet", same), ErrorCode::InvalidArguments);
 }
+
+/// Issue #785: thin, medium and wide lines share a color, and the vector
+/// exports wrote them all with the weight of the first one.
+#[test]
+fn vector_exports_keep_the_weight_of_each_style() {
+    let mut s = Session::default();
+    run(&mut s, "view_create", json!({"kind": "drafting", "name": "DR", "scale": 100}));
+    for (style, y) in [("thin", -2.0), ("medium", -1.5), ("wide", -1.0)] {
+        let curves = json!([{"kind": "line", "start": [-6, y], "end": [7, y]}]);
+        run(&mut s, "detail_line_create", json!({"view": "DR", "style": style, "curves": curves}));
+    }
+    let path = std::env::temp_dir().join(format!("cc_line_weights_{}.svg", std::process::id()));
+    run(&mut s, "view_export", json!({"view": "DR", "path": path}));
+    let svg = std::fs::read_to_string(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    for width in ["0.13", "0.25", "0.5"] {
+        let written = svg.matches(&format!("stroke-width=\"{width}\"")).count();
+        assert_eq!(written, 1, "{width} mm: {svg}");
+    }
+}
