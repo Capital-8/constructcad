@@ -1,6 +1,6 @@
 //! Imported CAD drawings (underlays) in the view they belong to: pictures,
-//! then thin lines in their own pen (grey, black or the layer colors, faded
-//! when the element asks), fills and texts, all below the model's linework
+//! then thin lines in their own pen (grey, black, the layer colors or a color
+//! of the user's choice, faded when the element asks), fills and texts, all below the model's linework
 //! and picked only when nothing of the model is under the pointer.
 
 use crate::drawing::{Anchor, Drawing2D, LineStyle, Pen, Prim, halftone};
@@ -34,6 +34,7 @@ fn color_of(c: &CadImport, prim: &CadPrim) -> [u8; 3] {
     let base = match c.color_mode {
         CadColorMode::Grey => GREY,
         CadColorMode::Black => [0, 0, 0],
+        CadColorMode::Custom(rgb) => rgb,
         CadColorMode::Layers => {
             let rgb = prim.color().or_else(|| c.drawing.layer_of(prim).map(|l| l.color)).unwrap_or([0, 0, 0]);
             on_paper(rgb)
@@ -145,7 +146,7 @@ pub fn draw(d: &mut Drawing2D, c: &CadImport, id: ElementId, scale: u32) {
                     anchor: Anchor::LeftBottom,
                     angle: dir.y.atan2(dir.x),
                     element,
-                    color: None,
+                    color: matches!(c.color_mode, CadColorMode::Custom(_)).then(|| color_of(c, prim)),
                     font: None,
                 });
             }
@@ -238,6 +239,28 @@ mod tests {
         assert_eq!(d.hit_test(DVec2::new(2.0, 3.5), 0.05), Some(ElementId(9)));
         d.line(DVec2::new(2.03, 3.0), DVec2::new(2.03, 4.0), LineStyle::Cut, Some(ElementId(1)));
         assert_eq!(d.hit_test(DVec2::new(2.0, 3.5), 0.05), Some(ElementId(1)));
+    }
+
+    /// A custom color draws everything in it, texts and entities with a
+    /// color of their own too; the other modes leave texts in their ink.
+    #[test]
+    fn a_custom_color_takes_everything() {
+        let mut c = import();
+        let colors = |c: &CadImport| {
+            let mut d = Drawing2D::default();
+            draw(&mut d, c, ElementId(5), 100);
+            let of = |p: &Prim| match p {
+                Prim::Line { pen, .. } => Some(pen.and_then(|p| p.color)),
+                Prim::Text { color, .. } => Some(*color),
+                _ => None,
+            };
+            d.prims.iter().filter_map(of).collect::<Vec<_>>()
+        };
+        assert_eq!(colors(&c), [Some([255, 0, 0]), None]);
+        c.color_mode = CadColorMode::Custom([150, 40, 200]);
+        assert_eq!(colors(&c), [Some([150, 40, 200]); 2]);
+        c.halftone = true;
+        assert_eq!(colors(&c), [Some(halftone([150, 40, 200])); 2]);
     }
 
     #[test]

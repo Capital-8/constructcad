@@ -6782,6 +6782,39 @@ fn graphics_dialog_hides_imported_cad() {
     assert!(!drawn(harness.state_mut()));
 }
 
+/// The *Colors* property of an imported drawing offers a color of the
+/// user's choice (#789), with its color button under it.
+#[test]
+fn an_imported_drawing_takes_a_custom_color() {
+    let mut state = sample_state();
+    let plan = state.project().views_of(cc_core::ViewCategory::FloorPlan).next().unwrap().id;
+    state.active_view = Some(plan);
+    let dir = std::env::temp_dir().join(format!("ccad-ui-cad-color-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("lines.dxf");
+    let dxf = "  0\nSECTION\n  2\nENTITIES\n  0\nLINE\n  8\nA\n 10\n0\n 20\n0\n 30\n0\n 11\n4\n 21\n0\n 31\n0\n  0\nENDSEC\n  0\nEOF\n";
+    std::fs::write(&path, dxf).unwrap();
+    crate::cad_ui::import_cad_path(&mut state, path);
+    crate::jobs::wait(&mut state);
+    let id = *state.selection.iter().next().expect("the import is selected");
+    let import = move |s: &AppState| match &s.project().element(id).unwrap().kind {
+        cc_core::ElementKind::CadImport(c) => c.clone(),
+        _ => panic!("not an imported drawing"),
+    };
+    let mut harness = themed_harness(state, egui::vec2(420.0, 680.0), egui::Theme::Light, move |ui, state| {
+        let c = import(state);
+        crate::cad_ui::props(ui, state, id, &c);
+    });
+    assert!(harness.query_by_role(egui::accesskit::Role::ColorWell).is_none());
+    harness.get_by_value(&t!("cad-color-grey")).click();
+    harness.run();
+    harness.get_by_label(&t!("cad-color-custom")).click();
+    harness.run();
+    let custom = cc_core::CadColorMode::Custom(cc_core::CadColorMode::DEFAULT_CUSTOM);
+    assert_eq!(import(harness.state()).color_mode, custom);
+    harness.get_by_role(egui::accesskit::Role::ColorWell);
+}
+
 /// The Profile Manager (*Structure → Profiles*): *Import from catalog*
 /// brings IPE profiles in, which OK keeps as one undo step; deleting one a
 /// beam type uses, with another taking its place, is undone by Cancel.

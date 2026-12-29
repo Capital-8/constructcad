@@ -164,6 +164,32 @@ fn import_place_edit_and_undo() {
     assert_ne!(fails(&mut s, "element_set", json!({"id": id, "params": {"drawing": null}})), ErrorCode::Internal);
     run(&mut s, "undo", json!({}));
 
+    // One color for everything, the texts too (#789), kept in the file.
+    run(&mut s, "element_set", json!({"id": id, "params": {"color_mode": {"Custom": [150, 40, 200]}}}));
+    let colors = |s: &mut Session| -> std::collections::BTreeSet<Option<[u8; 3]>> {
+        let d = s.drawing(cc_core::ViewId(view)).unwrap();
+        let of = |p: &Prim| match p {
+            Prim::Line { pen, element: Some(e), .. } if e.0 == id => Some(pen.and_then(|p| p.color)),
+            Prim::Text { color, element: Some(e), .. } if e.0 == id => Some(*color),
+            _ => None,
+        };
+        d.prims.iter().filter_map(of).collect()
+    };
+    assert_eq!(colors(&mut s), [Some([150, 40, 200])].into());
+    let file = path.with_extension("ccad");
+    cc_core::save(s.project(), &file).unwrap();
+    let read = cc_core::load(&file).unwrap();
+    assert_eq!(read.element(cc_core::ElementId(id)), s.project().element(cc_core::ElementId(id)));
+    run(&mut s, "undo", json!({}));
+    // A color alone asks for the custom mode; with another mode it is refused.
+    let args = json!({"path": path, "view": view, "color": [1, 2, 3]});
+    let other = run(&mut s, "cad_import", args)["id"].clone();
+    let e = run(&mut s, "element_get", json!({"id": other}));
+    assert_eq!(e["params"]["color_mode"], json!({"Custom": [1, 2, 3]}));
+    run(&mut s, "undo", json!({}));
+    let args = json!({"path": path, "view": view, "color": [1, 2, 3], "color_mode": "black"});
+    assert_eq!(fails(&mut s, "cad_import", args), ErrorCode::InvalidArguments);
+
     // Pinned: moving skips it until unpinned.
     let moved = run(&mut s, "elements_move", json!({"ids": [id], "delta": [1.0, 0.0]}));
     assert_eq!(moved["pinned_skipped"], json!([id]));

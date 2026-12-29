@@ -83,6 +83,7 @@ pub fn import_cad_path(state: &mut AppState, path: PathBuf) {
         rotation: None,
         scale: None,
         color_mode: None,
+        color: None,
         halftone: None,
         blocks: Some(state.prefs.cad_blocks),
     };
@@ -272,12 +273,22 @@ pub fn props(ui: &mut Ui, state: &mut AppState, id: ElementId, c: &CadImport) {
         row(ui, &t!("prop-cad-colors"), |ui| {
             egui::ComboBox::from_id_salt(("cad-colors", id.0)).selected_text(t_key(mode.key())).show_ui(ui, |ui| {
                 for m in CadColorMode::ALL {
-                    ui.selectable_value(&mut mode, m, t_key(m.key()));
+                    // The custom mode is chosen whatever its color.
+                    if ui.selectable_label(mode.code() == m.code(), t_key(m.key())).clicked() && mode.code() != m.code()
+                    {
+                        mode = m;
+                    }
                 }
             });
         });
+        if let CadColorMode::Custom(color) = &mut mode {
+            let r = row(ui, &t!("mat-color"), |ui| ui.color_edit_button_srgb(color));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ColorButton, true, t!("mat-color")));
+        }
         if mode != c.color_mode {
-            set(state, id, "colors", |x| x.color_mode = mode);
+            // Dragging in the color picker is one undo step, apart from choosing the mode.
+            let field = if mode.code() == c.color_mode.code() { "color" } else { "colors" };
+            set(state, id, field, |x| x.color_mode = mode);
         }
         let mut halftone = c.halftone;
         if row(ui, &t!("vg-halftone"), |ui| crate::table::checkbox(ui, &mut halftone)).changed() {

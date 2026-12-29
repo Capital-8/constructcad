@@ -138,16 +138,29 @@ pub enum CadColorMode {
     Layers,
     /// Black, like the model's linework.
     Black,
+    /// One color of the user's choice for everything, texts included.
+    Custom([u8; 3]),
 }
 
 impl CadColorMode {
-    pub const ALL: [CadColorMode; 3] = [CadColorMode::Grey, CadColorMode::Layers, CadColorMode::Black];
+    /// The color [`CadColorMode::Custom`] starts with: a purple that stands
+    /// out from the model's linework.
+    pub const DEFAULT_CUSTOM: [u8; 3] = [150, 40, 200];
+
+    /// Every mode, the custom one with its first color.
+    pub const ALL: [CadColorMode; 4] = [
+        CadColorMode::Grey,
+        CadColorMode::Layers,
+        CadColorMode::Black,
+        CadColorMode::Custom(CadColorMode::DEFAULT_CUSTOM),
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
             CadColorMode::Grey => "cad-color-grey",
             CadColorMode::Layers => "cad-color-layers",
             CadColorMode::Black => "cad-color-black",
+            CadColorMode::Custom(_) => "cad-color-custom",
         }
     }
 
@@ -156,6 +169,7 @@ impl CadColorMode {
             CadColorMode::Grey => "grey",
             CadColorMode::Layers => "layers",
             CadColorMode::Black => "black",
+            CadColorMode::Custom(_) => "custom",
         }
     }
 
