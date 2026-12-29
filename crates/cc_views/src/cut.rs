@@ -62,16 +62,18 @@ pub(crate) fn coarse_fill_of(project: &Project, element: ElementId) -> Option<Pa
 }
 
 /// Fill the cut `poly` of `element` at the coarse level, where its layers
-/// are not drawn: with its type's coarse fill, else the neutral poche.
+/// are not drawn: with its type's coarse fill, else the neutral poche. The
+/// fill is tagged with `id` (another than `element` in linked models).
 pub(crate) fn coarse_cut_fill(
     d: &mut Drawing2D,
     project: &Project,
     element: ElementId,
     poly: Vec<DVec2>,
     spacing: f64,
+    id: ElementId,
 ) {
     let fill = coarse_fill_of(project, element);
-    fill_with_holes(d, project, fill, &poly, &[], spacing, Some(element));
+    fill_with_holes(d, project, fill, &poly, &[], spacing, Some(id));
 }
 
 /// Fill a region with `fill` (`None`: the neutral poche), the pattern lines

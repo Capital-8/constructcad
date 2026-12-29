@@ -459,24 +459,29 @@ pub struct Temp {
     pub away: DVec2,
 }
 
-/// Nearest reference linework (walls, grids and columns other than
-/// `skip`) from `p` along `dir`, crossing the ray at a right angle.
+/// Nearest reference linework (walls, grids, columns and elements of the
+/// category `like`, other than `skip`) from `p` along `dir`, crossing the ray
+/// at a right angle, no nearer than `from`: the element's own face there.
+/// `None` when it touches that face.
 fn nearest_along(
     state: &AppState,
     drawing: &Drawing2D,
-    skip: &BTreeSet<ElementId>,
+    (skip, like): (&BTreeSet<ElementId>, Category),
     p: DVec2,
     dir: DVec2,
+    from: f64,
 ) -> Option<DVec2> {
     let reference = |e: &ElementId| {
         let category = state.project().element(*e).map(|x| x.category());
-        matches!(category, Some(Category::Wall | Category::Grid | Category::Column))
+        matches!(category, Some(Category::Wall | Category::Grid | Category::Column)) || category == Some(like)
     };
     let mut best: Option<f64> = None;
     for prim in &drawing.prims {
         let Prim::Line { a, b, style, element: Some(e), .. } = prim else { continue };
-        let style_ok =
-            matches!(style, cc_views::LineStyle::Cut | cc_views::LineStyle::Projection | cc_views::LineStyle::Center);
+        // Faces, and the lines of grids; the axis of anything else is no face of it.
+        let grid = *style == cc_views::LineStyle::Center
+            && state.project().element(*e).is_some_and(|x| x.category() == Category::Grid);
+        let style_ok = grid || matches!(style, cc_views::LineStyle::Cut | cc_views::LineStyle::Projection);
         if skip.contains(e) || !style_ok || !reference(e) {
             continue;
         }
@@ -486,7 +491,7 @@ fn nearest_along(
             continue;
         }
         let t = (*a - p).dot(dir);
-        if t <= 1e-6 || t > 50.0 {
+        if t <= 1e-6 || t < from - 1e-6 || t > from + 50.0 {
             continue;
         }
         // The ray must hit the segment.
@@ -498,12 +503,52 @@ fn nearest_along(
             best = Some(t);
         }
     }
-    best.map(|t| p + dir * t)
+    best.filter(|t| t - from > 1e-6).map(|t| p + dir * t)
 }
 
-/// Temporary dimensions of the single selected element in a plan: walls,
-/// beams and grids to the nearest parallel linework on each side; columns
-/// and components along X and Y; doors and windows along their wall, from
+/// How far the element `id` reaches from `p`, a point of its axis or its
+/// center, along the unit `dir`: to its face there. Walls and beams by their
+/// outline, what else by its linework in `drawing`; 0 for a grid.
+fn face_along(state: &AppState, drawing: &Drawing2D, id: ElementId, p: DVec2, dir: DVec2) -> f64 {
+    let geom = state.session.geom();
+    let outline = match (geom.walls.get(&id), geom.beams.get(&id)) {
+        (Some(w), _) => Some(w.footprint()),
+        (_, Some(b)) => Some(b.outline()),
+        _ => None,
+    };
+    if let Some(outline) = outline {
+        // The farthest side the ray crosses.
+        let sides = outline.iter().zip(outline.iter().cycle().skip(1));
+        return sides
+            .filter_map(|(a, b)| {
+                let (side, to) = (*b - *a, *a - p);
+                let cross = dir.perp_dot(side);
+                if cross.abs() < 1e-12 {
+                    return None;
+                }
+                let (t, u) = (to.perp_dot(side) / cross, to.perp_dot(dir) / cross);
+                (0.0..=1.0).contains(&u).then_some(t)
+            })
+            .fold(0.0, f64::max);
+    }
+    let own = drawing.prims.iter().filter_map(|prim| match prim {
+        Prim::Line { a, b, style: cc_views::LineStyle::Cut | cc_views::LineStyle::Projection, element, .. }
+            if *element == Some(id) =>
+        {
+            Some((*a - p).dot(dir).max((*b - p).dot(dir)))
+        }
+        _ => None,
+    });
+    if matches!(state.project().element(id).map(|e| e.category()), Some(Category::Grid)) {
+        return 0.0;
+    }
+    own.filter(|t| t.is_finite()).fold(0.0, f64::max)
+}
+
+/// Temporary dimensions of the single selected element in a plan, from its
+/// faces to the faces beside it (#791): walls, beams and grids (from their
+/// line) to the nearest parallel linework on each side; columns and
+/// components along X and Y; doors and windows along their wall, from
 /// their edges.
 pub fn temps(state: &AppState, drawing: &Drawing2D) -> Vec<Temp> {
     let [id] = state.selection.iter().copied().collect::<Vec<_>>()[..] else { return Vec::new() };
@@ -516,28 +561,30 @@ pub fn temps(state: &AppState, drawing: &Drawing2D) -> Vec<Temp> {
     let mut skip: BTreeSet<ElementId> = project.hosted_by(id).map(|h| h.id).collect();
     skip.insert(id);
     let mut out = Vec::new();
-    let mut probe = |p: DVec2, dir: DVec2, skip: &BTreeSet<ElementId>| {
-        if let Some(q) = nearest_along(state, drawing, skip, p, dir) {
-            out.push(Temp { from: p, to: q, away: -dir });
+    // From the face `from` meters along `dir` from `p`.
+    let mut probe = |p: DVec2, dir: DVec2, from: f64, skip: &BTreeSet<ElementId>| {
+        if let Some(q) = nearest_along(state, drawing, (skip, el.category()), p, dir, from) {
+            out.push(Temp { from: p + dir * from, to: q, away: -dir });
         }
     };
+    let face = |p: DVec2, dir: DVec2| face_along(state, drawing, id, p, dir);
     match &el.kind {
         ElementKind::Wall(_) | ElementKind::Beam(_) | ElementKind::Grid(_) => {
             let Some((a, b)) = cc_core::wall_ops::line_of(el) else { return out };
             let Some(u) = (b - a).try_normalize() else { return out };
             let mid = (a + b) / 2.0;
             for n in [u.perp(), -u.perp()] {
-                probe(mid, n, &skip);
+                probe(mid, n, face(mid, n), &skip);
             }
         }
         ElementKind::Column(c) => {
             for d in [DVec2::X, DVec2::NEG_X, DVec2::Y, DVec2::NEG_Y] {
-                probe(c.position, d, &skip);
+                probe(c.position, d, face(c.position, d), &skip);
             }
         }
         ElementKind::Component(c) => {
             for d in [DVec2::X, DVec2::NEG_X, DVec2::Y, DVec2::NEG_Y] {
-                probe(c.position, d, &skip);
+                probe(c.position, d, face(c.position, d), &skip);
             }
         }
         ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
@@ -548,7 +595,7 @@ pub fn temps(state: &AppState, drawing: &Drawing2D) -> Vec<Temp> {
             // The host's own faces run along the move; other walls cross it.
             skip.insert(h.host);
             for d in [u, -u] {
-                probe(center + d * half, d, &skip);
+                probe(center + d * half, d, 0.0, &skip);
             }
         }
         _ => {}
@@ -915,6 +962,45 @@ mod tests {
             ElementKind::Column(c) => c.position,
             other => panic!("{other:?}"),
         };
-        assert!(((moved - along_x.to).dot(along_x.away) - 2.0).abs() < 1e-9, "{moved}");
+        // Its face stands there, half its width before its center.
+        let half = (at - along_x.from).dot(along_x.away);
+        assert!(half > 0.05, "{along_x:?}");
+        assert!(((moved - along_x.to).dot(along_x.away) - half - 2.0).abs() < 1e-9, "{moved}");
+    }
+
+    /// Issue #791: both ends of a selected element's distances are faces,
+    /// not its axis at one end and a face at the other.
+    #[test]
+    fn a_selected_element_is_measured_from_its_faces() {
+        let mut state = sample();
+        let view = plan(&state);
+        let level = state.project().levels[0].id.0;
+        let mut wall = |x: f64| {
+            let args = serde_json::json!({"level": level, "start": [x, 100.0], "end": [x, 106.0], "height": 3.0});
+            ElementId(state.session.execute("wall_create", args).unwrap()["id"].as_u64().unwrap())
+        };
+        let (left, middle, right) = (wall(100.0), wall(103.0), wall(107.0));
+        state.sync();
+        let x_faces = |state: &AppState, id: ElementId| {
+            let xs: Vec<f64> = state.session.geom().walls[&id].footprint().iter().map(|p| p.x).collect();
+            (xs.iter().copied().fold(f64::MAX, f64::min), xs.iter().copied().fold(f64::MIN, f64::max))
+        };
+        let (l, m, r) = (x_faces(&state, left), x_faces(&state, middle), x_faces(&state, right));
+        assert!(m.1 - m.0 > 0.05);
+        state.selection = BTreeSet::from([middle]);
+        let drawing = state.drawing(view).unwrap();
+        let found = temps(&state, &drawing);
+        assert_eq!(found.len(), 2, "{found:?}");
+        let to_left = found.iter().find(|t| t.away.x > 0.5).cloned().unwrap();
+        let to_right = found.iter().find(|t| t.away.x < -0.5).unwrap();
+        for (got, face) in [(to_left.from, m.0), (to_left.to, l.1), (to_right.from, m.1), (to_right.to, r.0)] {
+            assert!((got.x - face).abs() < 1e-6, "{found:?} {face}");
+        }
+        // The value typed is the clear distance between the faces.
+        let current = to_left.from.distance(to_left.to);
+        let target = Target::Offset { ids: vec![middle], dir: to_left.away, current };
+        apply_text(&mut state, &target, "2").unwrap();
+        state.sync();
+        assert!((x_faces(&state, middle).0 - l.1 - 2.0).abs() < 1e-6);
     }
 }

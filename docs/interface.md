@@ -712,8 +712,8 @@ The *MEP → Communications* group places racks and data outlets. They show in t
 ## Linked models
 
 - **Insert → Coordination → Linked Models** shows other projects (`.ccad`) and IFC models in this one as a reference: *Link model…* picks a file, which is read at once and kept relative to the project's folder when it lies under it. Each row has *Shown* (whether views draw it), the name, the file (with *Read* and its element count, or *Not read* and why), the offset *X*, *Y*, *Z* of its origin in meters, its *Rotation* about the vertical and *Halftone* (faint lines in 2D views); × removes the link (the file stays as it is). *Reload* reads the files again after they changed.
-- Plans draw the linked model's level at the plan's cut (the highest level of the link at or under the cut height); elevations, sections and 3D views draw it seen as the view sees the model, and 3D views show its bodies. Its elements are not picked, snapped to, scheduled or exported, and a linked project's own links are not shown.
-- OK keeps the dialog's changes; Cancel undoes them. The engine's commands are `links_list`, `link_add`, `link_set`, `link_remove` and `link_reload`.
+- Plans draw the linked model's level at the plan's cut (the highest level of the link at or under the cut height); elevations, sections and 3D views draw it seen as the view sees the model, and 3D views show its bodies, the links and the model hiding each other by depth. The view's categories and filters apply to linked elements as to its own, and the *Linked models* tab of Visibility/Graphics (there while the project has links) hides a link in that view alone, or in the views of a template. Its elements are not picked, snapped to, scheduled or exported, and a linked project's own links are not shown.
+- OK keeps the dialog's changes; Cancel undoes them. The engine's commands are `links_list`, `link_add`, `link_set`, `link_remove` and `link_reload`, and `view_link_set` for one view.
 
 ## Clash detection
 

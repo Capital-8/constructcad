@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Linked models per view** (#793): the *Linked models* tab of Visibility/Graphics hides a linked model in one view, or in the views of a template (`view_link_set`).
+
+### Changed
+
+- A view's **categories and filters** (visibility and overrides) apply to what it shows of linked models too (#793): beams turned off in a plan go in the links as well.
+- The temporary dimensions of a selected wall, beam, column or component run from its **faces** to the faces beside it (#791), instead of from its axis or center, and also measure to other elements of its own category (beams, components). A typed value is the clear distance.
+
+### Fixed
+
+- Linked models and the host model **hide each other by depth** in elevations, sections and 3D views on sheets (#792). Links were drawn over the whole model.
+- What stands behind a **curved wall** no longer shows as dots at the joints of its facets in elevations and sections (#794).
+- The search of the Properties panel keeps the focus while typing (#790). It lost it after the first character.
+
 ## [0.18.1] - 2026-12-27
 
 ### Fixed

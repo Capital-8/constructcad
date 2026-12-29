@@ -315,6 +315,9 @@ pub struct ViewGraphics {
     /// in this view (#574).
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub hidden_marks: BTreeSet<ViewId>,
+    /// Linked models hidden in this view (#793).
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden_links: BTreeSet<crate::LinkId>,
 }
 
 impl ViewGraphics {
@@ -338,6 +341,13 @@ impl ViewGraphics {
         let before = self.hidden_marks.len();
         self.hidden_marks.retain(|v| marked(*v));
         before - self.hidden_marks.len()
+    }
+
+    /// Drop hidden linked models that are not among `links`; returns how many.
+    pub fn repair_hidden_links(&mut self, links: &[crate::link::ModelLink]) -> usize {
+        let before = self.hidden_links.len();
+        self.hidden_links.retain(|id| links.iter().any(|l| l.id == *id));
+        before - self.hidden_links.len()
     }
 
     /// Set a category's graphics (dropping the entry when it is the default).
@@ -622,7 +632,7 @@ impl ViewFilter {
 pub struct TemplateIncludes {
     /// The view scale.
     pub scale: bool,
-    /// Category visibility and overrides.
+    /// Category visibility and overrides, and the linked models hidden.
     pub categories: bool,
     /// The applied filters and their overrides.
     pub filters: bool,
@@ -762,6 +772,7 @@ impl ViewTemplate {
         }
         if inc.categories {
             view.graphics.categories = self.graphics.categories.clone();
+            view.graphics.hidden_links = self.graphics.hidden_links.clone();
         }
         if inc.filters {
             view.graphics.filters = self.graphics.filters.clone();

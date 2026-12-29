@@ -36,6 +36,7 @@ mod concrete_walls;
 mod connections;
 mod crop_settings;
 mod curtain;
+mod curved_wall_hiding;
 mod design_options;
 mod detail;
 mod detail_components;

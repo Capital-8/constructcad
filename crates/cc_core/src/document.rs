@@ -769,17 +769,18 @@ impl<'a> EditCtx<'a> {
     /// missing elements and missing filters, unassign missing templates,
     /// and copy each template's controlled properties into its views.
     fn sync_views(&mut self) {
-        // Templates drop filters that no longer exist.
+        // Templates drop filters and hidden linked models that no longer exist.
         let filters = &self.project.filters;
-        let stale = self
-            .project
-            .templates
-            .values()
-            .any(|t| t.graphics.filters.iter().any(|f| !filters.contains_key(&f.filter)));
+        let stale = self.project.templates.values().any(|t| {
+            let missing = |id: &crate::LinkId| self.project.link(*id).is_none();
+            t.graphics.filters.iter().any(|f| !filters.contains_key(&f.filter))
+                || t.graphics.hidden_links.iter().any(missing)
+        });
         if stale {
-            let filters = filters.clone();
+            let (filters, links) = (filters.clone(), self.project.links.clone());
             for t in self.templates_mut().values_mut() {
                 t.graphics.filters.retain(|f| filters.contains_key(&f.filter));
+                t.graphics.repair_hidden_links(&links);
             }
         }
         let elevations = self.project.elevation_ids();
@@ -812,6 +813,7 @@ impl<'a> EditCtx<'a> {
                 new.graphics.repair(&p.filters, Some(&|id| p.elements.contains_key(&id)));
                 // Hidden marks of deleted views (or of views that lost their mark) go.
                 new.graphics.repair_hidden_marks(&|id| p.views.get(&id).is_some_and(|v| v.mark_category().is_some()));
+                new.graphics.repair_hidden_links(&p.links);
                 // Tags of deleted elements (and fittings of deleted runs) and deleted tag types go.
                 crate::tag::repair_view_tags(&mut new, &p.elements, &p.types);
                 // Mark types and moved markers of deleted types and views go.

@@ -118,6 +118,23 @@ impl<'a> Resolver<'a> {
             && self.options.is_none()
     }
 
+    /// The graphics of an element of a linked model, by its
+    /// [`cc_geom::link::linked_id`]: hidden with its link in the view, else
+    /// by its category and the view's filters, as the host's elements are.
+    /// Other ids that are not elements are drawn as they are.
+    fn linked_style(&self, id: ElementId) -> Option<(GraphicOverride, CategoryGraphics)> {
+        let plain = Some((GraphicOverride::default(), CategoryGraphics::default()));
+        let Some((index, element)) = cc_geom::link::linked_of(id) else { return plain };
+        let Some(linked) = self.geom.links.get(index) else { return plain };
+        if self.graphics.hidden_links.contains(&linked.link.id) {
+            return None;
+        }
+        let Some(e) = linked.project.element(element) else { return plain };
+        let mut matches =
+            |f| self.project.filter(f).is_some_and(|f| filter_matches(&linked.project, &linked.geom, f, e));
+        self.graphics.resolve_split(id, e.category(), &mut matches, &GraphicOverride::default())
+    }
+
     /// The overrides of an element, or `None` when it is hidden. Ids that
     /// are not elements are drawn as they are.
     pub fn style(&mut self, id: ElementId) -> Option<GraphicOverride> {
@@ -131,7 +148,7 @@ impl<'a> Resolver<'a> {
             return *s;
         }
         let s = match self.project.element(id) {
-            None => Some((GraphicOverride::default(), CategoryGraphics::default())),
+            None => self.linked_style(id),
             Some(e) if self.temporary.is_some_and(|t| !t.shows(id, e.category())) => None,
             Some(e) if self.options.as_ref().is_some_and(|shown| !self.project.option_shows(e, shown)) => None,
             Some(e) => {

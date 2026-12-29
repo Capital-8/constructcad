@@ -82,6 +82,8 @@ enum Tab {
     Model,
     Annotation,
     Filters,
+    /// The project's linked models (while it has any).
+    Links,
 }
 
 /// The open Visibility/Graphics dialog.
@@ -526,6 +528,9 @@ fn graphics_dialog(ctx: &Context, state: &mut AppState) {
                 ] {
                     ui.selectable_value(&mut new_tab, t, label);
                 }
+                if !state.project().links.is_empty() {
+                    ui.selectable_value(&mut new_tab, Tab::Links, t!("dlg-links"));
+                }
             });
             ui.separator();
             let filters = new_tab == Tab::Filters;
@@ -543,6 +548,7 @@ fn graphics_dialog(ctx: &Context, state: &mut AppState) {
                     categories_table(ui, state, target, &graphics, &annotation, enabled)
                 }
                 Tab::Filters => filters_table(ui, state, target, &graphics, enabled),
+                Tab::Links => links_table(ui, state, target, &graphics, enabled),
             });
             if let Target::View(v) = target
                 && !graphics.hidden.is_empty()
@@ -662,6 +668,34 @@ fn categories_table(
             }
             if changed {
                 set_category(state, target, *c, g, Some(key(("vg", target, *c))));
+            }
+        }
+    });
+}
+
+/// The linked models, each shown or hidden in the view.
+fn links_table(ui: &mut Ui, state: &mut AppState, target: Target, graphics: &ViewGraphics, enabled: bool) {
+    let links: Vec<(cc_core::LinkId, String)> = state.project().links.iter().map(|l| (l.id, l.name.clone())).collect();
+    egui::Grid::new("vg-links").num_columns(2).striped(true).spacing([8.0, 4.0]).show(ui, |ui| {
+        header(ui, t!("vg-visible"));
+        header(ui, t!("prop-name"));
+        ui.end_row();
+        for (id, name) in links {
+            let mut on = !graphics.hidden_links.contains(&id);
+            let r =
+                ui.push_id(("link", id.0), |ui| ui.add_enabled(enabled, egui::Checkbox::without_text(&mut on))).inner;
+            let label = format!("{}: {name}", t!("vg-visible"));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, &label));
+            ui.label(name);
+            ui.end_row();
+            if r.changed() {
+                let command = cmd::ViewLinkSet {
+                    view: target.view_ref(),
+                    template: target.template_ref(),
+                    link: Ref::Id(id.0),
+                    visible: on,
+                };
+                run(state, None, command);
             }
         }
     });

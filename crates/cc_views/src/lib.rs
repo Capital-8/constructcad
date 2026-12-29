@@ -327,8 +327,8 @@ pub fn generate_temporary(
         ViewKind::Schedule { .. } => schedule_on_sheet(project, geom, view, schedule::Split::default(), label, note)?,
         ViewKind::Sheet { .. } => return None,
     };
-    // Linked models, with the model (before the annotations).
-    links::draw(&mut d, project, geom, view);
+    // Linked models in plans, with the model (before the annotations); the other views painted them with it.
+    links::plans(&mut d, project, geom, view);
     // Imported CAD drawings, under everything (not in 3D views or diagrams).
     if hosts_cad(&view.kind) {
         cad::underlays(&mut d, project, view.id, view.scale);
@@ -356,6 +356,7 @@ pub fn generate_temporary(
     bar_tags::bar_tags(&mut d, project, geom, view);
     callout::marks(&mut d, project, view);
     graphics::apply(&mut d, &mut resolver, view.scale);
+    links::settle(&mut d, project, geom);
     if temporary.is_some_and(|t| t.reveal_hidden) {
         reveal(&mut d, view, &hidden_marks);
     }

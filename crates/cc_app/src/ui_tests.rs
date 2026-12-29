@@ -1652,6 +1652,32 @@ fn links_dialog_lists_and_removes_a_link() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
+/// Visibility/Graphics lists the linked models, each hidden in the view alone.
+#[test]
+fn a_linked_model_is_hidden_in_one_view() {
+    let mut state = sample_state();
+    let path = linked_project("view");
+    let link = state.session.execute("link_add", serde_json::json!({"path": path})).unwrap()["id"].as_u64().unwrap();
+    let view = state.project().views.values().find(|v| v.level().is_some()).unwrap().id;
+    crate::graphics_dialog::open(&mut state, crate::graphics_dialog::Target::View(view));
+    let mut harness = themed_harness(state, egui::vec2(1200.0, 800.0), egui::Theme::Light, |ui, state| {
+        crate::graphics_dialog::show(ui.ctx(), state)
+    });
+    harness.run();
+    harness.get_by_label(&t!("dlg-links")).click();
+    harness.run();
+    harness.get_by_label(&format!("{}: structure", t!("vg-visible"))).click();
+    harness.run();
+    harness.get_by_label(&t!("action-ok")).click();
+    harness.run();
+    let project = harness.state().project();
+    let hiding: Vec<_> = project.views.values().filter(|v| !v.graphics.hidden_links.is_empty()).collect();
+    assert_eq!(hiding.len(), 1);
+    assert_eq!(hiding[0].id, view);
+    assert!(hiding[0].graphics.hidden_links.contains(&cc_core::LinkId(link)));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
 /// The Project Parameters dialog adds a parameter for the categories of
 /// the selection (Cancel takes it away, OK keeps it as one undo step), and
 /// the properties of a wall then show it and set its value.
@@ -10557,6 +10583,24 @@ fn properties_are_searched_by_name() {
     harness.get_by_label(&t!("action-rebar-typical")).click();
     harness.run();
     assert_eq!(harness.state().project().rebar_of(wall).count(), 0, "the hidden row took no click");
+}
+
+/// Typing in the properties search keeps the field focused: the clear button
+/// that appears beside it with the first character does not take the rest away.
+#[test]
+fn the_properties_search_keeps_its_focus() {
+    let mut harness = themed_harness(sample_state(), egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    harness.get_all_by_role(Role::TextInput).next().unwrap().focus();
+    harness.run();
+    for c in ["c", "o", "l"] {
+        harness.event(egui::Event::Text(c.into()));
+        harness.run();
+    }
+    let typed: Option<String> = harness.ctx.data(|d| d.get_temp(egui::Id::new("props-search")));
+    assert_eq!(typed.as_deref(), Some("col"));
 }
 
 /// The Material Libraries dialog loads the materials checked of a built-in

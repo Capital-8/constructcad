@@ -639,6 +639,7 @@ registry![
     "View graphics" => [
         graphics::ViewGraphicsGet,
         graphics::ViewGraphicsSet,
+        graphics::ViewLinkSet,
         graphics::ElementOverrideSet,
         graphics::ElementHideInView,
         graphics::FiltersList,
