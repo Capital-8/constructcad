@@ -10559,6 +10559,24 @@ fn properties_are_searched_by_name() {
     assert_eq!(harness.state().project().rebar_of(wall).count(), 0, "the hidden row took no click");
 }
 
+/// Typing in the properties search keeps the field focused: the clear button
+/// that appears beside it with the first character does not take the rest away.
+#[test]
+fn the_properties_search_keeps_its_focus() {
+    let mut harness = themed_harness(sample_state(), egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    harness.get_all_by_role(Role::TextInput).next().unwrap().focus();
+    harness.run();
+    for c in ["c", "o", "l"] {
+        harness.event(egui::Event::Text(c.into()));
+        harness.run();
+    }
+    let typed: Option<String> = harness.ctx.data(|d| d.get_temp(egui::Id::new("props-search")));
+    assert_eq!(typed.as_deref(), Some("col"));
+}
+
 /// The Material Libraries dialog loads the materials checked of a built-in
 /// library (or all of them); OK keeps them, Cancel takes them out again.
 #[test]

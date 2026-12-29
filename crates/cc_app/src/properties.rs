@@ -169,7 +169,10 @@ pub fn body(ui: &mut Ui, state: &mut AppState) {
             if !search.is_empty() && ui.small_button("×").on_hover_text(t!("props-search-clear")).clicked() {
                 search.clear();
             }
-            let field = egui::TextEdit::singleline(&mut search).hint_text(t!("props-search"));
+            // An id of its own: the × that comes and goes beside it would change an automatic one, and the
+            // field would lose the focus at the first character.
+            let field =
+                egui::TextEdit::singleline(&mut search).id(search_id.with("field")).hint_text(t!("props-search"));
             ui.add(field.desired_width(f32::INFINITY));
         });
     });
