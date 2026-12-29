@@ -1652,6 +1652,32 @@ fn links_dialog_lists_and_removes_a_link() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
+/// Visibility/Graphics lists the linked models, each hidden in the view alone.
+#[test]
+fn a_linked_model_is_hidden_in_one_view() {
+    let mut state = sample_state();
+    let path = linked_project("view");
+    let link = state.session.execute("link_add", serde_json::json!({"path": path})).unwrap()["id"].as_u64().unwrap();
+    let view = state.project().views.values().find(|v| v.level().is_some()).unwrap().id;
+    crate::graphics_dialog::open(&mut state, crate::graphics_dialog::Target::View(view));
+    let mut harness = themed_harness(state, egui::vec2(1200.0, 800.0), egui::Theme::Light, |ui, state| {
+        crate::graphics_dialog::show(ui.ctx(), state)
+    });
+    harness.run();
+    harness.get_by_label(&t!("dlg-links")).click();
+    harness.run();
+    harness.get_by_label(&format!("{}: structure", t!("vg-visible"))).click();
+    harness.run();
+    harness.get_by_label(&t!("action-ok")).click();
+    harness.run();
+    let project = harness.state().project();
+    let hiding: Vec<_> = project.views.values().filter(|v| !v.graphics.hidden_links.is_empty()).collect();
+    assert_eq!(hiding.len(), 1);
+    assert_eq!(hiding[0].id, view);
+    assert!(hiding[0].graphics.hidden_links.contains(&cc_core::LinkId(link)));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
 /// The Project Parameters dialog adds a parameter for the categories of
 /// the selection (Cancel takes it away, OK keeps it as one undo step), and
 /// the properties of a wall then show it and set its value.

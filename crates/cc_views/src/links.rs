@@ -1,45 +1,66 @@
 //! Linked models in 2D views (see [`cc_geom::link`]): a floor or ceiling
-//! plan draws the plan of the linked model's level at its cut, an
-//! elevation, a section or a 3D view on a sheet draws the linked model seen
-//! through the same frame put in the linked model's coordinates. What they
-//! draw belongs to no element of the host (it is not picked nor snapped
-//! to), and a link set to halftone draws faint.
+//! plan draws the plan of the linked model's level at its cut; elevations,
+//! sections and 3D views on sheets paint the linked model with the host's,
+//! each hiding what stands behind it (see [`projected::render`]). While the
+//! drawing is made what they draw goes by [`cc_geom::link::linked_id`], so
+//! the view's categories and filters apply to it; then it belongs to no
+//! element of the host (it is not picked nor snapped to), and a link set to
+//! halftone draws faint.
 
-use crate::projected::{self, CutStyle, Frame, Look};
+use crate::projected::{Frame, Links};
 use crate::{Drawing2D, LineStyle, Prim};
 use cc_core::link::ModelLink;
 use cc_core::{Project, View, ViewKind};
 use cc_geom::ModelGeometry;
-use cc_geom::link::LinkedModel;
+use cc_geom::link::{LinkedModel, is_linked, linked_id, linked_of};
 use glam::DVec2;
 
-/// Add the visible linked models of `geom` to `d`, the drawing of `view`
-/// of `project`.
-pub(crate) fn draw(d: &mut Drawing2D, project: &Project, geom: &ModelGeometry, view: &View) {
-    for linked in geom.links.iter().filter(|l| l.link.visible) {
-        let prims = match &view.kind {
-            ViewKind::FloorPlan { level, cut_height, .. } | ViewKind::CeilingPlan { level, cut_height, .. } => {
-                let ceiling = matches!(view.kind, ViewKind::CeilingPlan { .. });
-                let cut_z = project.level_elevation(*level) + cut_height;
-                plan(linked, view, cut_z, ceiling)
-            }
-            ViewKind::Elevation { .. }
-            | ViewKind::Section { .. }
-            | ViewKind::ThreeD { analytical: false, rebar: false, .. } => {
-                let Some(frame) = projected::view_frame(view) else { continue };
-                seen(linked, view, &frame)
-            }
-            _ => continue,
-        };
-        let halftone = linked.link.halftone;
-        d.prims.extend(prims.into_iter().filter_map(|p| take(p, halftone)));
+/// Add the linked models of `geom` that `view` shows to `d`, the drawing of
+/// the view when it is a plan of `project`.
+pub(crate) fn plans(d: &mut Drawing2D, project: &Project, geom: &ModelGeometry, view: &View) {
+    let (ViewKind::FloorPlan { level, cut_height, .. } | ViewKind::CeilingPlan { level, cut_height, .. }) = &view.kind
+    else {
+        return;
+    };
+    let ceiling = matches!(view.kind, ViewKind::CeilingPlan { .. });
+    let cut_z = project.level_elevation(*level) + cut_height;
+    for (index, linked) in Links::of(geom, view).shown() {
+        d.prims.extend(plan(linked, view, cut_z, ceiling).into_iter().filter_map(|p| tagged(p, index)));
     }
+}
+
+/// `prim` of the linked model at `index`, drawn as the element the host
+/// knows it by; what belongs to no element of it is left out.
+fn tagged(mut prim: Prim, index: usize) -> Option<Prim> {
+    let (Prim::Line { element, .. }
+    | Prim::Fill { element, .. }
+    | Prim::Text { element, .. }
+    | Prim::Image { element, .. }) = &mut prim;
+    *element = Some(linked_id(index, (*element)?));
+    Some(prim)
+}
+
+/// Once the view's graphics are applied to `d`, make what it draws of the
+/// linked models belong to no element, and halftone links faint.
+pub(crate) fn settle(d: &mut Drawing2D, project: &Project, geom: &ModelGeometry) {
+    if geom.links.is_empty() {
+        return;
+    }
+    d.prims = std::mem::take(&mut d.prims)
+        .into_iter()
+        .filter_map(|prim| match prim.element().filter(|id| is_linked(*id) && project.element(*id).is_none()) {
+            Some(id) => {
+                let link = linked_of(id).and_then(|(index, _)| geom.links.get(index));
+                take(prim, link.is_some_and(|l| l.link.halftone))
+            }
+            None => Some(prim),
+        })
+        .collect();
 }
 
 /// A primitive of a linked model as the host draws it: its model's lines,
 /// fills and texts, belonging to no element (faint when `halftone`).
 fn take(prim: Prim, halftone: bool) -> Option<Prim> {
-    prim.element()?;
     Some(match prim {
         Prim::Line { a, b, style, pen, .. } => {
             let style = if halftone { LineStyle::Faint } else { style };
@@ -84,7 +105,7 @@ fn plan(linked: &LinkedModel, view: &View, cut_z: f64, ceiling: bool) -> Vec<Pri
 }
 
 /// `frame` of the host put in the coordinates of `link`.
-fn frame_in(link: &ModelLink, frame: &Frame) -> Frame {
+pub(crate) fn frame_in(link: &ModelLink, frame: &Frame) -> Frame {
     let mut f = *frame;
     f.origin = link.to_link(frame.origin);
     f.right = link.dir_to_link(frame.right);
@@ -94,22 +115,4 @@ fn frame_in(link: &ModelLink, frame: &Frame) -> Frame {
         eye.position = link.to_link(eye.position);
     }
     f
-}
-
-/// The linked model seen through the host view's `frame`: cut by its near
-/// plane in sections.
-fn seen(linked: &LinkedModel, view: &View, frame: &Frame) -> Vec<Prim> {
-    let (p, g) = (&*linked.project, &*linked.geom);
-    let frame = frame_in(&linked.link, frame);
-    let look = Look {
-        detail: view.detail,
-        style: view.style(),
-        spacing: crate::cut::spacing(view.scale),
-        light: None,
-        shadows: None,
-        shading: Default::default(),
-        patterns: !matches!(view.kind, ViewKind::ThreeD { .. }),
-    };
-    let cut = matches!(view.kind, ViewKind::Section { .. }).then_some(CutStyle { project: p, spacing: look.spacing });
-    projected::render(g, &frame, cut, look, &p.fill_patterns).prims
 }

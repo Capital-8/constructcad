@@ -1131,6 +1131,7 @@ impl Project {
         repairs += self.repair_options();
         for t in self.templates.values_mut() {
             repairs += t.repair(&self.filters, &self.phase_filters, &levels);
+            repairs += t.graphics.repair_hidden_links(&self.links);
         }
         repairs += crate::tag::repair_tag_types(&mut self.types);
         repairs += crate::level_head::repair_level_head_types(&mut self.levels, &self.types);
@@ -1143,6 +1144,7 @@ impl Project {
         for view in self.views.values_mut() {
             repairs += view.graphics.repair(&self.filters, Some(&exists));
             repairs += view.graphics.repair_hidden_marks(&|id| marked.contains(&id));
+            repairs += view.graphics.repair_hidden_links(&self.links);
             repairs += crate::tag::repair_view_tags(view, elements, &self.types);
             repairs += crate::view_mark::repair_view_marks(view, &elevations, &self.types);
             repairs += crate::level_head::repair_view_level_heads(view, &level_ids);

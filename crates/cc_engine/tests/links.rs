@@ -146,3 +146,132 @@ fn ifc_models_link_too() {
     assert!(faint >= 2, "{faint}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The beam of a linked model and the walls of the host in a section, as in
+/// the report of #792: the beam stands behind the wall seen, not over it.
+fn beam_behind_a_wall(tag: &str, linked: bool) -> (Session, cc_core::ViewId, PathBuf) {
+    let dir = temp_dir(tag);
+    let beam = json!({"start": [1, 4], "end": [5, 4]});
+    let mut other = Session::default();
+    run(&mut other, "beam_create", beam.clone());
+    let file = dir.join("frame.ccad");
+    run(&mut other, "project_save", json!({"path": file}));
+    let mut s = Session::default();
+    run(&mut s, "wall_create", json!({"start": [0, 2], "end": [6, 2]}));
+    if linked {
+        run(&mut s, "link_add", json!({"path": file}));
+    } else {
+        run(&mut s, "beam_create", beam);
+    }
+    let v = run(&mut s, "view_create", json!({"kind": "section", "start": [6.5, 1], "end": [-0.5, 1], "depth": 6}));
+    (s, cc_core::ViewId(v["id"].as_u64().unwrap()), dir)
+}
+
+/// Whether the last opaque fill over the middle of the beam of
+/// [`beam_behind_a_wall`] is the host wall's, and how many primitives the
+/// drawing has.
+fn covered_by_the_wall(s: &mut Session, view: cc_core::ViewId) -> (bool, usize) {
+    let wall = s.project().elements.values().find(|e| e.as_wall().is_some()).unwrap().id;
+    let (lo, hi) = {
+        let geom = s.geometry();
+        let own = geom.solids.iter().find(|x| x.category == cc_core::Category::Beam).cloned();
+        own.or_else(|| geom.linked_solids().into_iter().next()).unwrap().bounds().unwrap()
+    };
+    let frame = cc_views::view_frame(s.project().view(view).unwrap()).unwrap();
+    let at = frame.project((lo + hi) * 0.5);
+    let d = s.drawing(view).unwrap();
+    let top = d.prims.iter().rev().find_map(|p| match p {
+        cc_views::Prim::Fill { pts, color, element, .. } if color[3] == 255 && cc_geom::polygon::contains(pts, at) => {
+            Some(*element)
+        }
+        _ => None,
+    });
+    (top == Some(Some(wall)), d.prims.len())
+}
+
+#[test]
+fn host_walls_hide_the_linked_model_behind_them() {
+    let (mut own, view, a) = beam_behind_a_wall("own", false);
+    let (mut linked, linked_view, b) = beam_behind_a_wall("behind", true);
+    // As the same beam in the host is.
+    let expected = covered_by_the_wall(&mut own, view);
+    assert!(expected.0);
+    assert_eq!(covered_by_the_wall(&mut linked, linked_view), expected);
+    // Moved in front of the wall, the linked beam covers it.
+    run(&mut linked, "link_set", json!({"link": "frame", "offset": [0, -2.6, 0]}));
+    assert!(!covered_by_the_wall(&mut linked, linked_view).0);
+    for dir in [a, b] {
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// What `view` draws of linked models (nothing else of these projects has no
+/// element within the box).
+fn linked_prims(s: &mut Session, view: cc_core::ViewId) -> usize {
+    unowned_lines(s, view, (49.0, 57.0))
+}
+
+#[test]
+fn views_choose_what_they_show_of_linked_models() {
+    let dir = temp_dir("views");
+    let mut other = Session::default();
+    run(&mut other, "beam_create", json!({"start": [1, 4], "end": [5, 4]}));
+    let file = dir.join("frame.ccad");
+    run(&mut other, "project_save", json!({"path": file}));
+    let mut s = Session::default();
+    let id = run(&mut s, "link_add", json!({"path": file, "offset": [50, 0, 0]}))["id"].as_u64().unwrap();
+    let level = s.project().levels[0].id.0;
+    let mut plan = |name: &str| {
+        let v = run(&mut s, "view_create", json!({"kind": "floor_plan", "name": name, "level": level}));
+        cc_core::ViewId(v["id"].as_u64().unwrap())
+    };
+    let (one, two) = (plan("One"), plan("Two"));
+    let all = linked_prims(&mut s, one);
+    assert!(all > 0);
+    // The view's categories apply to linked elements: the other view keeps them.
+    let beams = |s: &mut Session, args: Value| {
+        let mut set = json!({"view": "One", "category": "beam"});
+        set.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
+        run(s, "view_graphics_set", set);
+    };
+    beams(&mut s, json!({"visible": false}));
+    assert_eq!((linked_prims(&mut s, one), linked_prims(&mut s, two)), (0, all));
+    let red = json!({"projection_lines": {"color": [255, 0, 0]}, "cut_lines": {"color": [255, 0, 0]}});
+    beams(&mut s, json!({"visible": true, "overrides": red}));
+    let d = s.drawing(one).unwrap();
+    let reds = d.prims.iter().filter(
+        |p| matches!(p, cc_views::Prim::Line { element: None, pen: Some(pen), .. } if pen.color == Some([255, 0, 0])),
+    );
+    assert!(reds.count() > 0);
+    // So do its filters.
+    run(&mut s, "filter_create", json!({"name": "Beams", "categories": ["beam"]}));
+    run(&mut s, "view_filter_add", json!({"view": "Two", "filter": "Beams", "visible": false}));
+    assert_eq!((linked_prims(&mut s, one), linked_prims(&mut s, two)), (all, 0));
+    run(&mut s, "view_filter_remove", json!({"view": "Two", "filter": "Beams"}));
+    // A link hidden in one view shows in the others, in 3D too.
+    let g = run(&mut s, "view_link_set", json!({"view": "One", "link": "frame", "visible": false}));
+    assert_eq!(g["hidden_links"], json!([id]));
+    assert_eq!((linked_prims(&mut s, one), linked_prims(&mut s, two)), (0, all));
+    s.geometry();
+    let element = s.geom().linked_solids()[0].element;
+    let styled = |s: &Session, view| {
+        let v = s.project().view(view).unwrap();
+        cc_views::graphics::Resolver::new(s.project(), s.geom(), v, None).style(element).is_some()
+    };
+    assert!(!styled(&s, one) && styled(&s, two));
+    // A template takes it to its views, and refuses changes of their own.
+    run(&mut s, "template_create", json!({"name": "No frame", "view": "One"}));
+    run(&mut s, "view_template_assign", json!({"views": ["Two"], "template": "No frame"}));
+    assert_eq!(linked_prims(&mut s, two), 0);
+    let own = json!({"view": "Two", "link": "frame", "visible": true});
+    assert_eq!(fails(&mut s, "view_link_set", own), ErrorCode::Rejected);
+    run(&mut s, "view_link_set", json!({"template": "No frame", "link": "frame", "visible": true}));
+    assert_eq!(linked_prims(&mut s, two), all);
+    // Removing the link forgets it everywhere; the file keeps no reference to it.
+    run(&mut s, "view_link_set", json!({"template": "No frame", "link": "frame", "visible": false}));
+    run(&mut s, "link_remove", json!({"link": "frame"}));
+    let p = s.project();
+    assert!(p.views.values().all(|v| v.graphics.hidden_links.is_empty()));
+    assert!(p.templates.values().all(|t| t.graphics.hidden_links.is_empty()));
+    let _ = std::fs::remove_dir_all(&dir);
+}

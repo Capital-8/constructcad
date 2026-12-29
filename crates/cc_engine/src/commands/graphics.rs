@@ -155,6 +155,7 @@ fn graphics_json(p: &Project, g: &ViewGraphics) -> Value {
         "elements": g.elements.iter().map(|(id, o)| json!({"id": id.0, "overrides": overrides_json(o)})).collect::<Vec<_>>(),
         "hidden": g.hidden.iter().map(|id| id.0).collect::<Vec<_>>(),
         "hidden_marks": g.hidden_marks.iter().map(|id| id.0).collect::<Vec<_>>(),
+        "hidden_links": g.hidden_links.iter().map(|id| id.0).collect::<Vec<_>>(),
     })
 }
 
@@ -174,7 +175,8 @@ fn temporary_json(t: &TemporaryVisibility) -> Value {
 /// The visibility/graphics of a view (or of a view template): every
 /// category's visibility and overrides, the applied filters in order, the
 /// element overrides and hidden elements, the views whose marks it hides
-/// (`hidden_marks`, see `element_hide_in_view`), the view's template and what it
+/// (`hidden_marks`, see `element_hide_in_view`), the linked models it hides
+/// (`hidden_links`, see `view_link_set`), the view's template and what it
 /// controls, and what is temporarily hidden or isolated. Overrides are
 /// objects like `{"cut_lines": {"color": [255, 0, 0], "weight": 0.5,
 /// "pattern": "Dash"}, "projection_lines": {..}, "cut_fill": {"color": [..],
@@ -276,6 +278,47 @@ impl Command for ViewGraphicsSet {
             cg.visible = v;
         }
         g.set_category(category, CategoryGraphics { ..cg });
+        edit(s, t!("tx-view-graphics"), |e| store(e, target, g))?;
+        let p = s.project();
+        Ok(graphics_json(p, &graphics_of(p, target)?))
+    }
+}
+
+/// Show or hide a linked model in one view (or in the views of a view
+/// template), the other views keeping theirs; `link_set` `visible` hides it
+/// in every view. What a view shows of a linked model follows the view's
+/// categories (visibility and overrides) and filters, as its own elements
+/// do. Refused when the view's template controls its categories. Returns the
+/// graphics as `view_graphics_get` does, with `hidden_links`.
+#[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ViewLinkSet {
+    /// View id or name.
+    #[serde(default)]
+    pub view: Option<Ref>,
+    /// Or a view template id or name.
+    #[serde(default)]
+    pub template: Option<Ref>,
+    /// The linked model: id or name.
+    pub link: Ref,
+    /// Show (`true`) or hide (`false`) it.
+    pub visible: bool,
+}
+
+impl Command for ViewLinkSet {
+    const NAME: &'static str = "view_link_set";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let p = s.project();
+        let target = target(p, self.view.as_ref(), self.template.as_ref())?;
+        check_free(p, target, false)?;
+        let link = super::links::link(p, &self.link)?;
+        let mut g = graphics_of(p, target)?;
+        if self.visible {
+            g.hidden_links.remove(&link);
+        } else {
+            g.hidden_links.insert(link);
+        }
         edit(s, t!("tx-view-graphics"), |e| store(e, target, g))?;
         let p = s.project();
         Ok(graphics_json(p, &graphics_of(p, target)?))

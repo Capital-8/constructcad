@@ -1278,7 +1278,7 @@ fn draw_wall(d: &mut Drawing2D, project: &Project, g: &WallGeom, cut_z: f64, spa
             if layers.is_empty() && detail.shows_layers() {
                 d.cut_fill(poly.to_vec(), POCHE, id);
             } else if layers.is_empty() {
-                crate::cut::coarse_cut_fill(d, project, g.element, poly.to_vec(), spacing);
+                crate::cut::coarse_cut_fill(d, project, g.element, poly.to_vec(), spacing, g.element);
             }
             for (v0, v1, material) in layers {
                 let (a, b) = (g.layer_span(c, i, count, *v0), g.layer_span(c, i, count, *v1));
@@ -1392,7 +1392,7 @@ fn draw_banded_wall(d: &mut Drawing2D, project: &Project, g: &WallGeom, cut_z: f
                 let (a, b) = (g.span_at(c, band.v_hi), g.span_at(c, band.v_lo));
                 let mut strip = g.path(a.0, a.1, band.v_hi);
                 strip.extend(g.path(b.1, b.0, band.v_lo));
-                crate::cut::coarse_cut_fill(d, project, g.element, strip, spacing);
+                crate::cut::coarse_cut_fill(d, project, g.element, strip, spacing, g.element);
                 continue;
             }
             for k in band.layers.0..=band.layers.1 {

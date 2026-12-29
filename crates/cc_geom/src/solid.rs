@@ -25,7 +25,7 @@ fn newell(verts: &[DVec3]) -> DVec3 {
 }
 
 /// Smooth facets meeting at less than this angle (cosine) read as one surface.
-pub(crate) const SMOOTH_COS: f64 = 0.85;
+pub const SMOOTH_COS: f64 = 0.85;
 
 /// Faces whose normals are closer than this (cosine) lie in one plane.
 const COPLANAR_COS: f64 = 0.9999;

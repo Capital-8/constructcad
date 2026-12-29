@@ -8,6 +8,7 @@
 use crate::shadow::{self, Catch, Shadows};
 use crate::{Drawing2D, LineStyle, cut::POCHE};
 use cc_core::{CameraState, DetailLevel, Direction, ElementId, Project, ShadingSettings, TypeData, VisualStyle};
+use cc_geom::link::LinkedModel;
 use cc_geom::polygon::signed_area;
 use cc_geom::{ModelGeometry, clip_polygon, face_plane_segments};
 use glam::{DVec2, DVec3};
@@ -201,6 +202,36 @@ pub struct Look<'a> {
     /// (plans, elevations and sections), not in the textures style alone
     /// (3D views, as they show on screen).
     pub patterns: bool,
+    /// The linked models drawn with the model, each hiding what stands
+    /// behind it (see [`crate::links`]).
+    pub links: Links<'a>,
+}
+
+/// The linked models of a geometry that a view shows.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Links<'a> {
+    models: &'a [LinkedModel],
+    graphics: Option<&'a cc_core::ViewGraphics>,
+}
+
+impl<'a> Links<'a> {
+    /// Those of `geom` that `view` does not hide.
+    pub(crate) fn of(geom: &'a ModelGeometry, view: &'a cc_core::View) -> Self {
+        Self { models: &geom.links, graphics: Some(&view.graphics) }
+    }
+
+    /// The models shown, each with its place in [`ModelGeometry::links`].
+    pub(crate) fn shown(self) -> impl Iterator<Item = (usize, &'a LinkedModel)> {
+        let hidden = move |l: &LinkedModel| self.graphics.is_some_and(|g| g.hidden_links.contains(&l.link.id));
+        self.models.iter().enumerate().filter(move |(_, l)| l.link.visible && !hidden(l))
+    }
+}
+
+/// The same models, not models that are alike: linked ones are only told apart by where they are kept.
+impl PartialEq for Links<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.models, other.models) && self.graphics == other.graphics
+    }
 }
 
 impl<'a> Look<'a> {
@@ -213,8 +244,8 @@ impl<'a> Look<'a> {
     /// every face catches them; see [`shadow::Catch`]).
     pub fn of(
         project: &Project,
-        geom: &ModelGeometry,
-        view: &cc_core::View,
+        geom: &'a ModelGeometry,
+        view: &'a cc_core::View,
         skip: Option<&'a shadow::Skip>,
         indoors: Option<&'a shadow::Indoors>,
     ) -> Self {
@@ -234,6 +265,13 @@ impl<'a> Look<'a> {
             Shadows { ground: Some(project.sun_ground_height(view, bottom)), skip, catch }
         });
         let shading = if view.kind.takes_sun() { view.shading.clamped() } else { ShadingSettings::default() };
+        // Plans draw theirs after the model (see `links::plans`).
+        let linked = matches!(
+            view.kind,
+            cc_core::ViewKind::Elevation { .. }
+                | cc_core::ViewKind::Section { .. }
+                | cc_core::ViewKind::ThreeD { analytical: false, rebar: false, .. }
+        );
         Self {
             detail: view.detail,
             style: view.style(),
@@ -242,6 +280,7 @@ impl<'a> Look<'a> {
             shadows,
             shading,
             patterns: !matches!(view.kind, cc_core::ViewKind::ThreeD { .. }),
+            links: if linked { Links::of(geom, view) } else { Links::default() },
         }
     }
 
@@ -264,6 +303,7 @@ impl<'a> Look<'a> {
             shadows: None,
             shading: ShadingSettings::default(),
             patterns: false,
+            links: Links::default(),
         }
     }
 }
@@ -288,12 +328,12 @@ fn face_color(solid: &cc_geom::Solid, face: usize, normal: DVec3, frame: &Frame,
 }
 
 /// The surface pattern of face `face` of `solid` (its paint's, when painted)
-/// over its outline `pts` (see [`Look::patterns`]), each line with the pattern's color.
+/// over its outline `pts` (see [`Look::patterns`]), each line with the
+/// pattern's color and drawn as `element`'s.
 fn surface_lines(
     d: &mut Drawing2D,
     patterns: &cc_core::fill_pattern::FillPatterns,
-    solid: &cc_geom::Solid,
-    face: usize,
+    (solid, face, element): (&cc_geom::Solid, usize, ElementId),
     pts: &[DVec2],
     spacing: f64,
 ) {
@@ -304,18 +344,56 @@ fn surface_lines(
         }
         let pen = crate::Pen { color: Some(color), ..Default::default() };
         for (a, b) in crate::hatch::hatch_in(patterns, pattern, pts, spacing) {
-            d.prims.push(crate::Prim::Line {
-                a,
-                b,
-                style: LineStyle::Thin,
-                element: Some(solid.element),
-                pen: Some(pen),
-            });
+            d.prims.push(crate::Prim::Line { a, b, style: LineStyle::Thin, element: Some(element), pen: Some(pen) });
         }
     }
 }
 
+/// A model drawn by [`render`]: the view's own, or a linked one, whose
+/// geometry stays in its own coordinates, seen through the view's frame put
+/// in them (what it projects and its depths are the view's).
+struct Source<'a> {
+    geom: &'a ModelGeometry,
+    frame: Frame,
+    planes: Vec<(DVec3, DVec3)>,
+    /// What cuts are filled with, in sections.
+    cut: Option<CutStyle<'a>>,
+    patterns: &'a cc_core::fill_pattern::FillPatterns,
+    /// The linked model and its place in the host's links.
+    link: Option<(usize, &'a cc_core::link::ModelLink)>,
+}
+
+impl<'a> Source<'a> {
+    fn linked(index: usize, model: &'a LinkedModel, frame: &Frame, cut: Option<CutStyle<'a>>) -> Self {
+        let frame = crate::links::frame_in(&model.link, frame);
+        Self {
+            geom: &model.geom,
+            planes: frame.planes(),
+            frame,
+            cut: cut.map(|c| CutStyle { project: &model.project, ..c }),
+            patterns: &model.project.fill_patterns,
+            link: Some((index, &model.link)),
+        }
+    }
+
+    /// The id `element` is drawn with.
+    fn id(&self, element: ElementId) -> ElementId {
+        self.link.map_or(element, |(index, _)| cc_geom::link::linked_id(index, element))
+    }
+
+    /// A point and a direction of it in the view's own coordinates.
+    fn point(&self, p: DVec3) -> DVec3 {
+        self.link.map_or(p, |(_, l)| l.to_host(p))
+    }
+
+    fn dir(&self, v: DVec3) -> DVec3 {
+        self.link.map_or(v, |(_, l)| l.dir_to_host(v))
+    }
+}
+
 struct ProjectedFace {
+    /// The model it is of, among those [`render`] draws (0: the view's own).
+    source: usize,
     /// Mean depth of the vertices, used to order unrelated faces and break cycles.
     depth: f64,
     /// Plane of the face in 3D.
@@ -334,6 +412,9 @@ struct ProjectedFace {
     /// `after` (indices of the faces beside them, see [`beside`]) are painted.
     silhouettes: Vec<(DVec2, DVec2)>,
     after: Vec<usize>,
+    /// The faces that carry its surface on beyond an edge no line is drawn
+    /// along (see [`seamed`]).
+    seams: Vec<usize>,
     /// Symbol lines drawn on the face (a window's opening), in their styles.
     marks: Vec<(DVec2, DVec2, LineStyle)>,
 }
@@ -387,6 +468,128 @@ fn beside(
     found
 }
 
+/// How far (paper millimeters) a face is filled under the one that carries
+/// its surface on and is painted after it: more than a pixel of a print or a
+/// screen.
+const SEAM_REACH_MM: f64 = 0.35;
+
+/// Whether faces of these normals (`smooth`: both on curved surfaces) read as one surface.
+fn carries_on(a: DVec3, b: DVec3, smooth: bool) -> bool {
+    a.dot(b) > if smooth { cc_geom::SMOOTH_COS } else { 1.0 - 1e-9 }
+}
+
+/// Note in the faces of one solid, `faces`, standing from `first` on in the
+/// list of all, those that carry each other's surface on and may meet it on
+/// screen; `smooth` tells the faces of the solid on curved surfaces.
+fn find_seams(faces: &mut [ProjectedFace], first: usize, smooth: impl Fn(usize) -> bool) {
+    const TOUCH: f64 = 1e-6;
+    let bounds = |f: &ProjectedFace| {
+        let start = (DVec2::INFINITY, DVec2::NEG_INFINITY);
+        f.pts.iter().fold(start, |(lo, hi), p| (lo.min(*p), hi.max(*p)))
+    };
+    let mut boxes: Vec<(usize, DVec2, DVec2)> = Vec::with_capacity(faces.len());
+    boxes.extend(faces.iter().enumerate().map(|(i, f)| (i, bounds(f).0, bounds(f).1)));
+    boxes.sort_by(|a, b| a.1.x.total_cmp(&b.1.x).then(a.0.cmp(&b.0)));
+    let mut found = Vec::new();
+    for (k, &(i, lo, hi)) in boxes.iter().enumerate() {
+        // Boxes sorted by their left side: those after the first past this one's right side do not meet it.
+        for &(j, other_lo, other_hi) in boxes.iter().skip(k + 1).take_while(|b| b.1.x <= hi.x + TOUCH) {
+            if other_lo.y > hi.y + TOUCH || other_hi.y < lo.y - TOUCH {
+                continue;
+            }
+            let (Some(a), Some(b)) = (faces.get(i), faces.get(j)) else { continue };
+            if carries_on(a.normal, b.normal, smooth(a.face) && smooth(b.face)) {
+                found.push((i, j));
+            }
+        }
+    }
+    for (i, j) in found {
+        for (at, other) in [(i, j), (j, i)] {
+            if let Some(f) = faces.get_mut(at) {
+                f.seams.push(first + other);
+            }
+        }
+    }
+}
+
+/// How far the ray from `p` along the unit `dir` runs inside `poly`, at most `reach`.
+fn run_inside(poly: &[DVec2], p: DVec2, dir: DVec2, reach: f64) -> f64 {
+    let sides = poly.iter().zip(poly.iter().cycle().skip(1));
+    sides
+        .filter_map(|(a, b)| {
+            let (side, to) = (*b - *a, *a - p);
+            let cross = dir.perp_dot(side);
+            if cross.abs() < 1e-12 {
+                return None;
+            }
+            let (t, u) = (to.perp_dot(side) / cross, to.perp_dot(dir) / cross);
+            (t > 1e-9 && (-1e-9..=1.0 + 1e-9).contains(&u)).then_some(t)
+        })
+        .fold(reach, f64::min)
+}
+
+/// The outline `pts` of a face reaching `reach` into `others`, the faces
+/// that carry its surface on and are painted after it, where they share an
+/// edge. Two fills that only meet each cover a part of the pixels along
+/// their edge, and a line behind both showed there (#794); this way the
+/// first covers them whole, and the second hides what it was given more.
+fn seamed(pts: &[DVec2], others: &[&[DVec2]], reach: f64) -> Vec<DVec2> {
+    const SAME: f64 = 1e-6;
+    let mut out: Vec<DVec2> = Vec::with_capacity(pts.len() + 4);
+    let turn = if signed_area(pts) < 0.0 { 1.0 } else { -1.0 };
+    for (p, q) in pts.iter().copied().zip(pts.iter().copied().cycle().skip(1)) {
+        out.push(p);
+        let length = p.distance(q);
+        let Some(dir) = (q - p).try_normalize().filter(|_| length > SAME) else { continue };
+        let outward = dir.perp() * turn;
+        // The stretches of this side shared with the others: where each runs, and their far corners.
+        let mut shared: Vec<(f64, f64, DVec2, DVec2)> = Vec::new();
+        for other in others {
+            let n = other.len();
+            for i in 0..n {
+                let at = |k: usize| other.get((i + k) % n.max(1)).copied().unwrap_or_default();
+                let (before, r, s, after) = (at(n - 1), at(0), at(1), at(2));
+                // The shared side runs the other way in the face beside.
+                let (from, to) = ((s - p).dot(dir), (r - p).dot(dir));
+                let off = (r - p).perp_dot(dir).abs().max((s - p).perp_dot(dir).abs());
+                let (lo, hi) = (from.max(0.0), to.min(length));
+                if off > SAME || hi - lo < SAME {
+                    continue;
+                }
+                // Along the other's own side from its corner, else straight in.
+                let corner = |here: DVec2, corner: DVec2, next: DVec2| match (next - corner).try_normalize() {
+                    Some(side) if here.distance(corner) <= SAME => here + side * reach.min(corner.distance(next)),
+                    _ => here + outward * run_inside(other, here, outward, reach),
+                };
+                shared.push((lo, hi, corner(p + dir * lo, s, after), corner(p + dir * hi, r, before)));
+            }
+        }
+        shared.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut reached = 0.0;
+        for (lo, hi, a, b) in shared {
+            if lo < reached - SAME {
+                continue;
+            }
+            reached = hi;
+            out.extend([p + dir * lo, a, b, p + dir * hi]);
+        }
+    }
+    // Without the points left in the middle of a straight side, or doubled.
+    let mut clean: Vec<DVec2> = Vec::with_capacity(out.len());
+    let n = out.len();
+    for (i, &p) in out.iter().enumerate() {
+        let (Some(&before), Some(&after)) = (clean.last().or(out.last()), out.get((i + 1) % n.max(1))) else {
+            continue;
+        };
+        let (a, b) = (p - before, after - p);
+        let straight = a.perp_dot(b).abs() <= 1e-9 * a.length().max(b.length()).max(1e-3) && a.dot(b) >= 0.0;
+        if !straight {
+            clean.push(p);
+        }
+    }
+    if clean.len() >= 3 { clean } else { pts.to_vec() }
+}
+
 fn symbol_style(line: cc_core::SymbolLine) -> LineStyle {
     match line {
         cc_core::SymbolLine::Opening => LineStyle::Hidden,
@@ -405,7 +608,9 @@ pub struct CutStyle<'a> {
 /// Render the solids a view shows through `frame`, at its detail level and
 /// in its visual style; section cuts use `cut` (else the neutral poche; at
 /// the coarse level, a layered type's coarse fill or the poche; in the
-/// wireframe, only their outline).
+/// wireframe, only their outline). The linked models of `look` are drawn in
+/// the same painting, so host and links hide each other by depth (#792);
+/// their elements go by their [`cc_geom::link::linked_id`].
 pub fn render(
     geom: &ModelGeometry,
     frame: &Frame,
@@ -415,11 +620,11 @@ pub fn render(
 ) -> Drawing2D {
     let (detail, style) = (look.detail, look.style);
     let planes = frame.planes();
-    let mut faces = Vec::new();
+    // The view's model, then the linked ones.
+    let mut sources = vec![Source { geom, frame: *frame, planes: planes.clone(), cut, patterns, link: None }];
+    sources.extend(look.links.shown().map(|(i, model)| Source::linked(i, model, frame, cut)));
+    let mut faces: Vec<ProjectedFace> = Vec::new();
     let shown = |s: &&cc_geom::Solid| s.detail.shows(detail);
-    // At the coarse level a cut is one region: the type's coarse fill, else the poche.
-    let coarse = cut.filter(|_| !detail.shows_layers());
-    let cut = cut.filter(|_| detail.shows_layers());
     // The sun's shadows: what casts them (the model beyond the cut plane;
     // in a floor plan the whole model, which reads the site) and, where
     // the view has spaces indoors, what covers them from the sky. Either
@@ -443,102 +648,119 @@ pub fn render(
         let near = frame.near.filter(|_| !site).map(|n| (frame.origin + frame.forward * n, frame.forward));
         shadow::Scene::new(geom, sun, skip, &seen, near)
     });
-    for (index, solid) in geom.solids.iter().enumerate().filter(|(_, s)| shown(s)) {
-        let edges = solid.feature_edges();
-        let seams = solid.smooth_edges();
-        let first = faces.len();
-        // Where each face of the solid is in `faces` (those the view shows).
-        let mut slots = vec![usize::MAX; solid.faces.len()];
-        for (face_index, ((face, face_edges), seams)) in solid.faces.iter().zip(edges).zip(seams).enumerate() {
-            // The wireframe sees through: faces turned away show their edges too.
-            if face.normal.dot(frame.sight(face.verts.first().copied().unwrap_or_default())) > -1e-6 && style.fills() {
+    let view = frame;
+    for (at, source) in sources.iter().enumerate() {
+        let frame = &source.frame;
+        for (index, solid) in source.geom.solids.iter().enumerate().filter(|(_, s)| shown(s)) {
+            let edges = solid.feature_edges();
+            let seams = solid.smooth_edges();
+            let first = faces.len();
+            // Where each face of the solid is in `faces` (those the view shows).
+            let mut slots = vec![usize::MAX; solid.faces.len()];
+            for (face_index, ((face, face_edges), seams)) in solid.faces.iter().zip(edges).zip(seams).enumerate() {
+                // The wireframe sees through: faces turned away show their edges too.
+                if face.normal.dot(frame.sight(face.verts.first().copied().unwrap_or_default())) > -1e-6
+                    && style.fills()
+                {
+                    continue;
+                }
+                // Where a curved surface turns away, the edge to the hidden facet is its silhouette.
+                let turned = seams.into_iter().filter(|s| s.2.dot(frame.sight(s.0)) > -1e-6).map(|(a, b, _)| (a, b));
+                let shown = |edges: Vec<(DVec3, DVec3)>| -> Vec<(DVec2, DVec2)> {
+                    edges
+                        .into_iter()
+                        .filter_map(|(a, b)| {
+                            source.planes.iter().try_fold((a, b), |(a, b), &(p, n)| clip_segment(a, b, p, n))
+                        })
+                        .map(|(a, b)| (frame.project(a), frame.project(b)))
+                        .collect()
+                };
+                let mut verts = face.verts.clone();
+                for &(p, n) in &source.planes {
+                    verts = clip_polygon(&verts, p, n);
+                }
+                if verts.len() < 3 {
+                    continue;
+                }
+                let (edges, silhouettes) = (shown(face_edges), shown(turned.collect()));
+                if let Some(slot) = slots.get_mut(face_index) {
+                    *slot = faces.len();
+                }
+                let depth = verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64;
+                faces.push(ProjectedFace {
+                    depth,
+                    source: at,
+                    normal: source.dir(face.normal),
+                    point: source.point(verts[0]),
+                    pts: verts.iter().map(|v| frame.project(*v)).collect(),
+                    verts: if scene.is_some() && at == 0 { verts } else { Vec::new() },
+                    color: face_color(solid, face_index, source.dir(face.normal), view, look),
+                    element: source.id(solid.element),
+                    solid: index,
+                    face: face_index,
+                    edges,
+                    silhouettes,
+                    after: Vec::new(),
+                    seams: Vec::new(),
+                    marks: Vec::new(),
+                });
+            }
+            if style.fills()
+                && let Some(own) = faces.get_mut(first..)
+            {
+                find_seams(own, first, |f| solid.faces.get(f).is_some_and(|f| f.smooth));
+            }
+            // The facets beside a silhouette are painted before it (a wireframe paints none).
+            if style.fills() && faces.get(first..).is_some_and(|f| f.iter().any(|f| !f.silhouettes.is_empty())) {
+                let neighbors = solid.smooth_neighbors();
+                let reach = SILHOUETTE_REACH_MM * crate::hatch::paper_unit(look.spacing);
+                for i in first..faces.len() {
+                    let after = beside(&faces, i, &slots, &neighbors, reach);
+                    if let Some(face) = faces.get_mut(i) {
+                        face.after = after;
+                    }
+                }
+            }
+        }
+        // Windows' opening symbols: unfilled faces just off their walls, so
+        // whatever stands in front hides them like any face.
+        for symbol in &source.geom.opening_symbols {
+            if symbol.normal.dot(frame.sight(symbol.outline[0])) > -1e-6 && style.fills() {
                 continue;
             }
-            // Where a curved surface turns away, the edge to the hidden facet is its silhouette.
-            let turned = seams.into_iter().filter(|s| s.2.dot(frame.sight(s.0)) > -1e-6).map(|(a, b, _)| (a, b));
-            let shown = |edges: Vec<(DVec3, DVec3)>| -> Vec<(DVec2, DVec2)> {
-                edges
-                    .into_iter()
-                    .filter_map(|(a, b)| planes.iter().try_fold((a, b), |(a, b), &(p, n)| clip_segment(a, b, p, n)))
-                    .map(|(a, b)| (frame.project(a), frame.project(b)))
-                    .collect()
-            };
-            let mut verts = face.verts.clone();
-            for &(p, n) in &planes {
+            let mut verts = symbol.outline.to_vec();
+            for &(p, n) in &source.planes {
                 verts = clip_polygon(&verts, p, n);
             }
             if verts.len() < 3 {
                 continue;
             }
-            let (edges, silhouettes) = (shown(face_edges), shown(turned.collect()));
-            if let Some(slot) = slots.get_mut(face_index) {
-                *slot = faces.len();
-            }
-            let depth = verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64;
+            let marks = symbol
+                .lines
+                .iter()
+                .filter_map(|&(a, b, line)| {
+                    let (a, b) = source.planes.iter().try_fold((a, b), |(a, b), &(p, n)| clip_segment(a, b, p, n))?;
+                    Some((frame.project(a), frame.project(b), symbol_style(line)))
+                })
+                .collect();
             faces.push(ProjectedFace {
-                depth,
-                normal: face.normal,
-                point: verts[0],
+                depth: verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64,
+                source: at,
+                normal: source.dir(symbol.normal),
+                point: source.point(verts[0]),
                 pts: verts.iter().map(|v| frame.project(*v)).collect(),
-                verts: if scene.is_some() { verts } else { Vec::new() },
-                color: face_color(solid, face_index, face.normal, frame, look),
-                element: solid.element,
-                solid: index,
-                face: face_index,
-                edges,
-                silhouettes,
+                verts: Vec::new(),
+                color: None,
+                element: source.id(symbol.element),
+                solid: usize::MAX,
+                face: 0,
+                edges: Vec::new(),
+                silhouettes: Vec::new(),
                 after: Vec::new(),
-                marks: Vec::new(),
+                seams: Vec::new(),
+                marks,
             });
         }
-        // The facets beside a silhouette are painted before it (a wireframe paints none).
-        if style.fills() && faces.get(first..).is_some_and(|f| f.iter().any(|f| !f.silhouettes.is_empty())) {
-            let neighbors = solid.smooth_neighbors();
-            let reach = SILHOUETTE_REACH_MM * crate::hatch::paper_unit(look.spacing);
-            for i in first..faces.len() {
-                let after = beside(&faces, i, &slots, &neighbors, reach);
-                if let Some(face) = faces.get_mut(i) {
-                    face.after = after;
-                }
-            }
-        }
-    }
-    // Windows' opening symbols: unfilled faces just off their walls, so
-    // whatever stands in front hides them like any face.
-    for symbol in &geom.opening_symbols {
-        if symbol.normal.dot(frame.sight(symbol.outline[0])) > -1e-6 && style.fills() {
-            continue;
-        }
-        let mut verts = symbol.outline.to_vec();
-        for &(p, n) in &planes {
-            verts = clip_polygon(&verts, p, n);
-        }
-        if verts.len() < 3 {
-            continue;
-        }
-        let marks = symbol
-            .lines
-            .iter()
-            .filter_map(|&(a, b, line)| {
-                let (a, b) = planes.iter().try_fold((a, b), |(a, b), &(p, n)| clip_segment(a, b, p, n))?;
-                Some((frame.project(a), frame.project(b), symbol_style(line)))
-            })
-            .collect();
-        faces.push(ProjectedFace {
-            depth: verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64,
-            normal: symbol.normal,
-            point: verts[0],
-            pts: verts.iter().map(|v| frame.project(*v)).collect(),
-            verts: Vec::new(),
-            color: None,
-            element: symbol.element,
-            solid: usize::MAX,
-            face: 0,
-            edges: Vec::new(),
-            silhouettes: Vec::new(),
-            after: Vec::new(),
-            marks,
-        });
     }
     // Shadows to draw, but no scene to find them: a limit was passed.
     let shadows_left_out = look.shadows.is_some() && sun.is_some() && scene.is_none();
@@ -564,7 +786,9 @@ pub fn render(
             .iter()
             .map(|f| {
                 // Faces that show through, and those the view hides, catch none.
-                let catches = f.color.is_some_and(|c| c[3] == 255)
+                // (Nor do linked models, which cast none.)
+                let catches = f.source == 0
+                    && f.color.is_some_and(|c| c[3] == 255)
                     && !skip.is_some_and(|k| k.hidden.contains(&f.element) || k.clear.contains(&f.element));
                 if !catches {
                     return Vec::new();
@@ -610,7 +834,8 @@ pub fn render(
         let elements: Vec<ElementId> = faces.iter().map(|f| f.element).collect();
         let mut held: Vec<usize> = Vec::new();
         let mut slots: Vec<Option<ProjectedFace>> = faces.into_iter().map(Some).collect();
-        for (i, f) in order.into_iter().filter_map(|i| Some((i, slots[i].take()?))) {
+        for i in order {
+            let Some(f) = slots.get_mut(i).and_then(Option::take) else { continue };
             // A face over a held silhouette, and not beside it, hides it: the silhouette goes first.
             held.retain(|&h| {
                 let Some((l, element)) = late.get(h).zip(elements.get(h)) else { return false };
@@ -624,6 +849,14 @@ pub fn render(
                 !hidden
             });
             if let Some(color) = f.color {
+                // Reaching under the faces that carry it on and are still to
+                // come (where it hides all: a see-through one would show twice).
+                let beside: Vec<&[DVec2]> = (f.seams.iter())
+                    .filter(|_| color[3] == 255)
+                    .filter_map(|j| Some(slots.get(*j)?.as_ref()?.pts.as_slice()))
+                    .collect();
+                let reach = SEAM_REACH_MM * crate::hatch::paper_unit(look.spacing);
+                let outline = (!beside.is_empty()).then(|| seamed(&f.pts, &beside, reach));
                 // A shadow is a veil over the face's fill, under its lines; it
                 // belongs to no element (it is neither picked nor overridden).
                 let veil = sun.map_or(0, |sun| shadow::veil(style, f.normal.dot(sun), &look.shading));
@@ -634,13 +867,14 @@ pub fn render(
                     }
                 };
                 if (style == VisualStyle::Textures || look.patterns)
-                    && let Some(solid) = geom.solids.get(f.solid)
+                    && let Some(source) = sources.get(f.source)
+                    && let Some(solid) = source.geom.solids.get(f.solid)
                 {
-                    d.fill(f.pts.clone(), color, Some(f.element));
+                    d.fill(outline.unwrap_or_else(|| f.pts.clone()), color, Some(f.element));
                     veils(&mut d);
-                    surface_lines(&mut d, patterns, solid, f.face, &f.pts, look.spacing);
+                    surface_lines(&mut d, source.patterns, (solid, f.face, f.element), &f.pts, look.spacing);
                 } else {
-                    d.fill(f.pts, color, Some(f.element));
+                    d.fill(outline.unwrap_or(f.pts), color, Some(f.element));
                     veils(&mut d);
                 }
             }
@@ -689,9 +923,15 @@ pub fn render(
     }
 
     // Section cut: poche where loops close, heavy outline always.
-    if let Some(near) = frame.near {
+    for source in &sources {
+        let (geom, frame, planes) = (source.geom, &source.frame, &source.planes);
+        let Some(near) = frame.near else { break };
+        // At the coarse level a cut is one region: the type's coarse fill, else the poche.
+        let coarse = source.cut.filter(|_| !detail.shows_layers());
+        let cut = source.cut.filter(|_| detail.shows_layers());
         let point = frame.origin + frame.forward * near;
         for solid in geom.solids.iter().filter(shown) {
+            let id = source.id(solid.element);
             let segs: Vec<(DVec2, DVec2)> = solid
                 .faces
                 .iter()
@@ -729,7 +969,7 @@ pub fn render(
                         let (pieces, lines) = slab_layers(&pts, &fractions);
                         for (layer, pieces) in layers.iter().zip(pieces) {
                             for piece in pieces {
-                                let element = Some(solid.element);
+                                let element = Some(id);
                                 crate::cut::cut_fill(&mut d, c.project, &layer.material, piece, c.spacing, element);
                             }
                         }
@@ -737,7 +977,7 @@ pub fn render(
                         for (k, lines) in lines.into_iter().enumerate() {
                             let pen = crate::plan::layer_pen(crate::plan::boundary_function(&functions, k));
                             for (a, b) in lines {
-                                d.polyline_pen(&[a, b], false, LineStyle::Thin, pen, Some(solid.element));
+                                d.polyline_pen(&[a, b], false, LineStyle::Thin, pen, Some(id));
                             }
                         }
                     }
@@ -749,14 +989,7 @@ pub fn render(
                             let piece = clip_by(&pts, |s| v_of(s) - lo);
                             let piece = clip_by(&piece, |s| hi - v_of(s));
                             if piece.len() >= 3 && signed_area(&piece).abs() > 1e-12 {
-                                crate::cut::cut_fill(
-                                    &mut d,
-                                    c.project,
-                                    material,
-                                    piece,
-                                    c.spacing,
-                                    Some(solid.element),
-                                );
+                                crate::cut::cut_fill(&mut d, c.project, material, piece, c.spacing, Some(id));
                             }
                         }
                         // The lines between layers, pens by their function as in plan.
@@ -764,7 +997,7 @@ pub fn render(
                         for (k, &(_, at, _)) in g.layers.iter().enumerate().take(g.layers.len() - 1) {
                             let pen = crate::plan::layer_pen(crate::plan::boundary_function(&functions, k));
                             for (a, b) in level_crossings(&pts, &v, at) {
-                                d.polyline_pen(&[a, b], false, LineStyle::Thin, pen, Some(solid.element));
+                                d.polyline_pen(&[a, b], false, LineStyle::Thin, pen, Some(id));
                             }
                         }
                     }
@@ -774,16 +1007,16 @@ pub fn render(
                             TypeData::Roof { framing, .. } if solid.secondary => framing.material.as_str(),
                             data => data.cut_material(),
                         });
-                        crate::cut::cut_fill(&mut d, c.project, material, pts, c.spacing, Some(solid.element));
+                        crate::cut::cut_fill(&mut d, c.project, material, pts, c.spacing, Some(id));
                     }
                     None => match coarse.filter(|_| !solid.secondary) {
-                        Some(c) => crate::cut::coarse_cut_fill(&mut d, c.project, solid.element, pts, c.spacing),
-                        None => d.cut_fill(pts, POCHE, Some(solid.element)),
+                        Some(c) => crate::cut::coarse_cut_fill(&mut d, c.project, solid.element, pts, c.spacing, id),
+                        None => d.cut_fill(pts, POCHE, Some(id)),
                     },
                 }
             }
             for (a, b) in segs {
-                d.line(a, b, LineStyle::Cut, Some(solid.element));
+                d.line(a, b, LineStyle::Cut, Some(id));
             }
         }
     }
@@ -1508,6 +1741,36 @@ pub fn rebar(geom: &ModelGeometry, camera: &CameraState, scale: u32) -> Drawing2
 mod tests {
     use super::*;
 
+    /// A facet reaches under those beside it, along the stretch they share,
+    /// and stays as it was elsewhere (#794).
+    #[test]
+    fn facets_reach_under_the_next_ones() {
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            vec![DVec2::new(x0, y0), DVec2::new(x1, y0), DVec2::new(x1, y1), DVec2::new(x0, y1)]
+        };
+        let own = rect(0.0, 0.0, 1.0, 3.0);
+        // A whole side shared: a wider rectangle, still of four corners.
+        let next = rect(1.0, 0.0, 2.0, 3.0);
+        let wider = seamed(&own, &[&next], 0.1);
+        assert_eq!(wider.len(), 4, "{wider:?}");
+        assert!((signed_area(&wider) - 3.3).abs() < 1e-9);
+        // Whichever way round they run on screen.
+        let back = |r: &[DVec2]| r.iter().rev().copied().collect::<Vec<_>>();
+        assert!((signed_area(&seamed(&back(&own), &[&back(&next)], 0.1)) + 3.3).abs() < 1e-9);
+        // Above and below an opening: two stretches of the side, the gap left.
+        let (low, high) = (rect(1.0, 0.0, 2.0, 1.0), rect(1.0, 2.0, 2.0, 3.0));
+        let split = seamed(&own, &[&high, &low], 0.1);
+        assert!((signed_area(&split) - 3.2).abs() < 1e-9, "{split:?}");
+        assert!(!cc_geom::polygon::contains(&split, DVec2::new(1.05, 1.5)));
+        // A part of a longer side, met in its middle; never past the other face.
+        let tall = rect(1.0, -1.0, 1.04, 5.0);
+        assert!((signed_area(&seamed(&own, &[&tall], 0.1)) - 3.12).abs() < 1e-9);
+        // One that only touches a corner, or stands apart, changes nothing.
+        for other in [rect(1.0, 3.0, 2.0, 4.0), rect(1.5, 0.0, 2.0, 3.0)] {
+            assert_eq!(seamed(&own, &[&other], 0.1), own);
+        }
+    }
+
     /// A perspective 3D view draws its target where the orthographic one
     /// does, nearer things larger and farther smaller; unproject undoes it
     /// and the clip planes keep only what lies in front within its view.
@@ -1763,6 +2026,8 @@ mod tests {
         let face = |verts: Vec<DVec3>| {
             let normal = (verts[1] - verts[0]).cross(verts[2] - verts[0]).normalize();
             ProjectedFace {
+                source: 0,
+                seams: Vec::new(),
                 depth: verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64,
                 normal,
                 point: verts[0],
@@ -1877,6 +2142,8 @@ mod tests {
             let verts = [at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h)];
             let normal = (verts[1] - verts[0]).cross(verts[2] - verts[0]).normalize();
             faces.push(ProjectedFace {
+                source: 0,
+                seams: Vec::new(),
                 depth: verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64,
                 normal,
                 point: verts[0],
