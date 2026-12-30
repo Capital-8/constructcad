@@ -163,6 +163,14 @@ pub struct OpeningSymbol {
     pub lines: Vec<(DVec3, DVec3, cc_core::SymbolLine)>,
 }
 
+/// What the elements joined to a wall take off its quantities, cubic meters.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct JoinDeduction {
+    pub volume: f64,
+    /// The part of `volume` in each of the wall's layers, in their order.
+    pub layers: Vec<f64>,
+}
+
 /// All derived geometry of a project.
 #[derive(Debug, Clone, Default)]
 pub struct ModelGeometry {
@@ -195,7 +203,7 @@ pub struct ModelGeometry {
     pub roof_ridges: BTreeMap<ElementId, Vec<(DVec2, DVec2)>>,
     /// Volume a joined wall shares with the elements that cut it, taken
     /// off its quantity (a wall's body stays whole; see [`Self::volume`]).
-    pub join_deductions: BTreeMap<ElementId, f64>,
+    pub join_deductions: BTreeMap<ElementId, JoinDeduction>,
     /// Solid pieces of each placed component in the world, voids cut out.
     pub components: BTreeMap<ElementId, Vec<cc_core::component::ComponentPart>>,
     /// Pieces of each door and window in the world (see [`opening_parts`]).
@@ -504,7 +512,7 @@ impl ModelGeometry {
     /// The closed meshes of an element's body, one per solid. A wall's solid
     /// leaves its joints open, so it is rebuilt with both ends capped.
     fn closed_meshes(&self, id: ElementId) -> Vec<Vec<Vec<DVec3>>> {
-        let mesh = |s: &Solid| s.faces.iter().map(|f| f.verts.clone()).collect::<Vec<_>>();
+        let mesh = |s: &Solid| s.faces.iter().map(crate::Face::outward).collect::<Vec<_>>();
         if let Some(wall) = self.walls.get(&id).filter(|w| w.curtain.is_none()) {
             let mut closed = wall.clone();
             closed.start_joined = false;
@@ -546,17 +554,24 @@ impl ModelGeometry {
             let cutters = self.closed_meshes(cutting);
             if self.walls.contains_key(&cut) {
                 let Some(body) = self.closed_meshes(cut).into_iter().next() else { continue };
-                let shared: f64 = cutters
-                    .iter()
-                    .filter(|c| crate::csg::bounds_overlap(&body, c))
-                    .filter_map(|c| crate::csg::intersect(&body, c))
-                    .map(|common| {
-                        let mut s = Solid::new(cut, Category::Wall, [0, 0, 0]);
-                        s.add_polygons(common);
-                        s.volume().max(0.0)
-                    })
-                    .sum();
-                *self.join_deductions.entry(cut).or_default() += shared;
+                let mut shared = 0.0;
+                let mut by_layer: Vec<f64> = Vec::new();
+                for cutter in cutters.iter().filter(|c| crate::csg::bounds_overlap(&body, c)) {
+                    let Some(common) = crate::csg::intersect(&body, cutter) else { continue };
+                    let mut s = Solid::new(cut, Category::Wall, [0, 0, 0]);
+                    s.add_polygons(common);
+                    let volume = s.volume().max(0.0);
+                    shared += volume;
+                    if let Some(wall) = self.walls.get(&cut) {
+                        let parts = wall.split_by_layer(&s, volume);
+                        by_layer.resize(by_layer.len().max(parts.len()), 0.0);
+                        by_layer.iter_mut().zip(parts).for_each(|(sum, part)| *sum += part);
+                    }
+                }
+                let taken = self.join_deductions.entry(cut).or_default();
+                taken.volume += shared;
+                taken.layers.resize(taken.layers.len().max(by_layer.len()), 0.0);
+                taken.layers.iter_mut().zip(by_layer).for_each(|(sum, part)| *sum += part);
                 continue;
             }
             let positions = self.solid_index.get(&self.solids, cut).map(<[usize]>::to_vec).unwrap_or_default();
@@ -566,7 +581,7 @@ impl ModelGeometry {
                     continue;
                 }
                 for cutter in &cutters {
-                    let body: Vec<Vec<DVec3>> = solid.faces.iter().map(|f| f.verts.clone()).collect();
+                    let body: Vec<Vec<DVec3>> = solid.faces.iter().map(crate::Face::outward).collect();
                     if !crate::csg::bounds_overlap(&body, cutter) {
                         continue;
                     }
@@ -1687,13 +1702,24 @@ impl ModelGeometry {
         self.plan_edges(id).into_iter().min_by(|x, y| dist(x).total_cmp(&dist(y)))
     }
 
+    /// The net volume of each layer of the wall `id` (in the order of its
+    /// layers), less what the elements joined to it take: they add up to
+    /// [`Self::volume`]. Empty for other elements.
+    pub fn wall_layer_volumes(&self, id: ElementId) -> Vec<f64> {
+        let mut volumes = self.walls.get(&id).map(crate::WallGeom::layer_volumes).unwrap_or_default();
+        if let Some(taken) = self.join_deductions.get(&id) {
+            volumes.iter_mut().zip(&taken.layers).for_each(|(v, t)| *v = (*v - t).max(0.0));
+        }
+        volumes
+    }
+
     /// Volume of an element's main body (frames/glass excluded for openings).
     pub fn volume(&self, id: ElementId) -> f64 {
         if let Some(wall) = self.walls.get(&id) {
             if let Some(c) = &wall.curtain {
                 return crate::curtain::volume(c);
             }
-            let shared = self.join_deductions.get(&id).copied().unwrap_or(0.0);
+            let shared = self.join_deductions.get(&id).map_or(0.0, |d| d.volume);
             return (wall.volume() - shared).max(0.0);
         }
         if let Some(t) = self.topographies.get(&id) {

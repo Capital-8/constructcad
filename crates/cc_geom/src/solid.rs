@@ -47,6 +47,17 @@ impl Face {
         (n >= 3 && normal.length_squared() > 1e-20 && normal.is_finite()).then(|| Face::new(verts, normal))
     }
 
+    /// The vertices running counter-clockwise about the face's normal, as the
+    /// boolean operations read them (they know a face's side by its winding
+    /// alone, while a builder may list the vertices either way round).
+    pub fn outward(&self) -> Vec<DVec3> {
+        let mut verts = self.verts.clone();
+        if newell(&verts).dot(self.normal) < 0.0 {
+            verts.reverse();
+        }
+        verts
+    }
+
     /// Orthonormal in-plane basis `(u, v)`.
     pub(crate) fn basis(&self) -> (DVec3, DVec3) {
         // A face built without a normal (its points on one line, or a normal

@@ -524,7 +524,7 @@ pub(crate) fn element_json(s: &mut Session, id: ElementId) -> Option<Value> {
     // A layered wall's layers: material, thickness, net volume and their lowest and highest
     // points above the wall's base (each layer's own extent, see `cc_core::layer_extent`).
     if let Some(w) = geom.walls.get(&id).filter(|w| w.curtain.is_none() && !w.layers.is_empty()) {
-        let volumes = w.layer_volumes();
+        let volumes = geom.wall_layer_volumes(id);
         let layers: Vec<Value> = type_layers
             .iter()
             .enumerate()

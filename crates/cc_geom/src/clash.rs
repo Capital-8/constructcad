@@ -52,7 +52,7 @@ fn related(project: &Project, a: ElementId, b: ElementId) -> bool {
 }
 
 fn polygons(s: &Solid) -> Vec<Vec<DVec3>> {
-    s.faces.iter().map(|f| f.verts.clone()).collect()
+    s.faces.iter().map(crate::Face::outward).collect()
 }
 
 /// Volume of a closed mesh (divergence theorem over fans of its polygons).
