@@ -30,7 +30,7 @@ use cc_core::{DoorOperation, ProfileId, ProfilePoint, WindowOperation};
 use cc_core::{Foundation, FoundationKind, FoundationShape};
 use cc_geom::polygon;
 use glam::{DAffine3, DVec2, DVec3};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::TAU;
 
 /// Deepest nesting of complex properties.
@@ -2088,7 +2088,7 @@ impl<'a> Importer<'a> {
                     };
                     let Some(x) = self.p.parameters.get_mut(index) else { continue };
                     // A parameter this import added applies to every category it is found on.
-                    if known.is_none() || x.categories.is_empty() {
+                    if added.contains(&x.id) || x.categories.is_empty() {
                         x.categories.insert(category);
                     }
                     if !x.applies_to(category) {
@@ -2118,6 +2118,7 @@ impl<'a> Importer<'a> {
                     }
                 }
             }
+        let mut added: HashSet<cc_core::ParameterId> = HashSet::new();
         }
     }
 
@@ -2158,6 +2159,7 @@ impl<'a> Importer<'a> {
         let previous = last.saturating_sub(1);
         for (element, ifc) in std::mem::take(&mut self.products) {
             let phasing = |n: &str| n == crate::export::PHASING_PSET;
+                            added.insert(id);
             let created = self.pset_texts(ifc, &phasing, "PhaseCreated").first().and_then(|n| by_name(&self.p, n));
             let demolished =
                 self.pset_texts(ifc, &phasing, "PhaseDemolished").first().and_then(|n| by_name(&self.p, n));
