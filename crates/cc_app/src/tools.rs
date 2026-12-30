@@ -5630,7 +5630,7 @@ pub fn mirror_elements(state: &mut AppState, ids: &[ElementId], a: DVec2, b: DVe
     }
 }
 
-/// Space on a selection: components and columns turn 90° about their
+/// Space on a selection: components, columns, stairs and ramps turn 90° about their
 /// insertion point, doors and windows flip to the other side of the wall,
 /// walls swap their exterior and interior sides (their doors and windows
 /// going with them). Returns whether anything changed (one undo step), and

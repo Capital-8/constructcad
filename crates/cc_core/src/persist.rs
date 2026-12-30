@@ -36,7 +36,9 @@ use std::path::Path;
 /// 46: tag types of walls (`TagTarget::Wall`), which older builds cannot
 /// read, and what elevations, sections and plans tag (`View::tagged`) and
 /// how they show each grid (`View::grid_heads`), which they would drop.
-pub const FORMAT_VERSION: u32 = 46;
+/// 47: imported drawings in a color of the user's choice
+/// (`CadColorMode::Custom`), which older builds cannot read.
+pub const FORMAT_VERSION: u32 = 47;
 
 /// Largest project file read, bytes (pictures and textures are kept in it).
 pub const MAX_FILE_BYTES: u64 = 1 << 30;

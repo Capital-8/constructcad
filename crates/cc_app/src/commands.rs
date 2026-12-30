@@ -3214,6 +3214,7 @@ mod tests {
             rotation: None,
             scale: None,
             color_mode: None,
+            color: None,
             halftone: None,
             blocks: None,
         };

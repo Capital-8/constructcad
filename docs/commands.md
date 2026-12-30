@@ -328,7 +328,8 @@ No parameters.
 | `view` | id or name | required | View id or name. |
 | `align` | string | optional | `origin` (the drawing's origin at `position`), `center`, or `auto`: the origin, unless that leaves the drawing more than 1 km from what the view shows (a drawing in survey coordinates), then the center. |
 | `blocks` | boolean | optional | Bring the file's blocks in as detail components (DWG and DXF): each block inserted by a move, turn, uniform scale or mirror becomes a detail component type named after it (its nested blocks as nested pieces), and each such insert a detail component placed in the view; everything else stays in the imported drawing (default false: blocks are flattened into it). |
-| `color_mode` | string | optional | `grey` (default), `layers` (the file's colors) or `black`. |
+| `color` | [id, …] | optional | The color of `custom`, `[r, g, b]` (0-255; default a purple). Given without `color_mode`, it makes it `custom`. |
+| `color_mode` | string | optional | `grey` (default), `layers` (the file's colors), `black` or `custom` (everything in `color`). |
 | `halftone` | boolean | optional | Draw it faded (default false). |
 | `position` | [x, y] | optional | Where the drawing goes, view coordinates in meters: its origin (`align` "origin", the default; [0, 0] if not given) or the center of its extents (`align` "center"; the center of what the view shows if not given). |
 | `rotation` | number | optional | Rotation in degrees counter-clockwise. |
@@ -2850,7 +2851,7 @@ No parameters.
 
 ### `elements_turn`
 
-*edit* — Turn elements a quarter: components and columns rotate 90° about their insertion point; doors and windows flip to the other side of their wall; walls swap their exterior and interior sides as `wall_flip` does, their doors, windows and niches going with them, selected or not (the Space key on a selection), in the same undo step. Others, pinned elements and walls that cannot be flipped (`not_flipped`) are left alone.
+*edit* — Turn elements a quarter: components, columns, stairs and ramps rotate 90° counter-clockwise about their insertion point (the middle of the foot of a stair or ramp, whose railings follow it); doors and windows flip to the other side of their wall; walls swap their exterior and interior sides as `wall_flip` does, their doors, windows and niches going with them, selected or not (the Space key on a selection), in the same undo step. Others, pinned elements and walls that cannot be flipped (`not_flipped`) are left alone.
 
 | Parameter | Type | | Description |
 |---|---|---|---|

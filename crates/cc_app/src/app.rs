@@ -313,7 +313,7 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
     if space && state.tool == Tool::Select && state.selection.is_empty() && crate::section_mark::flip(state) {
         // The selected section mark was flipped.
     } else if space && state.tool == Tool::Select {
-        // Turns components and columns, flips doors, windows and walls (the status bar says which).
+        // Turns components, columns, stairs and ramps, flips doors, windows and walls (the status bar says which).
         crate::tools::rotate_selection(state);
     }
     // An open sketch has its own picks and selection.

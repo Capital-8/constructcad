@@ -608,6 +608,45 @@ fn turning_and_pinned_elements() {
     assert_eq!(moved["pinned_skipped"], json!([wall["id"]]));
 }
 
+/// Space turns stairs and ramps a quarter about the middle of their foot
+/// (#767), the railings of a stair with it; four turns bring them back.
+#[test]
+fn stairs_and_ramps_turn_a_quarter() {
+    let mut s = Session::default();
+    let stair = id(&run(&mut s, "stair_create", json!({"start": [2, 3], "direction": 300, "shape": "l_shaped"})));
+    let ramp = id(&run(&mut s, "ramp_create", json!({"start": [20, 3], "direction": 0})));
+    let pinned = id(&run(&mut s, "stair_create", json!({"start": [40, 0]})));
+    run(&mut s, "elements_pin", json!({"ids": [pinned], "pinned": true}));
+    let rails = run(&mut s, "stair_railings_add", json!({"id": stair}))["ids"].clone();
+    let rail = |s: &Session| {
+        let e = s.project().element(cc_core::ElementId(rails[0].as_u64().unwrap())).unwrap();
+        let cc_core::ElementKind::Railing(r) = &e.kind else { panic!("not a railing") };
+        cc_geom::railing_path(s.project(), e, r).iter().map(|p| p.truncate()).collect::<Vec<_>>()
+    };
+    let before = rail(&s);
+    let depth = s.doc.undo_depth();
+    let out = run(&mut s, "elements_turn", json!({"ids": [stair, ramp, pinned]}));
+    assert_eq!(out["changed"], json!([stair, ramp]));
+    assert_eq!(out["pinned_skipped"], json!([pinned]));
+    assert_eq!(s.doc.undo_depth(), depth + 1, "one undo step");
+    let place = |s: &mut Session, id: u64| {
+        let p = run(s, "element_get", json!({"id": id}))["params"].clone();
+        (p["start"].clone(), p["direction_deg"].as_f64().unwrap())
+    };
+    assert_eq!(place(&mut s, stair), (json!([2.0, 3.0]), 30.0));
+    assert_eq!(place(&mut s, ramp), (json!([20.0, 3.0]), 90.0));
+    let foot = glam::DVec2::new(2.0, 3.0);
+    let after = rail(&s);
+    assert_eq!(after.len(), before.len());
+    for (a, b) in before.iter().zip(&after) {
+        assert!((foot + (*a - foot).perp()).distance(*b) < 1e-6, "the railing turned with its stair: {a} {b}");
+    }
+    for _ in 0..3 {
+        run(&mut s, "elements_turn", json!({"ids": [stair]}));
+    }
+    assert_eq!(place(&mut s, stair).1, 300.0);
+}
+
 /// A door raised above the wall's base (#70): the opening in the wall
 /// moves up with it, and the head is the raised sill plus the door's height.
 #[test]

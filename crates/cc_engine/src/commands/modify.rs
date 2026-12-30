@@ -1650,8 +1650,9 @@ impl Command for GridsAlignEnds {
     }
 }
 
-/// Turn elements a quarter: components and columns rotate 90° about their
-/// insertion point; doors and windows flip to the other side of their wall;
+/// Turn elements a quarter: components, columns, stairs and ramps rotate 90°
+/// counter-clockwise about their insertion point (the middle of the foot of a
+/// stair or ramp, whose railings follow it); doors and windows flip to the other side of their wall;
 /// walls swap their exterior and interior sides as `wall_flip` does, their
 /// doors, windows and niches going with them, selected or not (the Space
 /// key on a selection), in the same undo step. Others, pinned elements and
@@ -1685,6 +1686,8 @@ impl Command for ElementsTurn {
                     Some(
                         ElementKind::Component(_)
                             | ElementKind::Column(_)
+                            | ElementKind::Stair(_)
+                            | ElementKind::Ramp(_)
                             | ElementKind::Door(_)
                             | ElementKind::Window(_)
                             | ElementKind::Niche(_)
@@ -1707,6 +1710,8 @@ impl Command for ElementsTurn {
                 match &mut el.kind {
                     ElementKind::Component(c) => c.rotation_deg = (c.rotation_deg + 90.0).rem_euclid(360.0),
                     ElementKind::Column(c) => c.rotation_deg = (c.rotation_deg + 90.0).rem_euclid(360.0),
+                    ElementKind::Stair(s) => s.direction_deg = (s.direction_deg + 90.0).rem_euclid(360.0),
+                    ElementKind::Ramp(r) => r.direction_deg = (r.direction_deg + 90.0).rem_euclid(360.0),
                     ElementKind::Door(h)
                     | ElementKind::Window(h)
                     | ElementKind::Niche(h)

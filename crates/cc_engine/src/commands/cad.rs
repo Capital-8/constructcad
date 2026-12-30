@@ -114,7 +114,7 @@ fn units_arg(code: &str) -> Result<CadUnit> {
 
 fn color_arg(code: &str) -> Result<CadColorMode> {
     CadColorMode::from_code(code)
-        .ok_or_else(|| EngineError::invalid(format!("unknown color mode '{code}' (grey, layers, black)")))
+        .ok_or_else(|| EngineError::invalid(format!("unknown color mode '{code}' (grey, layers, black, custom)")))
 }
 
 /// Import a DWG or DXF file into a 2D view (plan, ceiling plan, elevation,
@@ -155,9 +155,14 @@ pub struct CadImportFile {
     /// Extra scale on top of the units (default 1).
     #[serde(default)]
     pub scale: Option<f64>,
-    /// `grey` (default), `layers` (the file's colors) or `black`.
+    /// `grey` (default), `layers` (the file's colors), `black` or `custom`
+    /// (everything in `color`).
     #[serde(default)]
     pub color_mode: Option<String>,
+    /// The color of `custom`, `[r, g, b]` (0-255; default a purple). Given
+    /// without `color_mode`, it makes it `custom`.
+    #[serde(default)]
+    pub color: Option<[u8; 3]>,
     /// Draw it faded (default false).
     #[serde(default)]
     pub halftone: Option<bool>,
@@ -180,7 +185,11 @@ impl Command for CadImportFile {
         let (view_id, level) = import_view(s, &self.view)?;
         let (center, auto) = align_arg(self.align.as_deref(), (false, false))?;
         let units = self.units.as_deref().map(units_arg).transpose()?;
-        let color_mode = self.color_mode.as_deref().map(color_arg).transpose()?.unwrap_or_default();
+        let color_mode = match (self.color_mode.as_deref().map(color_arg).transpose()?, self.color) {
+            (None | Some(CadColorMode::Custom(_)), Some(color)) => CadColorMode::Custom(color),
+            (Some(_), Some(_)) => return Err(EngineError::invalid("color is only for the color mode 'custom'")),
+            (mode, None) => mode.unwrap_or_default(),
+        };
         let rotation_deg = refs::finite(self.rotation.unwrap_or(0.0), "rotation")?;
         let scale = refs::positive(self.scale.unwrap_or(1.0), "scale")?;
         let position = self.position.map(refs::point).transpose()?;
