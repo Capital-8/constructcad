@@ -314,7 +314,7 @@ pub fn generate_temporary(
         ViewKind::ThreeD { camera, rebar: true, section_box, .. } => {
             let camera = &camera.orthographic();
             let model = cc_geom::section_box::shown(geom, section_box.as_ref());
-            over_faint_model(axonometric(project, &model, camera, look), projected::rebar(geom, camera, view.scale))
+            over_faint_model(axonometric(project, &model, camera, look), projected::rebar(&model, camera, view.scale))
         }
         ViewKind::ThreeD { camera, section_box, .. } => {
             axonometric(project, &cc_geom::section_box::shown(geom, section_box.as_ref()), camera, look)

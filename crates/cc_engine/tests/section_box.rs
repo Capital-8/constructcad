@@ -125,3 +125,33 @@ fn bad_boxes_and_other_views_are_refused() {
     run(&mut s, "view_set", json!({"view": "{3D}", "params": {"section_box": good}}));
     assert!(section_box(&s).is_some());
 }
+
+/// Issue 797: the section box of a reinforcement view cuts the bars it draws too.
+#[test]
+fn a_reinforcement_view_cuts_its_bars() {
+    let mut s = Session::default();
+    let c = run(&mut s, "column_create", json!({"position": [0, 0], "height": 3.0}))["id"].clone();
+    let set =
+        run(&mut s, "rebar_create", json!({"host": c, "layout": "perimeter", "count": 8}))["id"].as_u64().unwrap();
+    let ties = run(&mut s, "rebar_create", json!({"host": c, "layout": "stirrups"}))["id"].as_u64().unwrap();
+    let view = run(&mut s, "view_create", json!({"kind": "rebar"}))["id"].as_u64().unwrap();
+    let drawn = |s: &mut Session, id: u64| -> f64 {
+        let d = s.drawing(cc_core::ViewId(view)).unwrap();
+        let lines = d.prims.iter().filter_map(|p| match p {
+            cc_views::Prim::Line { a, b, element: Some(e), .. } if e.0 == id => Some(a.distance(*b)),
+            _ => None,
+        });
+        lines.sum()
+    };
+    let whole = (drawn(&mut s, set), drawn(&mut s, ties));
+    let bar = {
+        let g = s.geometry();
+        g.rebar[&cc_core::ElementId(set)].bar_length()
+    };
+    run(&mut s, "section_box_set", json!({"view": view, "corners": [[-0.5, -0.5, 1.0], [0.5, 0.5, 1.5]]}));
+    let cut = (drawn(&mut s, set), drawn(&mut s, ties));
+    assert!((cut.0 / whole.0 - 0.5 / bar).abs() < 1e-6, "{cut:?} of {whole:?}, bars of {bar}");
+    assert!(cut.1 > 0.0 && cut.1 < 0.25 * whole.1, "{cut:?} of {whole:?}");
+    // The quantities are the model's, not the view's.
+    assert!((s.geometry().rebar[&cc_core::ElementId(set)].bar_length() - bar).abs() < 1e-12);
+}

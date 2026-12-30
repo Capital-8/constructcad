@@ -3,6 +3,7 @@
 //! the views and renderers that work on the solids themselves (the GPU
 //! viewport discards the outside per pixel instead).
 
+use crate::rebar::Bar;
 use crate::{Face, ModelGeometry, Ray, Solid};
 use cc_core::section_box::{FIT_MARGIN, SectionBox};
 use glam::DVec3;
@@ -190,11 +191,63 @@ fn clip_with_caps(solid: &Solid, b: &SectionBox, inset: f64) -> Option<(Solid, V
     Some((out, closing))
 }
 
-/// The geometry with every solid cut by the box (solids wholly outside it
-/// left out); the rest of the geometry is kept as it is.
+/// The parts of a bar's center line inside the box, each an open line
+/// (a closed bar wholly inside stays closed): what the views draw of it.
+fn clip_bar(bar: &Bar, planes: &[(DVec3, f64); 6]) -> Vec<Bar> {
+    let inside = |p: &DVec3| planes.iter().all(|(n, d)| n.dot(*p) <= *d + ON_SIDE);
+    if bar.points.iter().all(inside) {
+        return vec![bar.clone()];
+    }
+    let closing = bar.closed.then(|| bar.points.first().copied()).flatten();
+    let line: Vec<DVec3> = bar.points.iter().copied().chain(closing).collect();
+    let mut runs: Vec<Vec<DVec3>> = Vec::new();
+    for w in line.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        // The stretch of the segment inside every side.
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        for (n, d) in planes {
+            let (da, db) = (n.dot(a) - d, n.dot(b) - d);
+            if da > ON_SIDE && db > ON_SIDE {
+                t1 = -1.0;
+            } else if da > ON_SIDE {
+                t0 = t0.max(da / (da - db));
+            } else if db > ON_SIDE {
+                t1 = t1.min(da / (da - db));
+            }
+        }
+        if t1 - t0 <= 1e-12 || !(t1 - t0).is_finite() {
+            continue;
+        }
+        let from = if t0 > 0.0 { a.lerp(b, t0) } else { a };
+        let to = if t1 < 1.0 { a.lerp(b, t1) } else { b };
+        match runs.last_mut() {
+            Some(run) if run.last().is_some_and(|p| p.distance(from) < JOIN) => run.push(to),
+            _ => runs.push(vec![from, to]),
+        }
+    }
+    // A loop's last run goes on into its first across the point it starts at.
+    if closing.is_some() && runs.len() > 1 {
+        let meets = runs.last().and_then(|r| r.last()).zip(runs.first().and_then(|r| r.first()));
+        if meets.is_some_and(|(a, b)| a.distance(*b) < JOIN)
+            && let Some(mut last) = runs.pop()
+            && let Some(first) = runs.first_mut()
+        {
+            last.extend(first.iter().skip(1));
+            *first = last;
+        }
+    }
+    runs.into_iter().map(|points| Bar::new(points, false)).collect()
+}
+
+/// The geometry with every solid and every reinforcing bar cut by the box
+/// (those wholly outside it left out); the rest is kept as it is.
 pub fn clip_geometry(geom: &ModelGeometry, b: &SectionBox) -> ModelGeometry {
     let mut out = ModelGeometry { solids: Vec::new(), ..geom.clone() };
     out.solids = geom.solids.iter().filter_map(|s| clip_solid(s, b)).collect();
+    let planes = b.planes();
+    for set in out.rebar.values_mut() {
+        set.bars = set.bars.iter().flat_map(|bar| clip_bar(bar, &planes)).collect();
+    }
     out
 }
 
@@ -284,6 +337,28 @@ mod tests {
         assert!((cap.normal - DVec3::X).length() < 1e-9);
         assert!((cap.area() - 4.0).abs() < 1e-9);
         assert!(cap.verts.iter().all(|p| (p.x - 1.0).abs() < 1e-9));
+    }
+
+    /// Issue 797: bars are cut where they cross the box, and a loop that
+    /// leaves it is what is left of it, in one piece across its first point.
+    #[test]
+    fn bars_are_cut_with_the_solids() {
+        let b = SectionBox::from_corners(DVec3::new(-1.0, -1.0, 1.0), DVec3::new(1.0, 1.0, 1.5));
+        let planes = b.planes();
+        let line = |pts: &[[f64; 3]], closed: bool| Bar::new(pts.iter().map(|p| DVec3::from(*p)).collect(), closed);
+        let cut = clip_bar(&line(&[[0.0, 0.0, 0.0], [0.0, 0.0, 3.0]], false), &planes);
+        assert_eq!(cut.len(), 1);
+        assert!((cut[0].length() - 0.5).abs() < 1e-9 && (cut[0].points[0].z - 1.0).abs() < 1e-9);
+        // A stirrup inside stays closed; one above the box is gone.
+        let ring = |z: f64, x: f64| {
+            line(&[[x - 0.5, -0.5, z], [x + 0.5, -0.5, z], [x + 0.5, 0.5, z], [x - 0.5, 0.5, z]], true)
+        };
+        assert_eq!(clip_bar(&ring(1.2, 0.0), &planes), vec![ring(1.2, 0.0)]);
+        assert!(clip_bar(&ring(2.0, 0.0), &planes).is_empty());
+        // Half out: the side away and half of two others are gone.
+        let half = clip_bar(&ring(1.2, 1.0), &planes);
+        assert_eq!(half.len(), 1, "{half:?}");
+        assert!(!half[0].closed && (half[0].length() - 2.0).abs() < 1e-9, "{half:?}");
     }
 
     #[test]
