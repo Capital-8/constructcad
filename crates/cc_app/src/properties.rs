@@ -2937,6 +2937,9 @@ fn rebar_props(ui: &mut Ui, state: &mut AppState, el: &Element, r: &cc_core::Reb
             let sides = matches!(r.layout, cc_core::RebarLayout::Sides { .. });
             anchorage_rows(ui, state, id, r.anchorage, sides);
         }
+        if beam {
+            beam_stretch_rows(ui, state, id, r);
+        }
         // A column's vertical bars cut in lifts may splice every other bar higher.
         let column = matches!(state.project().element(r.host).map(|h| &h.kind), Some(ElementKind::Column(_)));
         if column
@@ -3048,6 +3051,47 @@ fn anchorage_rows(
     });
     if hook != a.hook {
         set(state, Some(Anchorage { hook, ..a }));
+    }
+}
+
+/// The stretch of its beam a set covers: the whole beam, or from a start to
+/// an end measured along it, and the leg its bars end in inside the span.
+fn beam_stretch_rows(ui: &mut Ui, state: &mut AppState, id: ElementId, r: &cc_core::Rebar) {
+    let Some(length) = state.session.geom().beams.get(&r.host).map(|g| g.length * g.stretch()) else { return };
+    let mut on = !r.is_whole();
+    let resp = row(ui, &t!("prop-rebar-stretch"), |ui| crate::table::checkbox(ui, &mut on))
+        .on_hover_text(t!("tip-rebar-stretch"));
+    if resp.changed() {
+        crate::engine_edit::element(state, id, None, |e| {
+            if let ElementKind::Rebar(x) = &mut e.kind {
+                // The middle half of the span to start with.
+                (x.start, x.end) = if on { (Some(length * 0.25), Some(length * 0.75)) } else { (None, None) };
+                x.span_hook = 0.0;
+            }
+        });
+        return;
+    }
+    if r.is_whole() {
+        return;
+    }
+    let (start, end) = (r.start.unwrap_or(0.0), r.end.unwrap_or(length));
+    let least = cc_core::Rebar::MIN_REACH;
+    length_row(ui, state, &t!("prop-rebar-start"), id, "rebar-start", start, move |e, v| {
+        if let ElementKind::Rebar(x) = &mut e.kind {
+            x.start = Some(v.clamp(-cc_core::Rebar::MAX_REACH, end - least));
+        }
+    });
+    length_row(ui, state, &t!("prop-rebar-end"), id, "rebar-end", end, move |e, v| {
+        if let ElementKind::Rebar(x) = &mut e.kind {
+            x.end = Some(v.clamp(start + least, cc_core::Rebar::MAX_REACH));
+        }
+    });
+    if matches!(r.layout, cc_core::RebarLayout::Longitudinal { .. }) {
+        length_row(ui, state, &t!("prop-rebar-span-hook"), id, "rebar-span-hook", r.span_hook, |e, v| {
+            if let ElementKind::Rebar(x) = &mut e.kind {
+                x.span_hook = v.clamp(0.0, cc_core::BarEnd::MAX_LEG);
+            }
+        });
     }
 }
 

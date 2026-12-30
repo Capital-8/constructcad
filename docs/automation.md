@@ -473,6 +473,14 @@ With `anchor` a beam's top, bottom and side bars run on into the columns and pil
 {"command": "rebar_create", "args": {"host": 42, "layout": "top", "anchor": 50, "anchor_hook": "down"}}
 ```
 
+`start` and `end`, meters along the beam from the start of its axis, limit a set to a stretch: extra bars at midspan, bars over an inner support that run into both spans (a `start` below zero, or an `end` past the beam's length, where another beam carries on in line), stirrups by zones. Bars that stop inside the span are straight, or end in a leg of `span_hook`. Sets on one face go side by side, and in the next layer where they do not fit:
+
+```text
+{"command": "rebar_create", "args": {"host": 42, "layout": "bottom", "count": 1, "start": 1.25, "end": 3.75}}
+{"command": "rebar_create", "args": {"host": 43, "layout": "top", "count": 2, "start": -1.2, "end": 1.2}}
+{"command": "rebar_create", "args": {"host": 42, "layout": "stirrups", "spacing": 0.10, "end": 1.2}}
+```
+
 A column that continues a cylindrical wall has an `annular_sector` profile; `rebar_create` then takes its bars face by face (the faces are listed, in order, in the column's `derived.faces`), ties that follow the outline, cross-ties and lifts:
 
 ```text

@@ -215,12 +215,16 @@ fn a_shallow_column_bends_the_bars_into_hooks() {
     // 20 diameters fit straight: 0.2 past each face.
     let short = set(&mut s, b, "bottom", json!({"anchor": 20}));
     assert!(all_span(&bars(&mut s, short), -0.05, 6.05, 6.1));
+    // Sets on one face share it (#803): these are measured alone.
+    let alone = json!({"ids": [bottom.0, straight.0, down.0, short.0]});
+    run(&mut s, "elements_delete", alone);
     // 100 diameters (1 m) want legs of 1 - 0.275 = 0.725 m: the column's top less the
     // cover leaves 3.0 - 0.025 - 2.53 = 0.445 m.
     let long = set(&mut s, b, "bottom", json!({"anchor": 100}));
     for bar in bars(&mut s, long) {
         assert!(close(bar.points[0].z - bar.points[1].z, 0.445) && close(bar.length(), along + 2.0 * 0.445));
     }
+    run(&mut s, "elements_delete", json!({"ids": [long.0]}));
     // A second layer (six bars: five fit across 0.14 m at 3 cm) bends the same way, 3 cm higher.
     let six = set(&mut s, b, "bottom", json!({"anchor": true, "count": 6}));
     let got = bars(&mut s, six);

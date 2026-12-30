@@ -14,6 +14,7 @@ mod area_plans;
 mod auto_dimension;
 mod bar_marks;
 mod beam_anchorage;
+mod beam_bar_extents;
 mod beams_under_slabs;
 mod bracing;
 mod browser_org;

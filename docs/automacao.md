@@ -467,6 +467,14 @@ Com `anchor` as barras superiores, inferiores e de pele de uma viga continuam pa
 {"command": "rebar_create", "args": {"host": 42, "layout": "top", "anchor": 50, "anchor_hook": "down"}}
 ```
 
+`start` e `end`, em metros ao longo da viga a partir do início do eixo, limitam um conjunto a um trecho: barras extras no meio do vão, barras sobre um apoio interno que entram nos dois vãos (um `start` abaixo de zero, ou um `end` além do comprimento da viga, onde outra viga continua alinhada), estribos por zonas. As barras que terminam dentro do vão são retas, ou acabam numa perna de `span_hook`. Conjuntos na mesma face ficam lado a lado e, onde não cabem, na camada seguinte:
+
+```text
+{"command": "rebar_create", "args": {"host": 42, "layout": "bottom", "count": 1, "start": 1.25, "end": 3.75}}
+{"command": "rebar_create", "args": {"host": 43, "layout": "top", "count": 2, "start": -1.2, "end": 1.2}}
+{"command": "rebar_create", "args": {"host": 42, "layout": "stirrups", "spacing": 0.10, "end": 1.2}}
+```
+
 Um pilar que continua uma parede cilíndrica tem um perfil `annular_sector`; `rebar_create` recebe então as barras face a face (as faces são listadas, em ordem, no `derived.faces` do pilar), estribos que seguem o contorno, grampos e lances:
 
 ```text

@@ -2319,6 +2319,19 @@ pub struct Rebar {
     /// project's marking gives their shape (see [`crate::bar_marks`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bar_mark: Option<String>,
+    /// Where a beam's bars, stirrups or ties start and end, meters along
+    /// the beam from the start of its axis (none: at the beam's own end).
+    /// Inside the span they start or end right there; over a support they
+    /// go on as the whole beam's do; and below zero or past the beam's
+    /// length its bars run on into the beam that carries on in line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<f64>,
+    /// The 90° leg, meters, top and bottom bars end in where they stop
+    /// inside the span: top bars down, bottom bars up (0: straight).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub span_hook: f64,
 }
 
 fn two_legs() -> u32 {
@@ -2356,7 +2369,33 @@ impl Rebar {
             lifts: Vec::new(),
             partition: String::new(),
             bar_mark: None,
+            start: None,
+            end: None,
+            span_hook: 0.0,
         }
+    }
+
+    /// Farthest a set's `start` and `end` lie from the start of its beam, meters.
+    pub const MAX_REACH: f64 = 1000.0;
+    /// Shortest stretch of a beam a set covers, meters.
+    pub const MIN_REACH: f64 = 0.05;
+
+    /// Whether the set covers its whole host.
+    pub fn is_whole(&self) -> bool {
+        self.start.is_none() && self.end.is_none()
+    }
+
+    /// Whether `start`, `end` and `span_hook` are usable (in a beam's set).
+    pub fn extent_is_valid(&self) -> bool {
+        let at = |v: Option<f64>| v.is_none_or(|v| v.is_finite() && v.abs() <= Self::MAX_REACH);
+        let hook = self.span_hook.is_finite() && (0.0..=BarEnd::MAX_LEG).contains(&self.span_hook);
+        // Only bars near the top or bottom bend, and only where they stop in the span.
+        let bends = !self.is_whole() && matches!(self.layout, RebarLayout::Longitudinal { .. });
+        at(self.start)
+            && at(self.end)
+            && self.start.zip(self.end).is_none_or(|(a, b)| b - a >= Self::MIN_REACH)
+            && hook
+            && (self.span_hook == 0.0 || bends)
     }
 
     /// Whether the heights of `lifts` are usable: positive, finite and rising.
