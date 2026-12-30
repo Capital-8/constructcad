@@ -391,6 +391,13 @@ pub enum SheetPieceArg {
         /// Height, millimeters (default 2.5).
         #[serde(default)]
         size: Option<ExprArg>,
+        /// Widest a line may be, millimeters: longer ones wrap (default: no limit).
+        #[serde(default)]
+        width: Option<ExprArg>,
+        /// Tallest the wrapped text may be, millimeters, from the top of its first line: the text
+        /// is made smaller to fit. Goes with `width` (default: no limit).
+        #[serde(default)]
+        height: Option<ExprArg>,
         /// `left` (default), `center`, `right` (on the baseline) or `middle` (centered).
         #[serde(default)]
         anchor: Option<String>,
@@ -448,7 +455,7 @@ impl SheetPieceArg {
                     mirrored: *mirrored,
                 }
             }
-            SheetPieceArg::Text { x, y, text, size, anchor, rotation } => {
+            SheetPieceArg::Text { x, y, text, size, width, height, anchor, rotation } => {
                 if text.chars().count() > title_block::MAX_SHEET_TEXT {
                     return Err(EngineError::invalid(format!(
                         "a text holds at most {} characters",
@@ -475,6 +482,8 @@ impl SheetPieceArg {
                     y: y.text()?,
                     text: text.clone(),
                     size,
+                    width: opt(width)?,
+                    height: opt(height)?,
                     anchor,
                     rotation: opt(rotation)?,
                     font: Default::default(),

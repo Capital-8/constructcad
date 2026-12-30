@@ -280,6 +280,8 @@ mod tests {
             y: ExprArg::Number(10.0),
             text: "x".into(),
             size: None,
+            width: None,
+            height: None,
             anchor: None,
             rotation: None,
         };

@@ -117,7 +117,8 @@ pub fn draw_pieces(
     let paper = 1000.0 / f64::from(scale.max(1));
     for t in &pieces.texts {
         let angle = place.apply_angle(t.rotation_deg.to_radians());
-        let size = t.size * place.scale * paper;
+        let (fitted, lines) = crate::sheet::fitted_lines(t, &t.text);
+        let size = fitted * place.scale * paper;
         if !(size.is_finite() && size > 0.0) {
             continue;
         }
@@ -127,13 +128,13 @@ pub fn draw_pieces(
             TextAnchor::Right => (Anchor::RightBottom, false),
             TextAnchor::Middle => (Anchor::Center, true),
         };
-        let lines: Vec<&str> = t.text.lines().collect();
         // One line down is 1.5 text heights, across the text's direction (meters).
-        let step = DVec2::from_angle(angle).perp() * (-1.5 * t.size * place.scale);
-        let first = if mid { -step * ((lines.len() as f64 - 1.0) / 2.0) } else { DVec2::ZERO };
+        let step = DVec2::from_angle(angle).perp() * (-1.5 * fitted * place.scale);
+        let first = if mid { -step * ((lines.len() as f64 - 1.0) / 2.0) } else { DVec2::ZERO }
+            + DVec2::from_angle(angle).perp() * (crate::sheet::raised(t, fitted, lines.len()) * place.scale);
         let at = to(t.position);
         for (i, line) in lines.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
-            d.styled_text(at + first + step * i as f64, *line, size, (anchor, angle), id, (None, &t.font));
+            d.styled_text(at + first + step * i as f64, line.as_str(), size, (anchor, angle), id, (None, &t.font));
         }
     }
 }
@@ -245,6 +246,8 @@ mod tests {
                 y: "0".into(),
                 text: "A".into(),
                 size: "0.1".into(),
+                width: String::new(),
+                height: String::new(),
                 anchor: TextAnchor::Left,
                 rotation: String::new(),
                 font: Default::default(),
