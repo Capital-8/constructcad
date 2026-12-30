@@ -1,7 +1,8 @@
 //! Issue 573: a column whose base is below a plan's level and whose top is
 //! above its cut plane passes through the plan and is drawn cut there, with
 //! its tag, as in the plan of its own level. Columns of other levels that
-//! end at the level, or stand wholly above the cut, are not drawn.
+//! stand wholly above the cut are not drawn, and those that end at the level
+//! only in structural plans (issue 799).
 
 // Test helpers outside #[test] functions may fail loudly.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -57,7 +58,9 @@ fn a_column_through_a_plans_level_is_drawn_cut_with_its_tag() {
         let plan = id(&run(&mut s, "view_create", json!({"kind": kind, "level": "Pavimento 1"})));
         let shown = listed(&mut s, plan);
         assert!(shown.contains(&through), "{kind}: the column through the level is listed: {shown:?}");
-        assert!(!shown.contains(&below), "{kind}: a column ending at the level is not: {shown:?}");
+        // Only a structural plan shows what ends at its level (issue 799).
+        let ends = kind == "structural_plan";
+        assert_eq!(shown.contains(&below), ends, "{kind}: a column ending at the level: {shown:?}");
         assert!(!shown.contains(&above), "{kind}: a column above the cut is not: {shown:?}");
         assert!(shown.contains(&stub), "{kind}: a column reaching between the level and the cut is: {shown:?}");
 
@@ -103,4 +106,43 @@ fn a_ceiling_plan_draws_the_columns_it_cuts() {
     assert!(shown.is_empty(), "a stub under the cut plane: {shown:?}");
     run(&mut s, "view_graphics_set", json!({"view": ceiling, "category": "column", "visible": false}));
     assert_eq!(drawn(&mut s, ceiling, cut, LineStyle::Cut).0, 0);
+}
+
+/// Issue 799: a structural plan shows the columns that end at its level, in
+/// projection and tagged, but not those another goes on from; and any plan
+/// shows the piles of other levels that pass through it.
+#[test]
+fn a_structural_plan_shows_the_columns_that_end_at_its_level_and_piles_passing_it() {
+    let mut s = Session::default();
+    run(&mut s, "level_create", json!({"elevation": 6.0, "name": "L2"}));
+    run(&mut s, "level_create", json!({"elevation": -3.0, "name": "Under"}));
+    let column = |s: &mut Session, x: f64, level: &str, top: &str| {
+        id(&run(s, "column_create", json!({"position": [x, 0], "level": level, "top_level": top})))
+    };
+    let ending = column(&mut s, 0.0, "Térreo", "Pavimento 1");
+    let lower = column(&mut s, 5.0, "Térreo", "Pavimento 1");
+    let upper = column(&mut s, 5.0, "Pavimento 1", "L2");
+    let pile =
+        id(&run(&mut s, "pile_create", json!({"position": [8, 0], "level": "Térreo", "cut_off": -0.4, "length": 5.0})));
+
+    let plan =
+        |s: &mut Session, kind: &str, level: &str| id(&run(s, "view_create", json!({"kind": kind, "level": level})));
+    let first = plan(&mut s, "structural_plan", "Pavimento 1");
+    let shown = listed(&mut s, first);
+    assert!(shown.contains(&ending) && shown.contains(&upper) && !shown.contains(&lower), "{shown:?}");
+    let (fills, seen, texts) = drawn(&mut s, first, ending, LineStyle::Projection);
+    assert_eq!(fills, 0, "not cut");
+    assert!(seen >= 4 && texts >= 1, "{seen} lines, {texts} texts");
+    let roof = plan(&mut s, "structural_plan", "L2");
+    let shown = listed(&mut s, roof);
+    assert!(shown.contains(&upper) && !shown.contains(&lower) && !shown.contains(&ending), "{shown:?}");
+    // A floor plan keeps them out, unless its cut plane is lowered into them.
+    let floor = plan(&mut s, "floor_plan", "Pavimento 1");
+    assert!(!listed(&mut s, floor).contains(&ending));
+    run(&mut s, "view_set", json!({"view": floor, "params": {"cut_height": -0.05}}));
+    assert!(drawn(&mut s, floor, ending, LineStyle::Cut).0 > 0);
+
+    let under = plan(&mut s, "structural_plan", "Under");
+    assert!(drawn(&mut s, under, pile, LineStyle::Cut).1 >= 4, "the pile through the level is cut");
+    assert!(!listed(&mut s, first).contains(&pile), "and is not in the plans above it");
 }
