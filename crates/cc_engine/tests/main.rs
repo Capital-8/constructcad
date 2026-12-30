@@ -64,6 +64,7 @@ mod image;
 mod imperial_text;
 mod interior_elevations;
 mod jobs;
+mod joined_wall_volumes;
 mod level_heads;
 mod level_heights;
 mod level_rename;

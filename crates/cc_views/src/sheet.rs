@@ -7,7 +7,7 @@
 
 use crate::drawing::{Anchor, Pen};
 use crate::{Drawing2D, LineStyle, Prim};
-use cc_core::title_block::{SheetPieces, TextAnchor};
+use cc_core::title_block::{SheetPieces, SheetText, TextAnchor};
 use cc_core::{CropBox, Project, TypeData, View, ViewId, ViewKind, Viewport};
 use glam::DVec2;
 use std::rc::Rc;
@@ -234,6 +234,53 @@ pub fn title_block_drawing(pieces: &SheetPieces, expand: &dyn Fn(&str) -> String
     d
 }
 
+/// The least a text is made smaller to fit its room, as a fraction of its size.
+const MIN_FIT: f64 = 0.4;
+
+/// The lines of a piece's `text` (its fields filled in) and the size they
+/// are drawn at: wrapped to the piece's width and, when they are then taller
+/// than its height (1.5 text heights a line), as much smaller as they need.
+/// What does not fit at [`MIN_FIT`] of the size is cut with an ellipsis.
+/// Several lines made smaller keep the top the text has at its full size
+/// ([`raised`]), so that they end within the height.
+pub fn fitted_lines(t: &SheetText, text: &str) -> (f64, Vec<String>) {
+    let Some(width) = t.width else { return (t.size, text.lines().map(str::to_string).collect()) };
+    let wrapped = |size: f64| crate::notes::wrap(text.trim_end(), size, Some(width), &t.font);
+    let Some(height) = t.height else { return (t.size, wrapped(t.size)) };
+    let room = |size: f64| ((height / size - 1.0) / 1.5 + 1e-9).floor().max(0.0) as usize + 1;
+    // No word is split while a smaller size keeps it whole.
+    let words = |size: f64| {
+        let widest = crate::text_fonts::widest(text.split_whitespace(), size, &t.font);
+        widest <= width + 1e-6
+    };
+    let mut size = t.size;
+    while size > t.size * MIN_FIT {
+        let lines = wrapped(size);
+        if lines.len() <= room(size) && words(size) {
+            return (size, lines);
+        }
+        size *= 0.97;
+    }
+    let size = t.size * MIN_FIT;
+    let mut lines = wrapped(size);
+    if lines.len() > room(size) {
+        lines.truncate(room(size));
+        if let Some(last) = lines.last_mut() {
+            while !last.is_empty() && crate::text_fonts::width(&format!("{last}…"), size, &t.font) > width {
+                last.pop();
+            }
+            last.push('…');
+        }
+    }
+    (size, lines)
+}
+
+/// How far above the text's position its first line goes when it is drawn as
+/// `lines` lines of `size` (see [`fitted_lines`]).
+pub fn raised(t: &SheetText, size: f64, lines: usize) -> f64 {
+    if lines > 1 && t.anchor != TextAnchor::Middle { t.size - size } else { 0.0 }
+}
+
 /// Draws the resolved pieces of a title block: pictures first, then the
 /// strokes (each fill under its own lines), then the texts with their
 /// fields filled in.
@@ -269,13 +316,21 @@ fn draw_title_block(d: &mut Drawing2D, pieces: &SheetPieces, expand: &dyn Fn(&st
             TextAnchor::Right => (Anchor::RightBottom, false),
             TextAnchor::Middle => (Anchor::Center, true),
         };
-        let lines: Vec<&str> = text.lines().collect();
+        let (size, lines) = fitted_lines(t, &text);
         // One line down, 1.5 text heights, across the text's direction.
-        let step = DVec2::from_angle(angle).perp() * (-1.5 * t.size);
+        let step = DVec2::from_angle(angle).perp() * (-1.5 * size);
         // Centered text is centered as a block; the others hang down from the first line.
-        let first = if mid { -step * ((lines.len() as f64 - 1.0) / 2.0) } else { DVec2::ZERO };
+        let first = if mid { -step * ((lines.len() as f64 - 1.0) / 2.0) } else { DVec2::ZERO }
+            + DVec2::from_angle(angle).perp() * raised(t, size, lines.len());
         for (i, line) in lines.iter().enumerate().filter(|(_, l)| !l.is_empty()) {
-            d.styled_text(t.position + first + step * i as f64, *line, t.size, (anchor, angle), None, (None, &t.font));
+            d.styled_text(
+                t.position + first + step * i as f64,
+                line.as_str(),
+                size,
+                (anchor, angle),
+                None,
+                (None, &t.font),
+            );
         }
     }
 }
@@ -322,6 +377,8 @@ mod tests {
                         y: "14".into(),
                         text: "{sheet_number}\n{date}".into(),
                         size: "5".into(),
+                        width: String::new(),
+                        height: String::new(),
                         anchor: TextAnchor::Right,
                         rotation: String::new(),
                         font: Default::default(),
@@ -363,6 +420,47 @@ mod tests {
         assert!(s.drawing.prims.iter().any(|q| matches!(q,
             Prim::Line { a, b, pen: Some(pen), .. }
                 if *a == DVec2::new(10.0, 10.0) && *b == DVec2::new(paper.x - 10.0, 10.0) && pen.weight == Some(0.7))));
+    }
+
+    /// Issue 804: the texts of the standard title block stay in their cells,
+    /// whatever their length, and short ones keep their size.
+    #[test]
+    fn long_texts_stay_inside_the_standard_title_block() {
+        let drawn = |fill: &dyn Fn(&mut Project)| {
+            let mut p = Project::from_template();
+            fill(&mut p);
+            let sheet = p.views.values().find(|v| matches!(v.kind, ViewKind::Sheet { .. })).unwrap().clone();
+            let s = compose(&p, &sheet, &env(), |_| None).unwrap();
+            let texts: Vec<(String, DVec2, f64)> = (s.drawing.prims.iter())
+                .filter_map(|q| match q {
+                    Prim::Text { text, pos, size, .. } => Some((text.clone(), *pos, *size)),
+                    _ => None,
+                })
+                .collect();
+            (s.paper, texts)
+        };
+        let author = "Structural Engineer Full Name With Several Surnames and Registration 0000000000";
+        let (paper, texts) = drawn(&|p| p.info.author = author.into());
+        let lines: Vec<_> = texts.iter().filter(|(_, at, _)| at.x > paper.x - 49.0 && at.y < 16.0).collect();
+        assert!(lines.len() > 1, "{texts:?}");
+        let words: Vec<&str> = lines.iter().map(|(t, ..)| t.as_str()).collect();
+        assert!(words.join(" ").ends_with(author), "nothing is lost: {words:?}");
+        for (text, at, size) in &lines {
+            let right = at.x + crate::text_fonts::width(text, *size, &Default::default());
+            assert!(right <= paper.x - 10.0 && at.y >= 10.0, "{text} at {at}, {size} mm");
+            assert!(*size > 1.2, "still legible: {size}");
+        }
+        let long = "word ".repeat(400);
+        let (paper, texts) = drawn(&|p| {
+            (p.info.author, p.info.client) = (long.clone(), long.clone());
+            p.info.name = "x".repeat(500);
+        });
+        for (text, at, size) in &texts {
+            let right = at.x + crate::text_fonts::width(text, *size, &Default::default());
+            assert!(right <= paper.x - 10.0 && at.y >= 10.0, "{text} at {at}, {size} mm");
+        }
+        let (_, texts) = drawn(&|p| p.info.author = "Ana Souza".into());
+        assert!(texts.iter().any(|(t, _, size)| t.ends_with("Ana Souza") && *size == 2.2), "{texts:?}");
     }
 
     #[test]

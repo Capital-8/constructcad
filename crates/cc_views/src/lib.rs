@@ -258,7 +258,7 @@ pub fn generate_temporary(
                     label,
                 };
                 let cut_z = project.level_elevation(*level) + cut_height;
-                annotate::structure_tags_in(&mut d, &ctx, *level, cut_z);
+                annotate::structure_tags_in(&mut d, &ctx, *level, cut_z, structural);
             }
             d
         }
@@ -314,7 +314,7 @@ pub fn generate_temporary(
         ViewKind::ThreeD { camera, rebar: true, section_box, .. } => {
             let camera = &camera.orthographic();
             let model = cc_geom::section_box::shown(geom, section_box.as_ref());
-            over_faint_model(axonometric(project, &model, camera, look), projected::rebar(geom, camera, view.scale))
+            over_faint_model(axonometric(project, &model, camera, look), projected::rebar(&model, camera, view.scale))
         }
         ViewKind::ThreeD { camera, section_box, .. } => {
             axonometric(project, &cc_geom::section_box::shown(geom, section_box.as_ref()), camera, look)

@@ -223,16 +223,16 @@ pub fn structure_tags(
         .collect();
     let ctx =
         TagCtx { project, geom, scale, placements: &placements, types: &Default::default(), label: &|k| k.to_string() };
-    structure_tags_in(d, &ctx, level, project.level_elevation(level) + 1.2);
+    structure_tags_in(d, &ctx, level, project.level_elevation(level) + 1.2, false);
 }
 
 /// [`structure_tags`] with a view's tag adjustments and types, in the plan
 /// of `level` cut at `cut_z`: the columns of other levels the plan sees
 /// (see [`crate::plan::column_in_plan`]) are tagged too.
-pub fn structure_tags_in(d: &mut Drawing2D, ctx: &TagCtx, level: LevelId, cut_z: f64) {
+pub fn structure_tags_in(d: &mut Drawing2D, ctx: &TagCtx, level: LevelId, cut_z: f64, structural: bool) {
     let (project, geom, mm) = (ctx.project, ctx.geom, ctx.mm());
     let shown = |e: &&cc_core::Element| match e.kind {
-        ElementKind::Column(_) => crate::plan::column_in_plan(project, e, level, cut_z),
+        ElementKind::Column(_) => crate::plan::column_in_plan(project, e, level, cut_z, structural),
         _ => e.level == level,
     };
     for e in project.elements.values().filter(shown) {

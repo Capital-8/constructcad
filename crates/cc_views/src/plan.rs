@@ -909,7 +909,10 @@ fn draw_structure(
 ) {
     let level_z = project.level_elevation(level);
     let shown = |e: &&cc_core::Element| {
-        (!structural || is_structural(e)) && (e.level == level || rises_into(project, e, (level_z, cut_z)))
+        (!structural || is_structural(e))
+            && (e.level == level
+                || rises_into(project, e, (level_z, cut_z))
+                || pile_in_plan(project, geom, e, level, cut_z))
     };
     let slabs = slabs_below(project, cut_z);
     for e in project.elements.values().filter(shown) {
@@ -1007,14 +1010,62 @@ fn draw_structure(
 /// column of the level, or one of another level that stands below the cut
 /// plane and reaches above the level's floor, so the plan sees it cut (a
 /// column from a level below to one above, issue 573) or below the cut. A
-/// column of a level below that ends at this level's floor is not seen.
-pub(crate) fn column_in_plan(project: &Project, e: &cc_core::Element, level: LevelId, cut_z: f64) -> bool {
+/// column of a level below that ends at this level's floor is seen in a
+/// `structural` plan alone, which shows what holds the level up, unless
+/// another column goes on from its top (see [`column_ends_at`], issue 799).
+pub(crate) fn column_in_plan(
+    project: &Project,
+    e: &cc_core::Element,
+    level: LevelId,
+    cut_z: f64,
+    structural: bool,
+) -> bool {
     if e.level == level {
         return true;
     }
     let ElementKind::Column(c) = &e.kind else { return false };
     let (base, top) = project.column_span(e, c);
-    base <= cut_z && top > project.level_elevation(level) + 1e-6
+    let level_z = project.level_elevation(level);
+    (base <= cut_z && (top > level_z + 1e-6 || top >= cut_z)) || (structural && column_ends_at(project, e, c, level_z))
+}
+
+/// How far from a level a column's top may lie and still end at it, meters.
+const ENDS_AT: f64 = 0.01;
+
+/// Whether the structural column `e` ends at the elevation `z`: its top is
+/// there and no other structural column goes on up from it.
+fn column_ends_at(project: &Project, e: &cc_core::Element, c: &cc_core::Column, z: f64) -> bool {
+    let (base, top) = project.column_span(e, c);
+    if !c.structural || (top - z).abs() > ENDS_AT || base >= z - ENDS_AT {
+        return false;
+    }
+    let outline = |e: &cc_core::Element, c: &cc_core::Column| {
+        let data = project.element_type(e.type_id).map(|t| &t.data);
+        data.map(|d| cc_geom::column_outline(project, d, c.position, c.rotation_deg)).unwrap_or_default()
+    };
+    let own = outline(e, c);
+    let goes_on = |other: &cc_core::Element| {
+        let ElementKind::Column(o) = &other.kind else { return false };
+        if other.id == e.id || !o.structural {
+            return false;
+        }
+        let (from, to) = project.column_span(other, o);
+        from <= z + ENDS_AT
+            && to > z + ENDS_AT
+            && (cc_geom::polygon::contains(&own, o.position)
+                || cc_geom::polygon::contains(&outline(other, o), c.position))
+    };
+    !project.elements.values().any(goes_on)
+}
+
+/// Whether the pile `e` of another level passes through the plan of `level`
+/// cut at `cut_z`, as a column does (see [`column_in_plan`], issue 799).
+fn pile_in_plan(project: &Project, geom: &ModelGeometry, e: &cc_core::Element, level: LevelId, cut_z: f64) -> bool {
+    matches!(e.kind, ElementKind::Pile(_))
+        && geom.piles.get(&e.id).is_some_and(|g| {
+            let (bottom, top) = g.z_range;
+            bottom <= cut_z && top > project.level_elevation(level) + 1e-6
+        })
 }
 
 /// Columns of `level` as seen from the cut plane, and those of other levels
@@ -1037,7 +1088,7 @@ fn draw_columns(
         else {
             continue;
         };
-        if !column_in_plan(project, e, level, cut_z) {
+        if !column_in_plan(project, e, level, cut_z, structural) {
             continue;
         }
         let (base, top) = project.column_span(e, c);

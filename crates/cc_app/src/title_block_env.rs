@@ -771,8 +771,8 @@ fn piece_props(ui: &mut Ui, state: &mut AppState, def: &ComponentDef, index: usi
             }
         }
     }
-    if let SheetShape::Text { x, y, text, size, anchor, rotation, font } = &item.shape {
-        text_props(ui, state, def, index, [x, y, size, rotation], text, *anchor);
+    if let SheetShape::Text { x, y, text, size, width, height, anchor, rotation, font } = &item.shape {
+        text_props(ui, state, def, index, [x, y, size, width, height, rotation], text, *anchor);
         let (mut new, mut edits) = (font.clone(), crate::dim_type_ui::Edits::default());
         crate::drawing_fonts::font_rows(ui, &mut edits, ("tb-font", index), &mut new);
         if edits.changed {
@@ -1004,7 +1004,7 @@ fn text_props(
     state: &mut AppState,
     def: &ComponentDef,
     index: usize,
-    [x, y, size, rotation]: [&String; 4],
+    [x, y, size, width, height, rotation]: [&String; 6],
     text: &str,
     anchor: TextAnchor,
 ) {
@@ -1036,7 +1036,14 @@ fn text_props(
             .map(|r| r.primary.index.0);
         insert_into(state, index, &k, cursor);
     }
-    for (field, label, current) in [("x", t!("comp-field-x"), x), ("y", t!("comp-field-y"), y)] {
+    // The width wraps the text and the height makes it smaller (empty: no limit).
+    let fields = [
+        ("x", t!("comp-field-x"), x),
+        ("y", t!("comp-field-y"), y),
+        ("width", t!("tb-text-width"), width),
+        ("height", t!("tb-text-height"), height),
+    ];
+    for (field, label, current) in fields {
         let mut new = None;
         crate::table::row(ui, &label, |ui| {
             new = crate::component_env::draft_field(ui, state, &format!("tb-{field}:{index}"), current, 120.0)
@@ -1116,6 +1123,8 @@ pub fn place_text(state: &mut AppState, planes: &[SheetPlane], at: DVec2) {
         y: ExprArg::Text(coordinate(planes, at.y, false)),
         text: t!("tb-tool-text"),
         size: None,
+        width: None,
+        height: None,
         anchor: None,
         rotation: None,
     };
@@ -2132,6 +2141,8 @@ mod tests {
                 position: DVec2::new(50.0, 50.0),
                 text: "ABCD".into(),
                 size: 5.0,
+                width: None,
+                height: None,
                 anchor: TextAnchor::Right,
                 rotation_deg: 0.0,
                 font: Default::default(),

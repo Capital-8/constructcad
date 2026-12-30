@@ -554,14 +554,80 @@ const IN_LINE: f64 = -0.985;
 /// and still run into it, meters.
 const SUPPORT_GAP: f64 = 0.02;
 
-/// The supports beams frame into (structural columns and pile caps), and the
-/// beam ends framed into each: what anchored bars run into.
+/// The supports beams frame into (structural columns, pile caps and the
+/// beams that run across them), and the beam ends framed into each: what anchored bars run into.
 #[derive(Default)]
 struct Supports {
     /// Each support's plan outline and its bottom and top elevations.
     shapes: BTreeMap<ElementId, ColumnInput>,
     /// The beam ends framed into each support.
     ends: BTreeMap<ElementId, Vec<FramedEnd>>,
+    /// The beam running across each beam end framed into one (by the beam
+    /// and whether it is its end): its plan outline there and its bottom and
+    /// top elevations (issue 800).
+    crossed: BTreeMap<(ElementId, bool), ColumnInput>,
+}
+
+/// A beam runs across the end of another when their axes meet at more than
+/// some thirty degrees: the most their directions' cosine may be.
+const ACROSS: f64 = 0.87;
+
+/// The beam that runs across the end of `g` at the plan point `at` (its axis
+/// leaving it along `out`), as a support: the end lies along it, or where it
+/// stops and another carries on in line. The nearest one; none at a corner
+/// or where `g` itself carries on.
+fn crossing_beam(g: &BeamGeom, at: DVec2, out: DVec2, beams: &BTreeMap<ElementId, BeamGeom>) -> Option<ColumnInput> {
+    let ends_of = |o: &BeamGeom| [(o.world(0.0, 0.0), -o.dir_at(0.0)), (o.world(o.length, 0.0), o.dir_at(o.length))];
+    let z = g.z_bounds();
+    let mut best: Option<(f64, ColumnInput)> = None;
+    for o in beams.values().filter(|o| o.element != g.element) {
+        let u = o.locate(at);
+        if !(u >= -JOINT_REACH && u <= o.length + JOINT_REACH) {
+            continue;
+        }
+        let u = u.clamp(0.0, o.length);
+        let distance = at.distance(o.world(u, 0.0));
+        if distance > o.half + SUPPORT_GAP || o.dir_at(u).dot(out).abs() > ACROSS || !overlaps(o.z_bounds(), z) {
+            continue;
+        }
+        // Where it stops, the beam that carries on from it.
+        let [start, end] = ends_of(o);
+        let stop = if u < JOINT_REACH {
+            Some(start)
+        } else if u > o.length - JOINT_REACH {
+            Some(end)
+        } else {
+            None
+        };
+        let next = stop.and_then(|(p, dir)| {
+            let goes_on = |b: &&BeamGeom| {
+                b.element != g.element
+                    && b.element != o.element
+                    && ends_of(b).iter().any(|(q, d)| q.distance(p) <= JOINT_REACH && d.dot(dir) < IN_LINE)
+            };
+            beams.values().find(goes_on)
+        });
+        if stop.is_some() && next.is_none() {
+            continue;
+        }
+        let outline = if o.arc.is_some() {
+            o.outline()
+        } else {
+            // Its sides along the stretch the bars of `g` may cross.
+            let reach = 2.0 * (g.half + o.half) + JOINT_REACH;
+            let (mut from, mut to) = (u - reach, u + reach);
+            if next.is_none() {
+                (from, to) = (from.max(o.start_ext.0.min(o.start_ext.1)), to.min(o.end_ext.0.max(o.end_ext.1)));
+            }
+            [(from, -o.half), (to, -o.half), (to, o.half), (from, o.half)].map(|(u, v)| o.world(u, v)).to_vec()
+        };
+        // Both halves of a support in two pieces go by the same id.
+        let element = next.map_or(o.element, |n| n.element.min(o.element));
+        if best.as_ref().is_none_or(|(d, _)| distance < *d - 1e-9) {
+            best = Some((distance, ColumnInput { element, outline, z_range: o.z_at(u) }));
+        }
+    }
+    best.map(|(_, support)| support)
 }
 
 /// A beam end framed into a support: the beam, the direction its axis
@@ -573,7 +639,15 @@ impl Supports {
         let mut out = Self::default();
         for g in beams.values() {
             let ends = [(g.start, -g.dir_at(0.0)), (g.end, g.dir_at(g.length))];
-            for (end, out_dir) in ends {
+            for (k, (end, out_dir)) in ends.into_iter().enumerate() {
+                if end == BeamEnd::Beam {
+                    let at = g.world(if k == 0 { 0.0 } else { g.length }, 0.0);
+                    if let Some(across) = crossing_beam(g, at, out_dir, beams) {
+                        out.ends.entry(across.element).or_default().push((g.element, out_dir, g.z_bounds()));
+                        out.crossed.insert((g.element, k == 1), across);
+                    }
+                    continue;
+                }
                 let BeamEnd::Column(support) = end else { continue };
                 out.ends.entry(support).or_default().push((g.element, out_dir, g.z_bounds()));
                 if !out.shapes.contains_key(&support)
@@ -593,12 +667,21 @@ impl Supports {
         let Some(a) = r.anchorage.filter(|a| a.is_valid() && Anchorage::fits(&r.layout)) else { return [None, None] };
         let lap = lap_of(r, d);
         let z = g.z_bounds();
-        let end = |end: BeamEnd, out: DVec2| {
-            let BeamEnd::Column(support) = end else { return None };
-            let shape = self.shapes.get(&support).filter(|s| s.outline.len() >= 3)?;
+        let end = |at_end: bool, end: BeamEnd, out: DVec2| {
+            let shape = match end {
+                BeamEnd::Column(support) => self.shapes.get(&support),
+                BeamEnd::Beam => self.crossed.get(&(g.element, at_end)),
+                BeamEnd::Free => None,
+            };
+            let shape = shape.filter(|s| s.outline.len() >= 3)?;
+            let support = shape.element;
             let in_line = self.ends.get(&support).is_some_and(|ends| {
                 ends.iter().any(|(id, dir, zr)| *id != g.element && dir.dot(out) < IN_LINE && overlaps(*zr, z))
             });
+            // Over a beam, the bars of two in line lap across the joint when they are to.
+            if in_line && end == BeamEnd::Beam && r.lap_at_joins {
+                return None;
+            }
             Some(EndAnchor {
                 outline: &shape.outline,
                 z: shape.z_range,
@@ -609,8 +692,29 @@ impl Supports {
                 hook: a.hook,
             })
         };
-        [end(g.start, -g.dir_at(0.0)), end(g.end, g.dir_at(g.length))]
+        [end(false, g.start, -g.dir_at(0.0)), end(true, g.end, g.dir_at(g.length))]
     }
+}
+
+/// The ends (start, end) of its beam that no bar of the anchored set `set`
+/// runs past: it frames into nothing there, or into what leaves the bars no
+/// room. Both false for a set that is not anchored.
+pub fn unanchored_ends(project: &Project, geom: &crate::ModelGeometry, set: ElementId) -> [bool; 2] {
+    let Some(ElementKind::Rebar(r)) = project.element(set).map(|e| &e.kind) else { return [false; 2] };
+    let (Some(g), Some(bars)) = (geom.beams.get(&r.host), geom.rebar.get(&set)) else { return [false; 2] };
+    if r.anchorage.is_none() || bars.bars.is_empty() {
+        return [false; 2];
+    }
+    let past = |at_end: bool| {
+        bars.bars.iter().flat_map(|b| &b.points).any(|p| {
+            let p = p.truncate();
+            let u = g.locate(p);
+            let v = (p - g.world(u, 0.0)).dot(g.dir_at(u).perp());
+            let face = g.face_u(at_end, v);
+            if at_end { u > face + 1e-6 } else { u < face - 1e-6 }
+        })
+    };
+    [!past(false), !past(true)]
 }
 
 /// Whether two ranges of elevations overlap.

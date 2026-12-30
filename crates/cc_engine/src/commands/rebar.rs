@@ -354,6 +354,9 @@ pub(crate) fn splice(
 /// the support, the bars of both run half a lap past its middle, so they lap
 /// inside it (or reach its far face less the cover when it is not that
 /// deep). The anchorage counts in the bars' length before they are spliced.
+/// A beam that runs across the end is a support too, as deep as it is wide.
+/// Ends that frame into nothing the bars can run into are listed in
+/// `unanchored`, with a `warning`.
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct RebarCreate {
@@ -389,12 +392,12 @@ pub struct RebarCreate {
     /// or 40 bar diameters where bars are kept whole (`max_length` 0).
     #[serde(default)]
     pub lap_at_joins: Option<bool>,
-    /// Beams, `top`, `bottom` and `sides`: anchor the bars into the columns and pile caps the
-    /// beam's ends frame into: `true` for 40 bar diameters past the support's near face, or the
+    /// Beams, `top`, `bottom` and `sides`: anchor the bars into the columns, pile caps and
+    /// crossing beams the beam's ends frame into: `true` for 40 bar diameters past the support's near face, or the
     /// anchorage length in bar diameters, 10 to 100 (default false: the bars stop the cover short
     /// of the ends). Where another beam carries on in line beyond the support, the bars of the
-    /// two lap inside it by `lap` (40 bar diameters where bars are kept whole). At an end joined to
-    /// another beam, `lap_at_joins` applies instead.
+    /// two lap inside it by `lap` (40 bar diameters where bars are kept whole). At an end where
+    /// another beam carries on in line, `lap_at_joins` applies instead.
     #[serde(default)]
     pub anchor: Option<AnchorArg>,
     /// With `anchor`: how top and bottom bars bend where the support is too shallow for the
@@ -646,6 +649,26 @@ impl Command for RebarCreate {
             && let Some(map) = out.as_object_mut()
         {
             map.insert("also".into(), ids_json(&also));
+        }
+        // The ends an anchorage was asked for and that have nothing to hold it.
+        if anchorage.is_some() {
+            let (p, geom) = s.project_and_geometry();
+            let loose: Vec<Value> = std::iter::once(&id)
+                .chain(&also)
+                .filter_map(|set| {
+                    let ends = cc_geom::rebar::unanchored_ends(p, geom, *set);
+                    let names: Vec<&str> =
+                        ["start", "end"].into_iter().zip(ends).filter(|(_, loose)| *loose).map(|(n, _)| n).collect();
+                    (!names.is_empty()).then(|| json!({"id": set.0, "ends": names}))
+                })
+                .collect();
+            if let Some(map) = out.as_object_mut().filter(|_| !loose.is_empty()) {
+                map.insert("unanchored".into(), json!(loose));
+                map.insert(
+                    "warning".into(),
+                    json!("some bars are not anchored: the ends listed in `unanchored` frame into no column, pile cap or crossing beam with room for them"),
+                );
+            }
         }
         Ok(out)
     }

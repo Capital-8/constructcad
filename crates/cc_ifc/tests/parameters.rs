@@ -113,3 +113,24 @@ fn values_come_back_by_name() {
     }
     let _ = slope;
 }
+
+/// Issue 798: a parameter the import adds applies to every category its
+/// values are found on, not only to the first one's.
+#[test]
+fn an_added_parameter_takes_every_category_it_is_found_on() {
+    let mut p = cc_core::from_ron(include_str!("../../../examples/casa_simples.ccad")).unwrap();
+    let sheet = parameter(&mut p, "Prancha", ParamType::Text, Category::Wall, false, "");
+    p.parameters.last_mut().unwrap().categories = [Category::Wall, Category::Door, Category::Floor].into();
+    let wanted = [Category::Wall, Category::Door, Category::Floor];
+    for e in p.elements.values_mut().filter(|e| wanted.contains(&e.category())) {
+        e.params.insert(sheet, ParamValue::Text(format!("{:?}", e.category())));
+    }
+    let (back, _) = cc_ifc::import(&export(&p), Project::from_template()).unwrap();
+    let got = back.parameter_named("Prancha").unwrap();
+    assert_eq!(got.categories, wanted.into());
+    for category in wanted {
+        let mut of = back.elements.values().filter(|e| e.category() == category).peekable();
+        assert!(of.peek().is_some());
+        assert!(of.all(|e| e.params.get(&got.id) == Some(&ParamValue::Text(format!("{category:?}")))), "{category:?}");
+    }
+}
