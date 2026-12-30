@@ -162,6 +162,93 @@ impl Body {
         }
     }
 
+    /// The pieces of a body made of two or more uncut extrusions of one
+    /// section along one level line, apart or end to end, each as a body of
+    /// its own in their order along it. `None` for anything else.
+    fn collinear_pieces(&self) -> Option<Vec<Body>> {
+        if self.solids.len() < 2 {
+            return None;
+        }
+        let extrusion = |s: &Solid| {
+            let e = s.extrusion.clone().filter(|e| !s.clipped && !s.other_cut && e.profile.closed)?;
+            (e.vector.is_finite() && e.vector.length() >= 0.01).then_some(e)
+        };
+        let all: Vec<Extrusion> = self.solids.iter().map(extrusion).collect::<Option<_>>()?;
+        let first = all.first()?;
+        let dir = first.vector.try_normalize().filter(|d| d.z.abs() < 0.1)?;
+        // Each section as seen along the line: its corners, less how far along they are.
+        let section = |e: &Extrusion| -> Vec<DVec3> {
+            let rings = std::iter::once(&e.profile.pts).chain(&e.profile.holes);
+            rings.flatten().map(|p| e.plane_point(*p)).map(|p| p - dir * p.dot(dir)).collect()
+        };
+        let covers = |a: &[DVec3], b: &[DVec3]| a.iter().all(|p| b.iter().any(|q| p.distance(*q) < 1e-3));
+        let own = section(first);
+        let mut pieces: Vec<((f64, f64), Body)> = Vec::new();
+        for (e, solid) in all.iter().zip(&self.solids) {
+            let theirs = section(e);
+            let along = e.vector.normalize().dot(dir).abs() > 1.0 - 1e-6;
+            if !(along && own.len() == theirs.len() && covers(&own, &theirs) && covers(&theirs, &own)) {
+                return None;
+            }
+            let from = e.plane_point(*e.profile.pts.first()?).dot(dir);
+            let to = from + e.vector.dot(dir);
+            let body = Body { solids: vec![solid.clone()], ..Default::default() };
+            pieces.push(((from.min(to), from.max(to)), body));
+        }
+        pieces.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
+        // Pieces inside one another are no beam cut in two.
+        if pieces.windows(2).any(|w| w[1].0.0 < w[0].0.1 - 1e-3) {
+            return None;
+        }
+        Some(pieces.into_iter().map(|(_, body)| body).collect())
+    }
+
+    /// A body given only by its faces that is a level box, longer in plan
+    /// than across: its axis in plan, its width and its height.
+    fn level_box(&self) -> Option<((DVec2, DVec2), f64, f64)> {
+        let [s] = self.solids.as_slice() else { return None };
+        if s.extrusion.is_some() || s.revolution.is_some() || s.disk.is_some() || s.clipped || s.other_cut {
+            return None;
+        }
+        let mut corners: Vec<DVec3> = Vec::new();
+        for p in &s.points {
+            if !corners.iter().any(|q| q.distance(*p) < 1e-4) {
+                corners.push(*p);
+            }
+            if corners.len() > 8 {
+                return None;
+            }
+        }
+        let (z0, z1) = self.z_range()?;
+        let at = |z: f64| -> Vec<DVec2> {
+            corners.iter().filter(|p| (p.z - z).abs() < 1e-4).map(|p| p.truncate()).collect()
+        };
+        let (mut low, high) = (at(z0), at(z1));
+        if corners.len() != 8 || low.len() != 4 || !same_outline(&low, &high) {
+            return None;
+        }
+        let middle = low.iter().sum::<DVec2>() / 4.0;
+        low.sort_by(|a, b| (*a - middle).to_angle().total_cmp(&(*b - middle).to_angle()));
+        let ProfileKind::Rect { center, x, w, h } = rect_kind_of(&low) else { return None };
+        let height = z1 - z0;
+        // Its faces close the whole box.
+        let volume: f64 = (s.mesh.iter())
+            .filter_map(|f| Some((*f.first()?, f)))
+            .flat_map(|(o, f)| {
+                f.windows(2).skip(1).map(move |t| {
+                    (o - middle.extend(z0)).dot((t[0] - middle.extend(z0)).cross(t[1] - middle.extend(z0)))
+                })
+            })
+            .sum::<f64>()
+            .abs()
+            / 6.0;
+        if (volume - w * h * height).abs() > 1e-3 * w * h * height {
+            return None;
+        }
+        let (dir, length, across) = if w >= h { (x, w, h) } else { (x.perp(), h, w) };
+        (length > across + 1e-3).then_some(((center - dir * length / 2.0, center + dir * length / 2.0), across, height))
+    }
+
     /// A slab's extrusion and the extrusions its body subtracts from it
     /// (shafts some tools cut out of the body as well as with openings);
     /// `None` when anything else changed it.
@@ -2031,6 +2118,7 @@ impl<'a> Importer<'a> {
     fn import_parameters(&mut self) {
         use cc_core::parameter::{DEFAULT_PSET, MAX_PARAMETERS, ParamType, ParamValue, ProjectParameter};
         let f = self.f;
+        let mut added: HashSet<cc_core::ParameterId> = HashSet::new();
         for &(element, ifc) in &self.products.clone() {
             let Some(e) = self.p.element(element) else { continue };
             let (category, type_id) = (e.category(), e.type_id);
@@ -2071,6 +2159,7 @@ impl<'a> Importer<'a> {
                                 continue;
                             }
                             let id = cc_core::ParameterId(self.p.alloc_id());
+                            added.insert(id);
                             self.p.parameters.push(ProjectParameter {
                                 id,
                                 uid: cc_core::Uid::generate(),
@@ -2118,7 +2207,6 @@ impl<'a> Importer<'a> {
                     }
                 }
             }
-        let mut added: HashSet<cc_core::ParameterId> = HashSet::new();
         }
     }
 
@@ -2159,7 +2247,6 @@ impl<'a> Importer<'a> {
         let previous = last.saturating_sub(1);
         for (element, ifc) in std::mem::take(&mut self.products) {
             let phasing = |n: &str| n == crate::export::PHASING_PSET;
-                            added.insert(id);
             let created = self.pset_texts(ifc, &phasing, "PhaseCreated").first().and_then(|n| by_name(&self.p, n));
             let demolished =
                 self.pset_texts(ifc, &phasing, "PhaseDemolished").first().and_then(|n| by_name(&self.p, n));
@@ -4611,7 +4698,25 @@ impl<'a> Importer<'a> {
             return false;
         }
         let (_, body) = self.product(e);
+        // A body in aligned pieces (cut where a column crosses it): a beam each (issue 801).
+        if let Some(pieces) = body.collinear_pieces() {
+            let mut made = false;
+            for piece in &pieces {
+                made |= self.beam_of(id, e, piece);
+            }
+            return made;
+        }
+        self.beam_of(id, e, &body)
+    }
+
+    /// A native beam of the product `e` whose body, or one piece of it, is `body`.
+    fn beam_of(&mut self, id: u32, e: &Entity, body: &Body) -> bool {
         let Some((_, z1)) = body.z_range() else { return false };
+        // A box drawn face by face: its longer side in plan is the beam.
+        if let Some(((a, b), across, height)) = body.level_box() {
+            let read = self.rect_section(id, across, height);
+            return self.add_beam(id, e, (a, b), 0.0, read, z1);
+        }
         // An arc beam: an axis on a circular arc and a band between two
         // circles concentric with it, extruded upwards.
         if let Some(ex) = body.sole_extrusion().filter(|e| e.is_level_prism())

@@ -7,6 +7,7 @@
 
 mod attached_walls;
 mod bar_sets;
+mod beam_bodies;
 mod classes;
 mod connections;
 mod curved_elements;
