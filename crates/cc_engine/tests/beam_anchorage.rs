@@ -531,3 +531,44 @@ fn the_typical_reinforcement_takes_the_anchorage() {
     run(&mut s, "rebar_typical", json!({"elements": [d.0]}));
     assert!(s.project().rebar_of(d).all(|(_, r)| r.anchorage.is_none()));
 }
+
+/// Issue 800: a beam that runs across the end is a support as deep as it is
+/// wide; the bars of two beams in line over it lap inside it; and ends with
+/// nothing to anchor in are reported.
+#[test]
+fn bars_anchor_into_the_beam_that_runs_across() {
+    let mut s = session();
+    beam(&mut s, [0.0, 0.0], [5.0, 0.0]);
+    beam(&mut s, [0.0, 4.0], [5.0, 4.0]);
+    let joist = beam(&mut s, [2.5, 0.0], [2.5, 4.0]);
+    // 3.8 m clear, and 0.2 - 0.025 into each: 0.4 - 0.175 = 0.225 left for the legs.
+    let made = run(&mut s, "rebar_create", json!({"host": joist.0, "layout": "bottom", "count": 2, "anchor": true}));
+    assert!(made.get("unanchored").is_none() && made.get("warning").is_none(), "{made}");
+    for bar in bars(&mut s, id(&made)) {
+        let ys = || bar.points.iter().map(|p| p.y);
+        let (lo, hi) = (ys().fold(f64::INFINITY, f64::min), ys().fold(f64::NEG_INFINITY, f64::max));
+        assert!(close(lo, -0.075) && close(hi, 4.075), "{bar:?}");
+        assert_eq!(bar.points.len(), 4);
+        assert!(close(bar.points[0].z - bar.points[1].z, 0.225), "{bar:?}");
+        assert!(close(bar.length(), 4.15 + 2.0 * 0.225), "{}", bar.length());
+    }
+    // Another joist in line on the far side: straight bars, up to the far face less the cover.
+    let next = beam(&mut s, [2.5, 4.0], [2.5, 8.0]);
+    let made = run(&mut s, "rebar_create", json!({"host": next.0, "layout": "bottom", "count": 2, "anchor": true}));
+    // Its other end is free.
+    assert_eq!(made["unanchored"], json!([{"id": made["id"], "ends": ["end"]}]), "{made}");
+    assert!(made["warning"].is_string());
+    for bar in bars(&mut s, id(&made)) {
+        assert_eq!(bar.points.len(), 2, "{bar:?}");
+        assert!(close(bar.points[0].y, 3.925), "{bar:?}");
+    }
+    // A main beam in two pieces that meet at the joist is one support.
+    beam(&mut s, [10.0, 0.0], [12.5, 0.0]);
+    beam(&mut s, [12.5, 0.0], [15.0, 0.0]);
+    let joist = beam(&mut s, [12.5, 0.0], [12.5, 4.0]);
+    let made = run(&mut s, "rebar_create", json!({"host": joist.0, "layout": "top", "count": 2, "anchor": true}));
+    assert_eq!(made["unanchored"][0]["ends"], json!(["end"]), "{made}");
+    for bar in bars(&mut s, id(&made)) {
+        assert!(close(bar.points[1].y, -0.075) && close(bar.points[0].z - bar.points[1].z, -0.225), "{bar:?}");
+    }
+}
