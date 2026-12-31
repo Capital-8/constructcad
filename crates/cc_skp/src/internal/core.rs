@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 use super::build_model::{build_model, definition, resolve_layers};
 use super::bytes::{
@@ -965,7 +966,75 @@ fn emit_buffered_model<V: SkpVisitor + ?Sized>(
 /// annotation-free 2021+ VFF files, and falls back to the buffered path for
 /// classic MFC files (SketchUp 3–2020) and VFF files with `5BCC` dimension or
 /// `55F0` text annotations so callback values stay identical.
+///
+/// The parse runs on its own thread with a [`PARSE_STACK_BYTES`] stack, like
+/// [`full_parse`]; `visitor` is called on the calling thread, so it need not be
+/// `Send`, and the parse waits for each callback before it reads on.
 pub(crate) fn stream_parse<V: SkpVisitor + ?Sized>(
+    data: &[u8],
+    o: &ParseOptions,
+    visitor: &mut V,
+) -> Result<(), SkpParseError> {
+    std::thread::scope(|scope| {
+        let (parts, received) = sync_channel(0);
+        let (go_on, answers) = sync_channel(0);
+        let worker = std::thread::Builder::new()
+            .name("skp-parse".into())
+            .stack_size(PARSE_STACK_BYTES)
+            .spawn_scoped(scope, move || stream_parse_here(data, o, &mut Relay { parts, answers }))
+            .map_err(|e| SkpParseError::new(format!("cannot start the parse thread: {e}")))?;
+        // Moved in here, so a callback that panics drops them and frees the worker.
+        let (received, go_on) = (received, go_on);
+        for part in &received {
+            match part {
+                StreamPart::Header(header) => visitor.on_header(*header)?,
+                StreamPart::Definition(id, definition) => visitor.on_definition(id, *definition)?,
+                StreamPart::Root(root) => visitor.on_root(*root)?,
+            }
+            if go_on.send(()).is_err() {
+                break;
+            }
+        }
+        worker.join().unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+    })
+}
+
+/// One callback of a [`SkpVisitor`], sent from the parse thread to the caller's.
+enum StreamPart {
+    Header(Box<ModelHeader>),
+    Definition(EntityId, Box<crate::model::Definition>),
+    Root(Box<crate::model::Definition>),
+}
+
+/// The visitor of the parse thread: hands each part over and waits until the
+/// caller's visitor has taken it. Fails once the caller has stopped listening.
+struct Relay {
+    parts: SyncSender<StreamPart>,
+    answers: Receiver<()>,
+}
+
+impl Relay {
+    fn hand_over(&self, part: StreamPart) -> Result<(), SkpParseError> {
+        let stopped = || SkpParseError::new("the visitor stopped the parse");
+        self.parts.send(part).map_err(|_| stopped())?;
+        self.answers.recv().map_err(|_| stopped())
+    }
+}
+
+impl SkpVisitor for Relay {
+    fn on_header(&mut self, header: ModelHeader) -> Result<(), SkpParseError> {
+        self.hand_over(StreamPart::Header(Box::new(header)))
+    }
+    fn on_definition(&mut self, id: EntityId, definition: crate::model::Definition) -> Result<(), SkpParseError> {
+        self.hand_over(StreamPart::Definition(id, Box::new(definition)))
+    }
+    fn on_root(&mut self, root: crate::model::Definition) -> Result<(), SkpParseError> {
+        self.hand_over(StreamPart::Root(Box::new(root)))
+    }
+}
+
+/// [`stream_parse`] on the calling thread.
+fn stream_parse_here<V: SkpVisitor + ?Sized>(
     data: &[u8],
     o: &ParseOptions,
     visitor: &mut V,
@@ -976,7 +1045,7 @@ pub(crate) fn stream_parse<V: SkpVisitor + ?Sized>(
     }
     if is_legacy(data) {
         emit_log(o, LogLevel::Debug, "Detected legacy MFC container; routing to legacy walker");
-        let parsed = on_parse_thread(|| parse_legacy(data, o))?;
+        let parsed = parse_legacy(data, o)?;
         return emit_buffered_model(build_model(parsed, o), visitor);
     }
     let Some(off) = zip_offset(data) else {
@@ -1036,7 +1105,7 @@ pub(crate) fn stream_parse<V: SkpVisitor + ?Sized>(
     // annotation-free geometry that dominates large models.
     if has_vff_annotations(&model) {
         drop(model);
-        let parsed = full_parse(data, o)?;
+        let parsed = full_parse_here(data, o)?;
         return emit_buffered_model(build_model(parsed, o), visitor);
     }
 

@@ -63,7 +63,8 @@ pub type ProgressFn = dyn Fn(&ParseProgress) + Send + Sync;
 pub type LogFn = dyn Fn(LogLevel, &str) + Send + Sync;
 
 /// Optional progress and logging callbacks, plus scene-building options.
-/// Callbacks are invoked synchronously on the calling thread.
+/// Callbacks are invoked while the call waits, on the thread that does the work
+/// (a parse has its own).
 #[derive(Clone)]
 pub struct ParseOptions {
     pub progress: Option<Arc<ProgressFn>>,

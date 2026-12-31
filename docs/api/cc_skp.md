@@ -10697,6 +10697,9 @@ borrowed `SpanNode` and dropped right after its callback) for
 annotation-free 2021+ VFF files, and falls back to the buffered path for
 classic MFC files (SketchUp 3–2020) and VFF files with `5BCC` dimension or
 `55F0` text annotations so callback values stay identical.
+The parse runs on its own thread with a `PARSE_STACK_BYTES` stack, like
+`full_parse`; `visitor` is called on the calling thread, so it need not be
+`Send`, and the parse waits for each callback before it reads on.
 
 <a id="mod-cc_skp-internal-geometry"></a>
 
@@ -14184,7 +14187,8 @@ pub struct ParseOptions
 ```
 
 Optional progress and logging callbacks, plus scene-building options.
-Callbacks are invoked synchronously on the calling thread.
+Callbacks are invoked while the call waits, on the thread that does the work
+(a parse has its own).
 
 **Traits:** `Clone`, `Default`, `fmt::Debug`
 
@@ -14443,6 +14447,8 @@ its own IR and release it immediately instead of holding every definition
 in an `SkpModel` at once.
 Returning `Err` from any callback stops the parse immediately and
 `parse_skp_streaming` returns that error; no further callbacks run.
+
+**Implemented by (1):** `cc_skp::internal::core::Relay`
 
 **Required and provided items**
 

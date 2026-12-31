@@ -93,7 +93,14 @@ fn streaming_7c15_nesting_beyond_depth_limit_is_rejected() {
     let def = model_tlv(0x157c, &nested_containers(5_000));
     let model_dat = model_tlv(0x01f9, &model_tlv(0x1770, &model_tlv(0x1771, &def)));
     let skp = vff_with_model_dat(&model_dat);
-    let result = cc_skp::parse_skp_streaming(&skp, &ParseOptions::default(), &mut Noop);
+    // The walk must not depend on the caller's stack: a small one stands for a
+    // platform with larger frames (a debug build on arm64 overflowed 2 MiB).
+    let result = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || cc_skp::parse_skp_streaming(&skp, &ParseOptions::default(), &mut Noop))
+        .unwrap()
+        .join()
+        .unwrap();
     assert!(result.is_err(), "7C15 nesting past MAX_TLV_DEPTH must be rejected by the streaming span walk");
 }
 
