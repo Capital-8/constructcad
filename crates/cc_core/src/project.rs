@@ -1603,7 +1603,10 @@ impl Project {
             ElementKind::Foundation(f) => match f.shape {
                 crate::FoundationShape::Slab { .. } => r.layout.in_slab(),
                 crate::FoundationShape::Strip { .. } => r.layout.fits_strip(),
-                crate::FoundationShape::Pad { .. } => r.layout.fits_cap() && self.pile_cap(h).is_some(),
+                crate::FoundationShape::Pad { .. } => match self.pile_cap(h) {
+                    Some(_) => r.layout.fits_cap(),
+                    None => r.layout.in_pad(),
+                },
             },
             ElementKind::Pile(_) => r.layout.in_pile(),
             ElementKind::Beam(_) | ElementKind::Column(_) => {
@@ -1612,6 +1615,7 @@ impl Project {
                     && !r.layout.in_strip()
                     && !r.layout.in_cap()
                     && !r.layout.in_pile()
+                    && !r.layout.in_pad()
             }
             _ => false,
         })

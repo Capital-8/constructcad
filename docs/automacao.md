@@ -524,6 +524,13 @@ Uma sapata em anel sob uma parede cilíndrica: um tipo de sapata corrida em T in
 {"command": "foundation_slab_create", "args": {"curves": [{"kind": "circle", "center": [0, 0], "radius": 2.5}]}}
 ```
 
+`pad_rebar_create` arma sapatas isoladas (as `pads` indicadas, ou as de um `level` ou do projeto ainda sem armadura): uma malha inferior (`bottom`) nos dois sentidos, por `spacing` ou por `count`, com as pontas dobradas para cima nas laterais por `bend`; uma malha superior opcional (`top`); e `dowels`, os arranques dos pilares apoiados na sapata, ao lado das suas barras verticais, com uma perna (`leg`) sobre a malha e um traspasse (`lap`) acima da base do pilar:
+
+```text
+{"command": "pad_rebar_create", "args": {"level": "Térreo", "type": "Barra Ø 10,0 mm", "cover": 0.05, "bottom": {"spacing": 0.15, "bend": 0.25}, "dowels": {"leg": 0.2, "lap": 0.5}}}
+{"command": "pad_rebar_create", "args": {"pads": [42], "bottom": {"count": 7, "cross_count": 5}, "top": {"spacing": 0.2}, "dowels": false}}
+```
+
 `pile_cap_rebar_create` arma blocos sobre estacas (os `caps` indicados, ou os blocos de um `level` ou do projeto ainda sem armadura), um conjunto por família num só passo de desfazer, dispostos a partir da disposição de cada bloco, de modo que acompanham o seu tipo: barras inferiores `bottom` sobre as estacas (uma faixa de `count` barras entre cada duas estacas de um bloco de três ou quatro estacas, ao longo dos lados do triângulo ou do quadrado e, com `diagonals`, nas diagonais do quadrado; `count` barras ao longo da linha de um bloco de duas estacas ou em linha; uma malha a cada `spacing` num bloco de uma estaca, circular ou anelar), apoiadas nas cabeças das estacas, com as pontas dobradas para cima nas faces laterais por `bend`; uma malha superior `top`; barras de pele `sides` em volta do contorno; e estribos `stirrups` num bloco de duas estacas ou em linha. Cada família recebe os seus valores ou `false`; blocos pequenos demais para o cobrimento voltam em `skipped`. `pile_rebar_create` arma estacas (`piles`, as estacas de `caps`, ou as de um nível ou do projeto ainda sem armadura): `count` barras (ou `spacing`) em volta da seção, de `length` abaixo da cabeça (0: a estaca inteira) até `projection` acima dela, no máximo até o topo do bloco menos o cobrimento, e uma espiral de passo `pitch` (com o comprimento exato da hélice na tabela de dobramento) ou estribos (`transverse`). Um bloco de três estacas e as suas estacas:
 
 ```text

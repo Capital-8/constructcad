@@ -481,6 +481,10 @@ Um piso estrutural (a caixa *Estrutural* nas propriedades) ou um radier mostra a
 - **Emendas**: barras mais longas que `max_length` (padrão 12 m) são emendadas por traspasse `lap`, com as emendas vizinhas defasadas; um anel cortado de barras comerciais vira peças que traspassam a seguinte ao longo do círculo.
 - **Aberturas**: uma laje com aberturas recebe reforço em cada camada: duas barras ao longo de cada lado de cada abertura, passando 40 diâmetros dela, e uma diagonal em cada canto. `trim` muda a quantidade, o espaçamento, a ancoragem e as diagonais, ou desliga o reforço (`false`).
 
+## Armadura de sapatas isoladas
+
+As propriedades de uma sapata isolada mostram a seção *Armadura*. *Armadura típica* dá a ela uma malha inferior, com as pontas dobradas para cima nas laterais, e os arranques do pilar apoiado nela, ao lado das barras verticais do pilar e acompanhando-as; cada conjunto aparece então com a sua quantidade ou espaçamento e um botão *Remover*, e as propriedades de um conjunto selecionado mostram *Dobra das pontas* e, nos arranques, *Traspasse acima da sapata*. `pad_rebar_create` (paleta de comandos) cria também uma malha superior, barras por quantidade e barras de outro tipo ou espaçamento em cada sentido.
+
 ## Armadura de blocos e estacas
 
 As propriedades de um bloco sobre estacas e de uma estaca mostram a seção *Armadura*. *Armadura típica* dá ao bloco barras inferiores sobre as estacas, uma malha superior e barras de pele (e, num bloco de duas estacas ou em linha, estribos), e à estaca barras em volta da seção com espera no bloco e uma espiral (estacas redondas) ou estribos (estacas quadradas); cada conjunto aparece então com a sua quantidade ou espaçamento e um botão *Remover*. *Estrutura → Armadura → Armadura de bloco* e *Armadura de estaca* fazem o mesmo para os blocos e estacas selecionados (as estacas de um bloco selecionado também), ou para os do nível ativo que ainda não têm armadura. `pile_cap_rebar_create` e `pile_rebar_create` (paleta de comandos) definem todo o resto:

@@ -454,6 +454,12 @@ pub fn build_rebar(
                 };
                 crate::cap_rebar::cap_bars(&input, r, d)
             }
+            // A pad footing: its meshes, and the starters of the columns on it.
+            ElementKind::Foundation(f) if matches!(f.shape, cc_core::FoundationShape::Pad { .. }) => {
+                let Some(pad) = crate::pad_rebar::Pad::of(project, host) else { continue };
+                let (layers, starters) = pad_context(project, host, r, d, &main, &stirrup);
+                crate::pad_rebar::pad_bars(&pad, r, d, layers, &starters)
+            }
             // A pile: its bars reach into its cap, at most to the cap's top less the cover.
             ElementKind::Pile(_) => {
                 let Some(g) = piles.get(&r.host) else { continue };
@@ -489,21 +495,8 @@ pub fn build_rebar(
                 }
                 crate::wall_rebar::wall_bars(g, r, d, &context)
             }
-            ElementKind::Column(c) => {
-                let Some(data @ TypeData::Column { section, .. }) = project.element_type(host.type_id).map(|t| &t.data)
-                else {
-                    continue;
-                };
-                let outline = project.type_section(data).map(|s| s.outline.outer).unwrap_or_default();
-                let shape = ColumnShape {
-                    size: section.size(),
-                    round: project.section_is_round(data),
-                    sector: project.type_sector(data),
-                    boxed: is_box(&outline),
-                    outline,
-                };
-                let frame =
-                    ColumnFrame { position: c.position, rotation_deg: c.rotation_deg, z: project.column_span(host, c) };
+            ElementKind::Column(_) => {
+                let Some((shape, frame)) = column_shape(project, host) else { continue };
                 column_bars(&shape, &frame, r, d, ds, main.get(&r.host).copied())
             }
             _ => continue,
@@ -1448,7 +1441,9 @@ fn beam_bars(g: &BeamGeom, height: f64, r: &Rebar, (d, ds): (f64, f64), context:
         | RebarLayout::CapSides { .. }
         | RebarLayout::PileLongitudinal { .. }
         | RebarLayout::PileSpiral { .. }
-        | RebarLayout::PileTies { .. } => Vec::new(),
+        | RebarLayout::PileTies { .. }
+        | RebarLayout::PadMesh { .. }
+        | RebarLayout::PadDowels { .. } => Vec::new(),
         RebarLayout::Stirrups { spacing, hooks } => {
             let inset = cover + d / 2.0;
             let (v, z0, z1) = ((g.half - inset).max(0.0), inset, (height - inset).max(inset));
@@ -1525,6 +1520,89 @@ impl ColumnShape {
         }
         faces::face_bars(&self.faces(inset), &r.faces, count as usize)
     }
+}
+
+/// The section and the place of the column `e`.
+fn column_shape(project: &Project, e: &cc_core::Element) -> Option<(ColumnShape, ColumnFrame)> {
+    let ElementKind::Column(c) = &e.kind else { return None };
+    let data = &project.element_type(e.type_id)?.data;
+    let TypeData::Column { section, .. } = data else { return None };
+    let outline = project.type_section(data).map(|s| s.outline.outer).unwrap_or_default();
+    let shape = ColumnShape {
+        size: section.size(),
+        round: project.section_is_round(data),
+        sector: project.type_sector(data),
+        boxed: is_box(&outline),
+        outline,
+    };
+    Some((shape, ColumnFrame { position: c.position, rotation_deg: c.rotation_deg, z: project.column_span(e, c) }))
+}
+
+/// What the set `r` (bars `d` thick) of the pad footing `host` needs to know:
+/// the pad's other sets, and for starters the bars of the columns on it
+/// (`main`, their first longitudinal sets, and `stirrup`, their thickest).
+fn pad_context(
+    project: &Project,
+    host: &cc_core::Element,
+    r: &Rebar,
+    d: f64,
+    main: &BTreeMap<ElementId, (&Rebar, f64)>,
+    stirrup: &BTreeMap<ElementId, f64>,
+) -> (crate::pad_rebar::PadLayers, Vec<crate::pad_rebar::Starter>) {
+    let own = match r.layout {
+        RebarLayout::PadMesh { top, across, .. } => Some((top, across)),
+        _ => None,
+    };
+    let mut layers = crate::pad_rebar::PadLayers::default();
+    let (mut cover, mut ways) = (0.0_f64, [0.0_f64; 2]);
+    for (e, set) in project.rebar_of(host.id) {
+        let RebarLayout::PadMesh { top, across, bend, .. } = set.layout else { continue };
+        let Some(other) = diameter(project, e) else { continue };
+        if !top {
+            cover = cover.max(set.cover);
+            ways[usize::from(across)] = ways[usize::from(across)].max(other);
+        }
+        if own.is_some_and(|(t, _)| t == top) {
+            if !across {
+                layers.first = layers.first.max(other);
+            }
+            if bend > 0.0 && own.is_some_and(|(_, a)| a != across) {
+                layers.legs = layers.legs.max(other);
+            }
+        }
+    }
+    if ways != [0.0; 2] {
+        layers.mesh = cover + ways[0] + ways[1];
+    }
+    let RebarLayout::PadDowels { count, cover, .. } = r.layout else { return (layers, Vec::new()) };
+    let mut starters = Vec::new();
+    for id in crate::pad_rebar::columns_on(project, host) {
+        let Some((shape, frame)) = project.element(id).and_then(|e| column_shape(project, e)) else { continue };
+        let ds = stirrup.get(&id).copied().unwrap_or(0.0);
+        // Beside each of the column's bars, towards the middle of the section.
+        let beside = main.get(&id).map(|(set, dm)| (shape.bars(set, *dm, ds), (dm + d) / 2.0));
+        let (bars, inward) = match beside {
+            Some((bars, by)) if !bars.is_empty() && (count == 0 || count as usize == bars.len()) => (bars, by),
+            _ => {
+                let count = if count > 0 {
+                    count
+                } else if shape.round {
+                    6
+                } else {
+                    4
+                };
+                let layout = RebarLayout::Longitudinal { face: BarFace::Perimeter, count };
+                (shape.bars(&Rebar::new(id, layout, cover), d, ds), 0.0)
+            }
+        };
+        let rot = DVec2::from_angle(frame.rotation_deg.to_radians());
+        starters.extend(bars.iter().take(MAX_BARS).map(|b| crate::pad_rebar::Starter {
+            at: frame.position + rot.rotate(b.at + b.inward * inward),
+            out: -rot.rotate(b.inward),
+            base: frame.z.0,
+        }));
+    }
+    (layers, starters)
 }
 
 /// The faces of a column type's section `inset` inside it, in the order
@@ -1707,7 +1785,9 @@ fn column_bars(
         | RebarLayout::CapSides { .. }
         | RebarLayout::PileLongitudinal { .. }
         | RebarLayout::PileSpiral { .. }
-        | RebarLayout::PileTies { .. } => Vec::new(),
+        | RebarLayout::PileTies { .. }
+        | RebarLayout::PadMesh { .. }
+        | RebarLayout::PadDowels { .. } => Vec::new(),
         RebarLayout::Stirrups { spacing, hooks } => {
             let inset = r.cover + d / 2.0;
             let hooks = hooks.and_then(|h| LoopHooks::of(&h, d));

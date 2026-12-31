@@ -194,7 +194,7 @@ fn cut(points: &[DVec3], from: f64, to: f64) -> Vec<DVec3> {
 
 /// Bars along the polylines `lines` (each its developed bar, legs and run),
 /// cut by the set's splices where longer than the stock.
-fn spliced(r: &Rebar, lines: Vec<Vec<DVec3>>) -> Vec<Bar> {
+pub(crate) fn spliced(r: &Rebar, lines: Vec<Vec<DVec3>>) -> Vec<Bar> {
     let mut bars = Vec::new();
     for (index, points) in lines.into_iter().enumerate() {
         let length: f64 = points.windows(2).map(|w| w[0].distance(w[1])).sum();

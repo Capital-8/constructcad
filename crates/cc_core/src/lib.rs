@@ -138,8 +138,8 @@ pub use element::{
     AnchorHook, Anchorage, BarEnd, BarFace, BaseSupport, Beam, BeamLateral, BeamVertical, Ceiling, Column, Component,
     Dimension, DimensionKind, Element, ElementKind, FaceBars, Floor, Foundation, FoundationShape, Grid, Hosted, Leader,
     LeaderSymbol, LocationLine, Railing, Ramp, Rebar, RebarLayout, Roof, RoofShape, Room, RoomSeparator, ShapedRebar,
-    SpacingZone, Splice, Stagger, Stair, StirrupHooks, TextNote, Wall, WallSide, WallTop, pile_bars, slab_bars,
-    wall_bars,
+    SpacingZone, Splice, Stagger, Stair, StirrupHooks, TextNote, Wall, WallSide, WallTop, pad_bars, pile_bars,
+    slab_bars, wall_bars,
 };
 pub use fill_pattern::{FillPattern, FillPatternKind, PatternLine};
 pub use graphics::{

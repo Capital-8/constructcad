@@ -85,6 +85,7 @@ mod niche;
 mod nudge;
 mod obj;
 mod pad;
+mod pad_rebar;
 mod phases;
 mod pile_rebar;
 mod piles;

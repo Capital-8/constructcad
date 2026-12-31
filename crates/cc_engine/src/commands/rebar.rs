@@ -852,6 +852,7 @@ enum HostKind {
     Wall,
     Strip,
     PileCap,
+    Pad,
     Pile,
 }
 
@@ -861,6 +862,7 @@ fn host_kind(p: &Project, e: &cc_core::Element) -> Option<HostKind> {
     match &e.kind {
         ElementKind::Pile(_) => Some(HostKind::Pile),
         ElementKind::Foundation(_) if p.pile_cap(e).is_some() => Some(HostKind::PileCap),
+        ElementKind::Foundation(f) if matches!(f.shape, cc_core::FoundationShape::Pad { .. }) => Some(HostKind::Pad),
         ElementKind::Column(_) => Some(HostKind::Column),
         ElementKind::Beam(_) => Some(HostKind::Beam),
         ElementKind::Wall(_) => Some(HostKind::Wall),
@@ -899,8 +901,8 @@ fn same_section(p: &Project, a: &cc_core::Element, b: &cc_core::Element) -> bool
 
 /// Copy the reinforcement sets of one host (all, or those of `sets`) to other
 /// hosts of the same kind and section in one step: columns and beams of the
-/// same type or of types with the same section, walls, strip footings, pile
-/// caps and piles of the same type. Each copy keeps its bar type, layout, cover, splices,
+/// same type or of types with the same section, walls, strip and pad footings,
+/// pile caps and piles of the same type. Each copy keeps its bar type, layout, cover, splices,
 /// partition and hand-given mark. Floors and slab foundations, whose sets keep
 /// plan points, are not copied. With `replace`, each target's own sets go
 /// first. Nothing is changed when a target does not match. Returns the
@@ -908,7 +910,7 @@ fn same_section(p: &Project, a: &cc_core::Element, b: &cc_core::Element) -> bool
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct RebarCopy {
-    /// The host whose sets are copied: a column, beam, wall, strip footing, pile cap or pile.
+    /// The host whose sets are copied: a column, beam, wall, strip or pad footing, pile cap or pile.
     pub from: u64,
     /// The hosts that receive them.
     pub to: Vec<u64>,
@@ -929,7 +931,7 @@ impl Command for RebarCopy {
         let source = p.element(from).ok_or_else(|| EngineError::not_found("host"))?;
         let kind = host_kind(p, source).ok_or_else(|| {
             EngineError::invalid(
-                "copy from a column, beam, wall, strip footing, pile cap or pile (sets of floors and slab foundations keep plan points)",
+                "copy from a column, beam, wall, strip or pad footing, pile cap or pile (sets of floors and slab foundations keep plan points)",
             )
         })?;
         let own: Vec<ElementId> = p.rebar_of(from).map(|(e, _)| e.id).collect();

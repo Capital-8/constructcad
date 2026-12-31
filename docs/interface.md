@@ -481,6 +481,10 @@ A structural floor (the *Structural* checkbox of its properties) or a foundation
 - **Splices**: bars longer than `max_length` (default 12 m) are lap spliced by `lap`, neighbouring splices staggered; a ring cut from stock is pieces that each lap the next around it.
 - **Openings**: a slab with openings gets trimming bars in each layer: two bars along each side of every opening, reaching 40 bar diameters past it, and a diagonal across each corner. `trim` changes the count, spacing, anchorage and diagonals, or turns them off (`false`).
 
+## Pad footing reinforcement
+
+A pad footing's properties show a *Reinforcement* section. *Typical Reinforcement* gives it a bottom mesh, its ends turned up the sides, and the starters of the column that stands on it, beside the column's vertical bars and following them; each set is then listed with its count or spacing and a *Remove* button, and a selected set's properties show its *Bent Ends* and, for starters, the *Lap above the Footing*. `pad_rebar_create` (command palette) also gives a top mesh, bars by number, and bars of another type or spacing in each direction.
+
 ## Pile cap and pile reinforcement
 
 A pile cap's and a pile's properties show a *Reinforcement* section. *Typical Reinforcement* gives a cap bottom bars over its piles, a top mesh and side bars (and, in a cap of two piles or of a line, stirrups), and a pile bars around its section projecting into the cap and a spiral (round piles) or ties (square piles); each set is then listed with its count or spacing and a *Remove* button. *Structure → Reinforcement → Pile Cap Reinforcement* and *Pile Reinforcement* do the same for the selected caps and piles (a selected cap's piles too), or for those of the active level that have none. `pile_cap_rebar_create` and `pile_rebar_create` (command palette) set everything else:

@@ -39,6 +39,7 @@ fn spacing(project: &Project, set: ElementId) -> Option<Spacing> {
         | RebarLayout::CapTop { spacing, .. }
         | RebarLayout::PileTies { spacing, .. }
         | RebarLayout::PileSpiral { pitch: spacing, .. } => Some(Spacing::One(*spacing)),
+        RebarLayout::PadMesh { spacing, count: 0, .. } => Some(Spacing::One(*spacing)),
         RebarLayout::SlabTrim { spacing, count, .. } if *count > 1 => Some(Spacing::One(*spacing)),
         RebarLayout::WallHorizontal { zones, .. } => {
             let first = zones.first()?.spacing;

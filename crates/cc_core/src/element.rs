@@ -1824,6 +1824,43 @@ pub enum RebarLayout {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hooks: Option<StirrupHooks>,
     },
+    /// The bars of a pad footing's bottom (or `top`) mesh in one direction,
+    /// along its width, or `across` that (along its length) inside the
+    /// others: `count` of them evenly spread, or with a count of 0 as many
+    /// as keep them at most `spacing` apart. Their ends turn up (a top bar's
+    /// down) by `bend`, at most to the other face less the cover.
+    PadMesh {
+        top: bool,
+        #[serde(default)]
+        across: bool,
+        #[serde(default)]
+        count: u32,
+        spacing: f64,
+        #[serde(default)]
+        bend: f64,
+    },
+    /// The starters (dowels) of the columns standing on a pad footing: a leg
+    /// `leg` long on the bottom mesh, turned out of the column, then up to
+    /// `lap` above the column's base. One beside each vertical bar of a
+    /// column with reinforcement, or `count` around its section, `cover`
+    /// inside its faces (a count of 0: four, six in a round column).
+    PadDowels {
+        #[serde(default)]
+        count: u32,
+        leg: f64,
+        lap: f64,
+        cover: f64,
+    },
+}
+
+/// Limits of the reinforcement of pad footings.
+pub mod pad_bars {
+    /// Most mesh bars one way.
+    pub const MAX_BARS: u32 = 1000;
+    /// Most starters of a column.
+    pub const MAX_DOWELS: u32 = 200;
+    /// Longest leg or lap, meters.
+    pub const MAX_LENGTH: f64 = 10.0;
 }
 
 /// Limits of the reinforcement of pile caps and piles.
@@ -1901,7 +1938,13 @@ impl RebarLayout {
                 | RebarLayout::CapSides { .. }
                 | RebarLayout::PileSpiral { .. }
                 | RebarLayout::PileTies { .. }
+                | RebarLayout::PadDowels { .. }
         )
+    }
+
+    /// Whether the set reinforces a pad footing (one that is no pile cap).
+    pub fn in_pad(&self) -> bool {
+        matches!(self, RebarLayout::PadMesh { .. } | RebarLayout::PadDowels { .. })
     }
 
     /// Whether the set is one of a pile cap's own (bottom, top or side bars).
@@ -1983,6 +2026,7 @@ impl RebarLayout {
         let spaced = |s: f64| s.is_finite() && s >= wall_bars::MIN_SPACING;
         let bend_ok = |v: f64| v.is_finite() && (0.0..=pile_bars::MAX_BEND).contains(&v);
         let length_ok = |v: f64| v.is_finite() && (0.0..=pile_bars::MAX_LENGTH).contains(&v);
+        let pad_length = |v: f64| v.is_finite() && (0.0..=pad_bars::MAX_LENGTH).contains(&v);
         match self {
             RebarLayout::Longitudinal { count, .. } => (1..=200).contains(count),
             RebarLayout::Stirrups { spacing, hooks } => spaced(*spacing) && hooks.is_none_or(|h| h.is_valid()),
@@ -2049,6 +2093,12 @@ impl RebarLayout {
             }
             RebarLayout::PileTies { spacing, length, hooks } => {
                 spaced(*spacing) && length_ok(*length) && hooks.is_none_or(|h| h.is_valid())
+            }
+            RebarLayout::PadMesh { count, spacing, bend, .. } => {
+                *count <= pad_bars::MAX_BARS && spaced(*spacing) && pad_length(*bend)
+            }
+            RebarLayout::PadDowels { count, leg, lap, cover } => {
+                *count <= pad_bars::MAX_DOWELS && [leg, lap, cover].into_iter().all(|v| pad_length(*v))
             }
         }
     }
