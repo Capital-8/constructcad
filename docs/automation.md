@@ -473,6 +473,14 @@ With `anchor` a beam's top, bottom and side bars run on into the columns and pil
 {"command": "rebar_create", "args": {"host": 42, "layout": "top", "anchor": 50, "anchor_hook": "down"}}
 ```
 
+`start` and `end`, meters along the beam from the start of its axis, limit a set to a stretch: extra bars at midspan, bars over an inner support that run into both spans (a `start` below zero, or an `end` past the beam's length, where another beam carries on in line), stirrups by zones. Bars that stop inside the span are straight, or end in a leg of `span_hook`. Sets on one face go side by side, and in the next layer where they do not fit:
+
+```text
+{"command": "rebar_create", "args": {"host": 42, "layout": "bottom", "count": 1, "start": 1.25, "end": 3.75}}
+{"command": "rebar_create", "args": {"host": 43, "layout": "top", "count": 2, "start": -1.2, "end": 1.2}}
+{"command": "rebar_create", "args": {"host": 42, "layout": "stirrups", "spacing": 0.10, "end": 1.2}}
+```
+
 A column that continues a cylindrical wall has an `annular_sector` profile; `rebar_create` then takes its bars face by face (the faces are listed, in order, in the column's `derived.faces`), ties that follow the outline, cross-ties and lifts:
 
 ```text
@@ -520,6 +528,13 @@ A ring footing under a cylindrical wall: an inverted-T strip type, an arc strip,
 {"command": "strip_footing_create", "args": {"start": [3, 0], "end": [-3, 0], "bulge": 1}}
 {"command": "strip_rebar_create", "args": {"strips": [42], "transverse_spacing": 0.20, "longitudinal_spacing": 0.20, "beam": {"top": 3, "sides": 1, "stirrups": 0.15}}}
 {"command": "foundation_slab_create", "args": {"curves": [{"kind": "circle", "center": [0, 0], "radius": 2.5}]}}
+```
+
+`pad_rebar_create` reinforces pad footings (the given `pads`, or those of a `level` or of the project that have no reinforcement yet): a `bottom` mesh both ways, by `spacing` or by `count`, its ends turned up the sides by `bend`; an optional `top` mesh; and `dowels`, the starters of the columns standing on the footing, beside their vertical bars, with a `leg` on the mesh and a `lap` above the column's base:
+
+```text
+{"command": "pad_rebar_create", "args": {"level": "Térreo", "type": "Barra Ø 10,0 mm", "cover": 0.05, "bottom": {"spacing": 0.15, "bend": 0.25}, "dowels": {"leg": 0.2, "lap": 0.5}}}
+{"command": "pad_rebar_create", "args": {"pads": [42], "bottom": {"count": 7, "cross_count": 5}, "top": {"spacing": 0.2}, "dowels": false}}
 ```
 
 `pile_cap_rebar_create` reinforces pile caps (the given `caps`, or the caps of a `level` or of the project that have no reinforcement yet), one set per family in one undo step, laid out from each cap's layout so that they follow its type: `bottom` bars over the piles (a band of `count` bars between each two piles of a three- or four-pile cap, along the sides of the triangle or the square, and with `diagonals` across a square's diagonals; `count` bars along the line of a two-pile or line cap; a mesh `spacing` apart in a single-pile, round or ring cap), lying on the piles' heads, their ends bent up the side faces by `bend`; a `top` mesh; `sides` loops around the outline; and `stirrups` across a two-pile or line cap. Each family takes its values or `false`; caps too small for the cover come back in `skipped`. `pile_rebar_create` reinforces piles (`piles`, the piles of `caps`, or those of a level or of the project without reinforcement): `count` bars (or `spacing`) around the section from `length` below the head (0: the whole pile) up to `projection` above it, at most to the cap's top less the cover, and a spiral of `pitch` (its exact coil length in the bending schedule) or ties (`transverse`). A three-pile cap and its piles:

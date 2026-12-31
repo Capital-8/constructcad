@@ -54,6 +54,7 @@ pub mod mep;
 pub mod modify;
 pub mod niche;
 pub mod pad;
+pub mod pad_rebar;
 pub mod paint;
 pub mod parameters;
 pub mod phases;

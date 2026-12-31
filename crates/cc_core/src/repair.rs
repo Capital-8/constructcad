@@ -852,6 +852,16 @@ impl Project {
                 repairs += 1;
             }
         }
+        // A stretch of the beam out of range, or on a set that is not a beam's: the whole beam.
+        for e in self.elements.values_mut() {
+            if let ElementKind::Rebar(r) = &mut e.kind
+                && !(r.is_whole() && r.span_hook == 0.0)
+                && !(beams.contains(&r.host) && r.extent_is_valid())
+            {
+                (r.start, r.end, r.span_hook) = (None, None, 0.0);
+                repairs += 1;
+            }
+        }
         // Stirrup legs out of range, or on a set that is not a beam's stirrups: two.
         let strips: std::collections::HashSet<crate::ElementId> = self
             .elements

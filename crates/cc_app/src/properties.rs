@@ -937,10 +937,8 @@ fn element_props(ui: &mut Ui, state: &mut AppState, id: ElementId) {
                     readonly_row(ui, &t!("col-pile-count"), piles.to_string());
                 }
             });
-            // A foundation slab takes a mesh, like a floor; a strip and a pile cap their own bars.
-            if !matches!(f.shape, cc_core::FoundationShape::Pad { .. }) || state.project().pile_cap(&el).is_some() {
-                reinforcement(ui, state, id);
-            }
+            // A foundation slab takes a mesh, like a floor; a strip, a pad and a pile cap their own bars.
+            reinforcement(ui, state, id);
         }
         ElementKind::Stair(st) => {
             section(ui, "constraints", t!("section-constraints"), |ui| {
@@ -2693,8 +2691,9 @@ fn rebar_layout_row(ui: &mut Ui, state: &mut AppState, id: ElementId, label: &st
             });
         }
         // ...its bottom bars by the bars in a band, a pile's bars by their count around it.
-        L::CapBottom { count, .. } | L::PileLongitudinal { count, .. } if count > 0 => {
+        L::CapBottom { count, .. } | L::PileLongitudinal { count, .. } | L::PadMesh { count, .. } if count > 0 => {
             let most = match layout {
+                L::PadMesh { .. } => cc_core::pad_bars::MAX_BARS,
                 L::CapBottom { .. } => cc_core::pile_bars::MAX_BAND,
                 _ => cc_core::pile_bars::MAX_AROUND,
             };
@@ -2703,7 +2702,8 @@ fn rebar_layout_row(ui: &mut Ui, state: &mut AppState, id: ElementId, label: &st
             if r.changed() {
                 modify(state, id, "rebar-count", |e| {
                     if let ElementKind::Rebar(x) = &mut e.kind
-                        && let L::CapBottom { count, .. } | L::PileLongitudinal { count, .. } = &mut x.layout
+                        && let L::CapBottom { count, .. } | L::PileLongitudinal { count, .. } | L::PadMesh { count, .. } =
+                            &mut x.layout
                     {
                         *count = n;
                     }
@@ -2711,14 +2711,24 @@ fn rebar_layout_row(ui: &mut Ui, state: &mut AppState, id: ElementId, label: &st
             }
             finish(state, &r);
         }
-        L::CapBottom { spacing, .. } | L::PileLongitudinal { spacing, .. } => {
+        L::CapBottom { spacing, .. } | L::PileLongitudinal { spacing, .. } | L::PadMesh { spacing, .. } => {
             length_row(ui, state, label, id, "rebar-spacing", spacing, |e, v| {
                 if let ElementKind::Rebar(x) = &mut e.kind
-                    && let L::CapBottom { spacing, .. } | L::PileLongitudinal { spacing, .. } = &mut x.layout
+                    && let L::CapBottom { spacing, .. }
+                    | L::PileLongitudinal { spacing, .. }
+                    | L::PadMesh { spacing, .. } = &mut x.layout
                 {
                     *spacing = v.max(cc_core::wall_bars::MIN_SPACING);
                 }
             });
+        }
+        // A pad's starters by the bars of its columns, unless a count is given.
+        L::PadDowels { count, .. } => {
+            let count = match (count, state.session.geom().rebar.get(&id)) {
+                (0, Some(set)) => set.count(),
+                (n, _) => n as usize,
+            };
+            readonly_row(ui, label, format!("{count} ×"));
         }
         L::Longitudinal { count, .. } => {
             let mut n = count;
@@ -2800,6 +2810,11 @@ fn rebar_role(layout: &cc_core::RebarLayout) -> String {
         cc_core::RebarLayout::PileLongitudinal { .. } => t!("bars-perimeter"),
         cc_core::RebarLayout::PileSpiral { .. } => t!("bars-pile-spiral"),
         cc_core::RebarLayout::PileTies { .. } => t!("bars-stirrups"),
+        cc_core::RebarLayout::PadMesh { top, across, .. } => {
+            let way = if *across { t!("bars-strip-transverse") } else { t!("bars-strip-longitudinal") };
+            format!("{way} · {}", slab_layer(*top))
+        }
+        cc_core::RebarLayout::PadDowels { .. } => t!("bars-dowels"),
     }
 }
 
@@ -2837,10 +2852,20 @@ fn reinforcement(ui: &mut Ui, state: &mut AppState, host: ElementId) {
             );
             let cap = state.project().is_pile_cap(host);
             let pile = matches!(&kind, Some(ElementKind::Pile(_)));
-            let slab = !strip && !cap && matches!(&kind, Some(ElementKind::Floor(_) | ElementKind::Foundation(_)));
+            let pad = !cap
+                && matches!(
+                    &kind,
+                    Some(ElementKind::Foundation(f)) if matches!(f.shape, cc_core::FoundationShape::Pad { .. })
+                );
+            let slab =
+                !strip && !cap && !pad && matches!(&kind, Some(ElementKind::Floor(_) | ElementKind::Foundation(_)));
             if cap {
                 let command =
                     cc_engine::commands::pile_rebar::PileCapRebarCreate { caps: vec![host.0], ..Default::default() };
+                crate::actions::run_command(state, command);
+            } else if pad {
+                let command =
+                    cc_engine::commands::pad_rebar::PadRebarCreate { pads: vec![host.0], ..Default::default() };
                 crate::actions::run_command(state, command);
             } else if pile {
                 let command =
@@ -2937,6 +2962,9 @@ fn rebar_props(ui: &mut Ui, state: &mut AppState, el: &Element, r: &cc_core::Reb
             let sides = matches!(r.layout, cc_core::RebarLayout::Sides { .. });
             anchorage_rows(ui, state, id, r.anchorage, sides);
         }
+        if beam {
+            beam_stretch_rows(ui, state, id, r);
+        }
         // A column's vertical bars cut in lifts may splice every other bar higher.
         let column = matches!(state.project().element(r.host).map(|h| &h.kind), Some(ElementKind::Column(_)));
         if column
@@ -2975,10 +3003,26 @@ fn pile_rebar_rows(ui: &mut Ui, state: &mut AppState, id: ElementId, layout: &cc
         }
     }
     match *layout {
-        L::CapBottom { bend, .. } | L::CapTop { bend, .. } => {
+        L::PadDowels { leg, lap, .. } => {
+            length_row(ui, state, &t!("prop-rebar-bend"), id, "rebar-bend", leg, |e, v| {
+                if let ElementKind::Rebar(x) = &mut e.kind
+                    && let L::PadDowels { leg, .. } = &mut x.layout
+                {
+                    *leg = v.clamp(0.0, cc_core::pad_bars::MAX_LENGTH);
+                }
+            });
+            length_row(ui, state, &t!("prop-rebar-dowel-lap"), id, "rebar-lap", lap, |e, v| {
+                if let ElementKind::Rebar(x) = &mut e.kind
+                    && let L::PadDowels { lap, .. } = &mut x.layout
+                {
+                    *lap = v.clamp(0.0, cc_core::pad_bars::MAX_LENGTH);
+                }
+            });
+        }
+        L::CapBottom { bend, .. } | L::CapTop { bend, .. } | L::PadMesh { bend, .. } => {
             length_row(ui, state, &t!("prop-rebar-bend"), id, "rebar-bend", bend, |e, v| {
                 if let ElementKind::Rebar(x) = &mut e.kind
-                    && let L::CapBottom { bend, .. } | L::CapTop { bend, .. } = &mut x.layout
+                    && let L::CapBottom { bend, .. } | L::CapTop { bend, .. } | L::PadMesh { bend, .. } = &mut x.layout
                 {
                     *bend = v.clamp(0.0, cc_core::pile_bars::MAX_BEND);
                 }
@@ -3048,6 +3092,47 @@ fn anchorage_rows(
     });
     if hook != a.hook {
         set(state, Some(Anchorage { hook, ..a }));
+    }
+}
+
+/// The stretch of its beam a set covers: the whole beam, or from a start to
+/// an end measured along it, and the leg its bars end in inside the span.
+fn beam_stretch_rows(ui: &mut Ui, state: &mut AppState, id: ElementId, r: &cc_core::Rebar) {
+    let Some(length) = state.session.geom().beams.get(&r.host).map(|g| g.length * g.stretch()) else { return };
+    let mut on = !r.is_whole();
+    let resp = row(ui, &t!("prop-rebar-stretch"), |ui| crate::table::checkbox(ui, &mut on))
+        .on_hover_text(t!("tip-rebar-stretch"));
+    if resp.changed() {
+        crate::engine_edit::element(state, id, None, |e| {
+            if let ElementKind::Rebar(x) = &mut e.kind {
+                // The middle half of the span to start with.
+                (x.start, x.end) = if on { (Some(length * 0.25), Some(length * 0.75)) } else { (None, None) };
+                x.span_hook = 0.0;
+            }
+        });
+        return;
+    }
+    if r.is_whole() {
+        return;
+    }
+    let (start, end) = (r.start.unwrap_or(0.0), r.end.unwrap_or(length));
+    let least = cc_core::Rebar::MIN_REACH;
+    length_row(ui, state, &t!("prop-rebar-start"), id, "rebar-start", start, move |e, v| {
+        if let ElementKind::Rebar(x) = &mut e.kind {
+            x.start = Some(v.clamp(-cc_core::Rebar::MAX_REACH, end - least));
+        }
+    });
+    length_row(ui, state, &t!("prop-rebar-end"), id, "rebar-end", end, move |e, v| {
+        if let ElementKind::Rebar(x) = &mut e.kind {
+            x.end = Some(v.clamp(start + least, cc_core::Rebar::MAX_REACH));
+        }
+    });
+    if matches!(r.layout, cc_core::RebarLayout::Longitudinal { .. }) {
+        length_row(ui, state, &t!("prop-rebar-span-hook"), id, "rebar-span-hook", r.span_hook, |e, v| {
+            if let ElementKind::Rebar(x) = &mut e.kind {
+                x.span_hook = v.clamp(0.0, cc_core::BarEnd::MAX_LEG);
+            }
+        });
     }
 }
 

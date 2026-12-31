@@ -1708,6 +1708,8 @@ impl<'a> Exporter<'a> {
                     | cc_core::RebarLayout::StripLongitudinal { .. }
                     | cc_core::RebarLayout::CapBottom { .. }
                     | cc_core::RebarLayout::CapTop { .. }
+                    | cc_core::RebarLayout::PadMesh { .. }
+                    | cc_core::RebarLayout::PadDowels { .. }
                     | cc_core::RebarLayout::PileLongitudinal { .. } => ("MAIN", &[][..]),
                     cc_core::RebarLayout::Sides { .. }
                     | cc_core::RebarLayout::SlabTrim { .. }

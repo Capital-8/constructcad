@@ -443,6 +443,7 @@ A ferramenta *Viga* tem dois modos na barra de opções, como a de parede: *Linh
 - **Barras de pele**: *Adicionar barras de pele* põe uma barra em cada face lateral, à meia altura; `rebar_create` com o layout `sides` aceita um `count` por face, ou um `spacing` que põe quantas barras forem necessárias para mantê-las a essa distância ao longo da altura.
 - **Emendas por traspasse**: uma barra ao longo de uma viga mais comprida que a barra comercial (12 m, ou 40' em projetos imperiais) é feita do menor número de peças iguais, com traspasse de 40 diâmetros, e as emendas de barras vizinhas ficam defasadas de meia peça. `rebar_create` aceita `max_length` (0 mantém barras inteiras) e `lap`. As tabelas contam e medem as peças.
 - **Ancoragem nos apoios**: *Ancorar nos apoios*, nas propriedades das barras superiores, inferiores ou de pele de uma viga, faz com que elas continuem para dentro dos pilares e blocos de coroamento em que a viga se apoia, até a face oposta do apoio menos o cobrimento e no máximo 40 diâmetros da barra (`rebar_create` `anchor` aceita outro comprimento). *Gancho de ancoragem* (nenhum, para baixo, para cima ou automático: barras superiores para baixo, inferiores para cima) dobra as barras superiores e inferiores a 90° onde o apoio é raso demais para o comprimento reto. Entre duas vigas alinhadas, as barras das duas se traspassam dentro do apoio. A ancoragem entra no comprimento das barras.
+- **Trecho da viga**: *Trecho da viga*, nas propriedades de um conjunto de uma viga, limita-o a um trecho entre *Início* e *Fim*, medidos ao longo da viga a partir do início do eixo: barras inferiores extras no meio do vão, barras superiores sobre um apoio ou estribos mais próximos perto das pontas. Uma barra que termina dentro do vão é reta, ou dobra com *Gancho no vão*. Um início abaixo de zero, ou um fim além do comprimento da viga, leva as barras por cima de um apoio interno até a viga alinhada com ela. Conjuntos na mesma face ficam lado a lado e, onde não cabem, na camada seguinte.
 
 ## Seções de pilares e sua armadura
 
@@ -479,6 +480,10 @@ Um piso estrutural (a caixa *Estrutural* nas propriedades) ou um radier mostra a
 - **Pontas na borda**: `hook` dobra as pontas das barras da malha na borda da laje: para o meio da laje quando positivo (para baixo nas superiores, para cima nas inferiores), para fora quando negativo (para dentro da parede acima ou abaixo).
 - **Emendas**: barras mais longas que `max_length` (padrão 12 m) são emendadas por traspasse `lap`, com as emendas vizinhas defasadas; um anel cortado de barras comerciais vira peças que traspassam a seguinte ao longo do círculo.
 - **Aberturas**: uma laje com aberturas recebe reforço em cada camada: duas barras ao longo de cada lado de cada abertura, passando 40 diâmetros dela, e uma diagonal em cada canto. `trim` muda a quantidade, o espaçamento, a ancoragem e as diagonais, ou desliga o reforço (`false`).
+
+## Armadura de sapatas isoladas
+
+As propriedades de uma sapata isolada mostram a seção *Armadura*. *Armadura típica* dá a ela uma malha inferior, com as pontas dobradas para cima nas laterais, e os arranques do pilar apoiado nela, ao lado das barras verticais do pilar e acompanhando-as; cada conjunto aparece então com a sua quantidade ou espaçamento e um botão *Remover*, e as propriedades de um conjunto selecionado mostram *Dobra das pontas* e, nos arranques, *Traspasse acima da sapata*. `pad_rebar_create` (paleta de comandos) cria também uma malha superior, barras por quantidade e barras de outro tipo ou espaçamento em cada sentido.
 
 ## Armadura de blocos e estacas
 

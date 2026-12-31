@@ -443,6 +443,7 @@ The *Beam* tool has two modes in the options bar, as the wall tool has: *Line* d
 - **Side bars**: *Add side bars* puts one bar on each side face at mid height; `rebar_create` with the `sides` layout takes a `count` per face, or a `spacing` that puts as many as keep them that far apart over the height.
 - **Lap splices**: a bar along a beam longer than the stock length (12 m, or 40' in imperial projects) is made of the fewest equal pieces, lapping by 40 bar diameters, and the splices of neighbouring bars are staggered by half a piece. `rebar_create` takes `max_length` (0 keeps whole bars) and `lap`. Schedules count and measure the pieces.
 - **Anchorage into supports**: *Anchor into Supports* in the properties of a beam's top, bottom or side bars runs them on into the columns and pile caps the beam frames into, up to the support's far face less the cover and at most 40 bar diameters (`rebar_create` `anchor` takes another length). *Anchorage Hook* (none, down, up or automatic: top bars down, bottom bars up) bends top and bottom bars by 90° where the support is too shallow for the straight length. Between two beams in line, the bars of both lap inside the support. The anchorage counts in the bars' length.
+- **Part of the beam**: *Part of the Beam* in the properties of a beam's set limits it to a stretch between *Start* and *End*, measured along the beam from the start of its axis: extra bottom bars at midspan, top bars over a support, or stirrups closer near the ends. A bar that stops inside the span is straight, or bends by *Hook in the Span*. A start below zero, or an end past the beam's length, runs the bars on over an inner support into the beam in line with it. Sets on the same face go side by side, and in the next layer where they do not fit.
 
 ## Column sections and their reinforcement
 
@@ -479,6 +480,10 @@ A structural floor (the *Structural* checkbox of its properties) or a foundation
 - **Edge ends**: `hook` bends the ends of mesh bars at the slab's edge: towards the middle of the slab when positive (down for top bars, up for bottom ones), out of it when negative (into the wall above or below).
 - **Splices**: bars longer than `max_length` (default 12 m) are lap spliced by `lap`, neighbouring splices staggered; a ring cut from stock is pieces that each lap the next around it.
 - **Openings**: a slab with openings gets trimming bars in each layer: two bars along each side of every opening, reaching 40 bar diameters past it, and a diagonal across each corner. `trim` changes the count, spacing, anchorage and diagonals, or turns them off (`false`).
+
+## Pad footing reinforcement
+
+A pad footing's properties show a *Reinforcement* section. *Typical Reinforcement* gives it a bottom mesh, its ends turned up the sides, and the starters of the column that stands on it, beside the column's vertical bars and following them; each set is then listed with its count or spacing and a *Remove* button, and a selected set's properties show its *Bent Ends* and, for starters, the *Lap above the Footing*. `pad_rebar_create` (command palette) also gives a top mesh, bars by number, and bars of another type or spacing in each direction.
 
 ## Pile cap and pile reinforcement
 

@@ -357,6 +357,16 @@ pub(crate) fn splice(
 /// A beam that runs across the end is a support too, as deep as it is wide.
 /// Ends that frame into nothing the bars can run into are listed in
 /// `unanchored`, with a `warning`.
+///
+/// `start` and `end` limit a beam's set to a stretch of the beam: extra
+/// bottom bars at midspan, extra top bars over the supports, stirrups closer
+/// near the ends. A bar that stops inside the span is straight there, or
+/// ends in a leg of `span_hook`; an end over a support is as the whole
+/// beam's (`anchor` applies). A `start` below zero, or an `end` past the
+/// beam's length, runs top, bottom and side bars on over an inner support
+/// into the beam that carries on in line. Sets on one face share it: the
+/// first runs as if alone, the bars of the next go between those already
+/// there, or in the next layer where they do not fit.
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct RebarCreate {
@@ -405,6 +415,19 @@ pub struct RebarCreate {
     /// `none` (straight to the far face less the cover). Side bars never bend.
     #[serde(default)]
     pub anchor_hook: Option<String>,
+    /// Beams: where the set starts, meters along the beam from the start of its axis (default: the
+    /// beam's start). Below zero the bars start in the beam that carries on in line there.
+    #[serde(default)]
+    pub start: Option<f64>,
+    /// Beams: where the set ends, meters along the beam from the start of its axis (default: the
+    /// beam's end). Past the beam's length the bars end in the beam that carries on in line there.
+    #[serde(default)]
+    pub end: Option<f64>,
+    /// Beams, `top` and `bottom` with `start` or `end`: the 90° leg the bars end in where they
+    /// stop inside the span, meters (top bars down, bottom bars up, inside the cover; default 0:
+    /// straight).
+    #[serde(default)]
+    pub span_hook: Option<f64>,
     /// Columns, `stirrups`: several closed stirrups that overlap, one around each of the
     /// rectangles the section is made of (two in an L or a T, three in a U), instead of one
     /// following the whole outline. The section must have only square corners.
@@ -464,6 +487,58 @@ pub struct RebarCreate {
     /// `stirrups`: the straight end of each hook, in bar diameters (default 10; at least 5 cm).
     #[serde(default)]
     pub tail: Option<f64>,
+}
+
+impl RebarCreate {
+    /// The stretch of the beam `host` the set covers: its `start`, its `end` and the leg its
+    /// bars end in inside the span.
+    fn extent(
+        &self,
+        s: &mut Session,
+        host: ElementId,
+        beam: bool,
+        layout: &RebarLayout,
+    ) -> Result<(Option<f64>, Option<f64>, f64)> {
+        let start = self.start.map(|v| finite(v, "start")).transpose()?;
+        let end = self.end.map(|v| finite(v, "end")).transpose()?;
+        let span_hook = finite(self.span_hook.unwrap_or(0.0), "span_hook")?;
+        if start.is_none() && end.is_none() {
+            if span_hook != 0.0 {
+                return Err(EngineError::invalid("`span_hook` goes with `start` or `end`"));
+            }
+            return Ok((None, None, 0.0));
+        }
+        if !beam {
+            return Err(EngineError::invalid("`start` and `end` go with the sets of a beam"));
+        }
+        let probe = Rebar { start, end, span_hook, ..Rebar::new(host, layout.clone(), 0.0) };
+        if !probe.extent_is_valid() {
+            return Err(EngineError::invalid(format!(
+                "`end` must be at least {} m past `start`, and `span_hook`, for top and bottom bars, 0 to {} m",
+                Rebar::MIN_REACH,
+                cc_core::BarEnd::MAX_LEG
+            )));
+        }
+        let geom = s.geometry();
+        let Some(g) = geom.beams.get(&host) else { return Ok((start, end, span_hook)) };
+        let length = g.length * g.stretch();
+        if start.is_some_and(|v| v >= length) || end.is_some_and(|v| v <= 0.0) {
+            return Err(EngineError::invalid(format!(
+                "the stretch lies outside the beam, which is {length:.3} m long"
+            )));
+        }
+        // Past its ends there must be a beam to run into, and only bars along it do.
+        let [before, after] = cc_geom::rebar::carrying_on(geom, host);
+        let (out_start, out_end) = (start.is_some_and(|v| v < 0.0), end.is_some_and(|v| v > length + 1e-9));
+        if (out_start || out_end) && !layout.runs_along() {
+            return Err(EngineError::invalid("only bars along the beam run past its ends"));
+        }
+        if (out_start && !before) || (out_end && !after) {
+            let which = if out_start && !before { "start" } else { "end" };
+            return Err(EngineError::invalid(format!("no beam carries on in line past the beam's {which}")));
+        }
+        Ok((start, end, span_hook))
+    }
 }
 
 impl Command for RebarCreate {
@@ -561,6 +636,8 @@ impl Command for RebarCreate {
         if anchorage.is_some() && !(beam && Anchorage::fits(&layout)) {
             return Err(EngineError::invalid("`anchor` goes with the top, bottom and side bars of a beam"));
         }
+        let extent = self.extent(s, host_id, beam, &layout)?;
+        let p = s.project();
         // Overlapping stirrups: in a column whose section is made of rectangles.
         let overlapping = self.overlapping.unwrap_or(false);
         if overlapping {
@@ -615,7 +692,11 @@ impl Command for RebarCreate {
         let set = |host| {
             let (layout, faces, lifts) = (layout.clone(), faces.clone(), lifts.clone());
             let partition = partition.clone();
+            let (start, end, span_hook) = extent;
             ElementKind::Rebar(Rebar {
+                start,
+                end,
+                span_hook,
                 splice,
                 faces,
                 lap_at_joins,
@@ -771,6 +852,7 @@ enum HostKind {
     Wall,
     Strip,
     PileCap,
+    Pad,
     Pile,
 }
 
@@ -780,6 +862,7 @@ fn host_kind(p: &Project, e: &cc_core::Element) -> Option<HostKind> {
     match &e.kind {
         ElementKind::Pile(_) => Some(HostKind::Pile),
         ElementKind::Foundation(_) if p.pile_cap(e).is_some() => Some(HostKind::PileCap),
+        ElementKind::Foundation(f) if matches!(f.shape, cc_core::FoundationShape::Pad { .. }) => Some(HostKind::Pad),
         ElementKind::Column(_) => Some(HostKind::Column),
         ElementKind::Beam(_) => Some(HostKind::Beam),
         ElementKind::Wall(_) => Some(HostKind::Wall),
@@ -818,8 +901,8 @@ fn same_section(p: &Project, a: &cc_core::Element, b: &cc_core::Element) -> bool
 
 /// Copy the reinforcement sets of one host (all, or those of `sets`) to other
 /// hosts of the same kind and section in one step: columns and beams of the
-/// same type or of types with the same section, walls, strip footings, pile
-/// caps and piles of the same type. Each copy keeps its bar type, layout, cover, splices,
+/// same type or of types with the same section, walls, strip and pad footings,
+/// pile caps and piles of the same type. Each copy keeps its bar type, layout, cover, splices,
 /// partition and hand-given mark. Floors and slab foundations, whose sets keep
 /// plan points, are not copied. With `replace`, each target's own sets go
 /// first. Nothing is changed when a target does not match. Returns the
@@ -827,7 +910,7 @@ fn same_section(p: &Project, a: &cc_core::Element, b: &cc_core::Element) -> bool
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct RebarCopy {
-    /// The host whose sets are copied: a column, beam, wall, strip footing, pile cap or pile.
+    /// The host whose sets are copied: a column, beam, wall, strip or pad footing, pile cap or pile.
     pub from: u64,
     /// The hosts that receive them.
     pub to: Vec<u64>,
@@ -848,7 +931,7 @@ impl Command for RebarCopy {
         let source = p.element(from).ok_or_else(|| EngineError::not_found("host"))?;
         let kind = host_kind(p, source).ok_or_else(|| {
             EngineError::invalid(
-                "copy from a column, beam, wall, strip footing, pile cap or pile (sets of floors and slab foundations keep plan points)",
+                "copy from a column, beam, wall, strip or pad footing, pile cap or pile (sets of floors and slab foundations keep plan points)",
             )
         })?;
         let own: Vec<ElementId> = p.rebar_of(from).map(|(e, _)| e.id).collect();

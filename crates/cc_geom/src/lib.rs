@@ -30,6 +30,7 @@ pub mod mep;
 pub mod mep_net;
 mod mesh;
 pub mod pad;
+pub mod pad_rebar;
 pub mod paint;
 pub mod pile;
 mod pile_rebar;

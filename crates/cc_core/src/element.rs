@@ -1824,6 +1824,43 @@ pub enum RebarLayout {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hooks: Option<StirrupHooks>,
     },
+    /// The bars of a pad footing's bottom (or `top`) mesh in one direction,
+    /// along its width, or `across` that (along its length) inside the
+    /// others: `count` of them evenly spread, or with a count of 0 as many
+    /// as keep them at most `spacing` apart. Their ends turn up (a top bar's
+    /// down) by `bend`, at most to the other face less the cover.
+    PadMesh {
+        top: bool,
+        #[serde(default)]
+        across: bool,
+        #[serde(default)]
+        count: u32,
+        spacing: f64,
+        #[serde(default)]
+        bend: f64,
+    },
+    /// The starters (dowels) of the columns standing on a pad footing: a leg
+    /// `leg` long on the bottom mesh, turned out of the column, then up to
+    /// `lap` above the column's base. One beside each vertical bar of a
+    /// column with reinforcement, or `count` around its section, `cover`
+    /// inside its faces (a count of 0: four, six in a round column).
+    PadDowels {
+        #[serde(default)]
+        count: u32,
+        leg: f64,
+        lap: f64,
+        cover: f64,
+    },
+}
+
+/// Limits of the reinforcement of pad footings.
+pub mod pad_bars {
+    /// Most mesh bars one way.
+    pub const MAX_BARS: u32 = 1000;
+    /// Most starters of a column.
+    pub const MAX_DOWELS: u32 = 200;
+    /// Longest leg or lap, meters.
+    pub const MAX_LENGTH: f64 = 10.0;
 }
 
 /// Limits of the reinforcement of pile caps and piles.
@@ -1901,7 +1938,13 @@ impl RebarLayout {
                 | RebarLayout::CapSides { .. }
                 | RebarLayout::PileSpiral { .. }
                 | RebarLayout::PileTies { .. }
+                | RebarLayout::PadDowels { .. }
         )
+    }
+
+    /// Whether the set reinforces a pad footing (one that is no pile cap).
+    pub fn in_pad(&self) -> bool {
+        matches!(self, RebarLayout::PadMesh { .. } | RebarLayout::PadDowels { .. })
     }
 
     /// Whether the set is one of a pile cap's own (bottom, top or side bars).
@@ -1983,6 +2026,7 @@ impl RebarLayout {
         let spaced = |s: f64| s.is_finite() && s >= wall_bars::MIN_SPACING;
         let bend_ok = |v: f64| v.is_finite() && (0.0..=pile_bars::MAX_BEND).contains(&v);
         let length_ok = |v: f64| v.is_finite() && (0.0..=pile_bars::MAX_LENGTH).contains(&v);
+        let pad_length = |v: f64| v.is_finite() && (0.0..=pad_bars::MAX_LENGTH).contains(&v);
         match self {
             RebarLayout::Longitudinal { count, .. } => (1..=200).contains(count),
             RebarLayout::Stirrups { spacing, hooks } => spaced(*spacing) && hooks.is_none_or(|h| h.is_valid()),
@@ -2049,6 +2093,12 @@ impl RebarLayout {
             }
             RebarLayout::PileTies { spacing, length, hooks } => {
                 spaced(*spacing) && length_ok(*length) && hooks.is_none_or(|h| h.is_valid())
+            }
+            RebarLayout::PadMesh { count, spacing, bend, .. } => {
+                *count <= pad_bars::MAX_BARS && spaced(*spacing) && pad_length(*bend)
+            }
+            RebarLayout::PadDowels { count, leg, lap, cover } => {
+                *count <= pad_bars::MAX_DOWELS && [leg, lap, cover].into_iter().all(|v| pad_length(*v))
             }
         }
     }
@@ -2319,6 +2369,19 @@ pub struct Rebar {
     /// project's marking gives their shape (see [`crate::bar_marks`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bar_mark: Option<String>,
+    /// Where a beam's bars, stirrups or ties start and end, meters along
+    /// the beam from the start of its axis (none: at the beam's own end).
+    /// Inside the span they start or end right there; over a support they
+    /// go on as the whole beam's do; and below zero or past the beam's
+    /// length its bars run on into the beam that carries on in line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<f64>,
+    /// The 90° leg, meters, top and bottom bars end in where they stop
+    /// inside the span: top bars down, bottom bars up (0: straight).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub span_hook: f64,
 }
 
 fn two_legs() -> u32 {
@@ -2356,7 +2419,33 @@ impl Rebar {
             lifts: Vec::new(),
             partition: String::new(),
             bar_mark: None,
+            start: None,
+            end: None,
+            span_hook: 0.0,
         }
+    }
+
+    /// Farthest a set's `start` and `end` lie from the start of its beam, meters.
+    pub const MAX_REACH: f64 = 1000.0;
+    /// Shortest stretch of a beam a set covers, meters.
+    pub const MIN_REACH: f64 = 0.05;
+
+    /// Whether the set covers its whole host.
+    pub fn is_whole(&self) -> bool {
+        self.start.is_none() && self.end.is_none()
+    }
+
+    /// Whether `start`, `end` and `span_hook` are usable (in a beam's set).
+    pub fn extent_is_valid(&self) -> bool {
+        let at = |v: Option<f64>| v.is_none_or(|v| v.is_finite() && v.abs() <= Self::MAX_REACH);
+        let hook = self.span_hook.is_finite() && (0.0..=BarEnd::MAX_LEG).contains(&self.span_hook);
+        // Only bars near the top or bottom bend, and only where they stop in the span.
+        let bends = !self.is_whole() && matches!(self.layout, RebarLayout::Longitudinal { .. });
+        at(self.start)
+            && at(self.end)
+            && self.start.zip(self.end).is_none_or(|(a, b)| b - a >= Self::MIN_REACH)
+            && hook
+            && (self.span_hook == 0.0 || bends)
     }
 
     /// Whether the heights of `lifts` are usable: positive, finite and rising.
