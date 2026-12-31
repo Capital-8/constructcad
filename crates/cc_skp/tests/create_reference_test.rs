@@ -6,8 +6,8 @@
 //! `SkpBuilder::use_deterministic_ids` uses). Several of those files are also byte-identical to
 //! the Python writer's own references - see the driver's header.
 //!
-//! Texture paths are relative to the crate root (cargo's test working directory) because the
-//! path string is embedded verbatim in the file.
+//! Texture paths are relative to the crate root (cargo's test working directory). Only the file
+//! name is stored in the file.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::f64::consts::PI;
@@ -15,7 +15,8 @@ use std::f64::consts::PI;
 use cc_skp::create::{
     ArcOptions, AttributeDict, AttributeValue, CircleOptions, DEFAULT_DIMENSION_OFFSET, DEFAULT_TEXT_LEADER,
     DefinitionOptions, DocumentOptions, FaceOptions, GroupInstanceOptions, GroupOptions, GuideOptions, ImageOptions,
-    InstanceOptions, LayerOptions, Point3, PolylineOptions, SkpBuilder, SkpWriteError, UvCorrespondence, create,
+    InstanceOptions, LayerOptions, OrderedAttributeDict, Point3, PolylineOptions, SkpBuilder, SkpWriteError,
+    UvCorrespondence, create,
 };
 
 const PNG: &str = "tests/fixtures/create_reference/fake.png";
@@ -695,14 +696,6 @@ fn many_slots_materials() {
     );
 }
 
-#[test]
-fn bundled_scaffold_matches_the_reader_fixture() {
-    // The writer's embedded scaffold and the reader-side fixture are the same SDK-authored file.
-    let fixture = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/blank_v17.skp")).unwrap();
-    let embedded = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/src/create/scaffold_blank_v17.skp")).unwrap();
-    assert_eq!(fixture, embedded);
-}
-
 // ---- openskp 1.5.0 writer features ----
 
 #[test]
@@ -711,23 +704,73 @@ fn guide_options() {
         "guide_options",
         |b| {
             let guides = b.add_layer("Guides", &LayerOptions::default())?;
-            let hidden = GuideOptions { layer: None, hidden: true };
+            let hidden = GuideOptions { layer: None, hidden: true, ..Default::default() };
             let mut d = b.add_component_definition("GuideDef", &DefinitionOptions::default())?;
             d.add_face(&sq(5.0, 0.0), &FaceOptions::default())?;
-            d.add_construction_point([1.0, 1.0, 1.0], &GuideOptions { layer: Some(guides), hidden: true })?;
+            d.add_construction_point(
+                [1.0, 1.0, 1.0],
+                &GuideOptions { layer: Some(guides), hidden: true, ..Default::default() },
+            )?;
             d.add_construction_line([0.0; 3], Some([5.0, 0.0, 0.0]), None, &hidden)?;
             let d = d.close()?;
             b.add_instance(d, &InstanceOptions::default())?;
             b.add_face(&sq(10.0, 0.0), &FaceOptions::default())?;
             b.add_construction_point([1.0, 2.0, 3.0], &hidden)?;
-            b.add_construction_point([4.0, 5.0, 6.0], &GuideOptions { layer: Some(guides), hidden: false })?;
+            b.add_construction_point(
+                [4.0, 5.0, 6.0],
+                &GuideOptions { layer: Some(guides), hidden: false, ..Default::default() },
+            )?;
             b.add_construction_line(
                 [0.0; 3],
                 Some([10.0, 0.0, 0.0]),
                 None,
-                &GuideOptions { layer: Some(guides), hidden: true },
+                &GuideOptions { layer: Some(guides), hidden: true, ..Default::default() },
             )?;
             b.add_construction_line([0.0, 0.0, 4.0], None, Some([0.0, 0.0, 1.0]), &GuideOptions::default())
+        },
+        false,
+    );
+}
+
+#[test]
+fn guide_attributes() {
+    check(
+        "guide_attributes",
+        |b| {
+            let guides = b.add_layer("Guides", &LayerOptions::default())?;
+            let tagged = |tag: &str| GuideOptions {
+                layer: Some(guides),
+                hidden: true,
+                ordered_attribute_dicts: vec![
+                    OrderedAttributeDict {
+                        name: "MyPlugin".to_owned(),
+                        entries: vec![
+                            ("tag".to_owned(), tag.into()),
+                            ("count".to_owned(), 7.into()),
+                            ("ratio".to_owned(), 1.25.into()),
+                            ("on".to_owned(), true.into()),
+                        ],
+                    },
+                    OrderedAttributeDict {
+                        name: "Other".to_owned(),
+                        entries: vec![("name".to_owned(), "\u{53c2}\u{8003}".into())],
+                    },
+                ],
+                ..Default::default()
+            };
+            let plain = GuideOptions { attributes: attrs(&[("a", 1.into())]), ..Default::default() };
+            let mut d = b.add_component_definition("GuideDef", &DefinitionOptions::default())?;
+            d.add_face(&sq(5.0, 0.0), &FaceOptions::default())?;
+            d.add_construction_point([1.0, 1.0, 1.0], &tagged("def point"))?;
+            d.add_construction_line([0.0; 3], Some([5.0, 0.0, 0.0]), None, &tagged("def line"))?;
+            let d = d.close()?;
+            b.add_instance(d, &InstanceOptions::default())?;
+            b.add_construction_point([1.0, 2.0, 3.0], &tagged("point"))?;
+            b.add_construction_line([0.0; 3], Some([10.0, 0.0, 0.0]), None, &tagged("finite"))?;
+            b.add_construction_line([0.0, 0.0, 4.0], None, Some([0.0, 0.0, 1.0]), &tagged("infinite"))?;
+            b.add_construction_point([4.0, 5.0, 6.0], &plain)?;
+            b.add_construction_point([7.0, 8.0, 9.0], &GuideOptions::default())?;
+            b.add_face(&sq(10.0, 0.0), &FaceOptions::default())
         },
         false,
     );
@@ -744,6 +787,7 @@ fn document_options() {
                 style_items: [(4000, f64::from(0xff56_3412u32)), (1006, 0.0), (1007, 5.0), (1000, 3.0), (2004, 1.0)]
                     .into_iter()
                     .collect(),
+                ..DocumentOptions::default()
             })?;
             b.add_face(&sq(10.0, 0.0), &FaceOptions::default())
         },

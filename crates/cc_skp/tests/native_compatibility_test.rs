@@ -99,13 +99,13 @@ fn persistent_ids_are_document_wide() {
     builder.add_layer("tag", &LayerOptions::default()).unwrap();
     add_face(&mut builder, &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], &FaceOptions::default(), true);
     let bytes = builder.to_bytes().unwrap();
-    // Reserved ids [0,18), material 18, layer 19/20, definition 21, vertices/edges/face 22..28
-    // and root instance 29. The SketchUp-native header is a u64.
-    assert_eq!(uint_le(&bytes, 1987, 8), 30);
+    // Reserved ids [0,6), material 6, layer 7/8, definition 9, vertices/edges/face 10..16
+    // and root instance 17. The SketchUp-native header is a u64.
+    assert_eq!(uint_le(&bytes, 1987, 8), 18);
     let name = b"CComponentInstance";
     let pos = locate(&bytes, name) + name.len() + 7;
     assert_eq!(bytes[pos], 1);
-    assert_eq!(bytes[pos + 1], 29);
+    assert_eq!(bytes[pos + 1], 17);
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn persistent_id_counter_does_not_truncate_at_16_bits() {
         let x = f64::from(i) * 2.0;
         builder.add_face(&[[x, 0.0, 0.0], [x + 1.0, 0.0, 0.0], [x, 1.0, 0.0]], &FaceOptions::default()).unwrap();
     }
-    assert_eq!(uint_le(&builder.to_bytes().unwrap(), 1987, 8), 70_018);
+    assert_eq!(uint_le(&builder.to_bytes().unwrap(), 1987, 8), 70_006);
 }
 
 #[test]
@@ -126,6 +126,7 @@ fn writes_native_units_and_both_styles_without_scaling() {
             length_unit: unit,
             length_precision: 2,
             style_items: [(4000, f64::from(0xff56_3412u32)), (1006, 0.0), (1007, 5.0)].into_iter().collect(),
+            ..DocumentOptions::default()
         };
         builder.set_document_options(&options).unwrap();
         builder.add_face(&[[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 0.0]], &FaceOptions::default()).unwrap();
