@@ -1,8 +1,10 @@
 //! DXF export of drawings, for exchanging 2D views with other CAD programs.
 //! The writer is self-contained and writes ASCII DXF R12 (AC1009), the
 //! version every CAD program reads: lines as `LINE` with their dash
-//! patterns as line types, opaque fills as `SOLID` triangles, and texts as
-//! `TEXT` with their alignment. Each primitive goes to the layer the
+//! patterns as line types (the chords of a curve as a `CIRCLE` or an `ARC`,
+//! a closed outline as a `POLYLINE`), opaque fills as `SOLID`s (one for a
+//! convex quadrilateral, else triangles), and texts as `TEXT` with their
+//! alignment. Each primitive goes to the layer the
 //! caller names (the element's category); colors are the nearest
 //! AutoCAD Color Index of the pen's color, so a plot style by color can give
 //! the pens their weights (R12 has no line weights).
@@ -230,7 +232,16 @@ pub fn to_dxf_with(
     blocks: &DxfBlocks,
 ) -> Vec<u8> {
     let skipped = |prim: &Prim| prim.element().is_some_and(|e| blocks.skip.contains(&e));
-    let entities: Vec<Entity<'_>> = drawing.prims.iter().filter(|p| !skipped(p)).map(Entity::Prim).collect();
+    let prims: Vec<&Prim> = drawing.prims.iter().filter(|p| !skipped(p)).collect();
+    let runs = runs(&prims, layer);
+    let mut entities: Vec<Entity<'_>> = Vec::with_capacity(prims.len());
+    let mut next = 0;
+    for (range, run) in &runs {
+        entities.extend(prims.get(next..range.start).unwrap_or_default().iter().map(|p| Entity::Prim(p)));
+        entities.push(Entity::Run(run));
+        next = range.end;
+    }
+    entities.extend(prims.get(next..).unwrap_or_default().iter().map(|p| Entity::Prim(p)));
     write_dxf(&entities, scale, layer, blocks)
 }
 
@@ -254,6 +265,102 @@ pub fn to_dxf_clean(
         .chain(kept().filter(|p| matches!(p, Prim::Text { .. })).map(Entity::Prim))
         .collect();
     write_dxf(&entities, scale, layer, blocks)
+}
+
+/// The lines of `prims` drawn end to end, one after the other with one look,
+/// that make a closed outline or have a curve in them (by their place in `prims`).
+fn runs(prims: &[&Prim], layer: &dyn Fn(&Prim) -> String) -> Vec<(std::ops::Range<usize>, Polyline)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(first) = prims.get(i) {
+        let Prim::Line { a, b, style, element, pen } = first else {
+            i += 1;
+            continue;
+        };
+        let mut pts = vec![*a, *b];
+        let mut closed = false;
+        let mut end = i + 1;
+        while let Some(Prim::Line { a: c, b: d, style: s, element: e, pen: p }) = prims.get(end) {
+            if closed || (s, e, p) != (style, element, pen) || pts.last() != Some(c) {
+                break;
+            }
+            end += 1;
+            closed = *d == *a;
+            if !closed {
+                pts.push(*d);
+            }
+        }
+        closed &= pts.len() > 2;
+        if closed || pieces(&pts, closed).iter().any(|p| matches!(p, Piece::Arc(_))) {
+            let run =
+                Polyline { pts, closed, layer: layer(first), style: *style, pen: *pen, element: *element, order: i };
+            out.push((i..end, run));
+        }
+        i = end;
+    }
+    out
+}
+
+/// Most a curve turns from a chord to the next, radians (a circle of 24
+/// sides): a polygon of fewer sides is drawn as one.
+const MAX_CHORD_TURN: f64 = 15.5 * std::f64::consts::PI / 180.0;
+/// Fewest chords that are taken for a curve.
+const MIN_CHORDS: usize = 4;
+
+/// An arc found in a run of chords, from the run's point `from`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ChordArc {
+    from: usize,
+    chords: usize,
+    center: DVec2,
+    radius: f64,
+    /// The angle it turns, positive counter-clockwise.
+    sweep: f64,
+}
+
+/// A piece of a run of lines: the segment from a point, or an arc.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Piece {
+    Line(usize),
+    Arc(ChordArc),
+}
+
+/// A run as segments and the arcs its even chords stand for.
+fn pieces(pts: &[DVec2], closed: bool) -> Vec<Piece> {
+    let n = pts.len();
+    let segments = if closed { n } else { n.saturating_sub(1) };
+    let at = |i: usize| pts.get(if closed { i % n.max(1) } else { i }).copied();
+    let turn = |i: usize| -> Option<(f64, f64)> {
+        let (p, q, r) = (at(i)?, at(i + 1)?, at(i + 2)?);
+        Some((p.distance(q), (q - p).angle_to(r - q)))
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < segments {
+        let mut chords = 1;
+        if let Some((chord, angle)) = turn(i).filter(|t| t.0 > 0.0 && (1e-3..=MAX_CHORD_TURN).contains(&t.1.abs())) {
+            let even = |k: usize| {
+                turn(k).is_some_and(|(_, t)| (t - angle).abs() <= 1e-3 * angle.abs())
+                    && at(k + 1).zip(at(k + 2)).is_some_and(|(a, b)| (a.distance(b) - chord).abs() <= 1e-3 * chord)
+            };
+            while i + chords < segments && even(i + chords - 1) {
+                chords += 1;
+            }
+            if chords >= MIN_CHORDS
+                && let (Some(p), Some(q)) = (at(i), at(i + 1))
+            {
+                let half = angle.abs() / 2.0;
+                let radius = chord / (2.0 * half.sin());
+                let center = (p + q) / 2.0 + (q - p).perp() / chord * radius * half.cos() * angle.signum();
+                out.push(Piece::Arc(ChordArc { from: i, chords, center, radius, sweep: angle * chords as f64 }));
+                i += chords;
+                continue;
+            }
+        }
+        out.push(Piece::Line(i));
+        i += 1;
+    }
+    out
 }
 
 /// What the entities section holds: a primitive, or a run of lines.
@@ -459,8 +566,9 @@ fn write_dxf(entities: &[Entity<'_>], scale: DxfScale, layer: &dyn Fn(&Prim) -> 
     encode(&w.out)
 }
 
-/// A run of lines: a `LINE` for two points, else a `POLYLINE` of
-/// `VERTEX`es (flag 1 when closed) ended by `SEQEND`.
+/// A run of lines: a `LINE` for two points, a `CIRCLE` or an `ARC` for the
+/// chords of one, else a `POLYLINE` of `VERTEX`es (flag 1 when closed; an
+/// arc in it as a vertex with a bulge) ended by `SEQEND`.
 fn polyline(w: &mut Writer, run: &Polyline, unit: f64, dash_name: &dyn Fn(&[f64]) -> String) {
     let pts: Vec<DVec2> = run.pts.iter().map(|p| *p * unit).collect();
     if pts.len() < 2 || !pts.iter().all(|p| p.is_finite()) {
@@ -482,14 +590,52 @@ fn polyline(w: &mut Writer, run: &Polyline, unit: f64, dash_name: &dyn Fn(&[f64]
         w.point(11, b);
         return;
     }
+    let pieces = pieces(&pts, run.closed);
+    if let [Piece::Arc(arc)] = pieces[..] {
+        let full = (arc.sweep.abs() - std::f64::consts::TAU).abs() < 1e-3;
+        if full || !run.closed {
+            head(w, if full { "CIRCLE" } else { "ARC" });
+            w.point(10, arc.center);
+            w.pair(40, num(arc.radius));
+            if !full && let (Some(a), Some(b)) = (pts.first(), pts.last()) {
+                // From its start counter-clockwise.
+                let (a, b) = if arc.sweep > 0.0 { (a, b) } else { (b, a) };
+                // A hair under a full turn is the start of the circle.
+                let angle = |p: DVec2| {
+                    let deg = (p - arc.center).to_angle().to_degrees().rem_euclid(360.0);
+                    if deg > 360.0 - 1e-6 { 0.0 } else { deg }
+                };
+                w.pair(50, num(angle(*a)));
+                w.pair(51, num(angle(*b)));
+            }
+            return;
+        }
+    }
     head(w, "POLYLINE");
     w.pair(66, 1);
     w.point(10, DVec2::ZERO);
     w.pair(70, u8::from(run.closed));
-    for p in pts {
+    let mut vertex = |p: DVec2, bulge: f64| {
         w.pair(0, "VERTEX");
         w.pair(8, &layer);
         w.point(10, p);
+        if bulge != 0.0 {
+            w.pair(42, num(bulge));
+        }
+    };
+    for piece in &pieces {
+        let (from, bulge) = match piece {
+            Piece::Line(i) => (*i, 0.0),
+            Piece::Arc(arc) => (arc.from, (arc.sweep / 4.0).tan()),
+        };
+        if let Some(p) = pts.get(from) {
+            vertex(*p, bulge);
+        }
+    }
+    if !run.closed
+        && let Some(p) = pts.last()
+    {
+        vertex(*p, 0.0);
     }
     w.pair(0, "SEQEND");
     w.pair(8, &layer);
@@ -549,16 +695,28 @@ fn entity(
             if !pts.iter().all(|p| p.is_finite()) {
                 return;
             }
-            for [i, j, k] in cc_geom::polygon::triangulate(&pts) {
-                let (Some(p), Some(q), Some(s)) = (pts.get(i), pts.get(j), pts.get(k)) else { continue };
+            let mut solid = |p: DVec2, q: DVec2, s: DVec2, t: DVec2| {
                 w.pair(0, "SOLID");
                 w.pair(8, &layer);
                 w.pair(62, aci([r, g, b]));
+                w.point(10, p);
+                w.point(11, q);
+                w.point(12, s);
+                w.point(13, t);
+            };
+            // A convex quadrilateral is one solid, its last two corners
+            // swapped: a SOLID's third corner is across from its second.
+            if let [p, q, s, t] = pts[..] {
+                let turns = [(p, q, s), (q, s, t), (s, t, p), (t, p, q)].map(|(a, b, c)| (b - a).perp_dot(c - b));
+                if turns.iter().all(|x| *x > 0.0) || turns.iter().all(|x| *x < 0.0) {
+                    solid(p, q, t, s);
+                    return;
+                }
+            }
+            for [i, j, k] in cc_geom::polygon::triangulate(&pts) {
+                let (Some(p), Some(q), Some(s)) = (pts.get(i), pts.get(j), pts.get(k)) else { continue };
                 // A triangle repeats its last corner as the fourth.
-                w.point(10, *p);
-                w.point(11, *q);
-                w.point(12, *s);
-                w.point(13, *s);
+                solid(*p, *q, *s, *s);
             }
         }
         // R12 has no images: a picture is written as its frame.
@@ -652,7 +810,7 @@ mod tests {
         });
         let p = pairs(&dxf);
         let count = |name: &str| p.iter().filter(|(c, v)| *c == 0 && v == name).count();
-        assert_eq!((count("LINE"), count("SOLID"), count("TEXT")), (3, 2, 1), "the faint fill is left out");
+        assert_eq!((count("LINE"), count("SOLID"), count("TEXT")), (3, 1, 1), "the faint fill is left out");
         assert_eq!(p.last(), Some(&(0, "EOF".to_string())));
         // Meters at 1:50 become millimeters at full size; text 2.5 mm on paper is 125 mm.
         assert!(p.windows(2).any(|w| w[0] == (11, "4000".into()) && w[1] == (21, "0".into())));
@@ -796,5 +954,53 @@ mod tests {
         // Texts come last, over the lines.
         let text = p.iter().position(|e| *e == (0, "TEXT".into())).unwrap();
         assert!(text > p.iter().rposition(|e| *e == (0, "SEQEND".into())).unwrap());
+    }
+
+    /// Issue #766: the chords of a circle are a CIRCLE, those of an arc an
+    /// ARC, a closed outline a POLYLINE (its arcs as bulges), and a
+    /// quadrilateral's fill one SOLID; polygons of few sides stay polygons.
+    #[test]
+    fn curves_outlines_and_quads_are_native() {
+        let ring = |n: usize, sides: usize| -> Vec<DVec2> {
+            let angle = |i: usize| std::f64::consts::TAU * i as f64 / sides as f64;
+            (0..n).map(|i| DVec2::new(3.0, 1.0) + DVec2::from_angle(angle(i)) * 0.5).collect()
+        };
+        let dxf = |pts: &[DVec2], closed: bool| {
+            let mut d = Drawing2D::default();
+            d.polyline(pts, closed, LineStyle::Cut, None);
+            pairs(&to_dxf(&d, DxfScale::model(50), &|_| "A".into()))
+        };
+        let count = |p: &[(u16, String)], k: &str| p.iter().filter(|e| **e == (0, k.to_string())).count();
+        let after = |p: &[(u16, String)], k: &str, code: u16| -> f64 {
+            let at = p.iter().position(|e| *e == (0, k.to_string())).unwrap();
+            p[at..].iter().find(|e| e.0 == code).unwrap().1.parse().unwrap()
+        };
+        let p = dxf(&ring(48, 48), true);
+        assert_eq!((count(&p, "CIRCLE"), count(&p, "LINE"), count(&p, "POLYLINE")), (1, 0, 0));
+        assert!((after(&p, "CIRCLE", 10) - 3000.0).abs() < 1e-3 && (after(&p, "CIRCLE", 20) - 1000.0).abs() < 1e-3);
+        assert!((after(&p, "CIRCLE", 40) - 500.0).abs() < 1e-3);
+        // A quarter of it, drawn either way, runs counter-clockwise from 0 to 90 degrees.
+        let mut quarter = ring(13, 48);
+        for _ in 0..2 {
+            let p = dxf(&quarter, false);
+            assert_eq!((count(&p, "ARC"), count(&p, "LINE")), (1, 0));
+            assert!(after(&p, "ARC", 50).abs() < 1e-3 && (after(&p, "ARC", 51) - 90.0).abs() < 1e-3);
+            quarter.reverse();
+        }
+        // A slice: two straight sides and a bulge of tan(90 / 4).
+        quarter.push(DVec2::new(3.0, 1.0));
+        let p = dxf(&quarter, true);
+        assert_eq!((count(&p, "POLYLINE"), count(&p, "VERTEX"), count(&p, "LINE")), (1, 3, 0));
+        assert!((after(&p, "VERTEX", 42) - 22.5f64.to_radians().tan()).abs() < 1e-4);
+        let p = dxf(&ring(8, 8), true);
+        assert_eq!((count(&p, "CIRCLE"), count(&p, "VERTEX")), (0, 8), "an octagon");
+
+        let solids = |pts: &[[f64; 2]]| {
+            let mut d = Drawing2D::default();
+            d.fill(pts.iter().map(|p| DVec2::from(*p)).collect(), [0, 0, 0, 255], None);
+            count(&pairs(&to_dxf(&d, DxfScale::PAPER, &|_| "A".into())), "SOLID")
+        };
+        assert_eq!(solids(&[[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]]), 1);
+        assert_eq!(solids(&[[0.0, 0.0], [2.0, 0.0], [0.5, 0.5], [0.0, 2.0]]), 2, "a concave one");
     }
 }

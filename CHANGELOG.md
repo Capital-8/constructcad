@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **DXF export** (#766) writes circles and arcs as `CIRCLE` and `ARC` (or as bulges in an outline) instead of short lines, closed outlines as closed `POLYLINE`s, and four-sided fills as one `SOLID` without a diagonal.
 - A view's **categories and filters** (visibility and overrides) apply to what it shows of linked models too (#793): beams turned off in a plan go in the links as well.
 - The temporary dimensions of a selected wall, beam, column or component run from its **faces** to the faces beside it (#791), instead of from its axis or center, and also measure to other elements of its own category (beams, components). A typed value is the clear distance.
 
