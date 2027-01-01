@@ -628,8 +628,14 @@ mod tests {
         d.prims.push(line(DVec2::ZERO, DVec2::new(0.0, 3.0), LineStyle::Hidden));
         d.prims.push(line(DVec2::ZERO, DVec2::new(2.0, 2.0), LineStyle::Center));
         let square = vec![DVec2::ZERO, DVec2::new(1.0, 0.0), DVec2::new(1.0, 1.0), DVec2::new(0.0, 1.0)];
-        d.prims.push(Prim::Fill { pts: square.clone(), color: [40, 40, 40, 255], element: None, cut: true });
-        d.prims.push(Prim::Fill { pts: square, color: [200, 0, 0, 40], element: None, cut: false });
+        d.prims.push(Prim::Fill {
+            pts: square.clone(),
+            color: [40, 40, 40, 255],
+            element: None,
+            cut: true,
+            layer: None,
+        });
+        d.prims.push(Prim::Fill { pts: square, color: [200, 0, 0, 40], element: None, cut: false, layer: None });
         d.prims.push(Prim::Text {
             pos: DVec2::new(1.0, 1.0),
             text: "Área 12,5 m² ∅".into(),

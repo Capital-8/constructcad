@@ -223,6 +223,17 @@ fn rgba(c: [u8; 3], a: u8) -> [u8; 4] {
     [c[0], c[1], c[2], a]
 }
 
+/// The fill of a cut region: for a wall's layer, its subcategory's ranks
+/// between the element's (`above`) and the category's (#770).
+fn cut_fill(
+    above: &GraphicOverride,
+    cat: &CategoryGraphics,
+    layer: Option<cc_core::LayerFunction>,
+) -> cc_core::FillGraphics {
+    let own = layer.map(|f| cat.layers.get(f).cut_fill).unwrap_or_default();
+    above.cut_fill.or(&own).or(&cat.overrides.cut_fill)
+}
+
 /// Apply the view's graphics to a generated drawing at `1:scale`.
 pub fn apply(d: &mut Drawing2D, resolver: &mut Resolver, scale: u32) {
     if resolver.is_trivial() {
@@ -250,25 +261,28 @@ pub fn apply(d: &mut Drawing2D, resolver: &mut Resolver, scale: u32) {
             }
             Prim::Line { a, b, style, element, pen: own } => {
                 let layer = own.and_then(|p| p.layer).map(|f| cat.layers.get(f));
+                let fill = cut_fill(&above, &cat, own.and_then(|p| p.layer));
                 let lines = match (style, layer) {
-                    (LineStyle::Hatch, _) if g.cut_fill.pattern.is_some() => continue,
-                    (LineStyle::Hatch, _) => LineGraphics { color: g.cut_fill.color, ..Default::default() },
+                    (LineStyle::Hatch, _) if fill.pattern.is_some() => continue,
+                    (LineStyle::Hatch, _) => LineGraphics { color: fill.color, ..Default::default() },
                     // A layer's line: its subcategory's lines rank between the element's and the category's.
-                    (LineStyle::Cut, Some(l)) => above.cut_lines.or(&l).or(&cat.overrides.cut_lines),
-                    (LineStyle::Thin, Some(l)) => above.projection_lines.or(&l).or(&cat.overrides.projection_lines),
+                    (LineStyle::Cut, Some(l)) => above.cut_lines.or(&l.lines()).or(&cat.overrides.cut_lines),
+                    (LineStyle::Thin, Some(l)) => {
+                        above.projection_lines.or(&l.lines()).or(&cat.overrides.projection_lines)
+                    }
                     (LineStyle::Cut, None) => g.cut_lines,
                     _ => g.projection_lines,
                 };
                 // Overrides replace what they set; a line's own pen (imported drawings) keeps the rest.
                 d.prims.push(Prim::Line { a, b, style, element, pen: merge(own, pen(&lines, halftone)) });
             }
-            Prim::Fill { pts, color, element, cut } => {
+            Prim::Fill { pts, color, element, cut, layer } => {
                 // Invisible fills (pick areas, highlight-only regions) stay as they are.
                 if color[3] <= 1 {
-                    d.prims.push(Prim::Fill { pts, color, element, cut });
+                    d.prims.push(Prim::Fill { pts, color, element, cut, layer });
                     continue;
                 }
-                let fill = if cut { g.cut_fill } else { g.surface_fill };
+                let fill = if cut { cut_fill(&above, &cat, layer) } else { g.surface_fill };
                 let mut alpha = color[3];
                 if !cut && let Some(t) = g.transparency {
                     alpha = ((1.0 - t.clamp(0.0, 1.0)) * 255.0).round().clamp(1.0, 255.0) as u8;
@@ -292,7 +306,7 @@ pub fn apply(d: &mut Drawing2D, resolver: &mut Resolver, scale: u32) {
                     c = crate::drawing::halftone(c);
                 }
                 let lines = hatch.map(|p| crate::hatch::hatch_in(patterns, p, &pts, spacing)).unwrap_or_default();
-                d.prims.push(Prim::Fill { pts, color: rgba(c, alpha), element, cut });
+                d.prims.push(Prim::Fill { pts, color: rgba(c, alpha), element, cut, layer });
                 let hatch_pen = pen(&LineGraphics { color: fill.color, ..Default::default() }, halftone);
                 for (a, b) in lines {
                     d.prims.push(Prim::Line { a, b, style: LineStyle::Hatch, element, pen: hatch_pen });

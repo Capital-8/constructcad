@@ -143,9 +143,9 @@ pub use element::{
 };
 pub use fill_pattern::{FillPattern, FillPatternKind, PatternLine};
 pub use graphics::{
-    CategoryGraphics, FillGraphics, FilterOp, FilterParam, FilterRule, FilterUse, GraphicOverride, LayerLines,
-    LineGraphics, LinePattern, REVEALED, TemplateIncludes, TemporaryVisibility, ViewFilter, ViewGraphics, ViewTemplate,
-    has_layer_lines,
+    CategoryGraphics, FillGraphics, FilterOp, FilterParam, FilterRule, FilterUse, GraphicOverride, LayerGraphics,
+    LayerLines, LineGraphics, LinePattern, REVEALED, TemplateIncludes, TemporaryVisibility, ViewFilter, ViewGraphics,
+    ViewTemplate, has_layer_lines,
 };
 pub use ids::{
     AreaSchemeId, BrowserSchemeId, BuildUpId, ClashTestId, ElementId, ElementTypeId, FillPatternId, FilterId, FinishId,

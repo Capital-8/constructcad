@@ -92,14 +92,20 @@ fn split(prim: Prim, b: &CropBreak, s: f64, out: &mut Vec<Prim>) {
                 out.push(Prim::Line { a: p + back, b: q + back, style, element, pen });
             }
         }
-        Prim::Fill { pts, color, element, cut } => {
+        Prim::Fill { pts, color, element, cut, layer } => {
             let below = clip_half(&pts, |p| lo - b.along(p));
             if below.len() >= 3 {
-                out.push(Prim::Fill { pts: below, color, element, cut });
+                out.push(Prim::Fill { pts: below, color, element, cut, layer });
             }
             let beyond = clip_half(&pts, |p| b.along(p) - hi);
             if beyond.len() >= 3 {
-                out.push(Prim::Fill { pts: beyond.into_iter().map(|p| p + back).collect(), color, element, cut });
+                out.push(Prim::Fill {
+                    pts: beyond.into_iter().map(|p| p + back).collect(),
+                    color,
+                    element,
+                    cut,
+                    layer,
+                });
             }
         }
         Prim::Text { pos, .. } => {

@@ -4903,7 +4903,7 @@ No parameters.
 
 ### `view_graphics_get`
 
-*query* — The visibility/graphics of a view (or of a view template): every category's visibility and overrides, the applied filters in order, the element overrides and hidden elements, the views whose marks it hides (`hidden_marks`, see `element_hide_in_view`), the linked models it hides (`hidden_links`, see `view_link_set`), the view's template and what it controls, and what is temporarily hidden or isolated. Overrides are objects like `{"cut_lines": {"color": [255, 0, 0], "weight": 0.5, "pattern": "Dash"}, "projection_lines": {..}, "cut_fill": {"color": [..], "pattern": "Solid"}, "surface_fill": {..}, "halftone": true, "transparency": 0.5}` (absent attributes are not overridden). Walls also give `layers`, the cut lines of their layers by function (see `view_graphics_set`).
+*query* — The visibility/graphics of a view (or of a view template): every category's visibility and overrides, the applied filters in order, the element overrides and hidden elements, the views whose marks it hides (`hidden_marks`, see `element_hide_in_view`), the linked models it hides (`hidden_links`, see `view_link_set`), the view's template and what it controls, and what is temporarily hidden or isolated. Overrides are objects like `{"cut_lines": {"color": [255, 0, 0], "weight": 0.5, "pattern": "Dash"}, "projection_lines": {..}, "cut_fill": {"color": [..], "pattern": "Solid"}, "surface_fill": {..}, "halftone": true, "transparency": 0.5}` (absent attributes are not overridden). Walls also give `layers`, the cut lines and `cut_fill` of their layers by function (see `view_graphics_set`).
 
 | Parameter | Type | | Description |
 |---|---|---|---|
@@ -4912,7 +4912,7 @@ No parameters.
 
 ### `view_graphics_set`
 
-*edit* — Show or hide a category in a view (or view template) and change its graphic overrides: `overrides` is merged into the current ones (`null` resets one attribute; see `view_graphics_get`), `reset` clears them first; `layers` does the same for the cut lines of a wall's layers by their function, its subcategories. The marks a view draws of other views have categories too: `sectionmark` (sections in plans), `elevationmark` (elevation markers in plans) and `calloutmark` (callouts in their parent views); of their overrides `halftone` and the `projection_lines` color go to the whole mark, the line weight and pattern to a section's line. Refused when the view's template controls its categories.
+*edit* — Show or hide a category in a view (or view template) and change its graphic overrides: `overrides` is merged into the current ones (`null` resets one attribute; see `view_graphics_get`), `reset` clears them first; `layers` does the same for the cut lines and the cut fill of a wall's layers by their function, its subcategories, in plans and sections: `{"structure": {"weight": 0.5, "cut_fill": {"pattern": "Horizontal"}}, "finish": {"cut_fill": {"pattern": "None"}}}` hatches the core and leaves the plaster white. The marks a view draws of other views have categories too: `sectionmark` (sections in plans), `elevationmark` (elevation markers in plans) and `calloutmark` (callouts in their parent views); of their overrides `halftone` and the `projection_lines` color go to the whole mark, the line weight and pattern to a section's line. Refused when the view's template controls its categories.
 
 | Parameter | Type | | Description |
 |---|---|---|---|

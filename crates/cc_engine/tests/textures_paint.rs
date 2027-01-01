@@ -26,6 +26,7 @@ fn sample_png() -> Vec<u8> {
         color: [200, 30, 30, 255],
         element: None,
         cut: false,
+        layer: None,
     });
     cc_views::export::to_png(&d, DVec2::new(25.4, 12.7), 100.0).unwrap()
 }

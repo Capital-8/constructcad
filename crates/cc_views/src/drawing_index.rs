@@ -288,7 +288,7 @@ mod tests {
                         })
                         .collect();
                     let alpha = if rng.next() < 0.2 { 0 } else { 255 };
-                    d.prims.push(Prim::Fill { pts, color: [1, 2, 3, alpha], element: id, cut: false });
+                    d.prims.push(Prim::Fill { pts, color: [1, 2, 3, alpha], element: id, cut: false, layer: None });
                 }
                 _ => d.prims.push(Prim::Image {
                     origin: at,

@@ -127,6 +127,9 @@ pub enum Prim {
         element: Option<ElementId>,
         /// A cut region (plans, sections), not a surface seen beyond the cut.
         cut: bool,
+        /// The function of the cut wall layer it fills: its subcategory in
+        /// the view's graphics (`None`: no layer).
+        layer: Option<cc_core::LayerFunction>,
     },
     /// Text placed by `anchor` at `pos`, rotated by `angle` radians
     /// (counter-clockwise); `size` is paper height in millimeters.
@@ -165,9 +168,13 @@ impl Prim {
             Prim::Line { a, b, style, element, pen } => {
                 Prim::Line { a: f(*a), b: f(*b), style: *style, element: *element, pen: *pen }
             }
-            Prim::Fill { pts, color, element, cut } => {
-                Prim::Fill { pts: pts.iter().map(|p| f(*p)).collect(), color: *color, element: *element, cut: *cut }
-            }
+            Prim::Fill { pts, color, element, cut, layer } => Prim::Fill {
+                pts: pts.iter().map(|p| f(*p)).collect(),
+                color: *color,
+                element: *element,
+                cut: *cut,
+                layer: *layer,
+            },
             Prim::Text { pos, text, size, anchor, angle, element, color, font } => Prim::Text {
                 pos: f(*pos),
                 text: text.clone(),
@@ -550,14 +557,14 @@ impl Drawing2D {
 
     pub fn fill(&mut self, pts: Vec<DVec2>, color: [u8; 4], element: Option<ElementId>) {
         if pts.len() >= 3 {
-            self.prims.push(Prim::Fill { pts, color, element, cut: false });
+            self.prims.push(Prim::Fill { pts, color, element, cut: false, layer: None });
         }
     }
 
     /// A fill of a cut region.
     pub fn cut_fill(&mut self, pts: Vec<DVec2>, color: [u8; 4], element: Option<ElementId>) {
         if pts.len() >= 3 {
-            self.prims.push(Prim::Fill { pts, color, element, cut: true });
+            self.prims.push(Prim::Fill { pts, color, element, cut: true, layer: None });
         }
     }
 

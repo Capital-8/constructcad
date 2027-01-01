@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Roof framing options** (#809): a roof type with timber framing chooses whether it has *Purlins*, *Rafters* and *Battens*, so trusses can carry battens and tiles alone, and *Trusses Bear on Walls* ends the ties on the walls, runs the top chords on to the eaves and stands the last trusses over the gable walls.
+- **Cut fill by wall layer** (#770): the wall subcategories of Visibility/Graphics, and `layers` in `view_graphics_set`, take a cut fill besides the cut lines, in plans and sections. A section can hatch the brick core its own way and leave the plaster white.
 - **Linked models per view** (#793): the *Linked models* tab of Visibility/Graphics hides a linked model in one view, or in the views of a template (`view_link_set`).
 - Imported DWG, DXF and SVG drawings can be shown in **one color of your choice** (#789): *Custom* in the *Colors* property, with a color button, or `color` in `cad_import`. It colors every line, fill and text.
 - **Space** turns the selected stairs and ramps 90° (#767), as it does components and columns; the railings of a stair turn with it.

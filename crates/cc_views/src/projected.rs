@@ -984,16 +984,18 @@ pub fn render(
                     Some(c) if let Some(g) = wall => {
                         let v_of = |s: DVec2| g.local((point + frame.right * s.x + frame.up * s.y).truncate()).1;
                         let v: Vec<f64> = pts.iter().map(|&s| v_of(s)).collect();
-                        for (lo, hi, material) in &g.layers {
+                        let functions = crate::plan::layer_functions(c.project, g);
+                        for (k, (lo, hi, material)) in g.layers.iter().enumerate() {
                             let (lo, hi) = (lo.min(*hi), lo.max(*hi));
                             let piece = clip_by(&pts, |s| v_of(s) - lo);
                             let piece = clip_by(&piece, |s| hi - v_of(s));
                             if piece.len() >= 3 && signed_area(&piece).abs() > 1e-12 {
+                                let from = d.prims.len();
                                 crate::cut::cut_fill(&mut d, c.project, material, piece, c.spacing, Some(id));
+                                crate::cut::tag_layer(&mut d, from, functions.get(k).copied());
                             }
                         }
                         // The lines between layers, pens by their function as in plan.
-                        let functions = crate::plan::layer_functions(c.project, g);
                         for (k, &(_, at, _)) in g.layers.iter().enumerate().take(g.layers.len() - 1) {
                             let pen = crate::plan::layer_pen(crate::plan::boundary_function(&functions, k));
                             for (a, b) in level_crossings(&pts, &v, at) {
