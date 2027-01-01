@@ -257,6 +257,7 @@ fn arc_walls_round_trip() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             })
@@ -353,6 +354,7 @@ fn framed_beams_round_trip() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -420,6 +422,7 @@ fn arc_beams_round_trip() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -494,6 +497,7 @@ fn floor_openings_and_foundation_slabs_round_trip() {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
             params: Default::default(),
         };
@@ -619,6 +623,7 @@ fn lightning_protection_and_cabling_export_with_their_classes() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -787,6 +792,57 @@ fn roof_framing_round_trips() {
     assert_eq!(members(&imported), members(&original));
 }
 
+/// The finishes on a column's sides are coverings of it, one per layer, with
+/// their quantities; the column comes back with its own body and the layers
+/// as objects.
+#[test]
+fn side_finishes_are_coverings() {
+    let mut original = load(include_str!("fixtures/structure.ccad"));
+    let material = original.materials[0].name.clone();
+    let layer = |name: &str, thickness: f64| cc_core::finish::FinishLayer {
+        name: name.into(),
+        role: cc_core::finish::FinishLayerRole::Finish,
+        thickness: Some(thickness),
+        material: material.clone(),
+        note: String::new(),
+    };
+    let def = cc_core::finish::FinishDef {
+        id: cc_core::FinishId(900_001),
+        uid: Default::default(),
+        name: "Tiled".into(),
+        description: String::new(),
+        surface: cc_core::finish::SurfaceKind::wall(),
+        unit: cc_core::finish::FinishUnit::SquareMetre,
+        material: None,
+        attributes: Vec::new(),
+        build_up: Some(cc_core::finish::FinishBuildUp {
+            id: cc_core::BuildUpId(900_002),
+            uid: Default::default(),
+            layers: vec![layer("Render", 0.015), layer("Tile", 0.01)],
+        }),
+    };
+    let finish = def.id;
+    original.finish_types.insert(finish, def);
+    let column = original.elements.values_mut().find(|e| e.category() == Category::Column).unwrap();
+    column.side_finishes = cc_core::member_finish::MemberSide::ALL.map(|s| (s, finish)).into();
+    let column = column.id;
+    let geom = cc_geom::ModelGeometry::build(&original);
+    let parts = geom.member_finishes[&column].parts.len();
+    assert!(parts >= 2);
+    let text = export(&original, &ExportOptions { time_stamp: None, file_name: "t.ifc".into() });
+    assert_eq!(text.matches(".CLADDING.").count(), parts);
+    assert_eq!(text.matches("IFCRELCOVERSBLDGELEMENTS(").count(), 1);
+    assert!(text.contains("'Qto_CoveringBaseQuantities'") && text.contains("'Tiled'"));
+
+    let (imported, _) = import(&text, Project::from_template()).unwrap();
+    original.elements.get_mut(&column).unwrap().side_finishes.clear();
+    let plain = export(&original, &ExportOptions { time_stamp: None, file_name: "t.ifc".into() });
+    let (plain, _) = import(&plain, Project::from_template()).unwrap();
+    let count = |p: &Project, c: Category| p.elements.values().filter(|e| e.category() == c).count();
+    assert_eq!(count(&imported, Category::Column), count(&original, Category::Column));
+    assert_eq!(count(&imported, Category::Component), count(&plain, Category::Component) + parts);
+}
+
 /// Terrain: written as an `IfcGeographicElement` (`TERRAIN`) with its earth
 /// as a B-rep, and rebuilt as terrain from the points and boundary it keeps
 /// in `ConstructCAD_Topography`. Terrain from other programs stays generic.
@@ -898,6 +954,7 @@ fn curtain_project() -> Project {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -1062,6 +1119,7 @@ fn window_operations_round_trip() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             })
@@ -1127,6 +1185,7 @@ fn door_operations_round_trip() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             })
@@ -1203,6 +1262,7 @@ fn clashing_type_names_import_as_one_type() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             })
@@ -1358,6 +1418,7 @@ fn profiles_project() -> Project {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
                     params: Default::default(),
                 });
@@ -1525,6 +1586,7 @@ fn add_plain(p: &mut Project, type_id: cc_core::ElementTypeId, kind: ElementKind
         phase_demolished: None,
         design_option: None,
         paints: Vec::new(),
+        side_finishes: Default::default(),
         plugin_data: Default::default(),
         params: Default::default(),
     };

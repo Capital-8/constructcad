@@ -513,6 +513,10 @@ pub(crate) fn element_json(s: &mut Session, id: ElementId) -> Option<Value> {
         ElementKind::Room(r) => Some(super::finishes::derived_room_finishes(p, r)),
         _ => None,
     };
+    let side_finishes = s.project().element(id).filter(|e| !e.side_finishes.is_empty()).cloned().map(|e| {
+        let (p, g) = s.project_and_geometry();
+        super::finishes::side_finishes_json(p, g, &e)
+    });
     let geom = s.element_geometry(id);
     if geom.solids_of(id).next().is_some() {
         derived.insert("volume".into(), json!(geom.volume(id)));
@@ -667,6 +671,9 @@ pub(crate) fn element_json(s: &mut Session, id: ElementId) -> Option<Value> {
             derived.insert("volume".into(), json!(polygon::area(boundary) * r.height));
         }
         derived.insert("boundary".into(), json!(boundary.iter().map(|q| [q.x, q.y]).collect::<Vec<_>>()));
+    }
+    if let Some(finishes) = side_finishes {
+        derived.insert("side_finishes".into(), finishes);
     }
     if let Some(finishes) = room_finishes {
         derived.insert("finishes".into(), finishes);

@@ -12,6 +12,7 @@ use cc_core::finish::{
     AreaBasis, FinishAttribute, FinishBuildUp, FinishDef, FinishScheme, FinishUnit, FinishUsers, MAX_FINISHES,
     MAX_SCHEMES, MAX_TEXT, RoomFinishes, SurfaceKind,
 };
+use cc_core::member_finish::{MemberSide, takes_finishes};
 use cc_core::{BuildUpId, EditCtx, ElementId, ElementKind, FinishId, FinishSchemeId, Uid};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -189,6 +190,7 @@ fn finish_summary(p: &cc_core::Project, def: &FinishDef) -> Value {
         "build_up": def.build_up.is_some(),
         "rooms": users.rooms.len(),
         "schemes": users.schemes.len(),
+        "members": users.members.len(),
     })
 }
 
@@ -202,10 +204,11 @@ fn used_by_json(p: &cc_core::Project, users: &FinishUsers) -> Value {
     json!({
         "rooms": users.rooms.iter().map(|id| id.0).collect::<Vec<_>>(),
         "schemes": schemes,
+        "members": users.members.iter().map(|id| id.0).collect::<Vec<_>>(),
     })
 }
 
-/// The rooms and schemes using a finish, by name, for an error message.
+/// The rooms, schemes and members using a finish, by name, for an error message.
 fn users_text(p: &cc_core::Project, users: &FinishUsers) -> String {
     const SHOWN: usize = 10;
     let list = |kind: &str, names: Vec<String>| {
@@ -225,6 +228,7 @@ fn users_text(p: &cc_core::Project, users: &FinishUsers) -> String {
     let parts = [
         list("rooms", users.rooms.iter().filter_map(room).collect()),
         list("schemes", users.schemes.iter().filter_map(scheme).collect()),
+        list("columns and beams", users.members.iter().map(|id| format!("id {}", id.0)).collect()),
     ];
     parts.into_iter().flatten().collect::<Vec<_>>().join("; ")
 }
@@ -232,6 +236,8 @@ fn users_text(p: &cc_core::Project, users: &FinishUsers) -> String {
 /// Where a room of an exported set keeps the uids of the finishes and
 /// schemes it refers to (see [`export_uids`]).
 const UIDS: &str = "/kind/Room/finishes";
+/// Where a column or beam of an exported set keeps the uids of its sides' finishes.
+const SIDE_UIDS: &str = "side_finish_uids";
 
 /// Finish and scheme ids count up in each project, so an id alone may be
 /// another finish elsewhere: add to every room of an exported set the uids
@@ -241,6 +247,14 @@ const UIDS: &str = "/kind/Room/finishes";
 pub(crate) fn export_uids(p: &cc_core::Project, set: &[cc_core::Element], json: &mut Value) {
     let Some(items) = json.as_array_mut() else { return };
     for (element, item) in set.iter().zip(items) {
+        if !element.side_finishes.is_empty()
+            && let Some(out) = item.as_object_mut()
+        {
+            let uids: BTreeMap<String, Uid> = (element.side_finishes.values())
+                .filter_map(|id| Some((id.0.to_string(), p.finish_by_id(*id)?.uid)))
+                .collect();
+            out.insert(SIDE_UIDS.into(), json!(uids));
+        }
         let ElementKind::Room(room) = &element.kind else { continue };
         let Some(Value::Object(out)) = item.pointer_mut(UIDS) else { continue };
         let finishes: BTreeMap<String, Uid> = room
@@ -269,6 +283,23 @@ pub(crate) fn paste_uids(p: &cc_core::Project, json: &Value, set: &mut [cc_core:
     }
     let Some(items) = json.as_array() else { return Ok(()) };
     for (element, item) in set.iter_mut().zip(items) {
+        if !element.side_finishes.is_empty() {
+            let uids: BTreeMap<String, Uid> = match item.get(SIDE_UIDS) {
+                Some(v) => {
+                    BTreeMap::deserialize(v).map_err(|e| EngineError::invalid(format!("invalid elements: {e}")))?
+                }
+                None => BTreeMap::new(),
+            };
+            element.side_finishes.retain(|_, id| {
+                let Some(uid) = uids.get(&id.0.to_string()) else { return p.finish_by_id(*id).is_some() };
+                let found = p.finish_by_id(*id).filter(|d| d.uid == *uid);
+                let found = found.or_else(|| p.finish_types.values().find(|d| d.uid == *uid));
+                if let Some(def) = found {
+                    *id = def.id;
+                }
+                found.is_some()
+            });
+        }
         let ElementKind::Room(room) = &mut element.kind else { continue };
         let Some(uids) = item.pointer(UIDS).and_then(|f| f.get("uids")) else { continue };
         let uids = Uids::deserialize(uids).map_err(|e| EngineError::invalid(format!("invalid elements: {e}")))?;
@@ -623,9 +654,9 @@ impl Command for FinishSet {
     }
 }
 
-/// Delete a finish definition. Refused (`in_use`, naming them) while rooms
-/// or schemes use it unless `replace_with` names a finish of the same surface kind:
-/// every room override/assignment and scheme entry then moves to the
+/// Delete a finish definition. Refused (`in_use`, naming them) while rooms,
+/// schemes, columns or beams use it unless `replace_with` names a finish of the same surface kind:
+/// every room override/assignment, scheme entry and member side then moves to the
 /// replacement in the same undo step. Returns the deleted id and, when
 /// replaced, the replacement id.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -667,6 +698,9 @@ impl Command for FinishDelete {
                     rd.name, rd.surface, def.surface
                 )));
             }
+            if let Some(problem) = rd.member_problem().filter(|_| !users.members.is_empty()) {
+                return Err(EngineError::invalid(format!("columns and beams use {}: {problem}", def.name)));
+            }
         }
         let replacement = if users.is_empty() { None } else { replacement };
         edit(s, t!("tx-finish-delete"), |e| {
@@ -678,8 +712,15 @@ impl Command for FinishDelete {
                         }
                     }
                 }
-                let room_ids: Vec<ElementId> = e.project().finish_users(id).rooms;
-                for rid in room_ids {
+                let FinishUsers { rooms, members, .. } = e.project().finish_users(id);
+                for member in members {
+                    for finish in e.element_mut(member).into_iter().flat_map(|el| el.side_finishes.values_mut()) {
+                        if *finish == id {
+                            *finish = rep;
+                        }
+                    }
+                }
+                for rid in rooms {
                     if let Some(ElementKind::Room(room)) = e.element_mut(rid).map(|el| &mut el.kind) {
                         for finish in room.finishes.surfaces.values_mut() {
                             if *finish == id {
@@ -1191,4 +1232,114 @@ impl Command for FinishIndex {
 /// JSON for a room's finishes as `element_get` derives them.
 pub(crate) fn derived_room_finishes(p: &cc_core::Project, room: &cc_core::Room) -> Value {
     room_finishes_json(p, room)
+}
+
+/// What a column or beam has on its sides, for `element_get`: the finish of
+/// each side and the layers, with the area they cover and their volume.
+pub(crate) fn side_finishes_json(p: &cc_core::Project, g: &cc_geom::ModelGeometry, e: &cc_core::Element) -> Value {
+    let beam = takes_finishes(&e.kind).unwrap_or(false);
+    let name = |id: FinishId| p.finish_by_id(id).map(|d| d.name.clone());
+    let sides: serde_json::Map<String, Value> = (e.side_finishes.iter())
+        .map(|(side, id)| (side.code(beam).to_string(), json!({"id": id.0, "name": name(*id)})))
+        .collect();
+    let geom = g.member_finishes.get(&e.id);
+    let layers: Vec<Value> = (geom.iter().flat_map(|g| &g.parts))
+        .map(|l| {
+            json!({
+                "finish": l.finish.0,
+                "layer": l.layer,
+                "sides": l.sides.iter().map(|s| s.code(beam)).collect::<Vec<_>>(),
+                "material": l.material,
+                "thickness": l.thickness,
+                "area": l.area,
+                "volume": l.volume,
+            })
+        })
+        .collect();
+    json!({
+        "sides": sides,
+        "layers": layers,
+        "area": geom.map_or(0.0, |g| g.area()),
+        "volume": geom.map_or(0.0, |g| g.volume()),
+    })
+}
+
+/// Put a finish of the project on the sides of columns and beams, or take it
+/// off: the layers of its build-up that have a thickness are laid around the
+/// structural body, from the body out, and lose what slabs, walls and other
+/// members occupy. The body, its section and its volume stay as they are;
+/// `element_get` gives the area and volume of the layers (`side_finishes`),
+/// and column and beam schedules have fields for them. The finish is
+/// measured by area and at most 0.5 m thick; changing it changes every
+/// member with it. One undo step.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemberFinishSet {
+    /// Ids of columns and beams.
+    pub elements: Vec<u64>,
+    /// Finish id; none takes the finish off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish: Option<u64>,
+    /// The sides: `left`, `right`, `top` and `bottom` of a beam (seen from
+    /// its start), `x_max`, `y_max`, `x_min` and `y_min` of a column (where
+    /// they face in its section). Default: every side, but for a finish on a
+    /// beam's top, which has to be named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sides: Option<Vec<String>>,
+}
+
+impl Command for MemberFinishSet {
+    const NAME: &'static str = "member_finish_set";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let p = s.project();
+        let finish = self.finish.map(FinishId);
+        if let Some(id) = finish {
+            let def = p.finish_by_id(id).ok_or_else(|| EngineError::not_found("finish"))?;
+            if let Some(problem) = def.member_problem() {
+                return Err(EngineError::invalid(problem));
+            }
+        }
+        if self.elements.is_empty() {
+            return Err(EngineError::invalid("no elements"));
+        }
+        let mut targets: Vec<(ElementId, Vec<MemberSide>)> = Vec::new();
+        for id in &self.elements {
+            let id = refs::element(p, *id)?;
+            let beam = (p.element(id).and_then(|e| takes_finishes(&e.kind)))
+                .ok_or_else(|| EngineError::invalid(format!("element {id} is not a column or beam")))?;
+            let sides = match &self.sides {
+                Some(names) => names
+                    .iter()
+                    .map(|n| {
+                        MemberSide::from_code(n, beam).ok_or_else(|| {
+                            let known = MemberSide::ALL.map(|s| s.code(beam)).join(", ");
+                            EngineError::invalid(format!("unknown side '{n}' of element {id}: use {known}"))
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+                None if finish.is_none() => MemberSide::ALL.to_vec(),
+                None => MemberSide::usual(beam).to_vec(),
+            };
+            targets.push((id, sides));
+        }
+        edit(s, t!("tx-member-finish"), |e| {
+            for (id, sides) in &targets {
+                let Some(el) = e.element_mut(*id) else { continue };
+                for side in sides {
+                    match finish {
+                        Some(f) => el.side_finishes.insert(*side, f),
+                        None => el.side_finishes.remove(side),
+                    };
+                }
+            }
+            Ok(())
+        })?;
+        let (p, g) = s.project_and_geometry();
+        let out: Vec<Value> = (targets.iter())
+            .filter_map(|(id, _)| p.element(*id))
+            .map(|e| json!({"id": e.id.0, "side_finishes": side_finishes_json(p, g, e)}))
+            .collect();
+        Ok(json!({ "elements": out }))
+    }
 }

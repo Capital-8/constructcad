@@ -869,16 +869,18 @@ impl FinishSource {
     }
 }
 
-/// Which rooms and schemes directly refer to a finish.
+/// Which rooms, schemes, columns and beams directly refer to a finish.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinishUsers {
     pub rooms: Vec<ElementId>,
     pub schemes: Vec<FinishSchemeId>,
+    /// Columns and beams with it on a side (see [`crate::member_finish`]).
+    pub members: Vec<ElementId>,
 }
 
 impl FinishUsers {
     pub fn is_empty(&self) -> bool {
-        self.rooms.is_empty() && self.schemes.is_empty()
+        self.rooms.is_empty() && self.schemes.is_empty() && self.members.is_empty()
     }
 }
 
@@ -951,7 +953,7 @@ impl Project {
         self.finish_schemes.get(&id)
     }
 
-    /// Rooms and schemes that directly use finish `id`.
+    /// Rooms, schemes, columns and beams that directly use finish `id`.
     pub fn finish_users(&self, id: FinishId) -> FinishUsers {
         let mut rooms: Vec<ElementId> = self
             .elements
@@ -963,7 +965,7 @@ impl Project {
         let mut schemes: Vec<FinishSchemeId> =
             self.finish_schemes.values().filter(|p| p.surfaces.values().any(|f| *f == id)).map(|p| p.id).collect();
         schemes.sort();
-        FinishUsers { rooms, schemes }
+        FinishUsers { rooms, schemes, members: self.finish_members(id) }
     }
 
     /// Rooms that follow scheme `id`.
@@ -1438,6 +1440,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             },
@@ -1588,6 +1591,7 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
                     params: Default::default(),
                 },

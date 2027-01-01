@@ -1620,6 +1620,7 @@ impl<'a> Exporter<'a> {
             if let Some((set, quantities)) = &product.quantities {
                 self.quantities(e, set, quantities);
             }
+            self.write_side_finishes(e, id, storey, level_z);
             if let Some((name, props)) = product.props {
                 let status = ifc_status(self.project, e);
                 self.status_written.insert(e.id);
@@ -1629,6 +1630,52 @@ impl<'a> Exporter<'a> {
                 self.pads_set(e.id, id);
             }
         }
+    }
+
+    /// The finish layers of a column or beam: coverings in the finish's
+    /// name, one per layer and run of sides, with their material, area,
+    /// thickness and volume, covering the member.
+    fn write_side_finishes(&mut self, e: &Element, member: Id, storey: Id, level_z: f64) {
+        let geom = self.geom;
+        let Some(g) = geom.member_finishes.get(&e.id).filter(|g| !g.parts.is_empty()) else { return };
+        let n = Value::Null;
+        let mut coverings = Vec::with_capacity(g.parts.len());
+        for (i, part) in g.parts.iter().enumerate() {
+            let placement = self.local_placement(Some(storey), Frame::at(DVec3::ZERO));
+            let body = self.faceted_brep(&part.solid.faces, level_z);
+            let style = self.material_style(&part.material);
+            self.styled(body, style);
+            let shape = self.shape_of_type(vec![body], None, "Brep");
+            let gid = self.guid(&format!("side-finish-{}-{i}", e.id));
+            let name = self.project.finish_by_id(part.finish).map_or("", |d| d.name.as_str());
+            let covering = self.w.add(
+                "IFCCOVERING",
+                args![gid, n.clone(), name, n.clone(), n.clone(), placement, shape, n.clone(), Value::Enum("CLADDING")],
+            );
+            if !part.material.is_empty() {
+                let material = self.material(&part.material);
+                self.associate_material(&format!("mat-side-finish-{}-{i}", e.id), vec![covering], material);
+            }
+            let mut sizes = Vec::new();
+            for (entity, name, value) in [
+                ("IFCQUANTITYLENGTH", "Width", part.thickness),
+                ("IFCQUANTITYAREA", "NetArea", part.area),
+                ("IFCQUANTITYVOLUME", "NetVolume", part.volume),
+            ] {
+                sizes.push(self.w.add(entity, args![name, n.clone(), n.clone(), value, n.clone()]));
+            }
+            let gid = self.guid(&format!("qto-side-finish-{}-{i}", e.id));
+            let set = self.w.add(
+                "IFCELEMENTQUANTITY",
+                args![gid, n.clone(), "Qto_CoveringBaseQuantities", n.clone(), n.clone(), sizes],
+            );
+            let gid = self.guid(&format!("qto-rel-side-finish-{}-{i}", e.id));
+            self.w.add("IFCRELDEFINESBYPROPERTIES", args![gid, n.clone(), n.clone(), n.clone(), vec![covering], set]);
+            self.contained.entry(e.level).or_default().push(covering);
+            coverings.push(covering);
+        }
+        let gid = self.guid(&format!("covers-{}", e.id));
+        self.w.add("IFCRELCOVERSBLDGELEMENTS", args![gid, n.clone(), n.clone(), n, member, coverings]);
     }
 
     /// The body of a round or ring pile cap: its circle (or its ring) as a
