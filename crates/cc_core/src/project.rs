@@ -159,6 +159,9 @@ pub struct Project {
     /// How reinforcing bars are marked (see [`crate::bar_marks`]).
     #[serde(default, skip_serializing_if = "crate::bar_marks::BarMarking::is_default")]
     pub bar_marking: crate::bar_marks::BarMarking,
+    /// How the titles of viewports look (see [`crate::viewport_title`]).
+    #[serde(default, skip_serializing_if = "crate::viewport_title::ViewportTitle::is_default")]
+    pub viewport_title: crate::viewport_title::ViewportTitle,
     /// Named sun settings views can take (see [`crate::sun`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sun_presets: Vec<crate::sun::SunPreset>,
@@ -234,6 +237,7 @@ impl Project {
             links: Vec::new(),
             browser: Default::default(),
             bar_marking: Default::default(),
+            viewport_title: Default::default(),
             sun_presets: Vec::new(),
             plugin_data: BTreeMap::new(),
             active_option: None,
@@ -1202,6 +1206,7 @@ impl Project {
             links,
             browser,
             bar_marking,
+            viewport_title,
             profiles,
             pipe_series,
             finish_types,
@@ -1244,6 +1249,7 @@ impl Project {
             links: links.clone(),
             browser: browser.clone(),
             bar_marking: bar_marking.clone(),
+            viewport_title: viewport_title.clone(),
             profiles: profiles.clone(),
             pipe_series: pipe_series.clone(),
             finish_types: finish_types.clone(),

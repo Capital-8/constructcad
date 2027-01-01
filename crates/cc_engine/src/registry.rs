@@ -630,6 +630,8 @@ registry![
         views::SheetPlaceView,
         views::SheetRemoveViewport,
         views::SheetViewportSet,
+        views::ViewportTitleGet,
+        views::ViewportTitleSet,
         sheets::SheetSet,
         sheets::SheetFields,
         sheets::TitleBlockCreate,

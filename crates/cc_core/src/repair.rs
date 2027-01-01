@@ -435,6 +435,9 @@ impl Project {
         // Bar marking: numbers in range, usable frozen marks.
         repairs += self.bar_marking.repair();
 
+        // The titles of viewports: sizes in range, bounded texts.
+        repairs += self.viewport_title.repair();
+
         // Sun presets: named, distinct, bounded, their values in range.
         repairs += crate::sun::repair_presets(&mut self.sun_presets);
 

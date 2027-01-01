@@ -175,6 +175,93 @@ fn a_viewport_title_is_hidden_and_shown_again() {
     assert!(vp.get("show_title").is_none(), "the default is not written: {vp}");
 }
 
+/// Issue #768: the titles of viewports take their look from the project or
+/// from their viewport, and their fields follow the view and the sheet.
+#[test]
+fn viewport_titles_have_a_style() {
+    use cc_views::Anchor;
+    let mut s = Session::default();
+    let plan = first_plan(&mut s);
+    run(&mut s, "view_set", json!({"view": plan.0, "name": "Ground", "scale": 75}));
+    let sheet = run(&mut s, "view_create", json!({"kind": "sheet"}))["id"].as_u64().unwrap();
+    run(&mut s, "sheet_place_view", json!({"sheet": sheet, "view": plan.0, "move_from_sheet": true}));
+    // The text, as its position from the title's line, its size and anchor.
+    let text = |s: &mut Session, wanted: &str| {
+        let sheet = s.sheet(ViewId(sheet)).unwrap();
+        let line = sheet.viewports[0].title.unwrap();
+        sheet.drawing.prims.iter().find_map(|p| match p {
+            Prim::Text { text, pos, size, anchor, .. } if text == wanted => {
+                Some((*pos - line.origin, *size, *anchor, line.line_end.x - line.origin.x))
+            }
+            _ => None,
+        })
+    };
+    let near = |a: DVec2, b: DVec2| (a - b).length() < 1e-9;
+    // As before by default.
+    let (at, size, anchor, _) = text(&mut s, "Ground").unwrap();
+    assert!(near(at, DVec2::new(0.0, 0.8)) && size == 3.0 && anchor == Anchor::LeftBottom);
+    let (at, size, anchor, _) = text(&mut s, "1:75").unwrap();
+    assert!(near(at, DVec2::new(0.0, -3.2)) && size == 2.2 && anchor == Anchor::LeftBottom);
+    assert_eq!(run(&mut s, "viewport_title_get", json!({}))["name"], "{view_name}");
+
+    // The project's style.
+    let style = json!({"name_size": 5.0, "scale_size": 3.0, "label": "SCALE ({paper})", "align": "center",
+        "line_weight": 0.3, "line_length": 80.0});
+    run(&mut s, "viewport_title_set", json!({"style": style}));
+    let (at, size, anchor, line) = text(&mut s, "Ground").unwrap();
+    assert_eq!((size, anchor, line.round()), (5.0, Anchor::CenterBottom, 80.0));
+    assert!(near(at, DVec2::new(40.0, 0.8)), "{at}");
+    let paper = match &s.project().view(ViewId(sheet)).unwrap().kind {
+        ViewKind::Sheet { size, .. } => size.label_in(s.project().measurement_system()),
+        _ => panic!("not a sheet"),
+    };
+    let (at, size, anchor, _) = text(&mut s, &format!("SCALE ({paper})")).unwrap();
+    assert!(near(at, DVec2::new(0.0, -4.0)) && size == 3.0 && anchor == Anchor::LeftBottom, "{at}");
+    let (at, _, anchor, _) = text(&mut s, "1:75").unwrap();
+    assert!(near(at, DVec2::new(80.0, -4.0)) && anchor == Anchor::RightBottom, "{at}");
+    let pens = |s: &mut Session| {
+        let sheet = s.sheet(ViewId(sheet)).unwrap();
+        let t = sheet.viewports[0].title.unwrap();
+        let on = |p: &&Prim| matches!(p, Prim::Line { a, b, .. } if *a == t.origin && *b == t.line_end);
+        match sheet.drawing.prims.iter().find(on) {
+            Some(Prim::Line { pen, .. }) => pen.and_then(|p| p.weight),
+            _ => panic!("no line"),
+        }
+    };
+    assert_eq!(pens(&mut s), Some(0.3));
+
+    // The texts follow the view.
+    run(&mut s, "view_set", json!({"view": plan.0, "name": "Lower", "scale": 50}));
+    assert!(text(&mut s, "Lower").is_some() && text(&mut s, "1:50").is_some() && text(&mut s, "Ground").is_none());
+
+    // One of its own, over the project's; saved; and the project's again.
+    let set = |s: &mut Session, style: Value| {
+        run(s, "sheet_viewport_set", json!({"sheet": sheet, "view": plan.0, "title_style": style}));
+    };
+    set(&mut s, json!({"name": "{sheet_number}/{view_name}", "align": "right"}));
+    let number = match &s.project().view(ViewId(sheet)).unwrap().kind {
+        ViewKind::Sheet { number, .. } => number.clone(),
+        _ => panic!("not a sheet"),
+    };
+    let (_, size, anchor, _) = text(&mut s, &format!("{number}/Lower")).unwrap();
+    assert_eq!((size, anchor), (5.0, Anchor::RightBottom));
+    let saved = cc_core::to_ron(s.project()).unwrap();
+    assert_eq!(&cc_core::from_ron(&saved).unwrap(), s.project(), "saved");
+    set(&mut s, Value::Null);
+    assert_eq!(text(&mut s, "Lower").unwrap().2, Anchor::CenterBottom);
+
+    // Bad values are refused; undo brings the first look back.
+    for bad in [json!({"name_size": 0.0}), json!({"align": "up"}), json!({"font": 1}), json!({"line_length": 1.0})] {
+        assert!(s.execute("viewport_title_set", json!({"style": bad})).is_err(), "{bad}");
+        let args = json!({"sheet": sheet, "view": plan.0, "title_style": bad});
+        assert!(s.execute("sheet_viewport_set", args).is_err(), "{bad}");
+    }
+    for _ in 0..4 {
+        run(&mut s, "undo", json!({}));
+    }
+    assert!(s.project().viewport_title.is_default());
+}
+
 #[test]
 fn a_turned_crop_and_an_edited_shape_clip_the_plan() {
     let (mut s, plan) = cropped_plan();

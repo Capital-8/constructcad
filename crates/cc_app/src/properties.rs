@@ -4172,7 +4172,8 @@ fn viewport_props(ui: &mut Ui, state: &mut AppState, sheet: ViewId, index: usize
             }
         }
         if has_title {
-            let auto = placed.as_ref().map_or(60.0, |p| p.half.x.min(60.0));
+            let style = vp.title_style.as_deref().unwrap_or(&state.project().viewport_title);
+            let auto = placed.as_ref().map_or(60.0, |p| style.line_length.unwrap_or_else(|| p.half.x.min(60.0)));
             let mut line = vp.title_line.unwrap_or(auto);
             let mut reset = false;
             let r = row(ui, &t!("prop-title-line"), |ui| {
@@ -4213,6 +4214,7 @@ fn viewport_props(ui: &mut Ui, state: &mut AppState, sheet: ViewId, index: usize
                     set_vp(state, None, &|vp| vp.title_offset = glam::DVec2::ZERO);
                 }
             });
+            title_style_rows(ui, state, sheet, index, &vp);
         }
     });
     if matches!(state.project().view(vp.view).map(|v| &v.kind), Some(ViewKind::Schedule { .. })) {
@@ -4231,6 +4233,109 @@ fn viewport_props(ui: &mut Ui, state: &mut AppState, sheet: ViewId, index: usize
     // The placed view's own properties: its scale, graphics, crop and phase
     // change here, and the sheet follows.
     view_sections(ui, state, vp.view);
+}
+
+/// The look of a viewport's title: the project's, shared by every viewport
+/// without its own, or this one's.
+fn title_style_rows(ui: &mut Ui, state: &mut AppState, sheet: ViewId, index: usize, vp: &cc_core::Viewport) {
+    use cc_core::viewport_title::{MAX_TITLE_CHARS, MAX_TITLE_PEN, MAX_TITLE_TEXT, MIN_TITLE_TEXT, TitleAlign};
+    let set_own = |state: &mut AppState, k: Option<u64>, style: Option<Box<cc_core::viewport_title::ViewportTitle>>| {
+        crate::engine_edit::view(state, sheet, k, |x| {
+            if let ViewKind::Sheet { viewports, .. } = &mut x.kind
+                && let Some(vp) = viewports.get_mut(index)
+            {
+                vp.title_style = style;
+            }
+        });
+    };
+    let before = vp.title_style.as_deref().unwrap_or(&state.project().viewport_title).clone();
+    let was_own = vp.title_style.is_some();
+    let mut own = was_own;
+    row(ui, &t!("prop-title-style"), |ui| {
+        let label = |own: bool| if own { t!("title-style-own") } else { t!("title-style-project") };
+        egui::ComboBox::from_id_salt(("title-style", sheet.0, index))
+            .selected_text(label(own))
+            .show_ui(ui, |ui| {
+                for v in [false, true] {
+                    ui.selectable_value(&mut own, v, label(v));
+                }
+            })
+            .response
+    })
+    .on_hover_text(t!("tip-title-style"));
+    if own != was_own {
+        set_own(state, None, own.then(|| Box::new(before)));
+        return;
+    }
+    let mut style = before.clone();
+    let mut responses = Vec::new();
+    let text = |ui: &mut Ui, label: String, field: &str, value: &mut String| {
+        let salt = ("title-style", field, sheet.0, index, own);
+        let r = row(ui, &label, |ui| {
+            crate::table::live_text(ui, salt, value, |ui, t| {
+                ui.add(egui::TextEdit::singleline(t).char_limit(MAX_TITLE_CHARS))
+            })
+        });
+        r.on_hover_text(t!("tip-title-fields"))
+    };
+    let size = |ui: &mut Ui, label: String, value: &mut f64| {
+        row(ui, &label, |ui| ui.add(paper_drag(value).speed(0.1).range(MIN_TITLE_TEXT..=MAX_TITLE_TEXT)))
+    };
+    responses.push(text(ui, t!("prop-title-name"), "name", &mut style.name));
+    responses.push(size(ui, t!("prop-title-name-size"), &mut style.name_size));
+    responses.push(text(ui, t!("prop-title-scale"), "scale", &mut style.scale));
+    responses.push(text(ui, t!("prop-title-label"), "label", &mut style.label));
+    responses.push(size(ui, t!("prop-title-scale-size"), &mut style.scale_size));
+    row(ui, &t!("schedule-align"), |ui| {
+        let label = |a: TitleAlign| match a {
+            TitleAlign::Left => t!("align-left"),
+            TitleAlign::Center => t!("align-center"),
+            TitleAlign::Right => t!("align-right"),
+        };
+        egui::ComboBox::from_id_salt(("title-align", sheet.0, index)).selected_text(label(style.align)).show_ui(
+            ui,
+            |ui| {
+                for a in [TitleAlign::Left, TitleAlign::Center, TitleAlign::Right] {
+                    ui.selectable_value(&mut style.align, a, label(a));
+                }
+            },
+        );
+    });
+    // (Without one of its own, the line has the pen of cut lines.)
+    let mut weight = style.line_weight.unwrap_or(0.35);
+    responses.push(row(ui, &t!("prop-title-line-weight"), |ui| {
+        ui.horizontal(|ui| {
+            let r = ui.add(weight_drag(&mut weight).speed(0.01).range(0.05..=MAX_TITLE_PEN).fixed_decimals(2));
+            if r.changed() {
+                style.line_weight = Some(weight);
+            }
+            if style.line_weight.is_some() && ui.small_button(t!("prop-title-line-auto")).clicked() {
+                style.line_weight = None;
+            }
+            r
+        })
+        .inner
+    }));
+    if style != before {
+        // One undo step per field being typed or dragged.
+        let field = responses.iter().position(|r| r.changed());
+        let k = field.map(|f| key((sheet, index, "title-style", own, f)));
+        if own {
+            set_own(state, k, Some(Box::new(style)));
+        } else if let Ok(serde_json::Value::Object(style)) = serde_json::to_value(&style) {
+            let command = cc_engine::commands::views::ViewportTitleSet { style };
+            let result = match k {
+                Some(k) => state.session.run_merged(k, command),
+                None => state.session.run(command),
+            };
+            if let Err(e) = result {
+                state.message = e.message;
+            }
+        }
+    }
+    for r in &responses {
+        finish(state, r);
+    }
 }
 
 /// A schedule's split into columns on a sheet: the tallest column and the

@@ -8,6 +8,7 @@
 use crate::drawing::{Anchor, Pen};
 use crate::{Drawing2D, LineStyle, Prim};
 use cc_core::title_block::{SheetPieces, SheetText, TextAnchor};
+use cc_core::viewport_title::{TitleAlign, ViewportTitle};
 use cc_core::{CropBox, Project, TypeData, View, ViewId, ViewKind, Viewport};
 use glam::DVec2;
 use std::rc::Rc;
@@ -95,9 +96,10 @@ impl PlacedViewport {
     }
 }
 
-/// Paper height of a viewport title's name and scale, millimeters.
-const TITLE_MM: f64 = 3.0;
-const TITLE_SCALE_MM: f64 = 2.2;
+/// How far a viewport title's line is under its name, and the texts under
+/// the line from it, millimeters.
+const TITLE_LINE_GAP_MM: f64 = 0.8;
+const TITLE_SCALE_GAP_MM: f64 = 1.0;
 /// Pen of the crop boundary drawn on a sheet, millimeters.
 const SHEET_CROP_PEN_MM: f64 = 0.18;
 
@@ -127,16 +129,16 @@ pub fn compose(
         Some(TypeData::Component { def, .. }) => Some(def),
         _ => None,
     });
+    let ctx = crate::sheet_fields::FieldCtx {
+        project,
+        sheet,
+        def,
+        today: env.today,
+        format_date: env.format_date,
+        as_indicated: &env.as_indicated,
+        sheets: Default::default(),
+    };
     if let Some(def) = def {
-        let ctx = crate::sheet_fields::FieldCtx {
-            project,
-            sheet,
-            def: Some(def),
-            today: env.today,
-            format_date: env.format_date,
-            as_indicated: &env.as_indicated,
-            sheets: Default::default(),
-        };
         draw_title_block(&mut d, &def.resolve_sheet(paper), &|t| crate::sheet_fields::expand(t, &ctx));
     }
 
@@ -205,25 +207,70 @@ pub fn compose(
             placed.push(PlacedViewport { index, view: vp.view, center: vp.center, half, title: None, crop: None });
             continue;
         }
-        // Viewport title: name, scale (not for 3D views) and an underline,
-        // under the drawing's lower left corner unless moved.
-        let title = vp.center + DVec2::new(-half.x, -half.y - 7.0) + vp.title_offset;
-        d.text(title, &view.name, TITLE_MM);
-        let scale = !matches!(view.kind, ViewKind::ThreeD { .. });
-        if scale {
-            d.text(title - DVec2::new(0.0, 4.0), crate::format::scale_with(&project.units, view.scale), TITLE_SCALE_MM);
-        }
-        let line = vp.title_line_mm(half.x);
-        let (start, end) = (title + DVec2::new(0.0, -0.8), title + DVec2::new(line, -0.8));
-        d.line(start, end, LineStyle::Cut, None);
-        // The name's width, roughly (glyphs about 0.6 of the height across).
-        let name_w = view.name.chars().count() as f64 * TITLE_MM * 0.6;
-        let min = title + DVec2::new(-1.0, if scale { -5.0 } else { -2.0 });
-        let max = title + DVec2::new(name_w.max(line) + 1.0, TITLE_MM + 1.0);
-        let placed_title = PlacedTitle { origin: start, line_end: end, min, max };
+        // Viewport title under the drawing's lower left corner unless moved.
+        let origin = vp.center + DVec2::new(-half.x, -half.y - 7.0) + vp.title_offset;
+        let style = vp.title_style.as_deref().unwrap_or(&project.viewport_title);
+        let line = vp.title_line_mm(half.x, style);
+        let placed_title = draw_title(&mut d, origin, line, style, view, &ctx);
         placed.push(PlacedViewport { index, view: vp.view, center: vp.center, half, title: Some(placed_title), crop });
     }
     Some(Sheet { paper, drawing: d, viewports: placed })
+}
+
+/// Draws a viewport's title, its line starting under `origin` and `line`
+/// long: the name over it and, but for 3D views, the scale's row under it.
+/// The texts' `{view_name}` and `{scale}` are the placed view's, their other
+/// fields the sheet's.
+fn draw_title(
+    d: &mut Drawing2D,
+    origin: DVec2,
+    line: f64,
+    style: &ViewportTitle,
+    view: &View,
+    ctx: &crate::sheet_fields::FieldCtx,
+) -> PlacedTitle {
+    let three_d = matches!(view.kind, ViewKind::ThreeD { .. });
+    let fill = |text: &str| {
+        crate::sheet_fields::expand_with(text, &|key| match key.trim() {
+            "view_name" => Some(view.name.clone()),
+            "scale" if three_d => Some(String::new()),
+            "scale" => Some(crate::format::scale_with(&ctx.project.units, view.scale)),
+            _ => crate::sheet_fields::value(key, ctx),
+        })
+    };
+    let start = origin - DVec2::new(0.0, TITLE_LINE_GAP_MM);
+    let end = start + DVec2::new(line, 0.0);
+    // The extent along the line, the texts' widths roughly.
+    let (mut left, mut right) = (0.0_f64, line);
+    let mut write = |text: String, size: f64, y: f64, align: TitleAlign| {
+        if text.is_empty() {
+            return;
+        }
+        let w = text.chars().count() as f64 * size * crate::text_fonts::CHAR_WIDTH;
+        let (x, from, anchor) = match align {
+            TitleAlign::Left => (0.0, 0.0, Anchor::LeftBottom),
+            TitleAlign::Center => (line / 2.0, (line - w) / 2.0, Anchor::CenterBottom),
+            TitleAlign::Right => (line, line - w, Anchor::RightBottom),
+        };
+        left = left.min(from);
+        right = right.max(from + w);
+        d.text_at(origin + DVec2::new(x, y), text, size, anchor, 0.0);
+    };
+    write(fill(&style.name), style.name_size, 0.0, style.align);
+    let (label, scale) = if three_d { Default::default() } else { (fill(&style.label), fill(&style.scale)) };
+    let row = !(label.is_empty() && scale.is_empty());
+    let drop = TITLE_LINE_GAP_MM + TITLE_SCALE_GAP_MM + style.scale_size;
+    let scale_align = if label.is_empty() { style.align } else { TitleAlign::Right };
+    write(label, style.scale_size, -drop, TitleAlign::Left);
+    write(scale, style.scale_size, -drop, scale_align);
+    let pen = style.line_weight.map(|w| Pen { weight: Some(w), ..Default::default() });
+    d.prims.push(Prim::Line { a: start, b: end, style: LineStyle::Cut, element: None, pen });
+    PlacedTitle {
+        origin: start,
+        line_end: end,
+        min: origin + DVec2::new(left - 1.0, if row { -drop - 1.0 } else { -2.0 }),
+        max: origin + DVec2::new(right + 1.0, style.name_size + 1.0),
+    }
 }
 
 /// The drawing of a title block's resolved pieces (paper millimeters),
