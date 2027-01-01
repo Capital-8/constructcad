@@ -9,9 +9,7 @@ yanked = "deny"
 # A crate no longer maintained fails only when the workspace itself depends on it.
 unmaintained = "workspace"
 # Advisories with no fixed version to move to yet, each with why it can wait.
-ignore = [
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5 comes from accesskit_unix (accessibility on Linux), which has no release on zbus 6.9 yet; a local denial of service only. Remove when it has one." },
-]
+ignore = []
 
 [sources]
 # Only crates.io: no git repository and no other registry.
