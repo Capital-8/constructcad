@@ -16,5 +16,5 @@
 | [`cc_render`](cc_render.md) | 8 | 40 | 38 | Offscreen wgpu renderer for the 3D view. |
 | [`cc_rvt`](cc_rvt.md) | 2 | 9 | 1 | Revit project files (.rvt), read by the crates.io `rvt` crate (rvt-rs, Apache-2.0, pure Rust, `forbid(unsafe_code)`) and written as IFC4 text, which `cc_ifc` imports as it imports any IFC file. |
 | [`cc_script`](cc_script.md) | 7 | 34 | 16 | ConstructCraft's sandboxed Lua 5.4. |
-| [`cc_skp`](cc_skp.md) | 35 | 322 | 155 | SketchUp (.skp) files: reader (current and legacy formats, scenes and per-definition instanced scenes) and writer (`create`, `edit`). |
+| [`cc_skp`](cc_skp.md) | 48 | 1060 | 376 | SketchUp (.skp) files: reader (current and legacy formats, scenes and per-definition instanced scenes) and writer (`create` for the classic format, `create_vff` for SketchUp 2021 and later, `edit`). |
 | [`cc_views`](cc_views.md) | 47 | 431 | 114 | View generation for ConstructCraft. |

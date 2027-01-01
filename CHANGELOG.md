@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Linked models and the host model **hide each other by depth** in elevations, sections and 3D views on sheets (#792). Links were drawn over the whole model.
 - What stands behind a **curved wall** no longer shows as dots at the joints of its facets in elevations and sections (#794).
 - The search of the Properties panel keeps the focus while typing (#790). It lost it after the first character.
+- **SketchUp import** follows OpenSKP 1.11.0: faces with several holes, or with holes that touch or overlap, are triangulated exactly, and large ones (up to 16,384 vertices) too; materials of SketchUp 2021 and later find their color texture when it is shared with another material or stands beside relief maps; the opacity of classic materials, the paint and tag of classic component instances, and more files of SketchUp 3 to 8 and 2015 to 2020 are read as SketchUp shows them; tag colors are no longer listed as materials.
 
 ## [0.18.1] - 2026-12-27
 
