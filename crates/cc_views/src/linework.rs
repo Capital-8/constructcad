@@ -760,6 +760,7 @@ mod tests {
             color: [255, 255, 255, alpha],
             element: None,
             cut: false,
+            layer: None,
         }
     }
 
@@ -958,7 +959,7 @@ mod tests {
     }
 
     fn colored(pts: &[[f64; 2]], color: [u8; 4]) -> Prim {
-        Prim::Fill { pts: pts.iter().map(|p| DVec2::from(*p)).collect(), color, element: None, cut: false }
+        Prim::Fill { pts: pts.iter().map(|p| DVec2::from(*p)).collect(), color, element: None, cut: false, layer: None }
     }
 
     fn paper(prims: Vec<Prim>) -> Vec<Prim> {

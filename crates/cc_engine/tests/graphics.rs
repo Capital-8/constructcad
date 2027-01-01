@@ -705,8 +705,11 @@ fn wall_layer_subcategories_draw_their_own_cut_lines() {
             .prims
             .iter()
             .filter_map(|p| match p {
-                Prim::Line { element: Some(e), pen: Some(pen), .. }
-                    if e.0 == wall && pen.layer.is_some_and(|l| format!("{l:?}") == f) =>
+                // (The pattern lines of its fill are not its cut lines.)
+                Prim::Line { element: Some(e), pen: Some(pen), style, .. }
+                    if e.0 == wall
+                        && *style != cc_views::LineStyle::Hatch
+                        && pen.layer.is_some_and(|l| format!("{l:?}") == f) =>
                 {
                     Some(format!("{:?} {:?}", pen.weight, pen.color))
                 }
@@ -735,4 +738,52 @@ fn wall_layer_subcategories_draw_their_own_cut_lines() {
     assert_eq!(fails(&mut s, "view_graphics_set", heavy), ErrorCode::InvalidArguments);
     run(&mut s, "view_graphics_set", json!({"view": plan, "category": "wall", "reset": true}));
     assert_eq!(pens(&mut s, "Structure"), BTreeSet::from(["None None".to_string()]));
+}
+
+/// Issue #770: the cut fill of a wall's layers by function, in plans and in
+/// sections: the core hatched its own way and the plaster left white.
+#[test]
+fn wall_layer_subcategories_have_their_own_cut_fill() {
+    use cc_core::LayerFunction::{Finish, Structure};
+    let mut s = Session::default();
+    let plan = id(&run(&mut s, "views_list", json!({"category": "floor_plan"}))[0]);
+    let layered = |t: &&cc_core::ElementType| {
+        let has = |f| t.layers().iter().any(|l| l.function == f);
+        has(Structure) && has(Finish)
+    };
+    let ty = s.project().types.values().find(layered).map(|t| t.id.0).expect("a layered wall type");
+    let wall = id(&run(&mut s, "wall_create", json!({"start": [0.0, 0.0], "end": [5.0, 0.0], "type": ty})));
+    let section = json!({"kind": "section", "start": [2.5, -2.0], "end": [2.5, 2.0]});
+    let section = id(&run(&mut s, "view_create", section));
+    // The colors of the fills of a layer's function.
+    let fills = |s: &mut Session, view: u64, f: cc_core::LayerFunction| -> BTreeSet<[u8; 4]> {
+        let of = |p: &Prim| match p {
+            Prim::Fill { element: Some(e), color, layer: Some(l), cut: true, .. } if e.0 == wall && *l == f => {
+                Some(*color)
+            }
+            _ => None,
+        };
+        drawing(s, view).prims.iter().filter_map(of).collect()
+    };
+    for view in [plan, section] {
+        assert!(!fills(&mut s, view, Structure).is_empty() && !fills(&mut s, view, Finish).is_empty(), "tagged fills");
+        let red = json!({"cut_fill": {"pattern": "Solid", "color": [200, 0, 0]}});
+        let layers = json!({"structure": red, "finish": {"cut_fill": {"pattern": "None"}}});
+        let green = json!({"cut_fill": {"pattern": "Solid", "color": [0, 200, 0]}});
+        let set = json!({"view": view, "category": "wall", "overrides": green, "layers": layers});
+        run(&mut s, "view_graphics_set", set);
+        assert_eq!(fills(&mut s, view, Structure), BTreeSet::from([[200, 0, 0, 255]]));
+        assert_eq!(fills(&mut s, view, Finish), BTreeSet::from([[255, 255, 255, 255]]));
+        // Without its own, a layer takes the category's.
+        run(
+            &mut s,
+            "view_graphics_set",
+            json!({"view": view, "category": "wall", "layers": {"finish": {"cut_fill": {"pattern": null}}}}),
+        );
+        assert_eq!(fills(&mut s, view, Finish), BTreeSet::from([[0, 200, 0, 255]]));
+        // The element's own wins over both.
+        let blue = json!({"cut_fill": {"pattern": "Solid", "color": [0, 0, 200]}});
+        run(&mut s, "element_override_set", json!({"view": view, "ids": [wall], "overrides": blue}));
+        assert_eq!(fills(&mut s, view, Structure), BTreeSet::from([[0, 0, 200, 255]]));
+    }
 }

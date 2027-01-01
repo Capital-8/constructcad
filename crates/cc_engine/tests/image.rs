@@ -37,6 +37,7 @@ fn sample_png(path: &std::path::Path) {
         color: [200, 30, 30, 255],
         element: None,
         cut: false,
+        layer: None,
     });
     let png = cc_views::export::to_png(&d, DVec2::new(25.4, 12.7), 100.0).unwrap();
     std::fs::write(path, png).unwrap();

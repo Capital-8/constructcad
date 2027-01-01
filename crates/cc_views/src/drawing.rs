@@ -127,6 +127,9 @@ pub enum Prim {
         element: Option<ElementId>,
         /// A cut region (plans, sections), not a surface seen beyond the cut.
         cut: bool,
+        /// The function of the cut wall layer it fills: its subcategory in
+        /// the view's graphics (`None`: no layer).
+        layer: Option<cc_core::LayerFunction>,
     },
     /// Text placed by `anchor` at `pos`, rotated by `angle` radians
     /// (counter-clockwise); `size` is paper height in millimeters.
@@ -165,9 +168,13 @@ impl Prim {
             Prim::Line { a, b, style, element, pen } => {
                 Prim::Line { a: f(*a), b: f(*b), style: *style, element: *element, pen: *pen }
             }
-            Prim::Fill { pts, color, element, cut } => {
-                Prim::Fill { pts: pts.iter().map(|p| f(*p)).collect(), color: *color, element: *element, cut: *cut }
-            }
+            Prim::Fill { pts, color, element, cut, layer } => Prim::Fill {
+                pts: pts.iter().map(|p| f(*p)).collect(),
+                color: *color,
+                element: *element,
+                cut: *cut,
+                layer: *layer,
+            },
             Prim::Text { pos, text, size, anchor, angle, element, color, font } => Prim::Text {
                 pos: f(*pos),
                 text: text.clone(),
@@ -435,10 +442,17 @@ impl Drawing2D {
     /// The lines of the view itself that tools snap to by their ends: its
     /// linework without the pattern lines of hatches, which are not geometry.
     pub fn snap_lines(&self) -> Vec<(DVec2, DVec2)> {
+        self.snap_lines_where(&|_, _| true)
+    }
+
+    /// [`Self::snap_lines`] of the lines `keep` accepts, by their style and element.
+    pub fn snap_lines_where(&self, keep: &dyn Fn(LineStyle, Option<ElementId>) -> bool) -> Vec<(DVec2, DVec2)> {
         self.own_prims()
             .iter()
             .filter_map(|p| match p {
-                Prim::Line { a, b, style, .. } if *style != LineStyle::Hatch => Some((*a, *b)),
+                Prim::Line { a, b, style, element, .. } if *style != LineStyle::Hatch && keep(*style, *element) => {
+                    Some((*a, *b))
+                }
                 _ => None,
             })
             .collect()
@@ -543,14 +557,14 @@ impl Drawing2D {
 
     pub fn fill(&mut self, pts: Vec<DVec2>, color: [u8; 4], element: Option<ElementId>) {
         if pts.len() >= 3 {
-            self.prims.push(Prim::Fill { pts, color, element, cut: false });
+            self.prims.push(Prim::Fill { pts, color, element, cut: false, layer: None });
         }
     }
 
     /// A fill of a cut region.
     pub fn cut_fill(&mut self, pts: Vec<DVec2>, color: [u8; 4], element: Option<ElementId>) {
         if pts.len() >= 3 {
-            self.prims.push(Prim::Fill { pts, color, element, cut: true });
+            self.prims.push(Prim::Fill { pts, color, element, cut: true, layer: None });
         }
     }
 
@@ -762,11 +776,22 @@ impl Drawing2D {
     /// background elements (imported drawings), pattern lines, faded
     /// linework and annotations are left out.
     pub fn lines_near(&self, p: DVec2, tol: f64) -> Vec<(DVec2, DVec2, ElementId)> {
+        self.lines_near_where(p, tol, &|_, _| true)
+    }
+
+    /// [`Self::lines_near`] of the lines `keep` accepts, by their style and element.
+    pub fn lines_near_where(
+        &self,
+        p: DVec2,
+        tol: f64,
+        keep: &dyn Fn(LineStyle, ElementId) -> bool,
+    ) -> Vec<(DVec2, DVec2, ElementId)> {
         let near = |i: usize, prim: &Prim| match prim {
             Prim::Line { a, b, style, element: Some(id), .. }
                 if i >= self.underlay
                     && !matches!(style, LineStyle::Hatch | LineStyle::Faint | LineStyle::Annotation)
                     && !self.background.contains(id)
+                    && keep(*style, *id)
                     && cc_geom::polygon::closest_on_segment(*a, *b, p).0.distance(p) <= tol =>
             {
                 Some((*a, *b, *id))

@@ -1331,20 +1331,24 @@ fn draw_wall(d: &mut Drawing2D, project: &Project, g: &WallGeom, cut_z: f64, spa
             } else if layers.is_empty() {
                 crate::cut::coarse_cut_fill(d, project, g.element, poly.to_vec(), spacing, g.element);
             }
-            for (v0, v1, material) in layers {
+            for (k, (v0, v1, material)) in layers.iter().enumerate() {
+                let from = d.prims.len();
                 let (a, b) = (g.layer_span(c, i, count, *v0), g.layer_span(c, i, count, *v1));
                 for ((a0, a1), (b0, b1)) in g.layer_pieces(*v0, *v1, a, b) {
                     let mut strip = g.path(a0, a1, *v0);
                     strip.extend(g.path(b1, b0, *v1));
                     crate::cut::cut_fill(d, project, material, strip, spacing, id);
                 }
+                crate::cut::tag_layer(d, from, functions.get(k).copied());
             }
             // The tip of an end at a junction of walls, in the material of the wall's middle layer.
-            let middle = layers.iter().find(|(v0, v1, _)| *v0 >= 0.0 && *v1 <= 0.0).or(layers.first());
-            if let Some((_, _, material)) = middle {
+            let middle = layers.iter().position(|(v0, v1, _)| *v0 >= 0.0 && *v1 <= 0.0).unwrap_or(0);
+            if let Some((_, _, material)) = layers.get(middle) {
+                let from = d.prims.len();
                 for tip in g.column_tips(c) {
                     crate::cut::cut_fill(d, project, material, tip, spacing, id);
                 }
+                crate::cut::tag_layer(d, from, functions.get(middle).copied());
             }
             // Interior layer boundaries; the outer faces are drawn below.
             for (k, &(_, v, _)) in layers.iter().take(layers.len().saturating_sub(1)).enumerate() {
@@ -1448,12 +1452,14 @@ fn draw_banded_wall(d: &mut Drawing2D, project: &Project, g: &WallGeom, cut_z: f
             }
             for k in band.layers.0..=band.layers.1 {
                 let Some((v0, v1, material)) = g.layers.get(k) else { continue };
+                let from = d.prims.len();
                 let (a, b) = (g.layer_span(c, i, count, *v0), g.layer_span(c, i, count, *v1));
                 for ((a0, a1), (b0, b1)) in g.layer_pieces(*v0, *v1, a, b) {
                     let mut strip = g.path(a0, a1, *v0);
                     strip.extend(g.path(b1, b0, *v1));
                     crate::cut::cut_fill(d, project, material, strip, spacing, id);
                 }
+                crate::cut::tag_layer(d, from, functions.get(k).copied());
             }
             // The lines between its own layers.
             for k in band.layers.0..band.layers.1 {

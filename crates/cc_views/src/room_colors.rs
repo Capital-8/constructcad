@@ -100,7 +100,13 @@ pub fn fills(project: &Project, geom: &ModelGeometry, view: &View) -> Vec<Prim> 
     rooms(project, geom, level, c)
         .map(|(e, boundary, key, _)| {
             let [r, g, b] = c.color(&key);
-            Prim::Fill { pts: boundary.clone(), color: [r, g, b, FILL_ALPHA], element: Some(e.id), cut: false }
+            Prim::Fill {
+                pts: boundary.clone(),
+                color: [r, g, b, FILL_ALPHA],
+                element: Some(e.id),
+                cut: false,
+                layer: None,
+            }
         })
         .collect()
 }

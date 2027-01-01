@@ -147,8 +147,8 @@ fn elevations_are_written_as_their_visible_linework() {
     let entities = |p: &[(i32, String)]| count(p, "LINE") + count(p, "POLYLINE");
     assert!(entities(&c) < entities(&r), "{} lines and polylines, {} lines before", entities(&c), entities(&r));
     assert!(count(&r, "SOLID") > 0);
-    // Only the masking region's fill is left: two triangles of its rectangle.
-    assert_eq!(count(&c, "SOLID"), 2, "surface fills are left out");
+    // Only the masking region's fill is left: one solid for its rectangle.
+    assert_eq!(count(&c, "SOLID"), 1, "surface fills are left out");
     assert!(c.contains(&(1, "Facade".into())), "the note stays");
 
     // The back wall's ends stand behind the front wall: gone.

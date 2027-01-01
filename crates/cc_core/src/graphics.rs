@@ -179,22 +179,55 @@ impl GraphicOverride {
     }
 }
 
-/// Cut line overrides of a category's layers by their function (its
-/// subcategories): the lines of a wall's layers where plans cut them (#452).
+/// Overrides of the layers of one function where a view cuts them: their
+/// lines and, over the cut pattern of their material, their fill (#770).
 /// `None`/empty keeps the category's.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct LayerGraphics {
+    /// RGB color of the lines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    /// Pen width of the lines on paper, millimeters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<LinePattern>,
+    #[serde(skip_serializing_if = "FillGraphics::is_empty")]
+    pub cut_fill: FillGraphics,
+}
+
+impl LayerGraphics {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The overrides of its cut lines.
+    pub fn lines(&self) -> LineGraphics {
+        LineGraphics { color: self.color, weight: self.weight, pattern: self.pattern }
+    }
+
+    pub fn set_lines(&mut self, lines: LineGraphics) {
+        (self.color, self.weight, self.pattern) = (lines.color, lines.weight, lines.pattern);
+    }
+}
+
+/// Cut line and cut fill overrides of a category's layers by their function
+/// (its subcategories): a wall's layers where plans and sections cut them
+/// (#452, #770).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LayerLines {
-    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
-    pub structure: LineGraphics,
-    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
-    pub substrate: LineGraphics,
-    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
-    pub insulation: LineGraphics,
-    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
-    pub finish: LineGraphics,
-    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
-    pub membrane: LineGraphics,
+    #[serde(skip_serializing_if = "LayerGraphics::is_empty")]
+    pub structure: LayerGraphics,
+    #[serde(skip_serializing_if = "LayerGraphics::is_empty")]
+    pub substrate: LayerGraphics,
+    #[serde(skip_serializing_if = "LayerGraphics::is_empty")]
+    pub insulation: LayerGraphics,
+    #[serde(skip_serializing_if = "LayerGraphics::is_empty")]
+    pub finish: LayerGraphics,
+    #[serde(skip_serializing_if = "LayerGraphics::is_empty")]
+    pub membrane: LayerGraphics,
 }
 
 impl LayerLines {
@@ -202,7 +235,7 @@ impl LayerLines {
         *self == Self::default()
     }
 
-    pub fn get(&self, f: LayerFunction) -> LineGraphics {
+    pub fn get(&self, f: LayerFunction) -> LayerGraphics {
         match f {
             LayerFunction::Structure => self.structure,
             LayerFunction::Substrate => self.substrate,
@@ -212,7 +245,7 @@ impl LayerLines {
         }
     }
 
-    pub fn get_mut(&mut self, f: LayerFunction) -> &mut LineGraphics {
+    pub fn get_mut(&mut self, f: LayerFunction) -> &mut LayerGraphics {
         match f {
             LayerFunction::Structure => &mut self.structure,
             LayerFunction::Substrate => &mut self.substrate,
@@ -256,7 +289,7 @@ pub struct CategoryGraphics {
     pub visible: bool,
     #[serde(default, skip_serializing_if = "GraphicOverride::is_empty")]
     pub overrides: GraphicOverride,
-    /// Its layers' cut lines by function (walls; see [`has_layer_lines`]).
+    /// Its layers' cut lines and fills by function (walls; see [`has_layer_lines`]).
     #[serde(default, skip_serializing_if = "LayerLines::is_empty")]
     pub layers: LayerLines,
 }
@@ -944,9 +977,9 @@ mod tests {
         g.elements.insert(ElementId(7), GraphicOverride { cut_lines: line([4, 4, 4]), ..Default::default() });
         let none = GraphicOverride::default();
         let (above, cat) = g.resolve_split(ElementId(7), Category::Wall, &mut |_| false, &none).unwrap();
-        let lines = above.cut_lines.or(&cat.layers.get(LayerFunction::Structure)).or(&cat.overrides.cut_lines);
+        let lines = above.cut_lines.or(&cat.layers.get(LayerFunction::Structure).lines()).or(&cat.overrides.cut_lines);
         assert_eq!((lines.color, lines.weight), (Some([4, 4, 4]), Some(0.7)));
-        let finish = above.cut_lines.or(&cat.layers.get(LayerFunction::Finish)).or(&cat.overrides.cut_lines);
+        let finish = above.cut_lines.or(&cat.layers.get(LayerFunction::Finish).lines()).or(&cat.overrides.cut_lines);
         assert_eq!(finish.weight, Some(0.25));
         // The whole element's lines are as before.
         let r = g.resolve(ElementId(7), Category::Wall, &mut |_| false).unwrap();
@@ -962,7 +995,7 @@ mod tests {
         assert_eq!(g.repair(&BTreeMap::new(), None), 3);
         assert!(!g.categories.contains_key(&Category::Door));
         assert_eq!(g.category(Category::Wall).layers.structure.weight, Some(0.7));
-        assert_eq!(g.category(Category::Wall).layers.finish, LineGraphics::default());
+        assert_eq!(g.category(Category::Wall).layers.finish, LayerGraphics::default());
         // Kept in files.
         let text = ron::to_string(&g).unwrap();
         assert!(text.contains("structure"), "{text}");

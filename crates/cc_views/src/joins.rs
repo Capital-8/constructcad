@@ -108,7 +108,7 @@ pub(crate) fn merge(project: &Project, d: &mut Drawing2D) {
     // Cut regions are the opaque cut fills of each element.
     let mut regions: BTreeMap<ElementId, Vec<Vec<DVec2>>> = BTreeMap::new();
     for prim in &d.prims {
-        if let Prim::Fill { pts, color, element: Some(id), cut: true } = prim
+        if let Prim::Fill { pts, color, element: Some(id), cut: true, .. } = prim
             && color[3] > 0
         {
             regions.entry(*id).or_default().push(pts.clone());

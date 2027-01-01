@@ -3663,6 +3663,16 @@ impl<'a> Importer<'a> {
                 *v = x;
             }
         }
+        for (name, v) in [
+            ("TrussesOnWalls", &mut framing.truss_on_walls),
+            ("HasPurlins", &mut framing.purlins),
+            ("HasRafters", &mut framing.rafters),
+            ("HasBattens", &mut framing.battens),
+        ] {
+            if let Some(x) = self.pset_bools(id, &set, name).first() {
+                *v = *x;
+            }
+        }
         // Hostile files: invalid sizes and spacings go back to the defaults.
         framing.repair();
         (covering, framing)

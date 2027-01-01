@@ -742,6 +742,8 @@ fn roof_framing_round_trips() {
             framing.system = FramingSystem::TimberTrusses;
             framing.material = "Pinus".into();
             framing.truss_spacing = 2.4;
+            framing.truss_on_walls = true;
+            framing.battens = false;
             framing.rafter = cc_core::roofing::MemberSize::new(0.05, 0.07);
         }
     }
@@ -768,10 +770,21 @@ fn roof_framing_round_trips() {
         assert_eq!((framing.system, framing.material.as_str()), (FramingSystem::TimberTrusses, "Pinus"));
         close(framing.truss_spacing, 2.4, 1e-9, "truss spacing");
         close(framing.rafter.height, 0.07, 1e-9, "rafter height");
+        assert!(framing.truss_on_walls && framing.purlins && framing.rafters && !framing.battens);
     }
     assert!(imported.materials.iter().any(|m| m.name == "Pinus"));
-    let geom = cc_geom::ModelGeometry::build(&imported);
-    assert_eq!(geom.roof_framing.values().map(|g| g.members.len()).sum::<usize>(), members);
+    // IFC roofs come back with their overhangs in their outline, so trusses on
+    // the walls bear at the roof's edges: the members are compared without that.
+    let members = |p: &Project| -> usize {
+        let mut p = p.clone();
+        for t in p.types.values_mut() {
+            if let TypeData::Roof { framing, .. } = &mut t.data {
+                framing.truss_on_walls = false;
+            }
+        }
+        cc_geom::ModelGeometry::build(&p).roof_framing.values().map(|g| g.members.len()).sum()
+    };
+    assert_eq!(members(&imported), members(&original));
 }
 
 /// Terrain: written as an `IfcGeographicElement` (`TERRAIN`) with its earth
