@@ -9,17 +9,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Viewport title styles** (#768): the titles of views on sheets take their texts, sizes, alignment, line weight and line length from a project standard (`viewport_title_set`) or from the viewport (`title_style`). Texts take fields that follow the model (`{view_name}`, `{scale}`, `{paper}`…), and a label such as `SCALE ({paper})` can stand left of the scale.
+- **Roof framing options** (#809): a roof type with timber framing chooses whether it has *Purlins*, *Rafters* and *Battens*, so trusses can carry battens and tiles alone, and *Trusses Bear on Walls* ends the ties on the walls, runs the top chords on to the eaves and stands the last trusses over the gable walls.
+- **Cut fill by wall layer** (#770): the wall subcategories of Visibility/Graphics, and `layers` in `view_graphics_set`, take a cut fill besides the cut lines, in plans and sections. A section can hatch the brick core its own way and leave the plaster white.
 - **Linked models per view** (#793): the *Linked models* tab of Visibility/Graphics hides a linked model in one view, or in the views of a template (`view_link_set`).
 - Imported DWG, DXF and SVG drawings can be shown in **one color of your choice** (#789): *Custom* in the *Colors* property, with a color button, or `color` in `cad_import`. It colors every line, fill and text.
 - **Space** turns the selected stairs and ramps 90° (#767), as it does components and columns; the railings of a stair turn with it.
 
 ### Changed
 
+- **DXF export** (#766) writes circles and arcs as `CIRCLE` and `ARC` (or as bulges in an outline) instead of short lines, closed outlines as closed `POLYLINE`s, and four-sided fills as one `SOLID` without a diagonal.
 - A view's **categories and filters** (visibility and overrides) apply to what it shows of linked models too (#793): beams turned off in a plan go in the links as well.
 - The temporary dimensions of a selected wall, beam, column or component run from its **faces** to the faces beside it (#791), instead of from its axis or center, and also measure to other elements of its own category (beams, components). A typed value is the clear distance.
 
 ### Fixed
 
+- Dimensions and *Measure* snap to the **faces** of an element before its axis (#791), and on the thin side of a board or a wall to its corners instead of the middle of its thickness. The axis of a profile or a pile is still found away from its faces.
 - Linked models and the host model **hide each other by depth** in elevations, sections and 3D views on sheets (#792). Links were drawn over the whole model.
 - What stands behind a **curved wall** no longer shows as dots at the joints of its facets in elevations and sections (#794).
 - The search of the Properties panel keeps the focus while typing (#790). It lost it after the first character.

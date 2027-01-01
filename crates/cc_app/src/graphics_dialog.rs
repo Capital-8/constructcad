@@ -624,7 +624,7 @@ fn categories_table(
             let on = g.visible;
             r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, &label));
             let mut changed = r.changed();
-            // A category with layers opens to its subcategories: the cut lines of each layer function (#452).
+            // A category with layers opens to its subcategories: the cut lines and fill of each layer function (#452, #770).
             let layered = cc_core::has_layer_lines(*c);
             let open_id = egui::Id::new(("vg-layers-open", target, *c));
             let mut open = layered && ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
@@ -660,8 +660,15 @@ fn categories_table(
                     ui.label("");
                     ui.label("");
                     let label = format!("{} — {}: {}", name, tr(f.key()), t!("vg-cut-lines"));
+                    let fill_label = format!("{} — {}: {}", name, tr(f.key()), t!("vg-cut-fill"));
                     ui.push_id(("vg-layer", *c, f.key()), |ui| {
-                        changed |= line_cell(ui, &label, g.layers.get_mut(f), enabled);
+                        let layer = g.layers.get_mut(f);
+                        let mut lines = layer.lines();
+                        if line_cell(ui, &label, &mut lines, enabled) {
+                            layer.set_lines(lines);
+                            changed = true;
+                        }
+                        changed |= fill_cell(ui, &fill_label, &mut layer.cut_fill, enabled, &choices);
                     });
                     ui.end_row();
                 }

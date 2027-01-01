@@ -191,11 +191,11 @@ impl Clip {
                     }
                 }
             }
-            Prim::Fill { pts: fill, color, element, cut } => {
+            Prim::Fill { pts: fill, color, element, cut, layer } => {
                 for part in parts {
                     let piece = crate::projected::clip_convex(&fill, part);
                     if piece.len() >= 3 {
-                        out.push(Prim::Fill { pts: piece, color, element, cut });
+                        out.push(Prim::Fill { pts: piece, color, element, cut, layer });
                     }
                 }
             }
@@ -363,9 +363,9 @@ fn clip(prim: Prim, rect: CropBox) -> Option<Prim> {
             let (a, b) = clip_segment(a, b, rect)?;
             Some(Prim::Line { a, b, style, element, pen })
         }
-        Prim::Fill { pts, color, element, cut } => {
+        Prim::Fill { pts, color, element, cut, layer } => {
             let pts = clip_polygon(&pts, rect);
-            (pts.len() >= 3).then_some(Prim::Fill { pts, color, element, cut })
+            (pts.len() >= 3).then_some(Prim::Fill { pts, color, element, cut, layer })
         }
         Prim::Text { pos, .. } => rect.contains(pos).then_some(prim),
         Prim::Image { origin, u, v, .. } => rect.contains(origin + (u + v) * 0.5).then_some(prim),
@@ -546,7 +546,7 @@ mod tests {
         // A fill over everything keeps the L's area.
         out.clear();
         let big = vec![DVec2::splat(-1.0), DVec2::new(2.0, -1.0), DVec2::splat(2.0), DVec2::new(-1.0, 2.0)];
-        clip.clip(Prim::Fill { pts: big, color: [0, 0, 0, 255], element: None, cut: false }, &mut out);
+        clip.clip(Prim::Fill { pts: big, color: [0, 0, 0, 255], element: None, cut: false, layer: None }, &mut out);
         let area: f64 = out
             .iter()
             .map(|p| match p {

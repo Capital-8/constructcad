@@ -554,7 +554,7 @@ fn underlay_prim(prim: Prim) -> Option<Prim> {
             for c in color.iter_mut().take(3) {
                 *c = (f64::from(*c) + (255.0 - f64::from(*c)) * 0.75).round() as u8;
             }
-            Some(Prim::Fill { pts, color, element: None, cut: false })
+            Some(Prim::Fill { pts, color, element: None, cut: false, layer: None })
         }
         _ => None,
     }

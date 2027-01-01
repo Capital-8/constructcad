@@ -283,6 +283,9 @@ pub fn visit_override(o: &mut GraphicOverride, v: &mut dyn FnMut(PatternSlot)) {
 pub fn visit_view_graphics(g: &mut ViewGraphics, v: &mut dyn FnMut(PatternSlot)) {
     for c in g.categories.values_mut() {
         visit_override(&mut c.overrides, v);
+        for f in crate::LayerFunction::ALL {
+            v(PatternSlot::Override(&mut c.layers.get_mut(f).cut_fill.pattern));
+        }
     }
     for f in &mut g.filters {
         visit_override(&mut f.overrides, v);

@@ -156,14 +156,14 @@ fn signed_area(r: &[glam::DVec2]) -> f64 {
 /// The region's area as fills of `color`.
 fn area(d: &mut Drawing2D, r: &Region, color: [u8; 4], element: Option<ElementId>) {
     if r.openings.is_empty() {
-        d.prims.push(Prim::Fill { pts: r.outline.clone(), color, element, cut: false });
+        d.prims.push(Prim::Fill { pts: r.outline.clone(), color, element, cut: false, layer: None });
         return;
     }
     match cc_geom::polygon::keyhole(&r.outline, &r.openings) {
-        Some(pts) => d.prims.push(Prim::Fill { pts, color, element, cut: false }),
+        Some(pts) => d.prims.push(Prim::Fill { pts, color, element, cut: false, layer: None }),
         None => {
             for t in cc_geom::polygon::triangulate_with_holes(&r.outline, &r.openings) {
-                d.prims.push(Prim::Fill { pts: t.to_vec(), color, element, cut: false });
+                d.prims.push(Prim::Fill { pts: t.to_vec(), color, element, cut: false, layer: None });
             }
         }
     }

@@ -1037,6 +1037,59 @@ pub(crate) fn snap_at(
     snap_on_level(state, level, raw, anchor, extra, scale, ortho, &cad)
 }
 
+/// On screen, a side shorter than this is the thickness of what it belongs to (see [`snap_measure`]).
+const SHORT_SIDE_PX: f64 = 6.0 * SNAP_PX;
+
+/// The snap of the tools that measure (dimensions, Measure): to the view's
+/// linework, faces before axes (issue #791). The axis of a profile or a pile
+/// is snapped to only where no face is near, and the thin side of an element
+/// at its corners instead of its middle.
+fn snap_measure(
+    state: &mut AppState,
+    drawing: &Drawing2D,
+    raw: DVec2,
+    anchor: Option<DVec2>,
+    scale: f64,
+    ortho: bool,
+) -> Snap {
+    let grids: std::collections::HashSet<ElementId> =
+        state.project().elements.values().filter(|e| e.category() == Category::Grid).map(|e| e.id).collect();
+    let axis = |style: cc_views::LineStyle, id: ElementId| style == cc_views::LineStyle::Center && !grids.contains(&id);
+    let face = |style: cc_views::LineStyle, id: ElementId| !axis(style, id);
+    let ends_of = |lines: Vec<(DVec2, DVec2)>| -> Vec<DVec2> { lines.into_iter().flat_map(|(a, b)| [a, b]).collect() };
+    let faces = ends_of(drawing.snap_lines_where(&|style, id| id.is_none_or(|id| face(style, id))));
+    let on = state.prefs.snaps.effective();
+    let reach = SNAP_PX / scale * 1.5;
+    let mut cad = cad_snap(state, raw, reach);
+    if on.elements {
+        crate::snaps::drawing_snap_where(drawing, raw, reach, &face, &mut cad);
+    }
+    let s = snap_on_level(state, None, raw, anchor, &faces, scale, ortho, &cad);
+    match s.kind {
+        SnapKind::Free | SnapKind::Alignment => {
+            let mut axes = cc_core::cad::CadSnap::default();
+            crate::snaps::drawing_snap_where(drawing, raw, reach, &axis, &mut axes);
+            if axes.lines.is_empty() {
+                return s;
+            }
+            if on.elements {
+                cad.ends.extend(axes.ends.iter().copied());
+                cad.mids.extend(axes.mids);
+                cad.lines.extend(axes.lines);
+            }
+            snap_on_level(state, None, raw, anchor, &axes.ends, scale, ortho, &cad)
+        }
+        SnapKind::Midpoint | SnapKind::Nearest => {
+            let short = SHORT_SIDE_PX / scale;
+            match crate::snaps::short_side_point(drawing, s.point, raw, anchor, short, &face) {
+                Some(p) => Snap::at(p, SnapKind::Endpoint),
+                None => s,
+            }
+        }
+        _ => s,
+    }
+}
+
 /// [`snap_at`] with the snap features `cad` in place of those of the active
 /// view's drawing: what a tool drawing on a level's plane in a 3D view
 /// snaps to (the level's model points, the acquired ones, angles and
@@ -3447,14 +3500,12 @@ fn typed_end(state: &AppState, a: DVec2, p: DVec2) -> DVec2 {
 fn measure_tool(ui: &Ui, resp: &Response, painter: &Painter, state: &mut AppState, xf: &Xf, drawing: &Drawing2D) {
     let Some(raw) = resp.hover_pos().map(|p| xf.to_world(p)) else { return };
     let shift = ui.input(|i| i.modifiers.shift);
-    // The view's own linework (not its underlay or its hatches).
-    let ends: Vec<DVec2> = drawing.snap_lines().into_iter().flat_map(|(a, b)| [a, b]).collect();
     let points = state.interaction.points.clone();
     let anchor = match points.as_slice() {
         [a] => Some(*a),
         _ => None,
     };
-    let s = snap_at(state, None, raw, anchor, &ends, xf.scale, shift);
+    let s = snap_measure(state, drawing, raw, anchor, xf.scale, shift);
     draw_snap(painter, xf, s);
     let tol = 6.0 / xf.scale;
     let stroke = Stroke::new(1.5, PREVIEW);
@@ -3570,8 +3621,6 @@ fn dimension_tool(
     match mode {
         DimensionMode::Aligned | DimensionMode::Linear | DimensionMode::Ordinate => {
             let shift = ui.input(|i| i.modifiers.shift);
-            // Snap to the visible linework of the view (not its underlay or its hatches).
-            let ends: Vec<DVec2> = drawing.snap_lines().into_iter().flat_map(|(a, b)| [a, b]).collect();
             let linear = mode != DimensionMode::Aligned;
             // Ordinate dimensions always continue from their origin.
             let ordinate = mode == DimensionMode::Ordinate;
@@ -3591,7 +3640,7 @@ fn dimension_tool(
                     state.interaction.dim_chain = None;
                     return;
                 }
-                let s = snap_at(state, None, raw, Some(chain.last), &ends, xf.scale, shift);
+                let s = snap_measure(state, drawing, raw, Some(chain.last), xf.scale, shift);
                 draw_snap(painter, xf, s);
                 let offset = (chain.line - chain.last).dot(chain.dir.perp());
                 let next = if ordinate {
@@ -3612,7 +3661,7 @@ fn dimension_tool(
                 return;
             }
             let anchor = points.last().copied();
-            let s = snap_at(state, None, raw, anchor, &ends, xf.scale, shift);
+            let s = snap_measure(state, drawing, raw, anchor, xf.scale, shift);
             match points.as_slice() {
                 [] => {
                     draw_snap(painter, xf, s);
@@ -6345,5 +6394,25 @@ mod tests {
         state.interaction.tracked.clear();
         let s = snap_at(&mut state, Some(level), p, None, &[], 2000.0, false);
         assert!(s.is_free(), "{:?} without the view's elements", s.kind);
+    }
+
+    /// Issue #791: a dimension goes to the faces of an element, its axis only away from them.
+    #[test]
+    fn measuring_prefers_faces_to_axes() {
+        use cc_views::LineStyle;
+        let mut state = AppState::new(cc_core::Document::new(crate::actions::new_project()));
+        let mut d = Drawing2D::default();
+        let id = Some(ElementId(900_001));
+        // A profile 10 cm wide with its axis drawn, one meter long.
+        for y in [0.0, 0.1] {
+            d.line(DVec2::new(0.0, y), DVec2::new(1.0, y), LineStyle::Projection, id);
+        }
+        d.line(DVec2::new(0.0, 0.05), DVec2::new(1.0, 0.05), LineStyle::Center, id);
+        // Zoomed out, both are within reach and the axis is nearer: the face still wins.
+        let s = snap_measure(&mut state, &d, DVec2::new(0.3, 0.06), None, 150.0, false);
+        assert!((s.point.y - 0.1).abs() < 1e-9, "{s:?}");
+        // Zoomed in on the axis, away from the faces, it is what is measured to.
+        let s = snap_measure(&mut state, &d, DVec2::new(0.3, 0.051), None, 1000.0, false);
+        assert!((s.point.y - 0.05).abs() < 1e-9, "{s:?}");
     }
 }

@@ -1254,7 +1254,9 @@ mod tests {
         prims
             .iter()
             .filter_map(|p| match p {
-                Prim::Fill { pts, color: [0, 0, 0, a], element: None, cut: false } => Some((pts.clone(), *a)),
+                Prim::Fill { pts, color: [0, 0, 0, a], element: None, cut: false, layer: None } => {
+                    Some((pts.clone(), *a))
+                }
                 _ => None,
             })
             .collect()

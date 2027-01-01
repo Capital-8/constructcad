@@ -119,7 +119,13 @@ pub fn draw(d: &mut Drawing2D, c: &CadImport, id: ElementId, scale: u32) {
                 let color = color_of(c, prim);
                 let pts: Vec<DVec2> = pts.iter().map(|p| to(*p)).collect();
                 if pts.len() >= 3 {
-                    d.prims.push(Prim::Fill { pts, color: [color[0], color[1], color[2], 255], element, cut: false });
+                    d.prims.push(Prim::Fill {
+                        pts,
+                        color: [color[0], color[1], color[2], 255],
+                        element,
+                        cut: false,
+                        layer: None,
+                    });
                 }
             }
             CadPrim::Text { pos, height, rotation, text, h, v, .. } => {

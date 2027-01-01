@@ -66,13 +66,13 @@ fn take(prim: Prim, halftone: bool) -> Option<Prim> {
             let style = if halftone { LineStyle::Faint } else { style };
             Prim::Line { a, b, style, element: None, pen: if halftone { None } else { pen } }
         }
-        Prim::Fill { pts, mut color, cut, .. } => {
+        Prim::Fill { pts, mut color, cut, layer, .. } => {
             if halftone {
                 for c in color.iter_mut().take(3) {
                     *c = (f64::from(*c) + (255.0 - f64::from(*c)) * 0.66).round() as u8;
                 }
             }
-            Prim::Fill { pts, color, element: None, cut }
+            Prim::Fill { pts, color, element: None, cut, layer }
         }
         Prim::Text { pos, text, size, anchor, angle, color, font, .. } => {
             Prim::Text { pos, text, size, anchor, angle, element: None, color, font }
