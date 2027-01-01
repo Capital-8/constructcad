@@ -278,6 +278,8 @@ fn summable(field: ScheduleField) -> bool {
             | ScheduleField::WallFinishArea
             | ScheduleField::CeilingFinishArea
             | ScheduleField::BaseFinishLength
+            | ScheduleField::SideFinishArea
+            | ScheduleField::SideFinishVolume
     )
 }
 
@@ -729,6 +731,17 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
             .get(&e.id)
             .filter(|g| !g.members.is_empty())
             .map_or(Value::Missing, |g| Value::Volume(g.volume())),
+        F::SideFinishes => {
+            let mut names: Vec<&str> = Vec::new();
+            for def in e.side_finishes.values().filter_map(|id| project.finish_by_id(*id)) {
+                if !names.contains(&def.name.as_str()) {
+                    names.push(&def.name);
+                }
+            }
+            if names.is_empty() { Value::Missing } else { Value::Text(names.join(", ")) }
+        }
+        F::SideFinishArea => geom.member_finishes.get(&e.id).map_or(Value::Missing, |g| Value::Area(g.area())),
+        F::SideFinishVolume => geom.member_finishes.get(&e.id).map_or(Value::Missing, |g| Value::Volume(g.volume())),
         F::PanelCount | F::GlazedArea | F::MullionLength => {
             match geom.walls.get(&e.id).and_then(|g| g.curtain.as_ref()) {
                 Some(c) if field == F::PanelCount => Value::Count(c.layout.panel_count()),
@@ -1225,11 +1238,13 @@ fn format_total(field: ScheduleField, sum: f64) -> String {
         | ScheduleField::CutVolume
         | ScheduleField::FillVolume
         | ScheduleField::BeddingVolume
-        | ScheduleField::SurroundVolume => format::volume(sum),
+        | ScheduleField::SurroundVolume
+        | ScheduleField::SideFinishVolume => format::volume(sum),
         ScheduleField::Area
         | ScheduleField::FloorFinishArea
         | ScheduleField::WallFinishArea
-        | ScheduleField::CeilingFinishArea => format::area(sum),
+        | ScheduleField::CeilingFinishArea
+        | ScheduleField::SideFinishArea => format::area(sum),
         ScheduleField::Cost => format::money(sum),
         _ => format::number(sum, 2),
     }

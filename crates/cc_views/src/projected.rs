@@ -1007,6 +1007,7 @@ pub fn render(
                         let ty = c.project.element(solid.element).and_then(|e| c.project.element_type(e.type_id));
                         let material = ty.map_or("", |t| match &t.data {
                             TypeData::Roof { framing, .. } if solid.secondary => framing.material.as_str(),
+                            _ if solid.secondary => solid.material.as_deref().unwrap_or(""),
                             data => data.cut_material(),
                         });
                         crate::cut::cut_fill(&mut d, c.project, material, pts, c.spacing, Some(id));
@@ -1017,8 +1018,11 @@ pub fn render(
                     },
                 }
             }
+            // The layers of a column's or beam's finish are thin beside its body.
+            let finish = solid.secondary && geom.member_finishes.contains_key(&solid.element);
+            let line = if finish { LineStyle::Thin } else { LineStyle::Cut };
             for (a, b) in segs {
-                d.line(a, b, LineStyle::Cut, Some(id));
+                d.line(a, b, line, Some(id));
             }
         }
     }
@@ -1824,6 +1828,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             })
@@ -2287,6 +2292,7 @@ mod slab_layer_tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });

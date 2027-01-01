@@ -281,6 +281,7 @@ mod tests {
                     normal: DVec3::Y,
                     material: material.clone(),
                 }],
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             },

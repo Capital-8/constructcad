@@ -1160,6 +1160,7 @@ impl<'a> EditCtx<'a> {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -1177,6 +1178,7 @@ impl<'a> EditCtx<'a> {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
                     params: Default::default(),
                 });
@@ -2042,6 +2044,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             })
@@ -2153,6 +2156,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             })
@@ -2193,6 +2197,7 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
                     params: Default::default(),
                 });
@@ -2217,6 +2222,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -2252,6 +2258,7 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
                     params: Default::default(),
                 })

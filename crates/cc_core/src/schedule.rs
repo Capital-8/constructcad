@@ -89,6 +89,12 @@ pub enum ScheduleField {
     FramingLength,
     /// Volume of a roof's framing members.
     FramingVolume,
+    /// The finishes on a column's or beam's sides.
+    SideFinishes,
+    /// The area those finishes cover.
+    SideFinishArea,
+    /// The volume of those finishes' layers.
+    SideFinishVolume,
     /// How many mass floors a mass has.
     FloorCount,
     /// Number of panels of a curtain wall.
@@ -222,6 +228,9 @@ impl ScheduleField {
             ScheduleField::TileCount => "col-tile-count",
             ScheduleField::FramingLength => "col-framing-length",
             ScheduleField::FramingVolume => "col-framing-volume",
+            ScheduleField::SideFinishes => "col-side-finishes",
+            ScheduleField::SideFinishArea => "col-side-finish-area",
+            ScheduleField::SideFinishVolume => "col-side-finish-volume",
             ScheduleField::PanelCount => "col-panel-count",
             ScheduleField::GlazedArea => "col-glazed-area",
             ScheduleField::MullionLength => "col-mullion-length",
@@ -306,10 +315,30 @@ impl ScheduleField {
                 F::FramingLength,
                 F::FramingVolume,
             ],
-            Category::Column => {
-                &[F::Section, F::Profile, F::LinearMass, F::Height, F::Volume, F::Material, F::Structural]
-            }
-            Category::Beam => &[F::Section, F::Profile, F::LinearMass, F::Length, F::CutLength, F::Volume, F::Material],
+            Category::Column => &[
+                F::Section,
+                F::Profile,
+                F::LinearMass,
+                F::Height,
+                F::Volume,
+                F::Material,
+                F::Structural,
+                F::SideFinishes,
+                F::SideFinishArea,
+                F::SideFinishVolume,
+            ],
+            Category::Beam => &[
+                F::Section,
+                F::Profile,
+                F::LinearMass,
+                F::Length,
+                F::CutLength,
+                F::Volume,
+                F::Material,
+                F::SideFinishes,
+                F::SideFinishArea,
+                F::SideFinishVolume,
+            ],
             Category::Foundation => {
                 &[F::Section, F::Length, F::Area, F::Thickness, F::Volume, F::Material, F::PileCount]
             }

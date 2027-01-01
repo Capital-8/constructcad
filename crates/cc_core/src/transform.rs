@@ -82,6 +82,9 @@ impl Element {
             sketch.transform(t);
         }
         self.paints.iter_mut().for_each(|paint| paint.transform(t));
+        if t.mirror {
+            crate::member_finish::mirror(&mut self.side_finishes, &self.kind);
+        }
         match &mut self.kind {
             ElementKind::Wall(w) => {
                 p(&mut w.start);
