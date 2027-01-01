@@ -669,6 +669,7 @@ registry![
         phases::PhaseSet,
         phases::PhaseDelete,
         phases::ElementsPhaseSet,
+        wall_history::WallCompositionSet,
         phases::ElementsDemolish,
         phases::PhaseCreationSet,
         phases::PhaseFiltersList,

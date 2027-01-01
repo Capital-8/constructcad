@@ -597,6 +597,10 @@ pub struct Wall {
     /// exterior (left) face, negative toward its interior face.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub slant_angle: f64,
+    /// The types it had in earlier phases, in time order (see
+    /// [`crate::wall_history`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub past_types: Vec<crate::wall_history::PastType>,
 }
 
 impl Default for Wall {
@@ -619,6 +623,7 @@ impl Default for Wall {
             spline: None,
             cross_section: Default::default(),
             slant_angle: 0.0,
+            past_types: Vec::new(),
         }
     }
 }

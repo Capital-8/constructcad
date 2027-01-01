@@ -176,6 +176,8 @@ pub struct JoinDeduction {
 pub struct ModelGeometry {
     pub solids: Vec<Solid>,
     pub walls: BTreeMap<ElementId, WallGeom>,
+    /// The walls of the phases in which some have another composition than now, by phase number.
+    pub phase_walls: BTreeMap<usize, BTreeMap<ElementId, WallGeom>>,
     /// Beams with their ends framed into columns and other beams.
     pub beams: BTreeMap<ElementId, BeamGeom>,
     /// Reinforcement sets: their bars, placed in their hosts.
@@ -487,6 +489,7 @@ impl ModelGeometry {
     fn build_all(project: &Project) -> Self {
         let mut geom = Self::default();
         geom.build_walls(project);
+        geom.build_phase_walls(project);
         geom.build_hosted(project);
         geom.build_slabs(project);
         geom.attach_wall_tops(project);
@@ -911,6 +914,26 @@ impl ModelGeometry {
         }
     }
 
+    /// Walls as they stand in the phases in which some are of another
+    /// composition than now (see [`cc_core::wall_history`]), for what
+    /// those phases' rooms are bounded by.
+    fn build_phase_walls(&mut self, project: &Project) {
+        for phase in (0..project.phases.len()).filter(|i| project.composition_differs(*i)) {
+            let mut then = project.clone();
+            then.elements.retain(|_, e| project.present_at(e, phase));
+            then.stage_walls(phase);
+            let mut geom = Self::default();
+            geom.build_walls(&then);
+            self.phase_walls.insert(phase, geom.walls);
+        }
+    }
+
+    /// Wall `id` as it stands in phase number `phase`.
+    fn wall_in(&self, id: ElementId, phase: Option<usize>) -> Option<&WallGeom> {
+        let then = phase.and_then(|ph| self.phase_walls.get(&ph)).and_then(|walls| walls.get(&id));
+        then.or_else(|| self.walls.get(&id))
+    }
+
     /// What bounds the rooms of `level`: the footprints of its
     /// room-bounding walls and its room separation lines (each as its two
     /// ends); with a phase (an index into the project's phases), only the
@@ -926,7 +949,7 @@ impl ModelGeometry {
             .walls()
             .filter(|(e, w)| e.level == level && w.room_bounding)
             .filter(|(e, _)| phase.is_none_or(|ph| project.stands_after(e, ph)))
-            .filter_map(|(e, _)| self.walls.get(&e.id))
+            .filter_map(|(e, _)| self.wall_in(e.id, phase))
             .map(|g| g.footprint());
         let separators = project.elements.values().filter(|e| e.level == level).filter_map(|e| match &e.kind {
             ElementKind::RoomSeparator(l) if l.is_valid() => Some(vec![l.start, l.end]),
@@ -963,7 +986,7 @@ impl ModelGeometry {
             .walls()
             .filter(|(e, w)| e.level == level && w.room_bounding)
             .filter(|(e, _)| phase.is_none_or(|ph| project.stands_after(e, ph)))
-            .filter_map(|(e, _)| Some((e.id, self.walls.get(&e.id)?.footprint())))
+            .filter_map(|(e, _)| Some((e.id, self.wall_in(e.id, phase)?.footprint())))
             .collect();
         Some(crate::boundary_edges(&boundary, &walls))
     }
@@ -1028,7 +1051,7 @@ impl ModelGeometry {
     /// Geometry of the model as a view of phase number `phase` shows it:
     /// only the elements standing in it or built in it, so doors of later
     /// phases do not open existing walls and walls join only with walls of
-    /// the phase. Rooms of earlier phases keep their boundaries from `full`
+    /// the phase, each of the composition it has then. Rooms of earlier phases keep their boundaries from `full`
     /// (the geometry of the whole model).
     pub fn build_phase(project: &Project, phase: usize, full: &ModelGeometry) -> Self {
         Self::build_view(project, Some(phase), &project.shown_options(None), full)
@@ -1049,6 +1072,9 @@ impl ModelGeometry {
         present
             .elements
             .retain(|_, e| phase.is_none_or(|ph| project.present_at(e, ph)) && project.option_shows(e, options));
+        if let Some(phase) = phase {
+            present.stage_walls(phase);
+        }
         present.joins.retain(|(a, b)| present.elements.contains_key(a) && present.elements.contains_key(b));
         let mut geom = Self::build_all(&present);
         // Rooms of earlier phases keep the boundaries they had (when the

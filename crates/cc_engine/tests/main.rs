@@ -162,6 +162,7 @@ mod wall_crossings;
 mod wall_draw;
 mod wall_flip;
 mod wall_framing;
+mod wall_history;
 mod wall_layer_extents;
 mod wall_location_joins;
 mod wall_opening;

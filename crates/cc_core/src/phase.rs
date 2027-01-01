@@ -374,10 +374,10 @@ impl Project {
         !matches!(self.phase_state_at(e, phase), PhaseState::Absent)
     }
 
-    /// Whether any element is absent from phase number `phase` (its views
-    /// then need geometry of their own).
+    /// Whether any element is absent from phase number `phase`, or a wall of
+    /// another composition in it (its views then need geometry of their own).
     pub fn phase_differs(&self, phase: usize) -> bool {
-        self.elements.values().any(|e| !self.present_at(e, phase))
+        self.elements.values().any(|e| !self.present_at(e, phase)) || self.composition_differs(phase)
     }
 
     /// The phases that would make elements consistent: a known created

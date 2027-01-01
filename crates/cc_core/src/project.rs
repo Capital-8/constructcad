@@ -1116,12 +1116,6 @@ impl Project {
         crate::Wall { start, end, ..wall.clone() }.length()
     }
 
-    /// Position of a wall's location line across the wall, measured from the
-    /// centerline towards the exterior (left) face.
-    pub(crate) fn wall_line_offset(&self, element: &Element, wall: &crate::Wall) -> f64 {
-        self.element_type(element.type_id).map_or(0.0, |ty| ty.location_offset(wall.location_line))
-    }
-
     /// The beam's body centerline: its location line moved across by the
     /// lateral justification.
     pub fn beam_axis(&self, element: &Element, beam: &crate::Beam) -> (DVec2, DVec2) {

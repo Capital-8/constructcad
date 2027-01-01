@@ -10618,6 +10618,30 @@ fn properties_are_searched_by_name() {
     assert_eq!(harness.state().project().rebar_of(wall).count(), 0, "the hidden row took no click");
 }
 
+/// The Phasing section changes what a wall is made of from a phase on.
+#[test]
+fn a_wall_changes_its_composition_from_its_panel() {
+    let mut state = sample_state();
+    let phases: Vec<cc_core::PhaseId> = state.project().phases.iter().map(|p| p.id).collect();
+    let name = state.project().phase_name(phases[1]);
+    let args = serde_json::json!({"start": [100.0, 100.0], "end": [104.0, 100.0]});
+    let id = cc_core::ElementId(state.session.execute("wall_create", args).unwrap()["id"].as_u64().unwrap());
+    let args = serde_json::json!({"ids": [id.0], "created": phases[0].0});
+    state.session.execute("elements_phase_set", args).unwrap();
+    state.selection = [id].into_iter().collect();
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1800.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    let choose = t!("ph-composition-choose");
+    harness.get_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(&choose)).unwrap().click();
+    harness.run();
+    harness.get_by_label(&name).click();
+    harness.run();
+    let past = &harness.state().project().element(id).unwrap().as_wall().unwrap().past_types;
+    assert_eq!(past.iter().map(|p| p.until).collect::<Vec<_>>(), [phases[1]]);
+}
+
 /// Typing in the properties search keeps the field focused: the clear button
 /// that appears beside it with the first character does not take the rest away.
 #[test]

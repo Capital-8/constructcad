@@ -447,6 +447,9 @@ impl Command for TypeDelete {
         if p.elements.values().any(|e| e.type_id == id) {
             return Err(EngineError::rejected("elements use this type"));
         }
+        if p.walls().any(|(_, w)| w.past_types.iter().any(|x| x.type_id == id)) {
+            return Err(EngineError::rejected("walls are of this type in an earlier phase"));
+        }
         let panel = |c: &cc_core::curtain::CurtainSystem| c.components().contains(&id);
         let curtains_use = p.types.values().filter_map(|t| t.curtain()).any(panel)
             || p.walls().any(|(_, w)| w.curtain.components().any(|c| c == id));

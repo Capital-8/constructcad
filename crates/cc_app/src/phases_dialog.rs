@@ -539,7 +539,77 @@ pub fn element_rows(ui: &mut Ui, state: &mut AppState, el: &Element) {
             };
             crate::actions::run_command(state, command);
         }
+        composition_rows(ui, state, el, &phases, created_index);
     });
+}
+
+/// What a wall is made of in each phase, and the way to change it from one on.
+fn composition_rows(ui: &mut Ui, state: &mut AppState, el: &Element, phases: &[(PhaseId, String)], created: usize) {
+    use cc_engine::commands::wall_history::WallCompositionSet;
+    let Some(w) = el.as_wall() else { return };
+    let p = state.project();
+    if p.element_type(el.type_id).is_none_or(|t| t.curtain().is_some()) {
+        return;
+    }
+    let stages = cc_core::wall_history::stages(el, w);
+    let demolished = p.demolished_index(el).unwrap_or(usize::MAX);
+    let free: Vec<&(PhaseId, String)> = (phases.iter().enumerate())
+        .filter(|(i, (id, _))| *i > created && *i < demolished && !stages.iter().any(|(from, _)| *from == Some(*id)))
+        .map(|(_, phase)| phase)
+        .collect();
+    let mut asked: Option<(Option<PhaseId>, Option<cc_core::ElementTypeId>)> = None;
+    if stages.len() > 1 {
+        let mut types: Vec<(cc_core::ElementTypeId, String)> = p
+            .types_of(cc_core::Category::Wall)
+            .filter(|t| t.curtain().is_none())
+            .map(|t| (t.id, t.name.clone()))
+            .collect();
+        types.sort_by_key(|t| t.1.to_lowercase());
+        for (i, (from, type_id)) in stages.iter().enumerate() {
+            let label = match from.and_then(|id| phases.iter().find(|(ph, _)| *ph == id)) {
+                Some((_, name)) => t!("ph-composition-from", "phase" => name.clone()),
+                None => t!("ph-composition-built"),
+            };
+            let shown = types.iter().find(|t| t.0 == *type_id).map(|t| t.1.clone()).unwrap_or_default();
+            row(ui, &label, |ui| {
+                egui::ComboBox::from_id_salt(("composition", el.id.0, i)).selected_text(shown).show_ui(ui, |ui| {
+                    if from.is_some() && ui.selectable_label(false, t!("ph-composition-remove")).clicked() {
+                        asked = Some((*from, None));
+                    }
+                    for (id, name) in &types {
+                        if ui.selectable_label(id == type_id, name).clicked() && id != type_id {
+                            asked = Some((*from, Some(*id)));
+                        }
+                    }
+                });
+            });
+        }
+    }
+    if !free.is_empty() {
+        row(ui, &t!("ph-composition-change"), |ui| {
+            egui::ComboBox::from_id_salt(("composition-add", el.id.0))
+                .selected_text(t!("ph-composition-choose"))
+                .show_ui(ui, |ui| {
+                    for (id, name) in free {
+                        if ui.selectable_label(false, name).clicked() {
+                            // It starts as the wall is then; its type is chosen in the row it gets.
+                            let then = state.project().phase_index(*id).map(|i| state.project().type_in_phase(el, i));
+                            asked = Some((Some(*id), then));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(t!("ph-composition-hint"));
+        });
+    }
+    if let Some((phase, type_id)) = asked {
+        let command = WallCompositionSet {
+            walls: vec![el.id.0],
+            phase: phase.map(|x| Ref::Id(x.0)),
+            type_ref: type_id.map(|x| Ref::Id(x.0)),
+        };
+        crate::actions::run_command(state, command);
+    }
 }
 
 // ---------------------------------------------------------------- Demolish tool

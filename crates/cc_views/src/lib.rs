@@ -83,6 +83,9 @@ pub fn schedule_on_sheet(
     note: &dyn Fn(&TableNote) -> String,
 ) -> Option<Drawing2D> {
     let ViewKind::Schedule { category, def } = &view.kind else { return None };
+    // Each wall is made of what it is made of in the view's phase.
+    let staged = project.staged(view);
+    let project = staged.as_ref().unwrap_or(project);
     let phase = graphics::PhaseView::of(project, view);
     let options = project.shown_options(Some(view));
     let table = schedule::schedule_where(project, geom, *category, def, &mut |e| {
@@ -150,6 +153,9 @@ pub fn generate_temporary(
     note: &dyn Fn(&TableNote) -> String,
     temporary: Option<&cc_core::TemporaryVisibility>,
 ) -> Option<Drawing2D> {
+    // Each wall is made of what it is made of in the view's phase.
+    let staged = project.staged(view);
+    let project = staged.as_ref().unwrap_or(project);
     // Reveal Hidden draws the marks hidden in the view too, in its color.
     let revealed = temporary.is_some_and(|t| t.reveal_hidden) && !view.graphics.hidden_marks.is_empty();
     let shown = revealed.then(|| {

@@ -225,7 +225,7 @@ fn arcs(project: &Project, element: &Element, arc: Arc) -> Option<(Arc, Vec<Arc>
     let ty = project.element_type(element.type_id);
     // How far left of the location line the middle runs, and the width.
     let (middle, width) = match &element.kind {
-        ElementKind::Wall(w) => ty.map_or((0.0, 0.0), |t| (-t.location_offset(w.location_line), t.thickness())),
+        ElementKind::Wall(w) => (-project.wall_line_offset(element, w), project.thickness_of(element)),
         ElementKind::Beam(b) => {
             let width = match ty.map(|t| &t.data) {
                 Some(TypeData::Beam { width, .. }) => *width,

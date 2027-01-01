@@ -2361,6 +2361,14 @@ ph-delete-filter = Filter löschen
 ph-default-filter-name = Filter { $n }
 ph-filter-none = Keiner
 ph-not-demolished = Keine
+ph-composition-built = Ursprünglicher Aufbau
+ph-composition-from = Aufbau ab { $phase }
+ph-composition-change = Aufbau ändern
+ph-composition-choose = Phase wählen…
+ph-composition-remove = Diese Änderung zurücknehmen
+ph-composition-hint = Ab der gewählten Phase hat die Wand einen anderen Typ: dieselbe Wand, mit ihren Türen und Anschlüssen. Ansichten früherer Phasen behalten den damaligen Typ.
+msg-composition-phase = Der Aufbau einer Wand ändert sich nach der Phase ihrer Errichtung und vor der ihres Abbruchs.
+tx-wall-composition = Wandaufbau ändern
 
 # Wiederherstellung
 dlg-recovery = Nicht gespeicherte Arbeit wiederherstellen

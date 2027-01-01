@@ -1222,6 +1222,13 @@ impl Project {
                 e.phase_demolished = demolished;
             }
         }
+        let fixes = self.past_type_fixes();
+        repairs += fixes.len();
+        for (id, past) in fixes {
+            if let Some(crate::ElementKind::Wall(w)) = self.elements.get_mut(&id).map(|e| &mut e.kind) {
+                w.past_types = past;
+            }
+        }
         let last = self.last_phase().unwrap_or_default();
         for v in self.views.values_mut() {
             if v.phase.0 != 0 && !self.phases.iter().any(|p| p.id == v.phase) {

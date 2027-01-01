@@ -118,6 +118,11 @@ fn patched(
             "invalid_patch: use room_finish_set or room_finish_clear to change a room's finishes",
         ));
     }
+    if element.as_wall().is_some() && patch.as_object().is_some_and(|o| o.contains_key("past_types")) {
+        return Err(EngineError::invalid(
+            "use wall_composition_set to change what a wall was made of in earlier phases",
+        ));
+    }
     let mut kind = match &element.kind {
         // The drawing read from the file is not a parameter.
         cc_core::ElementKind::CadImport(c) => super::cad::patch(c, patch)?,

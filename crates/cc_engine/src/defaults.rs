@@ -194,7 +194,7 @@ pub fn walls_loop_at(project: &Project, level: LevelId, face: LocationLine) -> O
                     LocationLine::CoreExterior => outside(core_out),
                     LocationLine::CoreInterior => outside(core_in),
                 };
-                return at - outside(ty.location_offset(w.location_line));
+                return at - outside(project.wall_line_offset(e, w));
             }
         }
         0.0

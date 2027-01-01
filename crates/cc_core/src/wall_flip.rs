@@ -125,7 +125,7 @@ impl Project {
         if let Some(spline) = &flipped.spline {
             self.check_wall_spline(e.type_id, flipped.location_line, spline).map_err(FlipError::Spline)?;
         } else if let Some(arc) = flipped.arc() {
-            let (left, right) = self.wall_faces(e.type_id, flipped.location_line);
+            let (left, right) = self.faces_of_wall(e, &flipped);
             if arc.radius_at(left) <= 1e-6 || arc.radius_at(right) <= 1e-6 {
                 return Err(FlipError::TooTight);
             }

@@ -2361,6 +2361,14 @@ ph-delete-filter = 删除过滤器
 ph-default-filter-name = 过滤器 { $n }
 ph-filter-none = 无
 ph-not-demolished = 无
+ph-composition-built = 原始构造
+ph-composition-from = 自 { $phase } 起的构造
+ph-composition-change = 更改构造
+ph-composition-choose = 选择阶段…
+ph-composition-remove = 取消此更改
+ph-composition-hint = 自所选阶段起,墙改用另一类型:仍是同一面墙,保留门与连接。较早阶段的视图保持当时的类型。
+msg-composition-phase = 墙的构造只能在其建造阶段之后、拆除阶段之前更改。
+tx-wall-composition = 更改墙构造
 
 # Recovery
 dlg-recovery = 恢复未保存的工作
