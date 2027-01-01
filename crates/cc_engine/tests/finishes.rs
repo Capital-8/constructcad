@@ -42,6 +42,7 @@ fn add_room(s: &mut Session, name: &str) -> u64 {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
             params: Default::default(),
         });
@@ -87,7 +88,7 @@ fn catalogue_create_get_set_list_and_validation() {
     assert_eq!(got["attributes"].as_array().unwrap().len(), 2);
     assert_eq!(got["build_up"]["layers"].as_array().unwrap().len(), 2);
     assert!(got["build_up"]["id"].as_u64().is_some());
-    assert_eq!(got["used_by"], json!({"rooms": [], "schemes": []}));
+    assert_eq!(got["used_by"], json!({"rooms": [], "schemes": [], "members": []}));
 
     let list = run(&mut s, "finish_list", json!({}));
     assert_eq!(list["finishes"].as_array().unwrap().len(), 2);

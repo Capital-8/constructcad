@@ -674,6 +674,13 @@ fn finishes_details(ui: &mut Ui, state: &mut AppState, d: &mut FinishManagerDial
                         .color(PALETTE.text_muted),
                 );
             }
+            if !users.members.is_empty() {
+                ui.label(
+                    RichText::new(t!("fm-delete-in-use-members", "count" => users.members.len()))
+                        .size(12.0)
+                        .color(PALETTE.text_muted),
+                );
+            }
             if candidates.is_empty() {
                 ui.label(t!("fm-no-replacement"));
             } else {

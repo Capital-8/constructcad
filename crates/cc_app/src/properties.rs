@@ -807,6 +807,7 @@ fn element_props(ui: &mut Ui, state: &mut AppState, id: ElementId) {
                 readonly_row(ui, &t!("prop-height"), format::length(top - base));
                 readonly_row(ui, &t!("prop-volume"), format::volume(state.session.geom().volume(id)));
             });
+            side_finish_rows(ui, state, &el);
             reinforcement(ui, state, id);
         }
         ElementKind::Rebar(r) => rebar_props(ui, state, &el, r),
@@ -890,6 +891,7 @@ fn element_props(ui: &mut Ui, state: &mut AppState, id: ElementId) {
                 }
                 readonly_row(ui, &t!("prop-volume"), format::volume(state.session.geom().volume(id)));
             });
+            side_finish_rows(ui, state, &el);
             reinforcement(ui, state, id);
         }
         ElementKind::Foundation(f) => {
@@ -3259,6 +3261,70 @@ fn beam_justification(ui: &mut Ui, state: &mut AppState, id: cc_core::ElementId,
                 (b.lateral, b.vertical) = (lateral, vertical);
             }
         });
+    }
+}
+
+/// The finishes on a column's or beam's sides, and what they measure.
+fn side_finish_rows(ui: &mut Ui, state: &mut AppState, el: &Element) {
+    use cc_core::member_finish::{MemberSide, takes_finishes};
+    let Some(beam) = takes_finishes(&el.kind) else { return };
+    let mut finishes: Vec<(cc_core::FinishId, String)> = (state.project().finish_types.values())
+        .filter(|d| d.member_problem().is_none())
+        .map(|d| (d.id, d.name.clone()))
+        .collect();
+    finishes.sort_by_key(|f| f.1.to_lowercase());
+    let name = |id: Option<cc_core::FinishId>| match id {
+        Some(id) => state.project().finish_by_id(id).map(|d| d.name.clone()).unwrap_or_default(),
+        None => t!("value-none"),
+    };
+    let measured = state.session.geom().member_finishes.get(&el.id).map(|g| (g.area(), g.volume()));
+    let mut asked: Option<(Option<cc_core::FinishId>, Option<Vec<MemberSide>>)> = None;
+    section(ui, "side-finishes", t!("section-side-finishes"), |ui| {
+        if finishes.is_empty() && el.side_finishes.is_empty() {
+            padded(ui, |ui| ui.label(RichText::new(t!("hint-side-finishes")).weak()));
+            return;
+        }
+        let mut pick = |ui: &mut Ui, label: String, salt: usize, shown: String, sides: Option<Vec<MemberSide>>| {
+            row(ui, &label, |ui| {
+                egui::ComboBox::from_id_salt(("side-finish", el.id.0, salt))
+                    .selected_text(shown)
+                    .width(ui.available_width())
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(false, t!("value-none")).clicked() {
+                            asked = Some((None, sides.clone()));
+                        }
+                        for (id, name) in &finishes {
+                            if ui.selectable_label(false, name).clicked() {
+                                asked = Some((Some(*id), sides.clone()));
+                            }
+                        }
+                    })
+                    .response
+            })
+        };
+        // The sides a finish usually goes on, together.
+        let usual = MemberSide::usual(beam);
+        let first = usual.first().and_then(|s| el.side_finishes.get(s)).copied();
+        let same = usual.iter().all(|s| el.side_finishes.get(s).copied() == first);
+        let shown = if same { name(first) } else { t!("props-varies") };
+        let label = if beam { t!("side-finish-beam") } else { t!("side-finish-column") };
+        pick(ui, label, 0, shown, None).on_hover_text(t!("hint-side-finishes"));
+        for (i, side) in MemberSide::ALL.into_iter().enumerate() {
+            pick(ui, tr(side.key(beam)), i + 1, name(el.side_finishes.get(&side).copied()), Some(vec![side]));
+        }
+        if let Some((area, volume)) = measured {
+            readonly_row(ui, &t!("col-side-finish-area"), format::area(area));
+            readonly_row(ui, &t!("col-side-finish-volume"), format::volume(volume));
+        }
+    });
+    if let Some((finish, sides)) = asked {
+        let sides = sides.map(|s| s.iter().map(|s| s.code(beam).to_string()).collect());
+        let command = cc_engine::commands::finishes::MemberFinishSet {
+            elements: vec![el.id.0],
+            finish: finish.map(|f| f.0),
+            sides,
+        };
+        actions::run_command(state, command);
     }
 }
 

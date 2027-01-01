@@ -73,7 +73,7 @@ The detailed notes (types, functions, invariants, commands and app entry points 
 - [`docs/architecture/views.md`](docs/architecture/views.md) — cc_views, 3D view projection and home, Schedule definitions, Phases, Wall compositions by phase, Design options, Section box, Detail levels, Visual styles, View graphics, Drafting views, Callouts and detail views, Crop regions, Interior elevations, Browser organization, Align by sides, centers and lines, Align in elevations and sections, Section far clip line and Align on sections, Plan view depth, Roof plans, Room colors.
 - [`docs/architecture/annotation.md`](docs/architecture/annotation.md) — Dimensions, Tags, Tags on demand, Level marks, Spot dimensions, Level heads, Grid heads, Grids from walls, Detail lines, Line styles and regions, Fill patterns, Detail components, Title blocks, Text notes, Drawing fonts, Revisions.
 - [`docs/architecture/site-sun-render.md`](docs/architecture/site-sun-render.md) — Site location, Sun studies, Rendering, Property lines.
-- [`docs/architecture/finishes.md`](docs/architecture/finishes.md) — Room finishes, Zones.
+- [`docs/architecture/finishes.md`](docs/architecture/finishes.md) — Room finishes, Side finishes of columns and beams, Zones.
 - [`docs/architecture/app.md`](docs/architecture/app.md) — cc_app, Online component library (3D CraftHouse), Component thumbnails, Plugin command forms, Plugins tab and plugin settings, Plugin console, reload and developer mode, Plugin jobs and external programs, Tools in the 3D view, Title bar, Component tool tab, Scale picker, View bar, Home components, Typed shortcuts, Microsoft Store package, Live link for AI agents.
 
 ## UI conventions

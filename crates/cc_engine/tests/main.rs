@@ -78,6 +78,7 @@ mod mark_visibility;
 mod mass_labels;
 mod mass_material;
 mod material_libraries;
+mod member_finishes;
 mod mep_trays_valves;
 mod mirror;
 mod multi_edit;

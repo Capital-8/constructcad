@@ -216,6 +216,8 @@ pub struct ModelGeometry {
     pub masses: BTreeMap<ElementId, crate::mass::MassGeom>,
     /// Roofs: their framing members and covering figures.
     pub roof_framing: BTreeMap<ElementId, crate::roof_framing::RoofFramingGeom>,
+    /// The layers of the finishes on columns and beams (see [`crate::member_finish`]).
+    pub member_finishes: BTreeMap<ElementId, crate::member_finish::MemberFinishGeom>,
     /// Roofs joined to others, and the roofs they cut: what each join made
     /// of them (see [`crate::roof_join`]).
     pub roof_joins: BTreeMap<ElementId, crate::roof_join::RoofJoinGeom>,
@@ -249,7 +251,7 @@ pub struct SolidIndex {
 }
 
 impl SolidIndex {
-    fn new(solids: &[Solid]) -> Self {
+    pub(crate) fn new(solids: &[Solid]) -> Self {
         let mut of: std::collections::HashMap<ElementId, Vec<usize>> = std::collections::HashMap::new();
         for (i, s) in solids.iter().enumerate() {
             of.entry(s.element).or_default().push(i);
@@ -505,6 +507,7 @@ impl ModelGeometry {
         geom.build_trenches(project);
         geom.build_mep(project);
         geom.apply_joins(project);
+        geom.build_member_finishes(project);
         geom.build_rooms(project);
         geom.build_areas(project);
         crate::paint::apply(project, &mut geom.solids);
@@ -514,7 +517,7 @@ impl ModelGeometry {
 
     /// The closed meshes of an element's body, one per solid. A wall's solid
     /// leaves its joints open, so it is rebuilt with both ends capped.
-    fn closed_meshes(&self, id: ElementId) -> Vec<Vec<Vec<DVec3>>> {
+    pub(crate) fn closed_meshes(&self, id: ElementId) -> Vec<Vec<Vec<DVec3>>> {
         let mesh = |s: &Solid| s.faces.iter().map(crate::Face::outward).collect::<Vec<_>>();
         if let Some(wall) = self.walls.get(&id).filter(|w| w.curtain.is_none()) {
             let mut closed = wall.clone();
@@ -1943,6 +1946,7 @@ pub(crate) mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
                     params: Default::default(),
                 });
@@ -1966,6 +1970,7 @@ pub(crate) mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -1982,6 +1987,7 @@ pub(crate) mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -2010,6 +2016,7 @@ pub(crate) mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -2107,6 +2114,7 @@ pub(crate) mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
                     params: Default::default(),
                 })
@@ -2226,6 +2234,7 @@ pub(crate) mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
                     params: Default::default(),
                 })

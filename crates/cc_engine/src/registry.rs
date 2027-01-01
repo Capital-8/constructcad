@@ -410,6 +410,7 @@ registry![
         finishes::FinishMeasurementGet,
         finishes::FinishMeasurementSet,
         finishes::FinishIndex,
+        finishes::MemberFinishSet,
     ],
     "Clash detection" => [
         clash::ClashTestsList,

@@ -26,6 +26,7 @@ pub mod level_mark;
 pub mod lightning;
 pub mod link;
 pub mod mass;
+pub mod member_finish;
 pub mod mep;
 pub mod mep_net;
 mod mesh;

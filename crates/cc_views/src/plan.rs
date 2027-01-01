@@ -229,7 +229,7 @@ pub(crate) fn plan_drawing(
         }
     }
     // Columns over the walls they stand in (issue 276).
-    draw_columns(&mut d, project, level, (cut_z, spacing, detail), (ceiling, structural));
+    draw_columns(&mut d, project, geom, level, (cut_z, spacing, detail), (ceiling, structural));
 
     if !ceiling && let Some((lo, hi)) = marker_extents(project, geom) {
         for v in project.views.values() {
@@ -985,6 +985,9 @@ fn draw_structure(
                     Some(cover) => draw_beam_below(d, g, cover, e.id),
                     None => d.polyline(&g.outline(), true, style, id),
                 }
+                if bottom <= cut_z && cut_z <= top {
+                    draw_member_finishes(d, project, geom, e.id, cut_z, spacing);
+                }
             }
             (ElementKind::Stair(st), Some(TypeData::Stair { .. })) => {
                 if let Some(g) = cc_geom::stair_geom(project, e, st) {
@@ -1077,6 +1080,7 @@ fn pile_in_plan(project: &Project, geom: &ModelGeometry, e: &cc_core::Element, l
 fn draw_columns(
     d: &mut Drawing2D,
     project: &Project,
+    geom: &ModelGeometry,
     level: LevelId,
     (cut_z, spacing, detail): (f64, f64, DetailLevel),
     (ceiling, structural): (bool, bool),
@@ -1107,8 +1111,44 @@ fn draw_columns(
         } else {
             LineStyle::Projection
         };
+        if cut {
+            draw_member_finishes(d, project, geom, e.id, cut_z, spacing);
+        }
         for outline in std::iter::once(&outer).chain(&holes) {
             d.polyline(outline, true, style, id);
+        }
+    }
+}
+
+/// The layers of the finishes on a column or beam where the plane at `cut_z`
+/// cuts them (see [`cc_geom::member_finish`]).
+fn draw_member_finishes(
+    d: &mut Drawing2D,
+    project: &Project,
+    geom: &ModelGeometry,
+    id: cc_core::ElementId,
+    cut_z: f64,
+    spacing: f64,
+) {
+    for part in geom.member_finishes.get(&id).iter().flat_map(|g| &g.parts) {
+        let at = glam::DVec3::new(0.0, 0.0, cut_z);
+        let segments: Vec<(DVec2, DVec2)> = (part.solid.faces.iter())
+            .flat_map(|f| cc_geom::face_plane_segments(f, at, glam::DVec3::Z))
+            .map(|(a, b)| (a.truncate(), b.truncate()))
+            .collect();
+        let mut loops = crate::projected::chain_loops(&segments);
+        // A layer all around is a ring: its inner loop is a hole.
+        loops.sort_by(|a, b| cc_geom::polygon::area(b).total_cmp(&cc_geom::polygon::area(a)));
+        let ring = match loops.as_slice() {
+            [outer, hole] => hole.first().is_some_and(|p| cc_geom::polygon::contains(outer, *p)),
+            _ => false,
+        };
+        let (outer, holes) = loops.split_at(if ring { 1 } else { loops.len() });
+        for poly in outer {
+            crate::cut::cut_fill_with_holes(d, project, &part.material, poly, holes, spacing, Some(id));
+        }
+        for poly in &loops {
+            d.polyline(poly, true, LineStyle::Thin, Some(id));
         }
     }
 }
@@ -2271,6 +2311,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             })
@@ -2324,6 +2365,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             })
@@ -2365,6 +2407,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             })
@@ -2397,6 +2440,7 @@ mod tests {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
             params: Default::default(),
         };
@@ -2456,6 +2500,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -2525,6 +2570,7 @@ mod tests {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
             params: Default::default(),
         };
@@ -2615,6 +2661,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -2637,6 +2684,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -2695,6 +2743,7 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
                     params: Default::default(),
                 });
@@ -2776,6 +2825,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -2877,6 +2927,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });
@@ -2976,6 +3027,7 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
                 params: Default::default(),
             });

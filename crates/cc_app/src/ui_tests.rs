@@ -10642,6 +10642,34 @@ fn a_wall_changes_its_composition_from_its_panel() {
     assert_eq!(past.iter().map(|p| p.until).collect::<Vec<_>>(), [phases[1]]);
 }
 
+/// The properties panel puts a finish of the project around a selected column,
+/// and shows what its layers measure.
+#[test]
+fn a_column_takes_a_finish_from_its_panel() {
+    let mut state = sample_state();
+    let args = serde_json::json!({"name": "Column plaster", "surface": "wall", "unit": "square_metre", "build_up": {"layers": [
+        {"name": "Render", "role": "plaster", "thickness": 0.02},
+    ]}});
+    state.session.execute("finish_create", args).unwrap();
+    let args = serde_json::json!({"position": [100.0, 100.0]});
+    let id = cc_core::ElementId(state.session.execute("column_create", args).unwrap()["id"].as_u64().unwrap());
+    state.selection = [id].into_iter().collect();
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    // The first list is the one of all sides.
+    harness.get_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(&t!("value-none"))).unwrap().click();
+    harness.run();
+    harness.get_by_label("Column plaster").click();
+    harness.run();
+    assert_eq!(harness.state().project().element(id).unwrap().side_finishes.len(), 4);
+    // The app brings the geometry up to date once a frame.
+    let area = harness.state_mut().session.geometry().member_finishes[&id].area();
+    harness.run();
+    assert!(harness.query_by_label(&cc_views::format::area(area)).is_some(), "the area finished shows");
+}
+
 /// Typing in the properties search keeps the field focused: the clear button
 /// that appears beside it with the first character does not take the rest away.
 #[test]
