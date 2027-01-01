@@ -2377,6 +2377,14 @@ ph-delete-filter = フィルターを削除
 ph-default-filter-name = フィルター { $n }
 ph-filter-none = なし
 ph-not-demolished = なし
+ph-composition-built = 当初の構成
+ph-composition-from = { $phase } からの構成
+ph-composition-change = 構成を変更
+ph-composition-choose = フェーズを選択…
+ph-composition-remove = この変更を取り消す
+ph-composition-hint = 選んだフェーズから壁は別のタイプになります。ドアや接合を保った同じ壁のままで、以前のフェーズのビューは当時のタイプを保ちます。
+msg-composition-phase = 壁の構成は、建てられたフェーズより後、解体されるフェーズより前に変わります。
+tx-wall-composition = 壁の構成を変更
 
 # Recovery
 dlg-recovery = 未保存の作業を復元

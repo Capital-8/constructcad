@@ -225,9 +225,14 @@ impl Command for PhaseDelete {
             .collect();
         let razed: Vec<ElementId> =
             p.elements.values().filter(|e| e.phase_demolished == Some(id)).map(|e| e.id).collect();
+        let changed: Vec<ElementId> =
+            p.walls().filter(|(_, w)| w.past_types.iter().any(|x| x.until == id)).map(|(e, _)| e.id).collect();
         let shows = |v: &cc_core::View| v.phase == id || (is_last && v.phase.0 == 0);
         let views: Vec<cc_core::ViewId> = p.views.values().filter(|v| shows(v)).map(|v| v.id).collect();
-        let used = !built.is_empty() || !razed.is_empty() || p.views.values().any(|v| v.kind.is_phased() && shows(v));
+        let used = !built.is_empty()
+            || !razed.is_empty()
+            || !changed.is_empty()
+            || p.views.values().any(|v| v.kind.is_phased() && shows(v));
         let target = match target {
             Some(t) => t,
             None if used => {
@@ -245,6 +250,11 @@ impl Command for PhaseDelete {
             for x in &razed {
                 if let Some(el) = e.element_mut(*x) {
                     el.phase_demolished = Some(target);
+                }
+            }
+            for x in &changed {
+                if let Some(cc_core::ElementKind::Wall(w)) = e.element_mut(*x).map(|el| &mut el.kind) {
+                    w.past_types.iter_mut().filter(|t| t.until == id).for_each(|t| t.until = target);
                 }
             }
             for v in &views {

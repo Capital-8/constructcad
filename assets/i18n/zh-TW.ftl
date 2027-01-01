@@ -2377,6 +2377,14 @@ ph-delete-filter = 刪除篩選器
 ph-default-filter-name = 篩選器 { $n }
 ph-filter-none = 無
 ph-not-demolished = 沒有
+ph-composition-built = 原始構造
+ph-composition-from = 自 { $phase } 起的構造
+ph-composition-change = 變更構造
+ph-composition-choose = 選擇階段…
+ph-composition-remove = 取消此變更
+ph-composition-hint = 自所選階段起,牆改用另一類型:仍是同一面牆,保留門與接合。較早階段的視圖保持當時的類型。
+msg-composition-phase = 牆的構造只能在其建造階段之後、拆除階段之前變更。
+tx-wall-composition = 變更牆構造
 
 # 復原
 dlg-recovery = 復原未儲存的工作

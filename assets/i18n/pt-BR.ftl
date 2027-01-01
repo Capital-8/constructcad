@@ -2377,6 +2377,14 @@ ph-delete-filter = Excluir filtro
 ph-default-filter-name = Filtro { $n }
 ph-filter-none = Nenhum
 ph-not-demolished = Nenhuma
+ph-composition-built = Composição original
+ph-composition-from = Composição a partir de { $phase }
+ph-composition-change = Alterar composição
+ph-composition-choose = Escolha a fase…
+ph-composition-remove = Desfazer esta alteração
+ph-composition-hint = A partir da fase escolhida, a parede passa a ser de outro tipo: é a mesma parede, com suas portas e junções. As vistas de fases anteriores mantêm o tipo da época.
+msg-composition-phase = A composição de uma parede muda depois da fase em que ela é construída e antes da fase em que é demolida.
+tx-wall-composition = Alterar composição da parede
 
 # Recuperação
 dlg-recovery = Recuperar trabalho não salvo

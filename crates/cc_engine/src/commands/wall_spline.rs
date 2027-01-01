@@ -119,7 +119,7 @@ pub(crate) fn refuse(p: &Project, id: ElementId, what: &str) -> Result<()> {
 pub(crate) fn derived(p: &Project, e: &Element, w: &Wall) -> Option<Value> {
     let spline = w.spline.as_ref()?;
     let path = spline.path()?;
-    let (left, right) = p.wall_faces(e.type_id, w.location_line);
+    let (left, right) = p.faces_of_wall(e, w);
     let radius = |r: f64| r.is_finite().then_some(r);
     Some(json!({
         "segments": cc_core::spline::segment_count(&spline.control),

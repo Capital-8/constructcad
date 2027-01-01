@@ -265,3 +265,26 @@ fn a_mirror_keeps_dimensions_on_their_faces() {
     thicken(&mut s, finish, 0.025).unwrap();
     assert!((value(&s, dim) - (hi.y - lo.y + 0.03)).abs() < 1e-9, "{}", value(&s, dim));
 }
+
+/// A locked dimension on a finished face refuses a finish that breaks it.
+#[test]
+fn a_locked_finished_size_refuses_a_thicker_finish() {
+    let mut s = Session::default();
+    let finish = plaster(&mut s, "Plaster");
+    let ids =
+        [60.0, 62.0].map(|x| run(&mut s, "column_create", json!({"position": [x, 60.0]}))["id"].as_u64().unwrap());
+    run(&mut s, "member_finish_set", json!({"elements": ids, "finish": finish}));
+    let p = s.project();
+    let e = p.element(ElementId(ids[0])).unwrap();
+    let (lo, hi) = p.type_section(&p.element_type(e.type_id).unwrap().data).unwrap().outline.bbox();
+    let plan = p.views.values().find(|v| v.level() == Some(e.level)).unwrap().id.0;
+    let args = json!({"view": plan, "a": [60.0 + hi.x + 0.02, 60.0], "b": [62.0 + lo.x - 0.02, 60.0], "offset": 1.0});
+    let dim = run(&mut s, "dimension_create", args)["id"].as_u64().unwrap();
+    run(&mut s, "dimension_lock", json!({"ids": [dim], "locked": true}));
+    let before = value(&s, dim);
+    thicken(&mut s, finish, 0.03).unwrap_err();
+    assert!((value(&s, dim) - before).abs() < 1e-9);
+    run(&mut s, "dimension_lock", json!({"ids": [dim], "locked": false}));
+    thicken(&mut s, finish, 0.03).unwrap();
+    assert!((value(&s, dim) - (before - 0.03)).abs() < 1e-9);
+}
