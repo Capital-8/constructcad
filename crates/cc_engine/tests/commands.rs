@@ -3386,7 +3386,15 @@ fn roof_tiles_and_framing() {
     assert!((5..=6).contains(&n), "{trussed}");
     assert!(trussed["framing"]["truss_members"].as_f64().unwrap() > n as f64 * 8.0, "chords and tie span 8 m");
     assert!(trussed["framing"]["volume"].as_f64().unwrap() > check["framing"]["volume"].as_f64().unwrap());
-    run(&mut s, "type_set", json!({"type": ty, "params": {"framing": {"system": "Timber"}}}));
+    // Only trusses and battens (#809), the trusses on the walls.
+    let params = json!({"framing": {"purlins": false, "rafters": false, "truss_on_walls": true}});
+    run(&mut s, "type_set", json!({"type": ty, "params": params}));
+    let light = run(&mut s, "roof_check", json!({"id": roof}));
+    assert_eq!((light["framing"]["purlins"].as_f64(), light["framing"]["rafters"].as_f64()), (Some(0.0), Some(0.0)));
+    assert!(light["framing"]["battens"].as_f64().unwrap() > 10.0, "{light}");
+    assert!(light["framing"]["trusses"].as_u64().unwrap() >= 5, "{light}");
+    let params = json!({"framing": {"system": "Timber", "purlins": true, "rafters": true, "truss_on_walls": false}});
+    run(&mut s, "type_set", json!({"type": ty, "params": params}));
 
     // A schedule lists the tiles and the framing.
     let schedule = run(&mut s, "view_create", json!({"kind": "schedule", "category": "roof"}));

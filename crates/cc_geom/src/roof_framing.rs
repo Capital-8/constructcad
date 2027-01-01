@@ -252,6 +252,26 @@ fn meet_at_apex(cuts: &mut [(DVec3, DVec3)], across: DVec3) {
     cuts[j].1 = lift(a2, b2);
 }
 
+/// The height of the chords at `s` across, the lowest where several pass.
+fn chord_height(cuts: &[(DVec3, DVec3)], across: DVec3, s: f64) -> Option<f64> {
+    let at = |(a, b): &(DVec3, DVec3)| {
+        let (u, v) = (a.dot(across), b.dot(across));
+        let t = (s - u) / (v - u);
+        (t.is_finite() && (-1e-6..=1.0 + 1e-6).contains(&t)).then_some(a.z + (b.z - a.z) * t)
+    };
+    cuts.iter().filter_map(at).reduce(f64::min)
+}
+
+/// The part of the chord from `a` to `b` between `s0` and `s1` across.
+fn within(a: DVec3, b: DVec3, across: DVec3, s0: f64, s1: f64) -> Option<(DVec3, DVec3)> {
+    let (u, v) = (a.dot(across), b.dot(across));
+    if (v - u).abs() < 1e-9 || u.max(v) <= s0 || u.min(v) >= s1 {
+        return None;
+    }
+    let at = |s: f64| a + (b - a) * ((s.clamp(s0, s1) - u) / (v - u));
+    Some((at(u), at(v)))
+}
+
 /// A sloped underside of the roof: the pieces of one plane, its outward
 /// normal, its eave direction and its area.
 struct SlopedFace {
@@ -270,7 +290,17 @@ struct SlopedFace {
 /// runs level at the height of the chords' lowest end, a king post drops
 /// from their highest point to the tie, and struts run from its foot to the
 /// middle of each sloped chord.
-fn trusses(faces: &[SlopedFace], framing: &RoofFraming, depth: f64, out: &mut RoofFramingGeom) {
+///
+/// With `bearing`, the roof's outline in plan, the trusses stand on it: the
+/// first and last over its sides across the ridge, the tie from side to side
+/// at the height the chords have there, and the chords run on to the eaves.
+fn trusses(
+    faces: &[SlopedFace],
+    framing: &RoofFraming,
+    depth: f64,
+    bearing: Option<&[DVec2]>,
+    out: &mut RoofFramingGeom,
+) {
     let Some(largest) = faces.iter().max_by(|a, b| a.area.total_cmp(&b.area)) else { return };
     let r = DVec3::new(largest.along.x, largest.along.y, 0.0).normalize_or_zero();
     let across = DVec3::new(-r.y, r.x, 0.0);
@@ -292,7 +322,22 @@ fn trusses(faces: &[SlopedFace], framing: &RoofFraming, depth: f64, out: &mut Ro
     if (hi - lo).is_nan() || hi - lo <= 0.3 {
         return;
     }
+    // The outline in the trusses' frame: along the ridge, and across it.
+    let bearing: Option<Vec<DVec2>> = bearing
+        .map(|o| o.iter().map(|p| DVec2::new(p.dot(r.truncate()), p.dot(across.truncate()))).collect::<Vec<_>>())
+        .filter(|o| o.len() >= 3);
     let t = framing.truss;
+    // Where the trusses stand: under the roof's edges, or flush with the outline.
+    let (lo, hi, margin) = match &bearing {
+        Some(o) => {
+            let (a, b) = o.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.x), b.max(p.x)));
+            (lo.max(a), hi.min(b), t.width / 2.0)
+        }
+        None => (lo, hi, 0.15),
+    };
+    if (hi - lo).is_nan() || hi - lo <= 0.3 {
+        return;
+    }
     let put = |out: &mut RoofFramingGeom, a: DVec3, b: DVec3, down: DVec3, depth: f64, part: TrussPart| {
         if out.members.len() < MAX_MEMBERS && a.distance(b) > 0.05 {
             let truss = Some(part);
@@ -303,7 +348,7 @@ fn trusses(faces: &[SlopedFace], framing: &RoofFraming, depth: f64, out: &mut Ro
         let (u, v) = (cut.0.dot(across), cut.1.dot(across));
         (u.min(v), u.max(v))
     };
-    for c in spread(lo, hi, 0.15, framing.truss_spacing.max(0.3)) {
+    for c in spread(lo, hi, margin, framing.truss_spacing.max(0.3)) {
         let mut all: Vec<(DVec3, DVec3)> = chords_at.iter().flat_map(|f| plane_cuts(f, r, c, across)).collect();
         all.sort_by(|a, b| span(a).0.total_cmp(&span(b).0));
         // Chords that meet, or nearly do, belong to one truss.
@@ -327,6 +372,16 @@ fn trusses(faces: &[SlopedFace], framing: &RoofFraming, depth: f64, out: &mut Ro
                 .map(|p| p.dot(across))
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), s| (a.min(s), b.max(s)));
             let Some(apex) = ends.max_by(|a, b| a.z.total_cmp(&b.z)) else { continue };
+            // On the outline, the tie is as long as it is, as high as the chords there.
+            let bearings = bearing.as_ref().and_then(|o| {
+                let inside = chords(std::slice::from_ref(o), 0, c);
+                let met = inside.into_iter().filter(|(a, b)| *b > s0 && *a < s1);
+                let (a, b) = met.reduce(|x, y| (x.0.min(y.0), x.1.max(y.1)))?;
+                let (a, b) = (a.max(s0), b.min(s1));
+                let z = [a, b].into_iter().filter_map(|s| chord_height(&cuts, across, s)).reduce(f64::min)?;
+                Some((a, b, z))
+            });
+            let (s0, s1, low) = bearings.unwrap_or((s0, s1, low));
             if s1 - s0 < 1.0 {
                 continue;
             }
@@ -341,14 +396,16 @@ fn trusses(faces: &[SlopedFace], framing: &RoofFraming, depth: f64, out: &mut Ro
                 }
                 put(out, *a, *b, down, 0.0, TrussPart::Chord);
             }
-            // The tie, level, its top at the chords' lowest end.
+            // The tie, level, its top at the chords' lowest end (or where they bear).
             put(out, point(s0, low), point(s1, low), -DVec3::Z, 0.0, TrussPart::Tie);
             // The king post and the struts, centered on their lines.
             let foot = point(apex.dot(across), low);
             if apex.z - low > 0.3 {
                 put(out, foot, apex, across, -t.height / 2.0, TrussPart::Post);
                 for (a, b) in &cuts {
-                    let mid = (*a + *b) / 2.0;
+                    // The middle of the chord between its bearing and its high end.
+                    let Some((a, b)) = within(*a, *b, across, s0, s1) else { continue };
+                    let mid = (a + b) / 2.0;
                     if (b.z - a.z).abs() > 0.05 && mid.distance(foot) > 0.3 {
                         let d = (mid - foot).normalize_or_zero();
                         put(out, foot, mid, r.cross(d).normalize_or_zero(), -t.height / 2.0, TrussPart::Strut);
@@ -391,8 +448,18 @@ fn sloped_faces(roof: &Solid) -> Vec<SlopedFace> {
 }
 
 /// The framing under a roof's body `roof` (its solid) for `framing` and
-/// `covering`.
-pub fn roof_framing(roof: &Solid, framing: &RoofFraming, covering: Option<TileKind>) -> RoofFramingGeom {
+/// `covering`; `outline` is the roof's in plan, without its overhangs (where
+/// trusses on the walls bear).
+pub fn roof_framing(
+    roof: &Solid,
+    framing: &RoofFraming,
+    covering: Option<TileKind>,
+    outline: &[DVec2],
+) -> RoofFramingGeom {
+    // How deep the members under the roof's underside reach, those left out taking no room.
+    let room = |on: bool, size: MemberSize| if on { size.height } else { 0.0 };
+    let (batten_room, rafter_room) = (room(framing.battens, framing.batten), room(framing.rafters, framing.rafter));
+    let purlin_room = room(framing.purlins, framing.purlin);
     let mut out = RoofFramingGeom::default();
     let sloped = sloped_faces(roof);
     for face in &sloped {
@@ -438,23 +505,27 @@ pub fn roof_framing(roof: &Solid, framing: &RoofFraming, covering: Option<TileKi
                 eave_lines(MemberKind::Purlin, framing.purlin, 0.0, ts, &mut put);
             }
             FramingSystem::Timber | FramingSystem::TimberTrusses => {
-                let (bh, rh) = (framing.batten.height, framing.rafter.height);
-                let gauge = framing.batten_step(covering);
-                let ts = every(lo.y, hi.y, 0.05, gauge, 0.02);
-                eave_lines(MemberKind::Batten, framing.batten, 0.0, ts, &mut put);
-                for x in every(lo.x, hi.x, 0.05, framing.rafter_spacing.max(0.1), 0.02) {
-                    for (t0, t1) in chords(&polys, 0, x) {
-                        put(MemberKind::Rafter, framing.rafter, bh, at(x, t0), at(x, t1), along);
+                if framing.battens {
+                    let ts = every(lo.y, hi.y, 0.05, framing.batten_step(covering), 0.02);
+                    eave_lines(MemberKind::Batten, framing.batten, 0.0, ts, &mut put);
+                }
+                if framing.rafters {
+                    for x in every(lo.x, hi.x, 0.05, framing.rafter_spacing.max(0.1), 0.02) {
+                        for (t0, t1) in chords(&polys, 0, x) {
+                            put(MemberKind::Rafter, framing.rafter, batten_room, at(x, t0), at(x, t1), along);
+                        }
                     }
                 }
-                let ts = spread(lo.y, hi.y, 0.1, framing.purlin_step(covering));
-                eave_lines(MemberKind::Purlin, framing.purlin, bh + rh, ts, &mut put);
+                if framing.purlins {
+                    let ts = spread(lo.y, hi.y, 0.1, framing.purlin_step(covering));
+                    eave_lines(MemberKind::Purlin, framing.purlin, batten_room + rafter_room, ts, &mut put);
+                }
             }
         }
     }
     if framing.system == FramingSystem::TimberTrusses {
-        let depth = framing.batten.height + framing.rafter.height + framing.purlin.height;
-        trusses(&sloped, framing, depth, &mut out);
+        let bearing = framing.truss_on_walls.then_some(outline);
+        trusses(&sloped, framing, batten_room + rafter_room + purlin_room, bearing, &mut out);
     }
     out
 }
@@ -480,13 +551,13 @@ mod tests {
         let along_slope = 4.0 * 1.25f64.sqrt();
         let mut f = RoofFraming::timber("Madeira".into());
         // No framing: the figures only.
-        let g = roof_framing(&roof, &f, Some(TileKind::CeramicFrench));
+        let g = roof_framing(&roof, &f, Some(TileKind::CeramicFrench), &[]);
         assert!(g.members.is_empty());
         assert!((g.sloped_area - 10.0 * along_slope).abs() < 1e-9);
         assert!((g.slopes.unwrap().0 - 0.5).abs() < 1e-9);
 
         f.system = FramingSystem::Timber;
-        let g = roof_framing(&roof, &f, Some(TileKind::CeramicFrench));
+        let g = roof_framing(&roof, &f, Some(TileKind::CeramicFrench), &[]);
         let count = |k| g.members.iter().filter(|m| m.kind == k).count();
         // Purlins at most 1.5 m apart over 4.27 m: 4 lines of 10 m.
         assert_eq!(count(MemberKind::Purlin), 4);
@@ -512,7 +583,7 @@ mod tests {
         // Steel: purlins only, at the sheet's span when narrower.
         f.system = FramingSystem::Steel;
         f.purlin_spacing = 3.0;
-        let g = roof_framing(&roof, &f, Some(TileKind::FiberCement));
+        let g = roof_framing(&roof, &f, Some(TileKind::FiberCement), &[]);
         assert!(g.members.iter().all(|m| m.kind == MemberKind::Purlin));
         assert_eq!(g.members.len(), 4, "1.69 m spans over 4.27 m: 4 purlins");
     }
@@ -547,7 +618,7 @@ mod tests {
         let roof = gable();
         assert!(roof.faces.iter().all(|f| f.normal.z < 0.0), "undersides look down");
         let f = RoofFraming { system: FramingSystem::TimberTrusses, ..RoofFraming::timber(String::new()) };
-        let g = roof_framing(&roof, &f, Some(TileKind::CeramicColonial));
+        let g = roof_framing(&roof, &f, Some(TileKind::CeramicColonial), &[]);
         // At most 3 m apart over 10 m (inset 15 cm): 5 trusses.
         assert_eq!(g.trusses, 5);
         let truss: Vec<&Member> = g.members.iter().filter(|m| m.kind == MemberKind::Truss).collect();
@@ -573,7 +644,7 @@ mod tests {
                 && g.length(MemberKind::Batten) > 0.0
         );
         // A shed (one face) gets half trusses: a chord, the tie, the post at the high end and a strut.
-        let g = roof_framing(&shed(), &f, None);
+        let g = roof_framing(&shed(), &f, None, &[]);
         assert!(g.trusses > 0);
         assert_eq!(g.members.iter().filter(|m| m.kind == MemberKind::Truss).count(), g.trusses * 4);
     }
@@ -590,8 +661,8 @@ mod tests {
         ]);
         let f = RoofFraming { system: FramingSystem::TimberTrusses, ..RoofFraming::timber(String::new()) };
         let (whole, split) = (
-            roof_framing(&shed(), &f, Some(TileKind::CeramicFrench)),
-            roof_framing(&split, &f, Some(TileKind::CeramicFrench)),
+            roof_framing(&shed(), &f, Some(TileKind::CeramicFrench), &[]),
+            roof_framing(&split, &f, Some(TileKind::CeramicFrench), &[]),
         );
         assert_eq!(split.members.len(), whole.members.len());
         assert_eq!(split.trusses, whole.trusses);
@@ -618,13 +689,56 @@ mod tests {
         ]);
         assert!(roof.faces.iter().all(|f| f.normal.z < 0.0), "undersides look down");
         let f = RoofFraming { system: FramingSystem::TimberTrusses, ..RoofFraming::timber(String::new()) };
-        let g = roof_framing(&roof, &f, None);
+        let g = roof_framing(&roof, &f, None, &[]);
         let truss: Vec<&Member> = g.members.iter().filter(|m| m.kind == MemberKind::Truss).collect();
         assert!(truss.iter().all(|m| (m.a.x - m.b.x).abs() < 1e-9), "in planes across the main ridge");
         let longest = truss.iter().map(|m| m.length()).fold(0.0, f64::max);
         assert!(longest < 8.01, "a tie spans one gable: {longest}");
         // 5 over the main gable, and the planes past x = 8 also carry the second one.
         assert!(g.trusses > 5, "{}", g.trusses);
+    }
+
+    /// Issue #809: trusses on the walls carrying the battens directly. The
+    /// gable overhangs its outline by 1 m at the eaves and 0.5 m at the gables.
+    #[test]
+    fn trusses_bear_on_the_walls() {
+        let f = RoofFraming {
+            system: FramingSystem::TimberTrusses,
+            truss_on_walls: true,
+            purlins: false,
+            rafters: false,
+            ..RoofFraming::timber(String::new())
+        };
+        let outline = [DVec2::new(0.5, 1.0), DVec2::new(9.5, 1.0), DVec2::new(9.5, 7.0), DVec2::new(0.5, 7.0)];
+        let g = roof_framing(&gable(), &f, Some(TileKind::CeramicColonial), &outline);
+        assert_eq!((g.length(MemberKind::Purlin), g.length(MemberKind::Rafter)), (0.0, 0.0));
+        // The battens run past the gable walls to the roof's edges.
+        assert!(g.members.iter().filter(|m| m.kind == MemberKind::Batten).all(|m| (m.length() - 10.0).abs() < 1e-6));
+        let part = |p: TrussPart| -> Vec<&Member> { g.members.iter().filter(|m| m.truss == Some(p)).collect() };
+        // The first and last trusses stand flush with the gable walls: 9 m at most 3 m apart.
+        assert_eq!(g.trusses, 4);
+        let xs: Vec<f64> = part(TrussPart::Tie).iter().map(|m| m.a.x).collect();
+        let (first, last) = (xs.iter().copied().fold(f64::MAX, f64::min), xs.iter().copied().fold(f64::MIN, f64::max));
+        assert!((first - 0.53).abs() < 1e-9 && (last - 9.47).abs() < 1e-9, "{xs:?}");
+        // The ties span wall to wall; the chords pass them to the eaves, and meet the tie over the wall.
+        for tie in part(TrussPart::Tie) {
+            assert!((tie.length() - 6.0).abs() < 1e-6, "{}", tie.length());
+            let over = |m: &&&Member| (m.a.x - tie.a.x).abs() < 1e-9 && m.a.y.min(m.b.y) < 1.0;
+            let chords = part(TrussPart::Chord);
+            let left = chords.iter().find(over).expect("the chord passes the wall");
+            let (low, high) = if left.a.y < left.b.y { (left.a, left.b) } else { (left.b, left.a) };
+            let at_wall = low.z + (high.z - low.z) * (1.0 - low.y) / (high.y - low.y);
+            assert!((at_wall - tie.a.z).abs() < 1e-6, "{at_wall} over the wall, tie at {}", tie.a.z);
+            assert!(low.y.abs() < 0.05, "to the eave: {}", low.y);
+        }
+        // The battens lie right on the chords.
+        let depth = f.batten.height;
+        let ridge = part(TrussPart::Post)[0];
+        let top = ridge.a.z.max(ridge.b.z);
+        assert!((top - (2.0 - depth * 1.25f64.sqrt())).abs() < 1e-6, "{top}");
+        // Hostile outlines are left aside.
+        assert!(roof_framing(&gable(), &f, None, &[DVec2::splat(f64::NAN); 4]).members.len() < MAX_MEMBERS);
+        assert!(roof_framing(&gable(), &f, None, &[]).trusses > 0, "as without walls");
     }
 
     #[test]

@@ -3849,6 +3849,11 @@ impl<'a> Exporter<'a> {
         props.push(("PurlinSpacing", length(framing.purlin_spacing)));
         props.push(("RafterSpacing", length(framing.rafter_spacing)));
         props.push(("TrussSpacing", length(framing.truss_spacing)));
+        let boolean = |v: bool| Value::Typed("IFCBOOLEAN", Box::new(v.into()));
+        props.push(("TrussesOnWalls", boolean(framing.truss_on_walls)));
+        props.push(("HasPurlins", boolean(framing.purlins)));
+        props.push(("HasRafters", boolean(framing.rafters)));
+        props.push(("HasBattens", boolean(framing.battens)));
         self.property_set(&format!("roofing-{}", e.id), ROOFING_PSET, vec![roof], props);
 
         let geom = self.geom;

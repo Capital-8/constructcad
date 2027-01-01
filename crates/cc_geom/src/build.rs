@@ -1639,8 +1639,8 @@ impl ModelGeometry {
                 _ => continue,
             }
             // A roof's framing and covering figures, from its sloped faces.
-            if let (ElementKind::Roof(_), TypeData::Roof { covering, framing, .. }) = (&e.kind, &ty.data) {
-                let g = crate::roof_framing::roof_framing(&s, framing, *covering);
+            if let (ElementKind::Roof(r), TypeData::Roof { covering, framing, .. }) = (&e.kind, &ty.data) {
+                let g = crate::roof_framing::roof_framing(&s, framing, *covering, &r.footprint);
                 if !g.members.is_empty() {
                     // Its own solid, in the framing's material, apart from the
                     // roof's body (left out of its volume, joins and IFC body).

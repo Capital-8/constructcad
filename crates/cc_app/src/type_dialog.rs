@@ -668,10 +668,25 @@ fn roofing(
     if trusses {
         members.push(("prop-truss", |f| &mut f.truss));
     }
-    members.push(("prop-purlin", |f| &mut f.purlin));
     if timber {
-        members.push(("prop-rafter", |f| &mut f.rafter));
-        members.push(("prop-batten", |f| &mut f.batten));
+        // The members it has, then their sizes.
+        type Has = fn(&mut RoofFraming) -> &mut bool;
+        let parts: [(&str, Has, Pick); 3] = [
+            ("prop-purlins", |f| &mut f.purlins, |f| &mut f.purlin),
+            ("prop-rafters", |f| &mut f.rafters, |f| &mut f.rafter),
+            ("prop-battens", |f| &mut f.battens, |f| &mut f.batten),
+        ];
+        for ((label, has, pick), size) in parts.into_iter().zip(["prop-purlin", "prop-rafter", "prop-batten"]) {
+            let mut on = *has(&mut framing.clone());
+            if row(ui, &tr(label), |ui| crate::table::checkbox(ui, &mut on)).changed() {
+                set(state, label, &|_, fr| *has(fr) = on);
+            }
+            if on {
+                members.push((size, pick));
+            }
+        }
+    } else {
+        members.push(("prop-purlin", |f| &mut f.purlin));
     }
     for (label, pick) in members {
         let size = *pick(&mut framing.clone());
@@ -695,13 +710,23 @@ fn roofing(
                 framing.truss_spacing = v.max(0.3);
             }
         });
-    }
-    length_row(ui, state, &t!("prop-purlin-spacing"), tid, "purlin-sp", framing.purlin_spacing, |d, v| {
-        if let TypeData::Roof { framing, .. } = d {
-            framing.purlin_spacing = v.max(0.1);
+        let mut on = framing.truss_on_walls;
+        let hint = t!("prop-truss-on-walls-hint");
+        let r = crate::table::row_tip(ui, &t!("prop-truss-on-walls"), Some(hint.as_str()), |ui| {
+            crate::table::checkbox(ui, &mut on)
+        });
+        if r.changed() {
+            set(state, "truss-on-walls", &|_, fr| fr.truss_on_walls = on);
         }
-    });
-    if timber {
+    }
+    if !timber || framing.purlins {
+        length_row(ui, state, &t!("prop-purlin-spacing"), tid, "purlin-sp", framing.purlin_spacing, |d, v| {
+            if let TypeData::Roof { framing, .. } = d {
+                framing.purlin_spacing = v.max(0.1);
+            }
+        });
+    }
+    if timber && framing.rafters {
         length_row(ui, state, &t!("prop-rafter-spacing"), tid, "rafter-sp", framing.rafter_spacing, |d, v| {
             if let TypeData::Roof { framing, .. } = d {
                 framing.rafter_spacing = v.max(0.1);
