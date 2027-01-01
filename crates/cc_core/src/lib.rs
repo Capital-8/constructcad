@@ -114,6 +114,7 @@ pub mod view_mark;
 pub mod viewport_title;
 pub mod wall_flip;
 pub mod wall_framing;
+pub mod wall_history;
 pub mod wall_ops;
 pub mod wall_profile;
 pub mod wall_slant;

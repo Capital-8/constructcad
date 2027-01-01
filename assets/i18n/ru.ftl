@@ -2377,6 +2377,14 @@ ph-delete-filter = Удалить фильтр
 ph-default-filter-name = Фильтр { $n }
 ph-filter-none = Нет
 ph-not-demolished = Нет
+ph-composition-built = Исходный состав
+ph-composition-from = Состав с { $phase }
+ph-composition-change = Изменить состав
+ph-composition-choose = Выберите фазу…
+ph-composition-remove = Отменить это изменение
+ph-composition-hint = С выбранной фазы стена имеет другой тип: та же стена, с дверями и соединениями. Виды более ранних фаз сохраняют тогдашний тип.
+msg-composition-phase = Состав стены меняется после фазы её возведения и до фазы её сноса.
+tx-wall-composition = Изменить состав стены
 
 # Recovery
 dlg-recovery = Восстановление изменений

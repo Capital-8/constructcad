@@ -1285,6 +1285,11 @@ impl<'a> EditCtx<'a> {
                 e.phase_demolished = demolished;
             }
         }
+        for (id, past) in self.project.past_type_fixes() {
+            if let Some(crate::ElementKind::Wall(w)) = self.element_mut(id).map(|e| &mut e.kind) {
+                w.past_types = past;
+            }
+        }
     }
 
     /// The linked models (see [`crate::link`]).

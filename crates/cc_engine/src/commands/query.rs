@@ -465,6 +465,9 @@ pub(crate) fn element_json(s: &mut Session, id: ElementId) -> Option<Value> {
             }),
         );
     }
+    if e.as_wall().is_some_and(|w| !w.past_types.is_empty()) {
+        derived.insert("compositions".into(), super::wall_history::compositions_json(p, &e));
+    }
     // A column's faces, in the order `rebar_create` takes bars face by face.
     if matches!(e.kind, ElementKind::Column(_))
         && let Some(ty) = p.element_type(e.type_id)

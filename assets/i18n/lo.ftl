@@ -2335,6 +2335,14 @@ ph-delete-filter = ລຶບຕົວກັ່ນຕອງ
 ph-default-filter-name = ຕົວກັ່ນຕອງ { $n }
 ph-filter-none = ບໍ່ມີ
 ph-not-demolished = ບໍ່ມີ
+ph-composition-built = ອົງປະກອບເດີມ
+ph-composition-from = ອົງປະກອບຕັ້ງແຕ່ { $phase }
+ph-composition-change = ປ່ຽນອົງປະກອບ
+ph-composition-choose = ເລືອກໄລຍະ…
+ph-composition-remove = ຍົກເລີກການປ່ຽນນີ້
+ph-composition-hint = ຕັ້ງແຕ່ໄລຍະທີ່ເລືອກ ຝາຈະເປັນປະເພດອື່ນ: ເປັນຝາເດີມ ພ້ອມປະຕູ ແລະ ຮອຍຕໍ່. ມຸມມອງຂອງໄລຍະກ່ອນຮັກສາປະເພດໃນເວລານັ້ນ.
+msg-composition-phase = ອົງປະກອບຂອງຝາປ່ຽນຫຼັງໄລຍະທີ່ສ້າງ ແລະ ກ່ອນໄລຍະທີ່ຮື້ຖອນ.
+tx-wall-composition = ປ່ຽນອົງປະກອບຝາ
 
 # Lao translated.
 comp-kind-door = ປະຕູ

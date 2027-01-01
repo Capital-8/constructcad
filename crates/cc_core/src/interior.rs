@@ -306,7 +306,7 @@ impl Project {
         let dir = (w.end - w.start).try_normalize()?;
         // Towards the viewer: the side of the chord the face shown is on.
         let out = if left { dir.perp() } else { -dir.perp() };
-        let (face_left, face_right) = self.wall_faces(e.type_id, w.location_line);
+        let (face_left, face_right) = self.faces_of_wall(e, w);
         // Distances towards the viewer from the chord: the marker, the face
         // at the chord, and how far the wall's middle bows.
         let at = (marker.position - w.start).dot(out);
@@ -333,7 +333,7 @@ impl Project {
         let e = self.element(wall)?;
         let w = e.as_wall()?;
         let (_, across) = w.project(point);
-        let (face_left, face_right) = self.wall_faces(e.type_id, w.location_line);
+        let (face_left, face_right) = self.faces_of_wall(e, w);
         across.is_finite().then_some((across - face_left).abs() <= (across - face_right).abs())
     }
 

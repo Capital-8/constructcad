@@ -764,11 +764,17 @@ impl Session {
         };
         self.sync_units();
         self.geometry();
-        let p = &self.doc.project;
-        let v = p.view(view)?;
+        // Walls of another composition in its phase have quantities of their own there.
+        let key = match self.doc.project.view(view).and_then(|v| self.doc.project.staged_phase(v)) {
+            Some(_) => self.sync_view(view),
+            None => None,
+        };
+        let v = self.doc.project.view(view)?;
+        let staged = self.doc.project.staged(v);
+        let p = staged.as_ref().unwrap_or(&self.doc.project);
         let phase = cc_views::graphics::PhaseView::of(p, v);
         let options = p.shown_options(Some(v));
-        let table = Rc::new(cc_views::schedule_where(p, &self.geom, category, &def, &mut |e| {
+        let table = Rc::new(cc_views::schedule_where(p, self.geom_of(key), category, &def, &mut |e| {
             p.option_shows(e, &options) && phase.is_none_or(|ph| ph.shows(p, e))
         }));
         self.schedules.insert(view, (rev, table.clone()));

@@ -124,7 +124,7 @@ impl Project {
 
     /// The distances to the left of `wall`'s location line of its left and right faces.
     fn component_faces(&self, wall: &Element, w: &Wall) -> (f64, f64) {
-        self.wall_faces(wall.type_id, w.location_line)
+        self.faces_of_wall(wall, w)
     }
 
     /// Where a component at `position` turned `rotation_deg` stands on wall
