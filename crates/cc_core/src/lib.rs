@@ -26,6 +26,7 @@ pub mod curtain;
 pub mod design_option;
 pub mod detail;
 pub mod detail_component;
+pub mod dim_faces;
 pub mod dim_line;
 pub mod dim_refs;
 pub mod dim_style;

@@ -17,6 +17,9 @@ pub struct DimRef {
     /// Height in elevations and sections (`None` in plans).
     #[serde(default)]
     pub z: Option<RefHeight>,
+    /// The faces of a column or beam the point is on, which it follows.
+    #[serde(default, skip_serializing_if = "crate::dim_faces::RefFaces::is_empty")]
+    pub faces: crate::dim_faces::RefFaces,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,7 +95,7 @@ impl DimRef {
             (RefAnchor::Hosted { along, across }, _) => RefAnchor::Hosted { along: -along, across },
             (RefAnchor::Level, _) => RefAnchor::Level,
         };
-        DimRef { anchor, ..self }
+        DimRef { anchor, faces: self.faces.mirrored(target), ..self }
     }
 
     /// Whether the target still exists in `project`.
@@ -226,7 +229,8 @@ impl Project {
             ElementKind::Floor(_) | ElementKind::Ceiling(_) => edge_anchor(slab_outline(e)?, p)?,
             _ => return None,
         };
-        let r = DimRef { target: RefTarget::Element(id), anchor, z: None };
+        let r = DimRef { target: RefTarget::Element(id), anchor, z: None, faces: Default::default() };
+        let r = self.on_faces(e, r);
         r.is_finite().then_some(r)
     }
 
@@ -251,7 +255,7 @@ impl Project {
             Some(top) if (p.y - top).abs() < (p.y - base).abs() => RefHeight { from_top: true, dz: p.y - top },
             _ => RefHeight { from_top: false, dz: p.y - base },
         };
-        let r = DimRef { z: Some(z), ..self.dim_ref_at(id, plan)? };
+        let r = self.on_faces(e, DimRef { z: Some(z), ..self.dim_ref_at(id, plan)? });
         r.is_finite().then_some(r)
     }
 
@@ -259,12 +263,13 @@ impl Project {
     pub fn level_ref(&self, view: &View, level: LevelId) -> Option<DimRef> {
         view.projection()?;
         self.level(level)?;
-        Some(DimRef { target: RefTarget::Level(level), anchor: RefAnchor::Level, z: None })
+        Some(DimRef { target: RefTarget::Level(level), anchor: RefAnchor::Level, z: None, faces: Default::default() })
     }
 
     /// The current plan point of an element reference.
     pub fn resolve_dim_ref(&self, r: &DimRef) -> Option<DVec2> {
         let e = self.element(r.element()?)?;
+        let r = self.at_faces(e, *r);
         let p = match (r.anchor, &e.kind) {
             (RefAnchor::Line { from_end, along, across }, ElementKind::Wall(w)) if w.is_curved() => {
                 w.at(if from_end { w.length() - along } else { along }, across)
@@ -304,6 +309,7 @@ impl Project {
             (RefTarget::Level(id), Some(_), _) => DVec2::new(current.x, self.level(id)?.elevation),
             (RefTarget::Element(id), Some(projection), Some(h)) => {
                 let e = self.element(id)?;
+                let h = self.at_faces(e, *r).z.unwrap_or(h);
                 let z = if h.from_top { self.top_z(e)? } else { self.base_z(e) } + h.dz;
                 projection.project(self.resolve_dim_ref(r)?, z)
             }
