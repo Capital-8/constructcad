@@ -396,6 +396,9 @@ pub struct Viewport {
     /// none, its title is in its first row.
     #[serde(default = "shown", skip_serializing_if = "is_shown")]
     pub show_title: bool,
+    /// This title's own look (`None`: the project's, [`crate::Project::viewport_title`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_style: Option<Box<crate::viewport_title::ViewportTitle>>,
     /// Draw the view's crop boundary on this sheet (and its prints and
     /// exports); by default it is left off, whatever the view shows on screen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -437,15 +440,17 @@ impl Viewport {
             title_offset: DVec2::ZERO,
             title_line: None,
             show_title: true,
+            title_style: None,
             show_crop: false,
             max_height: None,
             columns: None,
         }
     }
 
-    /// The title line's length on paper under a drawing half `half_width` wide.
-    pub fn title_line_mm(&self, half_width: f64) -> f64 {
-        self.title_line.unwrap_or_else(|| half_width.min(60.0)).clamp(0.0, MAX_TITLE_LINE)
+    /// The title line's length on paper under a drawing half `half_width`
+    /// wide: the viewport's own, else the one of its title's `style`.
+    pub fn title_line_mm(&self, half_width: f64, style: &crate::viewport_title::ViewportTitle) -> f64 {
+        self.title_line.or(style.line_length).unwrap_or_else(|| half_width.min(60.0)).clamp(0.0, MAX_TITLE_LINE)
     }
 
     /// Finite, the title within [`MAX_TITLE_OFFSET`], its line from
@@ -455,6 +460,7 @@ impl Viewport {
             && self.title_offset.is_finite()
             && self.title_offset.abs().max_element() <= MAX_TITLE_OFFSET
             && self.title_line.is_none_or(|l| (MIN_TITLE_LINE..=MAX_TITLE_LINE).contains(&l))
+            && self.title_style.as_ref().is_none_or(|t| t.check().is_none())
     }
 
     /// Why the split cannot be kept (`None`: it can), as a message.
@@ -483,6 +489,9 @@ impl Viewport {
                 self.title_line = fixed;
                 n += 1;
             }
+        }
+        if let Some(style) = &mut self.title_style {
+            n += style.repair();
         }
         if self.max_height.is_some_and(|h| !(h.is_finite() && (MIN_SPLIT_HEIGHT..=MAX_SPLIT_HEIGHT).contains(&h))) {
             self.max_height = None;
@@ -1471,10 +1480,13 @@ mod paper_tests {
         assert!(!text.contains("title") && !text.contains("show_crop"), "{text}");
         let old: Viewport = ron::from_str("(view: (3), center: (100.0, 80.0))").unwrap();
         assert_eq!(old, vp);
-        assert_eq!(vp.title_line_mm(40.0), 40.0);
-        assert_eq!(vp.title_line_mm(150.0), 60.0, "at most 60 mm by default");
+        let style = crate::viewport_title::ViewportTitle::default();
+        assert_eq!(vp.title_line_mm(40.0, &style), 40.0);
+        let long = crate::viewport_title::ViewportTitle { line_length: Some(90.0), ..style.clone() };
+        assert_eq!(vp.title_line_mm(40.0, &long), 90.0, "the style's line");
+        assert_eq!(vp.title_line_mm(150.0, &style), 60.0, "at most 60 mm by default");
         let set = Viewport { title_line: Some(120.0), title_offset: DVec2::new(5.0, -3.0), ..vp.clone() };
-        assert_eq!(set.title_line_mm(40.0), 120.0);
+        assert_eq!(set.title_line_mm(40.0, &style), 120.0);
         assert!(set.is_valid());
         let mut bad = Viewport { title_line: Some(f64::NAN), title_offset: DVec2::new(1e9, 0.0), ..vp };
         assert!(!bad.is_valid());

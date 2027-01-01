@@ -43,6 +43,7 @@ struct Settings {
     links: Vec<crate::link::ModelLink>,
     browser: crate::browser::BrowserOrganization,
     bar_marking: crate::bar_marks::BarMarking,
+    viewport_title: crate::viewport_title::ViewportTitle,
     sun_presets: Vec<crate::sun::SunPreset>,
     plugin_data: crate::plugin_data::PluginData,
 }
@@ -83,6 +84,7 @@ impl Settings {
             links: p.links.clone(),
             browser: p.browser.clone(),
             bar_marking: p.bar_marking.clone(),
+            viewport_title: p.viewport_title.clone(),
             sun_presets: p.sun_presets.clone(),
             plugin_data: p.plugin_data.clone(),
         }
@@ -122,6 +124,7 @@ impl Settings {
         p.links = self.links;
         p.browser = self.browser;
         p.bar_marking = self.bar_marking;
+        p.viewport_title = self.viewport_title;
         p.sun_presets = self.sun_presets;
         p.plugin_data = self.plugin_data;
     }
@@ -842,6 +845,12 @@ impl<'a> EditCtx<'a> {
     pub fn bar_marking_mut(&mut self) -> &mut crate::bar_marks::BarMarking {
         self.touch_settings();
         &mut self.project.bar_marking
+    }
+
+    /// How the titles of viewports look.
+    pub fn viewport_title_mut(&mut self) -> &mut crate::viewport_title::ViewportTitle {
+        self.touch_settings();
+        &mut self.project.viewport_title
     }
 
     /// The project's line styles.

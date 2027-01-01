@@ -201,6 +201,7 @@ pub fn place_on_sheet(state: &mut AppState, sheet: ViewId, view: ViewId, move_fr
             center: None,
             move_from_sheet,
             show_title: None,
+            title_style: None,
         },
     );
 }
@@ -214,6 +215,7 @@ pub fn place_on_sheet_at(state: &mut AppState, sheet: ViewId, view: ViewId, cent
         center: Some([center.x, center.y]),
         move_from_sheet: false,
         show_title: None,
+        title_style: None,
     };
     if run(state, command).is_some() {
         let index = match state.project().view(sheet).map(|v| &v.kind) {

@@ -7,6 +7,7 @@ use crate::refs::{self, Point, Ref, ScaleArg, point, positive};
 use crate::registry::{Command, CommandKind};
 use crate::session::Session;
 use crate::t;
+use cc_core::viewport_title::ViewportTitle;
 use cc_core::{
     CameraState, CropSettings, Direction, Project, RenderSettings, ShadingSettings, SheetSize, View, ViewCategory,
     ViewId, ViewKind, Viewport,
@@ -610,6 +611,11 @@ impl Command for ViewSet {
         }
         // A sheet's viewport titles within their limits.
         if let Some(ViewKind::Sheet { viewports, .. }) = &kind
+            && let Some(message) = viewports.iter().find_map(|vp| vp.title_style.as_ref()?.check())
+        {
+            return Err(EngineError::invalid(message));
+        }
+        if let Some(ViewKind::Sheet { viewports, .. }) = &kind
             && viewports.iter().any(|vp| !vp.is_valid())
         {
             return Err(EngineError::invalid(format!(
@@ -966,6 +972,11 @@ pub struct SheetPlaceView {
     /// (default true; schedules have none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_title: Option<bool>,
+    /// This title's own look: a patch over the project's (or over its own,
+    /// when it has one) with the fields of `viewport_title_set`, or `null`
+    /// to take the project's again.
+    #[serde(default, deserialize_with = "refs::nullable", skip_serializing_if = "Option::is_none")]
+    pub title_style: Option<Option<serde_json::Map<String, Value>>>,
 }
 
 impl Command for SheetPlaceView {
@@ -986,6 +997,7 @@ impl Command for SheetPlaceView {
         }
         let center = self.center.map(point).transpose()?;
         let paper = p.view(sheet_id).and_then(|v| v.paper_mm()).unwrap_or(glam::DVec2::new(420.0, 297.0));
+        let title_style = own_title_style(p, None, self.title_style)?;
         edit(s, t!("tx-place-view"), |e| {
             if let Some(ViewKind::Sheet { viewports, .. }) = from.and_then(|f| e.view_mut(f)).map(|v| &mut v.kind) {
                 viewports.retain(|vp| vp.view != view);
@@ -993,7 +1005,7 @@ impl Command for SheetPlaceView {
             if let Some(ViewKind::Sheet { viewports, .. }) = e.view_mut(sheet_id).map(|v| &mut v.kind) {
                 let center = center.unwrap_or(paper * glam::DVec2::new(0.4, 0.55));
                 let show_title = self.show_title.unwrap_or(true);
-                viewports.push(Viewport { show_title, ..Viewport::new(view, center) });
+                viewports.push(Viewport { show_title, title_style, ..Viewport::new(view, center) });
             }
             Ok(())
         })?;
@@ -1002,8 +1014,8 @@ impl Command for SheetPlaceView {
 }
 
 /// Change a view's viewport on a sheet: move it (`center`), show or hide
-/// its title (`show_title`), and split a
-/// schedule into columns side by side (`max_height`, `columns`): the rows
+/// its title (`show_title`), give the title a look of its own
+/// (`title_style`), and split a schedule into columns side by side (`max_height`, `columns`): the rows
 /// that do not fit a column continue at the top of the next one to the
 /// right, each column with the schedule's title and headers, the totals
 /// and a bending schedule's summary only at the end of the last; a group
@@ -1024,6 +1036,11 @@ pub struct SheetViewportSet {
     /// (schedules have none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_title: Option<bool>,
+    /// This title's own look: a patch over the project's (or over its own,
+    /// when it has one) with the fields of `viewport_title_set`, or `null`
+    /// to take the project's again.
+    #[serde(default, deserialize_with = "refs::nullable", skip_serializing_if = "Option::is_none")]
+    pub title_style: Option<Option<serde_json::Map<String, Value>>>,
     /// Schedules: the tallest column, paper millimeters with the title and
     /// headers (10 to 5000), or `null` for no limit.
     #[serde(default, deserialize_with = "refs::nullable", skip_serializing_if = "Option::is_none")]
@@ -1059,6 +1076,9 @@ impl Command for SheetViewportSet {
         if let Some(show) = self.show_title {
             vp.show_title = show;
         }
+        if self.title_style.is_some() {
+            vp.title_style = own_title_style(p, vp.title_style.as_deref(), self.title_style)?;
+        }
         if let Some(h) = self.max_height {
             vp.max_height = h;
         }
@@ -1077,6 +1097,76 @@ impl Command for SheetViewportSet {
             Ok(())
         })?;
         Ok(view_out(s, sheet_id))
+    }
+}
+
+/// `base` with the values of `patch`, checked.
+fn patched_title(base: &ViewportTitle, patch: serde_json::Map<String, Value>) -> Result<ViewportTitle> {
+    let style = super::patch_value(base, &Value::Object(patch))?;
+    match style.check() {
+        Some(message) => Err(EngineError::invalid(message)),
+        None => Ok(style),
+    }
+}
+
+/// The title style a viewport keeps, from the one it has (`own`) and what a
+/// command asks for (`None`: no change; `Some(None)`: the project's).
+fn own_title_style(
+    p: &Project,
+    own: Option<&ViewportTitle>,
+    asked: Option<Option<serde_json::Map<String, Value>>>,
+) -> Result<Option<Box<ViewportTitle>>> {
+    Ok(match asked {
+        None => own.cloned().map(Box::new),
+        Some(None) => None,
+        Some(Some(patch)) => Some(Box::new(patched_title(own.unwrap_or(&p.viewport_title), patch)?)),
+    })
+}
+
+/// The project's look of viewport titles on sheets, as `viewport_title_set`
+/// takes it.
+#[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ViewportTitleGet {}
+
+impl Command for ViewportTitleGet {
+    const NAME: &'static str = "viewport_title_get";
+    const KIND: CommandKind = CommandKind::Query;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        serde_json::to_value(&s.project().viewport_title).map_err(|e| EngineError::invalid(e.to_string()))
+    }
+}
+
+/// Change how the titles of viewports look on every sheet of the project,
+/// but for viewports with a `title_style` of their own
+/// (`sheet_viewport_set`). The texts take `{view_name}` and `{scale}` of the
+/// placed view and the fields of title blocks (`{paper}`, `{sheet_number}`,
+/// `{project_name}`…), so they follow the model. One undo step; returns the
+/// look.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ViewportTitleSet {
+    /// A patch over `{name, name_size, scale, scale_size, label, align,
+    /// line_weight, line_length}`: `name` is the text over the line and
+    /// `scale` the one under it (3D views have none), `label` a text at the
+    /// left end under the line, which sends `scale` to the right end
+    /// (`SCALE ({paper})`); the sizes are text heights (0.5 to 50), `align`
+    /// is `left`, `center` or `right`, `line_weight` the line's pen and
+    /// `line_length` its length where the viewport sets none (`null`:
+    /// automatic). All in paper millimeters.
+    pub style: serde_json::Map<String, Value>,
+}
+
+impl Command for ViewportTitleSet {
+    const NAME: &'static str = "viewport_title_set";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let style = patched_title(&s.project().viewport_title, self.style)?;
+        edit(s, t!("tx-viewport-title"), |e| {
+            *e.viewport_title_mut() = style;
+            Ok(())
+        })?;
+        ViewportTitleGet {}.run(s)
     }
 }
 

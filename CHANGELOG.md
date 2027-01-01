@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Viewport title styles** (#768): the titles of views on sheets take their texts, sizes, alignment, line weight and line length from a project standard (`viewport_title_set`) or from the viewport (`title_style`). Texts take fields that follow the model (`{view_name}`, `{scale}`, `{paper}`…), and a label such as `SCALE ({paper})` can stand left of the scale.
 - **Linked models per view** (#793): the *Linked models* tab of Visibility/Graphics hides a linked model in one view, or in the views of a template (`view_link_set`).
 - Imported DWG, DXF and SVG drawings can be shown in **one color of your choice** (#789): *Custom* in the *Colors* property, with a color button, or `color` in `cad_import`. It colors every line, fill and text.
 - **Space** turns the selected stairs and ramps 90° (#767), as it does components and columns; the railings of a stair turn with it.
