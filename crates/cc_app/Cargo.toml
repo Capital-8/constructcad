@@ -23,6 +23,7 @@ cc_raytracing.workspace = true
 cc_ifc.workspace = true
 cc_engine.workspace = true
 cc_plugins.workspace = true
+cc_skp.workspace = true
 cc_script.workspace = true
 eframe.workspace = true
 egui.workspace = true
@@ -34,12 +35,17 @@ serde.workspace = true
 serde_json.workspace = true
 rfd.workspace = true
 png.workspace = true
+image.workspace = true
 log.workspace = true
 sys-locale.workspace = true
 env_logger.workspace = true
 resvg.workspace = true
 ureq.workspace = true
 sha2.workspace = true
+
+[features]
+# Revit import: `rvt_import` and its menu entries (see cc_engine's `rvt` feature).
+rvt = ["cc_engine/rvt"]
 
 [lints]
 workspace = true

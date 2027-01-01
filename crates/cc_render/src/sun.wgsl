@@ -56,9 +56,25 @@ fn vs_sun(v: VsIn) -> SunOut {
 }
 
 // The shadow pass: depth only, seen from the sun (`u.view_proj` holds the light's view).
+struct ShadowOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+};
+
 @vertex
-fn vs_shadow(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
-    return u.view_proj * vec4<f32>(pos, 1.0);
+fn vs_shadow(@location(0) pos: vec3<f32>) -> ShadowOut {
+    var o: ShadowOut;
+    o.clip = u.view_proj * vec4<f32>(pos, 1.0);
+    o.world = pos;
+    return o;
+}
+
+// What the section box cuts away casts no shadow.
+@fragment
+fn fs_shadow(i: ShadowOut) {
+    if cut_away(i.world) {
+        discard;
+    }
 }
 
 // How much of the sun reaches `world` on a surface of unit normal `n` at
@@ -91,8 +107,13 @@ fn fs_sun_face(i: SunOut) -> @location(0) vec4<f32> {
     let n = normalize(i.normal);
     let base = surface(i.color.rgb, i.plane, i.fg, i.bg, i.tex);
     let facing = dot(n, sun.dir.xyz);
+    // Looked up in uniform control flow: the shadow map is sampled after it.
+    let cut = cut_away(i.world);
     // The share of the sun that reaches the face: none where it is turned
     // away (no lookup), all when shadows are off.
+    if cut {
+        discard;
+    }
     var reach = 1.0;
     if sun.shadow.x > 0.5 {
         reach = 0.0;

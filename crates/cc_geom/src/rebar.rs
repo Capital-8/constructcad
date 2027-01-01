@@ -7,6 +7,9 @@
 //! follow the arc, each at its own radius, and the stirrups are radial. Top
 //! and bottom bars that do not fit side by side go in further layers, side
 //! bars run between them, and bars longer than the stock length are spliced.
+//! Sets of a beam on one face share it ([`set_lines`]), and each may cover
+//! only a stretch of the beam. A beam's stirrups may have more than two legs (closed loops inside the
+//! outer one), and single-leg ties hold a bottom bar to the top one above it.
 //!
 //! Anchored bars of a beam run on into the columns and pile caps its ends
 //! frame into, bending down or up where the straight length does not fit,
@@ -62,6 +65,9 @@ pub struct Bar {
     /// The coil an open bar winds along when it is a spiral (its center line
     /// is the coil in chords and `true_length` the coil's exact length).
     pub helix: Option<Helix>,
+    /// The hooks at the two ends of an open bar (a cross-tie), counted in
+    /// its `true_length` but not drawn in its center line.
+    pub end_hooks: Option<EndHooks>,
 }
 
 /// A spiral's coil: its center-line radius, its rise per turn and its
@@ -115,10 +121,39 @@ impl LoopHooks {
     }
 }
 
+/// The hooks at the ends of an open bar, at its first point (`start`) and
+/// its last (`end`): each turns by its `angle` around a pin and runs its
+/// `tail` straight, as a stirrup's hooks do. Both bend to the same side of
+/// the bar (a C-shaped tie), or to opposite sides when `opposite` (an
+/// S-shaped tie). The bar's center line runs between the bars it ties, and
+/// its `true_length` adds the two hooks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EndHooks {
+    pub start: LoopHooks,
+    pub end: LoopHooks,
+    pub opposite: bool,
+}
+
+impl EndHooks {
+    /// The hooks of a tie of bars `d` thick turning by `start` and `end`
+    /// radians: each bent around a pin three bar diameters across, then a
+    /// straight end of five diameters (at least 5 cm).
+    pub fn of_tie(start: f64, end: f64, d: f64, opposite: bool) -> Self {
+        let tail = (5.0 * d).max(cc_core::StirrupHooks::MIN_TAIL_LENGTH);
+        let one = |angle: f64| LoopHooks { angle, radius: PIN_RADIUS * d, tail };
+        Self { start: one(start), end: one(end), opposite }
+    }
+
+    /// Length of the two hooks: their bends and their straight ends.
+    pub fn length(&self) -> f64 {
+        self.start.hook_length() + self.end.hook_length()
+    }
+}
+
 impl Bar {
     /// A bar along straight segments.
     pub fn new(points: Vec<DVec3>, closed: bool) -> Self {
-        Self { points, closed, true_length: None, hooks: None, helix: None }
+        Self { points, closed, true_length: None, hooks: None, helix: None, end_hooks: None }
     }
 
     /// The length of the bar: its center line (or true length) and its hooks.
@@ -282,6 +317,18 @@ pub fn build_rebar(
             main.entry(r.host).or_insert((r, d));
         }
     }
+    let flexural = flexural_sets(project);
+    // The top and bottom sets of each beam or strip: those on one face share it.
+    let mut along: BTreeMap<ElementId, Vec<FaceSet>> = BTreeMap::new();
+    for e in project.elements.values() {
+        if let ElementKind::Rebar(r) = &e.kind
+            && matches!(r.layout, RebarLayout::Longitudinal { .. })
+            && let Some(d) = diameter(project, e)
+        {
+            along.entry(r.host).or_default().push((e.id, r, d));
+        }
+    }
+    let along = |host: ElementId| along.get(&host).map_or(&[][..], |v| v.as_slice());
     // The sets of each wall, by family and face: layers and ties are placed by them.
     let mut wall_sets: BTreeMap<ElementId, Vec<(&Rebar, f64)>> = BTreeMap::new();
     for e in project.elements.values() {
@@ -332,7 +379,14 @@ pub fn build_rebar(
                     continue;
                 };
                 let anchors = supports.anchors(g, r, d);
-                beam_bars(g, *height, r, d, ds, beam_past(r, d, g, &beam_ends), anchors)
+                let context = BeamContext {
+                    flexural: flexural.get(&r.host).copied().unwrap_or_default(),
+                    lines: set_lines(along(r.host), e.id, g.half, *height, ds),
+                    past: beam_past(r, d, g, &beam_ends),
+                    beyond: [false, true].map(|at_end| if r.is_whole() { 0.0 } else { room_beyond(g, at_end, beams) }),
+                    anchors,
+                };
+                beam_bars(g, *height, r, (d, ds), context)
             }
             // A strip footing: its own bars, or those of a beam in its beam part.
             ElementKind::Foundation(f) if matches!(f.shape, cc_core::FoundationShape::Strip { .. }) => {
@@ -365,7 +419,15 @@ pub fn build_rebar(
                 } else {
                     // As a beam as wide as the beam part and as deep as the whole section.
                     let part = BeamGeom { half: section.beam_half(), ..g.clone() };
-                    beam_bars(&part, data.foundation_depth(), r, d, ds, beam_past(r, d, g, &strip_ends), [None, None])
+                    let depth = data.foundation_depth();
+                    let context = BeamContext {
+                        flexural: flexural.get(&r.host).copied().unwrap_or_default(),
+                        lines: set_lines(along(r.host), e.id, part.half, depth, ds),
+                        past: beam_past(r, d, g, &strip_ends),
+                        beyond: [0.0; 2],
+                        anchors: [None, None],
+                    };
+                    beam_bars(&part, depth, r, (d, ds), context)
                 }
             }
             // A pile cap: its own bars, and stirrups across a cap of two piles or a line.
@@ -391,6 +453,12 @@ pub fn build_rebar(
                     skin: skin.get(&r.host).copied().unwrap_or(0.0),
                 };
                 crate::cap_rebar::cap_bars(&input, r, d)
+            }
+            // A pad footing: its meshes, and the starters of the columns on it.
+            ElementKind::Foundation(f) if matches!(f.shape, cc_core::FoundationShape::Pad { .. }) => {
+                let Some(pad) = crate::pad_rebar::Pad::of(project, host) else { continue };
+                let (layers, starters) = pad_context(project, host, r, d, &main, &stirrup);
+                crate::pad_rebar::pad_bars(&pad, r, d, layers, &starters)
             }
             // A pile: its bars reach into its cap, at most to the cap's top less the cover.
             ElementKind::Pile(_) => {
@@ -427,21 +495,8 @@ pub fn build_rebar(
                 }
                 crate::wall_rebar::wall_bars(g, r, d, &context)
             }
-            ElementKind::Column(c) => {
-                let Some(data @ TypeData::Column { section, .. }) = project.element_type(host.type_id).map(|t| &t.data)
-                else {
-                    continue;
-                };
-                let outline = project.type_section(data).map(|s| s.outline.outer).unwrap_or_default();
-                let shape = ColumnShape {
-                    size: section.size(),
-                    round: project.section_is_round(data),
-                    sector: project.type_sector(data),
-                    boxed: is_box(&outline),
-                    outline,
-                };
-                let frame =
-                    ColumnFrame { position: c.position, rotation_deg: c.rotation_deg, z: project.column_span(host, c) };
+            ElementKind::Column(_) => {
+                let Some((shape, frame)) = column_shape(project, host) else { continue };
                 column_bars(&shape, &frame, r, d, ds, main.get(&r.host).copied())
             }
             _ => continue,
@@ -497,6 +552,51 @@ fn beam_past(r: &Rebar, d: f64, g: &BeamGeom, ends: &AxisEnds) -> (f64, f64) {
     (on(g.start == BeamEnd::Beam, 0), on(g.end == BeamEnd::Beam, 1))
 }
 
+/// How far the bars of the beam `g` may run on past its start or end into
+/// the beam that carries on in line from there (the two may stop short of
+/// each other over a support): up to that beam's far end. 0 where none does.
+fn room_beyond(g: &BeamGeom, at_end: bool, beams: &BTreeMap<ElementId, BeamGeom>) -> f64 {
+    /// Farthest apart the ends of two beams over one support may be.
+    const SUPPORT: f64 = 1.5;
+    let u = if at_end { g.length } else { 0.0 };
+    let out = if at_end { g.dir_at(u) } else { -g.dir_at(u) };
+    let (at, z, rise) = (g.world(u, 0.0), g.z_at(u), if at_end { g.slope } else { -g.slope });
+    let mut room: f64 = 0.0;
+    for o in beams.values().filter(|o| o.element != g.element) {
+        // A bar goes on straight, or along its own circle: only into a beam that does too.
+        let alike = match (&g.arc, &o.arc) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.center.distance(b.center) <= JOINT_REACH && (a.radius - b.radius).abs() <= JOINT_REACH
+            }
+            _ => false,
+        };
+        if !alike {
+            continue;
+        }
+        for (near, dir, slope) in [(0.0, o.dir_at(0.0), o.slope), (o.length, -o.dir_at(o.length), -o.slope)] {
+            let gap = o.world(near, 0.0) - at;
+            let ahead = gap.dot(out);
+            let in_line = dir.dot(out) > -IN_LINE && (slope - rise).abs() < 0.02;
+            if in_line
+                && (-JOINT_REACH..=SUPPORT).contains(&ahead)
+                && (gap - out * ahead).length() <= JOINT_REACH.max(ahead * 0.2)
+                && overlaps(o.z_at(near), z)
+            {
+                room = room.max(ahead + o.length);
+            }
+        }
+    }
+    room
+}
+
+/// Whether another beam carries on in line past the start and the end of the
+/// beam `host`, so that its bars may run on into it ([`Rebar::start`]).
+pub fn carrying_on(geom: &crate::ModelGeometry, host: ElementId) -> [bool; 2] {
+    let Some(g) = geom.beams.get(&host) else { return [false; 2] };
+    [false, true].map(|at_end| room_beyond(g, at_end, &geom.beams) > 0.0)
+}
+
 /// The stretch of the axis a bar along its host covers: `inside` is the
 /// stretch the `cover` clear of both end faces, and where the bar runs
 /// `past` an end (a length on its own line, `scale` times the axis's) it
@@ -516,14 +616,80 @@ const IN_LINE: f64 = -0.985;
 /// and still run into it, meters.
 const SUPPORT_GAP: f64 = 0.02;
 
-/// The supports beams frame into (structural columns and pile caps), and the
-/// beam ends framed into each: what anchored bars run into.
+/// The supports beams frame into (structural columns, pile caps and the
+/// beams that run across them), and the beam ends framed into each: what anchored bars run into.
 #[derive(Default)]
 struct Supports {
     /// Each support's plan outline and its bottom and top elevations.
     shapes: BTreeMap<ElementId, ColumnInput>,
     /// The beam ends framed into each support.
     ends: BTreeMap<ElementId, Vec<FramedEnd>>,
+    /// The beam running across each beam end framed into one (by the beam
+    /// and whether it is its end): its plan outline there and its bottom and
+    /// top elevations (issue 800).
+    crossed: BTreeMap<(ElementId, bool), ColumnInput>,
+}
+
+/// A beam runs across the end of another when their axes meet at more than
+/// some thirty degrees: the most their directions' cosine may be.
+const ACROSS: f64 = 0.87;
+
+/// The beam that runs across the end of `g` at the plan point `at` (its axis
+/// leaving it along `out`), as a support: the end lies along it, or where it
+/// stops and another carries on in line. The nearest one; none at a corner
+/// or where `g` itself carries on.
+fn crossing_beam(g: &BeamGeom, at: DVec2, out: DVec2, beams: &BTreeMap<ElementId, BeamGeom>) -> Option<ColumnInput> {
+    let ends_of = |o: &BeamGeom| [(o.world(0.0, 0.0), -o.dir_at(0.0)), (o.world(o.length, 0.0), o.dir_at(o.length))];
+    let z = g.z_bounds();
+    let mut best: Option<(f64, ColumnInput)> = None;
+    for o in beams.values().filter(|o| o.element != g.element) {
+        let u = o.locate(at);
+        if !(u >= -JOINT_REACH && u <= o.length + JOINT_REACH) {
+            continue;
+        }
+        let u = u.clamp(0.0, o.length);
+        let distance = at.distance(o.world(u, 0.0));
+        if distance > o.half + SUPPORT_GAP || o.dir_at(u).dot(out).abs() > ACROSS || !overlaps(o.z_bounds(), z) {
+            continue;
+        }
+        // Where it stops, the beam that carries on from it.
+        let [start, end] = ends_of(o);
+        let stop = if u < JOINT_REACH {
+            Some(start)
+        } else if u > o.length - JOINT_REACH {
+            Some(end)
+        } else {
+            None
+        };
+        let next = stop.and_then(|(p, dir)| {
+            let goes_on = |b: &&BeamGeom| {
+                b.element != g.element
+                    && b.element != o.element
+                    && ends_of(b).iter().any(|(q, d)| q.distance(p) <= JOINT_REACH && d.dot(dir) < IN_LINE)
+            };
+            beams.values().find(goes_on)
+        });
+        if stop.is_some() && next.is_none() {
+            continue;
+        }
+        let outline = if o.arc.is_some() {
+            o.outline()
+        } else {
+            // Its sides along the stretch the bars of `g` may cross.
+            let reach = 2.0 * (g.half + o.half) + JOINT_REACH;
+            let (mut from, mut to) = (u - reach, u + reach);
+            if next.is_none() {
+                (from, to) = (from.max(o.start_ext.0.min(o.start_ext.1)), to.min(o.end_ext.0.max(o.end_ext.1)));
+            }
+            [(from, -o.half), (to, -o.half), (to, o.half), (from, o.half)].map(|(u, v)| o.world(u, v)).to_vec()
+        };
+        // Both halves of a support in two pieces go by the same id.
+        let element = next.map_or(o.element, |n| n.element.min(o.element));
+        if best.as_ref().is_none_or(|(d, _)| distance < *d - 1e-9) {
+            best = Some((distance, ColumnInput { element, outline, z_range: o.z_at(u) }));
+        }
+    }
+    best.map(|(_, support)| support)
 }
 
 /// A beam end framed into a support: the beam, the direction its axis
@@ -535,7 +701,15 @@ impl Supports {
         let mut out = Self::default();
         for g in beams.values() {
             let ends = [(g.start, -g.dir_at(0.0)), (g.end, g.dir_at(g.length))];
-            for (end, out_dir) in ends {
+            for (k, (end, out_dir)) in ends.into_iter().enumerate() {
+                if end == BeamEnd::Beam {
+                    let at = g.world(if k == 0 { 0.0 } else { g.length }, 0.0);
+                    if let Some(across) = crossing_beam(g, at, out_dir, beams) {
+                        out.ends.entry(across.element).or_default().push((g.element, out_dir, g.z_bounds()));
+                        out.crossed.insert((g.element, k == 1), across);
+                    }
+                    continue;
+                }
                 let BeamEnd::Column(support) = end else { continue };
                 out.ends.entry(support).or_default().push((g.element, out_dir, g.z_bounds()));
                 if !out.shapes.contains_key(&support)
@@ -555,12 +729,21 @@ impl Supports {
         let Some(a) = r.anchorage.filter(|a| a.is_valid() && Anchorage::fits(&r.layout)) else { return [None, None] };
         let lap = lap_of(r, d);
         let z = g.z_bounds();
-        let end = |end: BeamEnd, out: DVec2| {
-            let BeamEnd::Column(support) = end else { return None };
-            let shape = self.shapes.get(&support).filter(|s| s.outline.len() >= 3)?;
+        let end = |at_end: bool, end: BeamEnd, out: DVec2| {
+            let shape = match end {
+                BeamEnd::Column(support) => self.shapes.get(&support),
+                BeamEnd::Beam => self.crossed.get(&(g.element, at_end)),
+                BeamEnd::Free => None,
+            };
+            let shape = shape.filter(|s| s.outline.len() >= 3)?;
+            let support = shape.element;
             let in_line = self.ends.get(&support).is_some_and(|ends| {
                 ends.iter().any(|(id, dir, zr)| *id != g.element && dir.dot(out) < IN_LINE && overlaps(*zr, z))
             });
+            // Over a beam, the bars of two in line lap across the joint when they are to.
+            if in_line && end == BeamEnd::Beam && r.lap_at_joins {
+                return None;
+            }
             Some(EndAnchor {
                 outline: &shape.outline,
                 z: shape.z_range,
@@ -571,8 +754,37 @@ impl Supports {
                 hook: a.hook,
             })
         };
-        [end(g.start, -g.dir_at(0.0)), end(g.end, g.dir_at(g.length))]
+        [end(false, g.start, -g.dir_at(0.0)), end(true, g.end, g.dir_at(g.length))]
     }
+}
+
+/// The ends (start, end) of its beam that no bar of the anchored set `set`
+/// runs past: it frames into nothing there, or into what leaves the bars no
+/// room. Both false for a set that is not anchored.
+pub fn unanchored_ends(project: &Project, geom: &crate::ModelGeometry, set: ElementId) -> [bool; 2] {
+    let Some(ElementKind::Rebar(r)) = project.element(set).map(|e| &e.kind) else { return [false; 2] };
+    let (Some(g), Some(bars)) = (geom.beams.get(&r.host), geom.rebar.get(&set)) else { return [false; 2] };
+    if r.anchorage.is_none() || bars.bars.is_empty() {
+        return [false; 2];
+    }
+    // A bar that stops inside the span, or runs on into the next beam, needs no support there.
+    let inside = [
+        r.start.is_some_and(|s| s < 0.0 || s / g.stretch() > g.start_ext.0.max(g.start_ext.1) + r.cover + 1e-6),
+        r.end.is_some_and(|e| {
+            let e = e / g.stretch();
+            e > g.length || e < g.end_ext.0.min(g.end_ext.1) - r.cover - 1e-6
+        }),
+    ];
+    let past = |at_end: bool| {
+        bars.bars.iter().flat_map(|b| &b.points).any(|p| {
+            let p = p.truncate();
+            let u = g.locate(p);
+            let v = (p - g.world(u, 0.0)).dot(g.dir_at(u).perp());
+            let face = g.face_u(at_end, v);
+            if at_end { u > face + 1e-6 } else { u < face - 1e-6 }
+        })
+    };
+    [!inside[0] && !past(false), !inside[1] && !past(true)]
 }
 
 /// Whether two ranges of elevations overlap.
@@ -866,20 +1078,213 @@ pub(crate) fn side_heights(count: u32, spacing: f64, lo: f64, hi: f64) -> Vec<f6
     (1..=n).map(|i| lo + (hi - lo) * i as f64 / (n + 1) as f64).collect()
 }
 
+/// The first bottom and top sets of a beam, with their bar diameters: its
+/// ties and the inner loops of its stirrups go around their bars.
+type Flexural<'a> = [Option<(&'a Rebar, f64)>; 2];
+
+/// The [`Flexural`] sets of every host of longitudinal bars.
+fn flexural_sets(project: &Project) -> BTreeMap<ElementId, Flexural<'_>> {
+    let mut out: BTreeMap<ElementId, Flexural> = BTreeMap::new();
+    for e in project.elements.values() {
+        let ElementKind::Rebar(r) = &e.kind else { continue };
+        let RebarLayout::Longitudinal { face, .. } = r.layout else { continue };
+        let [bottom, top] = out.entry(r.host).or_default();
+        let slot = if face == BarFace::Top { top } else { bottom };
+        // A set along the whole beam comes before one over a stretch of it.
+        if slot.is_none_or(|(s, _)| !s.is_whole() && r.is_whole()) {
+            *slot = diameter(project, e).map(|d| (r, d));
+        }
+    }
+    out
+}
+
+/// The bars of a longitudinal set of a beam `half` wide each side of its
+/// axis and `height` deep, `inset` from its faces, layer by layer from the
+/// face they are near: `(v, z)` across the beam and above its underside.
+fn beam_layers(half: f64, height: f64, face: BarFace, count: u32, d: f64, inset: f64) -> Vec<Vec<(f64, f64)>> {
+    let half = (half - inset).max(0.0);
+    let step = d + clear_distance(d);
+    layers(count as usize, 2.0 * half, d)
+        .into_iter()
+        .enumerate()
+        .map(|(layer, n)| {
+            let z = match face {
+                BarFace::Top => (height - inset - step * layer as f64).max(inset),
+                BarFace::Bottom | BarFace::Perimeter => (inset + step * layer as f64).min((height - inset).max(inset)),
+            };
+            spread(n, half).into_iter().map(|v| (v, z)).collect()
+        })
+        .collect()
+}
+
+/// A top or bottom set of a beam, with its bars' diameter.
+type FaceSet<'a> = (ElementId, &'a Rebar, f64);
+
+/// The lines `(v, z)` of the bars of the set `id`, one of `sets`, the top
+/// and bottom sets of a beam `half` wide each side and `height` deep with
+/// stirrups `ds` thick. The first set of a face (those along the whole beam
+/// first) is laid out as if alone ([`beam_layers`]); each next one goes
+/// between the bars of the sets before it that share a stretch of the beam
+/// with it, or in the next layer where they leave no room.
+fn set_lines(sets: &[FaceSet], id: ElementId, half: f64, height: f64, ds: f64) -> Vec<(f64, f64)> {
+    /// A bar placed: its layer, place across, diameter, and its set.
+    struct Placed<'a> {
+        layer: usize,
+        v: f64,
+        d: f64,
+        set: &'a Rebar,
+    }
+    let face_of = |r: &Rebar| matches!(r.layout, RebarLayout::Longitudinal { face: BarFace::Top, .. });
+    let Some((_, own, _)) = sets.iter().find(|s| s.0 == id) else { return Vec::new() };
+    let top = face_of(own);
+    let mut order: Vec<&FaceSet> = sets.iter().filter(|s| face_of(s.1) == top).collect();
+    order.sort_by_key(|s| (!s.1.is_whole(), s.0));
+    let share = |a: &Rebar, b: &Rebar| {
+        let before = |end: Option<f64>, start: Option<f64>| end.zip(start).is_some_and(|(e, s)| e <= s + 1e-9);
+        !before(a.end, b.start) && !before(b.end, a.start)
+    };
+    let mut placed: Vec<Placed> = Vec::new();
+    let mut thickest: f64 = 0.0;
+    for (set, r, d) in order {
+        let RebarLayout::Longitudinal { face, count } = r.layout else { continue };
+        let (d, inset) = (*d, r.cover + ds + d / 2.0);
+        thickest = thickest.max(d);
+        let taken: Vec<&Placed> = placed.iter().filter(|p| share(p.set, r)).collect();
+        let mut lines = Vec::new();
+        let mut added = Vec::new();
+        if taken.is_empty() {
+            for (layer, bars) in beam_layers(half, height, face, count, d, inset).into_iter().enumerate() {
+                added.extend(bars.iter().map(|(v, _)| Placed { layer, v: *v, d, set: r }));
+                lines.extend(bars);
+            }
+        } else {
+            let across = (half - inset).max(0.0);
+            let step = thickest + clear_distance(thickest);
+            let mut left = count as usize;
+            for layer in 0..MAX_LAYERS {
+                let mut bars: Vec<(f64, f64)> = taken.iter().filter(|p| p.layer == layer).map(|p| (p.v, p.d)).collect();
+                bars.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let vs = if layer + 1 == MAX_LAYERS { spread(left, across) } else { between(left, across, &bars, d) };
+                left -= vs.len().min(left);
+                let depth = inset + step * layer as f64;
+                let z = if top { (height - depth).max(inset) } else { depth.min((height - inset).max(inset)) };
+                for v in vs {
+                    added.push(Placed { layer, v, d, set: r });
+                    lines.push((v, z));
+                }
+                if left == 0 {
+                    break;
+                }
+            }
+        }
+        if *set == id {
+            return lines;
+        }
+        placed.extend(added);
+    }
+    Vec::new()
+}
+
+/// Where up to `n` bars `d` thick go in a layer `half` wide each side among
+/// the bars `taken` (place across and diameter, rising): spread over the
+/// gaps between them, the widest first, at the least clear distance.
+fn between(n: usize, half: f64, taken: &[(f64, f64)], d: f64) -> Vec<f64> {
+    let (Some(first), Some(last)) = (taken.first(), taken.last()) else {
+        return spread(layers(n, 2.0 * half, d).first().copied().unwrap_or(0), half);
+    };
+    let other = taken.iter().map(|t| t.1).fold(0.0, f64::max);
+    let pitch = (d + clear_distance(d)).max((d + other) / 2.0 + clear_distance(d.max(other)));
+    // Each gap: its ends, and whether a bar may stand on the first or the last (the sides of the
+    // layer), and the bars it got.
+    let mut gaps = vec![(-half, first.0, true, false, 0usize)];
+    gaps.extend(taken.windows(2).map(|w| (w[0].0, w[1].0, false, false, 0)));
+    gaps.push((last.0, half, false, true, 0));
+    // The distance between the bars of a gap holding `k`.
+    let apart = |g: &(f64, f64, bool, bool, usize), k: usize| (g.1 - g.0) / (k + usize::from(!g.2 && !g.3)) as f64;
+    for _ in 0..n {
+        let best = gaps.iter_mut().max_by(|a, b| apart(a, a.4 + 1).total_cmp(&apart(b, b.4 + 1)));
+        let Some(gap) = best.filter(|g| apart(g, g.4 + 1) >= pitch - 1e-9) else { break };
+        gap.4 += 1;
+    }
+    let mut out = Vec::new();
+    for g in &gaps {
+        let step = apart(g, g.4);
+        let first = usize::from(!g.2);
+        out.extend((0..g.4).map(|i| g.0 + step * (i + first) as f64));
+    }
+    out
+}
+
+/// The first layer of `set` (see [`beam_layers`]), inside stirrups `ds` thick.
+fn first_layer(set: Option<(&Rebar, f64)>, half: f64, height: f64, ds: f64) -> Vec<(f64, f64)> {
+    let Some((r, d)) = set else { return Vec::new() };
+    let RebarLayout::Longitudinal { face, count } = r.layout else { return Vec::new() };
+    beam_layers(half, height, face, count, d, r.cover + ds + d / 2.0).into_iter().next().unwrap_or_default()
+}
+
+/// How many bars the lowest layer of a beam's bottom set has: those its
+/// ties may hold, 0 at the left of its axis. 0 for a host that is not a
+/// beam with bottom bars.
+pub fn beam_bottom_bars(project: &Project, host: ElementId) -> usize {
+    let data = project
+        .element(host)
+        .filter(|e| matches!(e.kind, ElementKind::Beam(_)))
+        .and_then(|e| project.element_type(e.type_id))
+        .map(|t| &t.data);
+    let Some(TypeData::Beam { width, height, .. }) = data else { return 0 };
+    let ds = project
+        .rebar_of(host)
+        .filter(|(_, r)| matches!(r.layout, RebarLayout::Stirrups { .. }))
+        .filter_map(|(e, _)| diameter(project, e))
+        .fold(0.0, f64::max);
+    let bottom = flexural_sets(project).get(&host).and_then(|[bottom, _]| *bottom);
+    first_layer(bottom, width / 2.0, *height, ds).len()
+}
+
+/// Where the legs of a stirrup's inner loops stand across a beam, `(left,
+/// right)` for each: `legs` spread evenly between `-half` and `half` (the
+/// outer loop's), each moved to just outside the nearest inner bar of
+/// `bars` (their `v`, rising; `grip` from a bar's center to the leg's).
+fn inner_loops(legs: u32, half: f64, bars: &[f64], grip: f64) -> Vec<(f64, f64)> {
+    let gap = 2.0 * half / f64::from(legs.max(2) - 1);
+    let inner = bars.get(1..bars.len().saturating_sub(1)).unwrap_or_default();
+    let nearest = |v: f64| inner.iter().copied().min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs()));
+    (0..legs.min(Rebar::MAX_LEGS) / 2)
+        .skip(1)
+        .map(|i| {
+            let (a, b) = (-half + gap * f64::from(2 * i - 1), -half + gap * f64::from(2 * i));
+            match (nearest(a), nearest(b)) {
+                (Some(p), Some(q)) if p < q => (p - grip, q + grip),
+                _ => (a, b),
+            }
+        })
+        .filter(|(a, b)| b - a > 1e-6)
+        .collect()
+}
+
+/// What a beam's set needs to know of its beam's other sets and neighbours.
+struct BeamContext<'a> {
+    flexural: Flexural<'a>,
+    /// The lines of the set's bars, when it is a top or bottom one ([`set_lines`]).
+    lines: Vec<(f64, f64)>,
+    /// How far bars run past the start and the end to lap ([`beam_past`]).
+    past: (f64, f64),
+    /// How far they may run on into the beams in line there ([`room_beyond`]).
+    beyond: [f64; 2],
+    anchors: [Option<EndAnchor<'a>>; 2],
+}
+
 /// Bars along a beam: longitudinal and side bars from end to end inside the
 /// cover (following the arc of an arc beam), stirrups in vertical planes
 /// across it (radial on an arc). The bars along it run `past` its ends
 /// (half a lap where another beam carries on), or into the supports of
-/// `anchors` (which come first at an end that has both).
-fn beam_bars(
-    g: &BeamGeom,
-    height: f64,
-    r: &Rebar,
-    d: f64,
-    ds: f64,
-    past: (f64, f64),
-    anchors: [Option<EndAnchor>; 2],
-) -> Vec<Bar> {
+/// `anchors` (which come first at an end that has both); a set over a
+/// stretch of the beam starts and ends there instead ([`Rebar::start`]).
+/// `d` and `ds` are the diameters of the set's bars and of the beam's
+/// stirrups; ties and the stirrups' inner loops go around the bars of its
+/// `flexural` sets.
+fn beam_bars(g: &BeamGeom, height: f64, r: &Rebar, (d, ds): (f64, f64), context: BeamContext) -> Vec<Bar> {
+    let BeamContext { flexural, lines, past, beyond, anchors } = context;
     let (layout, cover, splice) = (&r.layout, r.cover, r.splice);
     let k = g.stretch();
     let u0 = g.start_ext.0.max(g.start_ext.1) + cover;
@@ -894,6 +1299,40 @@ fn beam_bars(
         _ => None,
     };
     let bend = anchors.map(|a| a.and_then(|a| a.hook.direction(face)));
+    // Where the set starts and ends along the axis, when not at the beam's own ends, and
+    // whether that is inside the span. Over a support it goes on as the whole beam's.
+    let start = r.start.map(|s| s / k).and_then(|s| match s {
+        s if s < 0.0 => (beyond[0] > cover).then(|| (s.max(cover - beyond[0]), false)),
+        s => (s > u0 + 1e-6).then_some((s, true)),
+    });
+    let end = r.end.map(|e| e / k).and_then(|e| match e {
+        e if e > g.length => (beyond[1] > cover).then(|| (e.min(g.length + beyond[1] - cover), false)),
+        e => (e < u1 - 1e-6).then_some((e, true)),
+    });
+    let own_ends = [start, end];
+    // The leg a top or bottom bar on the height `z` ends in inside the span.
+    let span_leg = |z: f64| match AnchorHook::Auto.direction(face) {
+        Some(up) if r.span_hook > 0.0 => {
+            let room = if up > 0.0 { height - cover - z } else { z - cover };
+            r.span_hook.min(room.max(0.0)) * up
+        }
+        _ => 0.0,
+    };
+    // The places of the stirrups or ties every `spacing`: over a stretch that starts or ends
+    // in the span each holds half a spacing either side, so that stretches meet evenly.
+    let places = |spacing: f64| {
+        let at = |own: Option<(f64, bool)>, by: f64| own.filter(|o| o.1).map(|o| (o.0, o.0 + by));
+        let (from, to) = (at(start, spacing / 2.0), at(end, -spacing / 2.0));
+        let (a, b) = (from.map_or(u0, |f| f.1), to.map_or(u1, |t| t.1));
+        let whole = (from.map_or(u0, |f| f.0), to.map_or(u1, |t| t.0));
+        // A hair more, so that a stretch of whole spacings holds them all.
+        let hair = if from.is_some() || to.is_some() { 1e-9 } else { 0.0 };
+        match stations(a, b + hair, spacing) {
+            // Shorter than a spacing: one in the middle.
+            none if none.is_empty() && whole.1 > whole.0 => vec![(whole.0 + whole.1) / 2.0],
+            some => some,
+        }
+    };
     // The bars along the lines `(v, z)` of the section, spliced where longer than the stock.
     let runs = |lines: Vec<(f64, f64)>| {
         let mut bars = Vec::new();
@@ -904,6 +1343,15 @@ fn beam_bars(
             // Into the supports at the ends framed into one, with the hooks' legs.
             let mut legs = [0.0; 2];
             for (end, anchor) in anchors.iter().enumerate() {
+                if let Some((u, in_span)) = own_ends[end] {
+                    if end == 0 {
+                        a = u;
+                    } else {
+                        b = u;
+                    }
+                    legs[end] = if in_span { span_leg(z) } else { 0.0 };
+                    continue;
+                }
                 let Some(anchor) = anchor else { continue };
                 let bend = bend.get(end).copied().flatten();
                 let Some((u, leg)) = anchor_end(g, v, z, end == 1, anchor, cover, scale, bend) else { continue };
@@ -932,29 +1380,54 @@ fn beam_bars(
     };
     let inset = cover + ds + d / 2.0;
     match *layout {
-        RebarLayout::Longitudinal { face, count } => {
-            let half = (g.half - inset).max(0.0);
-            let step = d + clear_distance(d);
-            let mut lines = Vec::new();
-            for (layer, n) in layers(count as usize, 2.0 * half, d).into_iter().enumerate() {
-                let z = match face {
-                    BarFace::Top => (height - inset - step * layer as f64).max(inset),
-                    BarFace::Bottom | BarFace::Perimeter => {
-                        (inset + step * layer as f64).min((height - inset).max(inset))
-                    }
-                };
-                lines.extend(spread(n, half).into_iter().map(|v| (v, z)));
-            }
-            runs(lines)
-        }
+        RebarLayout::Longitudinal { .. } => runs(lines),
         RebarLayout::Sides { count, spacing } => {
             let v = (g.half - inset).max(0.0);
             let heights = side_heights(count, spacing, inset, height - inset);
             runs(heights.into_iter().flat_map(|z| [(-v, z), (v, z)]).collect())
         }
-        // Cross-ties belong to columns, wall bars to walls, slab bars to slabs.
-        RebarLayout::Ties { .. }
-        | RebarLayout::WallHorizontal { .. }
+        // Single legs: from a bottom bar to the top bar above it, a hook at each end.
+        RebarLayout::Ties { spacing, ref faces } => {
+            let [bottom, top] = flexural.map(|set| first_layer(set, g.half, height, ds));
+            let dm = flexural.iter().flatten().map(|(_, d)| *d).fold(0.0, f64::max);
+            let near = (3.0 * dm).max(0.03);
+            let last = bottom.len().saturating_sub(1);
+            let held = |i: usize| match faces.is_empty() {
+                true => i > 0 && i < last,
+                false => faces.iter().any(|f| *f as usize == i),
+            };
+            let ties: Vec<((f64, f64), (f64, f64))> = bottom
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| held(*i))
+                .map(|(_, &(v, z))| {
+                    let above = top
+                        .iter()
+                        .copied()
+                        .filter(|p| (p.0 - v).abs() < near)
+                        .min_by(|p, q| (p.0 - v).abs().total_cmp(&(q.0 - v).abs()));
+                    // Without a bar there, up to where the top bars stand.
+                    let level = top.first().map_or(height - z, |p| p.1);
+                    ((v, z), above.unwrap_or((v, level)))
+                })
+                .filter(|(from, to)| to.1 - from.1 > 1e-6)
+                .collect();
+            let ends = EndHooks::of_tie(0.75 * std::f64::consts::PI, std::f64::consts::PI, d, false);
+            let mut out = Vec::new();
+            for u in places(spacing) {
+                for (from, to) in &ties {
+                    if out.len() >= MAX_BARS {
+                        return out;
+                    }
+                    let bar = Bar::new(vec![at(u, from.0, from.1), at(u, to.0, to.1)], false);
+                    let length = Some(bar.length() + ends.length());
+                    out.push(Bar { true_length: length, end_hooks: Some(ends), ..bar });
+                }
+            }
+            out
+        }
+        // Wall bars belong to walls, slab bars to slabs.
+        RebarLayout::WallHorizontal { .. }
         | RebarLayout::WallVertical { .. }
         | RebarLayout::WallTies { .. }
         | RebarLayout::SlabStraight { .. }
@@ -968,18 +1441,33 @@ fn beam_bars(
         | RebarLayout::CapSides { .. }
         | RebarLayout::PileLongitudinal { .. }
         | RebarLayout::PileSpiral { .. }
-        | RebarLayout::PileTies { .. } => Vec::new(),
+        | RebarLayout::PileTies { .. }
+        | RebarLayout::PadMesh { .. }
+        | RebarLayout::PadDowels { .. } => Vec::new(),
         RebarLayout::Stirrups { spacing, hooks } => {
             let inset = cover + d / 2.0;
             let (v, z0, z1) = ((g.half - inset).max(0.0), inset, (height - inset).max(inset));
             let hooks = hooks.and_then(|h| LoopHooks::of(&h, d));
-            stations(u0, u1, spacing)
-                .into_iter()
-                .map(|u| Bar {
-                    hooks,
-                    ..Bar::new(vec![at(u, -v, z0), at(u, v, z0), at(u, v, z1), at(u, -v, z1)], true)
-                })
-                .collect()
+            // The outer loop, and the inner ones that give the legs beyond its two.
+            let mut loops = vec![(-v, v)];
+            if r.legs > 2 {
+                let bars: Vec<f64> = first_layer(flexural[0], g.half, height, ds).iter().map(|p| p.0).collect();
+                let dm = flexural[0].map_or(0.0, |(_, d)| d);
+                loops.extend(inner_loops(r.legs, v, &bars, (dm + d) / 2.0));
+            }
+            let mut out = Vec::new();
+            for u in places(spacing) {
+                for &(a, b) in &loops {
+                    if out.len() >= MAX_BARS {
+                        return out;
+                    }
+                    out.push(Bar {
+                        hooks,
+                        ..Bar::new(vec![at(u, a, z0), at(u, b, z0), at(u, b, z1), at(u, a, z1)], true)
+                    });
+                }
+            }
+            out
         }
     }
 }
@@ -1034,6 +1522,89 @@ impl ColumnShape {
     }
 }
 
+/// The section and the place of the column `e`.
+fn column_shape(project: &Project, e: &cc_core::Element) -> Option<(ColumnShape, ColumnFrame)> {
+    let ElementKind::Column(c) = &e.kind else { return None };
+    let data = &project.element_type(e.type_id)?.data;
+    let TypeData::Column { section, .. } = data else { return None };
+    let outline = project.type_section(data).map(|s| s.outline.outer).unwrap_or_default();
+    let shape = ColumnShape {
+        size: section.size(),
+        round: project.section_is_round(data),
+        sector: project.type_sector(data),
+        boxed: is_box(&outline),
+        outline,
+    };
+    Some((shape, ColumnFrame { position: c.position, rotation_deg: c.rotation_deg, z: project.column_span(e, c) }))
+}
+
+/// What the set `r` (bars `d` thick) of the pad footing `host` needs to know:
+/// the pad's other sets, and for starters the bars of the columns on it
+/// (`main`, their first longitudinal sets, and `stirrup`, their thickest).
+fn pad_context(
+    project: &Project,
+    host: &cc_core::Element,
+    r: &Rebar,
+    d: f64,
+    main: &BTreeMap<ElementId, (&Rebar, f64)>,
+    stirrup: &BTreeMap<ElementId, f64>,
+) -> (crate::pad_rebar::PadLayers, Vec<crate::pad_rebar::Starter>) {
+    let own = match r.layout {
+        RebarLayout::PadMesh { top, across, .. } => Some((top, across)),
+        _ => None,
+    };
+    let mut layers = crate::pad_rebar::PadLayers::default();
+    let (mut cover, mut ways) = (0.0_f64, [0.0_f64; 2]);
+    for (e, set) in project.rebar_of(host.id) {
+        let RebarLayout::PadMesh { top, across, bend, .. } = set.layout else { continue };
+        let Some(other) = diameter(project, e) else { continue };
+        if !top {
+            cover = cover.max(set.cover);
+            ways[usize::from(across)] = ways[usize::from(across)].max(other);
+        }
+        if own.is_some_and(|(t, _)| t == top) {
+            if !across {
+                layers.first = layers.first.max(other);
+            }
+            if bend > 0.0 && own.is_some_and(|(_, a)| a != across) {
+                layers.legs = layers.legs.max(other);
+            }
+        }
+    }
+    if ways != [0.0; 2] {
+        layers.mesh = cover + ways[0] + ways[1];
+    }
+    let RebarLayout::PadDowels { count, cover, .. } = r.layout else { return (layers, Vec::new()) };
+    let mut starters = Vec::new();
+    for id in crate::pad_rebar::columns_on(project, host) {
+        let Some((shape, frame)) = project.element(id).and_then(|e| column_shape(project, e)) else { continue };
+        let ds = stirrup.get(&id).copied().unwrap_or(0.0);
+        // Beside each of the column's bars, towards the middle of the section.
+        let beside = main.get(&id).map(|(set, dm)| (shape.bars(set, *dm, ds), (dm + d) / 2.0));
+        let (bars, inward) = match beside {
+            Some((bars, by)) if !bars.is_empty() && (count == 0 || count as usize == bars.len()) => (bars, by),
+            _ => {
+                let count = if count > 0 {
+                    count
+                } else if shape.round {
+                    6
+                } else {
+                    4
+                };
+                let layout = RebarLayout::Longitudinal { face: BarFace::Perimeter, count };
+                (shape.bars(&Rebar::new(id, layout, cover), d, ds), 0.0)
+            }
+        };
+        let rot = DVec2::from_angle(frame.rotation_deg.to_radians());
+        starters.extend(bars.iter().take(MAX_BARS).map(|b| crate::pad_rebar::Starter {
+            at: frame.position + rot.rotate(b.at + b.inward * inward),
+            out: -rot.rotate(b.inward),
+            base: frame.z.0,
+        }));
+    }
+    (layers, starters)
+}
+
 /// The faces of a column type's section `inset` inside it, in the order
 /// bars are given face by face: counter-clockwise, an annular sector's
 /// from its outer arc. Empty for other types and failed sections.
@@ -1048,6 +1619,53 @@ pub fn column_faces(project: &Project, data: &TypeData, inset: f64) -> Vec<Secti
         outline,
     };
     shape.faces(inset)
+}
+
+/// The names of a column type's faces, in [`column_faces`]' order: an
+/// annular sector's `outer_arc`, `end_side` (the radial side its sweep ends
+/// at, counter-clockwise), `inner_arc` and `start_side` (a sector with no
+/// hole: `outer_arc`, `end_side`, `start_side`); a round section's `round`;
+/// otherwise a straight side square to the section's axes by where it
+/// faces, `x_max`, `y_max`, `x_min` or `y_min`, and any other face
+/// `face_N` (N from 1). Names a section repeats are numbered too.
+pub fn column_face_names(project: &Project, data: &TypeData) -> Vec<String> {
+    let faces = column_faces(project, data, 0.0);
+    if project.type_sector(data).is_some() {
+        let names: &[&str] = match faces.len() {
+            4 => &["outer_arc", "end_side", "inner_arc", "start_side"],
+            3 => &["outer_arc", "end_side", "start_side"],
+            _ => &[],
+        };
+        if names.len() == faces.len() {
+            return names.iter().map(|n| n.to_string()).collect();
+        }
+    }
+    if faces.len() == 1 && faces[0].is_curved() {
+        return vec!["round".to_string()];
+    }
+    let named: Vec<Option<&str>> = faces
+        .iter()
+        .map(|f| {
+            let (Some(a), Some(b)) = (f.points.first(), f.points.last()) else { return None };
+            if f.is_curved() || f.points.len() != 2 {
+                return None;
+            }
+            // Outward of a counter-clockwise outline: to the right of the side.
+            let out = (*b - *a).perp().normalize_or_zero() * -1.0;
+            [(DVec2::X, "x_max"), (DVec2::Y, "y_max"), (DVec2::NEG_X, "x_min"), (DVec2::NEG_Y, "y_min")]
+                .into_iter()
+                .find(|(dir, _)| out.dot(*dir) > 1.0 - 1e-9)
+                .map(|(_, name)| name)
+        })
+        .collect();
+    named
+        .iter()
+        .enumerate()
+        .map(|(i, n)| match n {
+            Some(n) if named.iter().filter(|m| *m == &Some(*n)).count() == 1 => n.to_string(),
+            _ => format!("face_{}", i + 1),
+        })
+        .collect()
 }
 
 /// Whether `outline` is its own bounding box: four corners, nothing else.
@@ -1068,13 +1686,6 @@ struct ColumnFrame {
 /// The center-line radius of a hook's bend, bar diameters: around a pin
 /// three bar diameters across.
 const PIN_RADIUS: f64 = 2.0;
-
-/// Length of a tie's hook bent by `turn` radians: the bend around a pin
-/// three bar diameters across, then a straight end of five diameters (at
-/// least 5 cm).
-pub(crate) fn hook(turn: f64, d: f64) -> f64 {
-    turn * PIN_RADIUS * d + (5.0 * d).max(cc_core::StirrupHooks::MIN_TAIL_LENGTH)
-}
 
 /// `outline` (a closed loop, counter-clockwise) from its sharpest convex
 /// corner, where a stirrup's hooks go: the corner that turns furthest
@@ -1174,7 +1785,9 @@ fn column_bars(
         | RebarLayout::CapSides { .. }
         | RebarLayout::PileLongitudinal { .. }
         | RebarLayout::PileSpiral { .. }
-        | RebarLayout::PileTies { .. } => Vec::new(),
+        | RebarLayout::PileTies { .. }
+        | RebarLayout::PadMesh { .. }
+        | RebarLayout::PadDowels { .. } => Vec::new(),
         RebarLayout::Stirrups { spacing, hooks } => {
             let inset = r.cover + d / 2.0;
             let hooks = hooks.and_then(|h| LoopHooks::of(&h, d));
@@ -1216,17 +1829,21 @@ fn column_bars(
             stations(base + r.cover, top - r.cover, spacing)
                 .into_iter()
                 .map(|z| Bar {
-                    points: outline.iter().map(|p| place(*p, z)).collect(),
-                    closed: true,
                     true_length: length,
                     hooks,
-                    helix: None,
+                    ..Bar::new(outline.iter().map(|p| place(*p, z)).collect(), true)
                 })
                 .collect()
         }
-        RebarLayout::Ties { spacing } => {
+        RebarLayout::Ties { spacing, ref faces } => {
             let Some((set, dm)) = main else { return Vec::new() };
             let bars = shape.bars(set, dm, ds);
+            // The faces whose bars are tied: all, or those listed.
+            let sides = shape.faces(set.cover + ds + dm / 2.0);
+            let tied = |at: DVec2| {
+                faces.is_empty()
+                    || faces::nearest_face(&sides, at).is_some_and(|i| faces.iter().any(|f| *f as usize == i))
+            };
             // The lines the main bars stand on, to find the bar opposite.
             let lines = match shape.round || (shape.boxed && set.faces.is_empty()) {
                 true => faces::outline_faces(&bars.iter().filter(|b| b.corner).map(|b| b.at).collect::<Vec<_>>(), 0.0),
@@ -1234,7 +1851,7 @@ fn column_bars(
             };
             let near = (3.0 * dm).max(0.03);
             let mut ties: Vec<(DVec2, DVec2)> = Vec::new();
-            for bar in bars.iter().filter(|b| !b.corner) {
+            for bar in bars.iter().filter(|b| !b.corner && tied(b.at)) {
                 let Some(hit) = faces::across(&lines, bar.at, bar.inward, near) else { continue };
                 // Onto the bar that stands there, when one does.
                 let to = bars
@@ -1249,7 +1866,8 @@ fn column_bars(
                     ties.push((bar.at, to));
                 }
             }
-            let hooks = hook(0.75 * std::f64::consts::PI, d) + hook(std::f64::consts::PI, d);
+            let ends = EndHooks::of_tie(0.75 * std::f64::consts::PI, std::f64::consts::PI, d, false);
+            let hooks = ends.length();
             let mut out = Vec::new();
             for z in stations(base + r.cover, top - r.cover, spacing) {
                 for (a, b) in &ties {
@@ -1257,7 +1875,11 @@ fn column_bars(
                         return out;
                     }
                     let points = vec![place(*a, z), place(*b, z)];
-                    out.push(Bar { true_length: Some(a.distance(*b) + hooks), ..Bar::new(points, false) });
+                    out.push(Bar {
+                        true_length: Some(a.distance(*b) + hooks),
+                        end_hooks: Some(ends),
+                        ..Bar::new(points, false)
+                    });
                 }
             }
             out
@@ -1276,6 +1898,23 @@ mod tests {
         assert_eq!(s.len(), 7);
         assert!((s[0] - 0.05).abs() < 1e-12 && (s[6] - 0.95).abs() < 1e-12);
         assert!(stations(1.0, 0.0, 0.15).is_empty());
+    }
+
+    #[test]
+    fn inner_loops_go_around_the_inner_bars() {
+        // Four legs over 0.6 m: evenly at 0.2, or hugging the two inner bars of four.
+        let near = |got: &[(f64, f64)], want: &[(f64, f64)]| {
+            got.len() == want.len()
+                && got.iter().zip(want).all(|(g, w)| (g.0 - w.0).abs() < 1e-9 && (g.1 - w.1).abs() < 1e-9)
+        };
+        let bars = [-0.29, -0.1, 0.1, 0.29];
+        assert!(inner_loops(2, 0.3, &bars, 0.01).is_empty());
+        assert!(near(&inner_loops(4, 0.3, &[], 0.01), &[(-0.1, 0.1)]));
+        assert!(near(&inner_loops(4, 0.3, &bars, 0.01), &[(-0.11, 0.11)]));
+        // One inner bar has two legs around it, not a loop of no width.
+        assert!(near(&inner_loops(4, 0.3, &[-0.29, 0.0, 0.29], 0.01), &[(-0.1, 0.1)]));
+        assert_eq!(inner_loops(6, 0.3, &bars, 0.01).len(), 2);
+        assert!(inner_loops(4, 0.0, &[], 0.01).is_empty());
     }
 
     #[test]

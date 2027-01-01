@@ -49,17 +49,22 @@ pub fn standard(n: &dyn Fn(&str) -> String) -> ComponentDef {
             hatch: None,
         },
     };
-    let text = |name: &str, x: &str, y: &str, text: String, size: &str| SheetItem {
+    // `width` and `height` are the room the text has in its cell.
+    let boxed = |name: &str, x: &str, y: &str, text: String, size: &str, (width, height): (&str, &str)| SheetItem {
         name: name.into(),
         shape: SheetShape::Text {
             x: x.into(),
             y: y.into(),
             text,
             size: size.into(),
+            width: width.into(),
+            height: height.into(),
             anchor: TextAnchor::Left,
             rotation: String::new(),
+            font: Default::default(),
         },
     };
+    let text = |name: &str, x: &str, y: &str, text: String, size: &str| boxed(name, x, y, text, size, ("", ""));
     // The block runs from x = SheetWidth - 180 to SheetWidth - 10 and from
     // y = 10 to 52; rows split it at 24 and 38, the number cell at
     // SheetWidth - 50. Texts start 2 mm into their cell, with their
@@ -77,21 +82,22 @@ pub fn standard(n: &dyn Fn(&str) -> String) -> ComponentDef {
         stroke("Row 2", vec![p(left, "38"), p(right, "38")], false, "0.25"),
         stroke("Number cell", vec![p("SheetWidth - 50", "10"), p("SheetWidth - 50", "38")], false, "0.25"),
         text("Project caption", "SheetWidth - 178", "47", n("tpl-tb-project"), "2"),
-        text("Project", "SheetWidth - 178", "42", "{project_name}".into(), "4"),
+        boxed("Project", "SheetWidth - 178", "42", "{project_name}".into(), "4", ("166", "7")),
         text("Sheet caption", "SheetWidth - 178", "33", n("tpl-tb-sheet"), "2"),
-        text("Sheet", "SheetWidth - 178", "28.5", "{sheet_name}".into(), "3.5"),
+        boxed("Sheet", "SheetWidth - 178", "28.5", "{sheet_name}".into(), "3.5", ("126", "7")),
         text("Client caption", "SheetWidth - 178", "19", n("tpl-tb-client"), "2"),
-        text("Client", "SheetWidth - 178", "15", "{client}".into(), "3"),
+        boxed("Client", "SheetWidth - 178", "15", "{client}".into(), "3", ("126", "7")),
         text("Number caption", "SheetWidth - 48", "33", n("tpl-tb-number"), "2"),
-        text("Number", "SheetWidth - 48", "25", "{sheet_number}".into(), "6"),
-        text(
+        boxed("Number", "SheetWidth - 48", "25", "{sheet_number}".into(), "6", ("36", "6")),
+        boxed(
             "Project number",
             "SheetWidth - 48",
             "18.8",
             format!("{} {{project_number}}", n("tpl-tb-project-number")),
             "2.2",
+            ("36", "2.2"),
         ),
-        text("Author", "SheetWidth - 48", "13.8", format!("{} {{author}}", n("tpl-tb-author")), "2.2"),
+        boxed("Author", "SheetWidth - 48", "13.8", format!("{} {{author}}", n("tpl-tb-author")), "2.2", ("36", "5")),
     ];
     ComponentDef { kind: ComponentKind::TitleBlock, sheet, ..Default::default() }
 }
@@ -144,11 +150,21 @@ pub enum SheetShape {
         text: String,
         /// Text height.
         size: String,
+        /// Widest a line may be: longer ones wrap. Empty for no limit.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        width: String,
+        /// Tallest the wrapped text may be, from the top of its first line:
+        /// the text is made smaller to fit. Read with a `width`; empty for no limit.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        height: String,
         #[serde(default)]
         anchor: TextAnchor,
         /// Degrees counter-clockwise; empty for 0.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         rotation: String,
+        /// The font of the text.
+        #[serde(default, skip_serializing_if = "crate::TextFont::is_default")]
+        font: crate::TextFont,
     },
     /// A picture filling the rectangle from (`x`, `y`) (its bottom-left corner).
     Image { x: String, y: String, width: String, height: String, image: Arc<RasterImage> },
@@ -186,7 +202,7 @@ impl SheetShape {
                 out.push(weight);
                 out
             }
-            SheetShape::Text { x, y, size, rotation, .. } => vec![x, y, size, rotation],
+            SheetShape::Text { x, y, size, width, height, rotation, .. } => vec![x, y, size, width, height, rotation],
             SheetShape::Image { x, y, width, height, .. } => vec![x, y, width, height],
             SheetShape::Nested { x, y, rotation, scale, .. } => vec![x, y, rotation, scale],
         }
@@ -225,8 +241,12 @@ pub struct SheetText {
     /// As written: `{fields}` are filled in by the sheet.
     pub text: String,
     pub size: f64,
+    /// The widest a line and the tallest the whole text may be, if limited.
+    pub width: Option<f64>,
+    pub height: Option<f64>,
     pub anchor: TextAnchor,
     pub rotation_deg: f64,
+    pub font: crate::TextFont,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -348,10 +368,16 @@ fn resolve_piece(
                 hatch: if *closed { *hatch } else { None },
             });
         }
-        SheetShape::Text { x, y, text, size, anchor, rotation } => {
+        SheetShape::Text { x, y, text, size, width, height, anchor, rotation, font } => {
             let position = DVec2::new(ev("x", x)?, ev("y", y)?);
             let size = ev("size", size)?;
             let rotation_deg = ev_or("rotation", rotation, 0.0)?;
+            let limit = |field: &'static str, text: &str| match ev_or(field, text, f64::INFINITY)? {
+                _ if text.trim().is_empty() => Ok(None),
+                v if v.is_finite() && v > 0.0 => Ok(Some(v)),
+                _ => Err(PartError::Degenerate),
+            };
+            let (width, height) = (limit("width", width)?, limit("height", height)?);
             if !(position.is_finite() && size.is_finite() && size > 0.0 && rotation_deg.is_finite()) {
                 return Err(PartError::Degenerate);
             }
@@ -360,8 +386,11 @@ fn resolve_piece(
                 position,
                 text: text.chars().take(MAX_SHEET_TEXT).collect(),
                 size: size.min(MAX_TEXT_SIZE),
+                width,
+                height,
                 anchor: *anchor,
                 rotation_deg,
+                font: font.clone(),
             });
         }
         SheetShape::Image { x, y, width, height, image } => {
@@ -578,8 +607,11 @@ mod tests {
                 y: "0".into(),
                 text: t.into(),
                 size: "2".into(),
+                width: String::new(),
+                height: String::new(),
                 anchor: TextAnchor::Left,
                 rotation: String::new(),
+                font: Default::default(),
             },
         };
         let mut def = block(vec![text("{param:Old} { param: Old } {{param:Old}} {param:Older} {Old} {param:Old")]);
@@ -668,8 +700,11 @@ mod tests {
                     y: "20".into(),
                     text: "Folha {sheet_number}".into(),
                     size: "3.5".into(),
+                    width: String::new(),
+                    height: String::new(),
                     anchor: TextAnchor::Right,
                     rotation: String::new(),
+                    font: Default::default(),
                 },
             },
             // A half circle of radius 10 from (0, 0) to (20, 0).
@@ -717,6 +752,8 @@ mod tests {
             void: false,
             plan_only: false,
             detail: Default::default(),
+            visible: String::new(),
+            array: None,
         });
         assert_eq!(repair_def(&mut def), 6);
         assert_eq!((def.sheet.len(), def.items.len()), (MAX_SHEET_PIECES, 0));
@@ -762,8 +799,11 @@ mod tests {
                 y: "0".into(),
                 text: "A".into(),
                 size: "1e5".into(),
+                width: String::new(),
+                height: String::new(),
                 anchor: TextAnchor::Left,
                 rotation: String::new(),
+                font: Default::default(),
             },
         }]);
         let r = def.resolve_sheet(DVec2::new(420.0, 297.0));

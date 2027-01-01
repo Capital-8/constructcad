@@ -11,14 +11,18 @@
 //! and `view_set` (through [`crate::engine_edit::view`]).
 
 use crate::dim_type_ui::{Edits, optional_row, weight_row};
+use crate::drawing_fonts::font_rows;
 use crate::i18n::tr;
+use crate::icons::Icon;
 use crate::properties::paper_drag;
 use crate::state::AppState;
 use crate::t;
 use crate::table::{readonly_row, row, section};
 use crate::theme::PALETTE;
 use cc_core::grid::{BubbleEnds, GridStyle};
-use cc_core::tag::{LeaderMode, TagLine, TagOrientation, TagStyle, TagSymbol, TagTarget, is_detail_component};
+use cc_core::tag::{
+    LeaderMode, TagLine, TagOrientation, TagStyle, TagSymbol, TagTarget, is_detail_component, is_projected,
+};
 use cc_core::view_mark::{MarkArrow, MarkKind, MarkStyle, MarkText};
 use cc_core::{Category, Element, ElementId, ElementKind, ElementType, ElementTypeId, LinePattern, TypeData, ViewId};
 use cc_engine::Ref;
@@ -36,6 +40,10 @@ pub fn target_label(target: TagTarget) -> String {
         TagTarget::Column => t!("tag-target-column"),
         TagTarget::Beam => t!("tag-target-beam"),
         TagTarget::Foundation => t!("tag-target-foundation"),
+        TagTarget::Pipe => t!("tag-target-pipe"),
+        TagTarget::Conduit => t!("tag-target-conduit"),
+        TagTarget::CableTray => t!("tag-target-cable-tray"),
+        TagTarget::Wall => t!("tag-target-wall"),
     }
 }
 
@@ -122,16 +130,38 @@ fn target_category(target: TagTarget) -> Category {
         TagTarget::Column => Category::Column,
         TagTarget::Beam => Category::Beam,
         TagTarget::Foundation => Category::Foundation,
+        TagTarget::Pipe => Category::Pipe,
+        TagTarget::Conduit => Category::Conduit,
+        TagTarget::CableTray => Category::CableTray,
+        TagTarget::Wall => Category::Wall,
     }
 }
 
 /// The `{Field}`s a tag of `target` may write: its name in braces and its
 /// label, the tag keys first, then the target's schedule fields.
-pub fn tag_fields(target: TagTarget) -> Vec<(String, String)> {
+pub fn tag_fields(project: &cc_core::Project, target: TagTarget) -> Vec<(String, String)> {
     let mut out = vec![("Mark".to_string(), tr("col-mark")), ("TypeName".to_string(), t!("tag-field-type-name"))];
     if matches!(target, TagTarget::Column | TagTarget::Beam | TagTarget::Foundation) {
         out.push(("Section".into(), t!("tag-field-section")));
     }
+    // What plans of services have always written by their runs.
+    let runs: &[(&str, &str)] = match target {
+        TagTarget::Pipe => &[
+            ("Systems", "tag-field-systems"),
+            ("DiameterMark", "tag-field-diameter-mark"),
+            ("SlopeMark", "tag-field-slope-mark"),
+        ],
+        TagTarget::Conduit => &[
+            ("Systems", "tag-field-systems"),
+            ("Circuits", "tag-field-circuits"),
+            ("DiameterMark", "tag-field-diameter-mark"),
+        ],
+        TagTarget::CableTray => {
+            &[("Systems", "tag-field-systems"), ("Circuits", "tag-field-circuits"), ("TraySize", "tag-field-tray-size")]
+        }
+        _ => &[],
+    };
+    out.extend(runs.iter().map(|(k, key)| (k.to_string(), tr(key))));
     for f in cc_core::ScheduleField::available(target_category(target)) {
         if f == cc_core::ScheduleField::Count {
             continue;
@@ -139,6 +169,13 @@ pub fn tag_fields(target: TagTarget) -> Vec<(String, String)> {
         let Some(name) = serde_json::to_value(f).ok().and_then(|v| v.as_str().map(str::to_string)) else { continue };
         if !out.iter().any(|(k, _)| *k == name) {
             out.push((name, crate::properties::field_label(f)));
+        }
+    }
+    // The project parameters of the category, by name (after the fields a name could hide).
+    let usable = |q: &&cc_core::parameter::ProjectParameter| !q.name.contains(['{', '}']);
+    for q in project.parameters.iter().filter(|q| q.applies_to(target_category(target)) && usable(q)) {
+        if !out.iter().any(|(k, _)| k.eq_ignore_ascii_case(q.name.trim())) {
+            out.push((q.name.trim().to_string(), q.name.trim().to_string()));
         }
     }
     out
@@ -265,6 +302,7 @@ pub fn type_sections(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
         TypeData::Tag { target, style } => tag_sections(ui, state, ty.id, *target, style),
         TypeData::Grid { bubble, style } => grid_sections(ui, state, ty.id, *bubble, style),
         TypeData::ViewMark { kind, style } => mark_sections(ui, state, ty.id, *kind, style),
+        TypeData::LevelHead { style } => level_head_sections(ui, state, ty.id, style),
         _ => {}
     }
 }
@@ -284,7 +322,7 @@ fn tag_sections(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, target: T
     use cc_core::tag::{MAX_LINES, MAX_PADDING, MAX_SYMBOL_SIZE, MAX_TEXT, MAX_TEXT_SIZE, MIN_TEXT_SIZE};
     let mut s = style.clone();
     let mut edits = Edits::default();
-    let fields = tag_fields(target);
+    let fields = tag_fields(state.project(), target);
     section(ui, "tag-type-target", t!("section-identity"), |ui| {
         readonly_row(ui, &t!("tag-target"), target_label(target));
     });
@@ -332,6 +370,7 @@ fn tag_sections(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, target: T
             edits.changed = true;
             edits.done = true;
         }
+        font_rows(ui, &mut edits, ("tag-font", tid.0), &mut s.font);
         color_row(ui, &mut edits, &t!("tag-text-color"), &mut s.text_color);
         check_row(ui, &mut edits, &t!("tag-fill"), &mut s.fill);
     });
@@ -377,7 +416,7 @@ fn tag_sections(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, target: T
 
 fn grid_sections(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, bubble: f64, style: &GridStyle) {
     use cc_core::grid::{MAX_TEXT_SIZE, MIN_TEXT_SIZE};
-    let (mut b, mut s) = (bubble, *style);
+    let (mut b, mut s) = (bubble, style.clone());
     let mut edits = Edits::default();
     section(ui, "grid-type-bubbles", t!("section-grid-bubbles"), |ui| {
         let options: Vec<_> = BubbleEnds::ALL.iter().map(|e| (*e, ends_label(*e))).collect();
@@ -388,6 +427,7 @@ fn grid_sections(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, bubble: 
         optional_row(ui, &mut edits, &t!("grid-text-size"), &mut s.text_size, default, |ui, v| {
             ui.add(paper_drag(v).speed(0.05).range(MIN_TEXT_SIZE..=MAX_TEXT_SIZE))
         });
+        font_rows(ui, &mut edits, ("grid-font", tid.0), &mut s.font);
     });
     section(ui, "grid-type-graphics", t!("section-graphics"), |ui| {
         weight_row(ui, &mut edits, &t!("tag-pen"), &mut s.pen);
@@ -411,6 +451,24 @@ fn mark_text_rows(ui: &mut Ui, edits: &mut Edits, label: &str, id: (u64, &str), 
     mm_row(ui, edits, &t!("tag-line-size"), &mut text.size, (MIN_TEXT_SIZE, MAX_TEXT_SIZE));
 }
 
+/// The row choosing the line style of a section line: its own pen (the
+/// weight and pattern rows), a built-in style or one of the project's.
+fn line_style_row(
+    ui: &mut Ui,
+    state: &AppState,
+    edits: &mut Edits,
+    tid: ElementTypeId,
+    value: &mut Option<cc_core::LineStyleRef>,
+) {
+    use cc_core::LineStyleRef;
+    use cc_core::detail::DetailStyle;
+    let mut options = vec![(None, t!("mark-line-style-own"))];
+    options.extend(DetailStyle::ALL.iter().map(|d| (Some(LineStyleRef::BuiltIn(*d)), tr(d.key()))));
+    let styles = &state.project().line_styles;
+    options.extend(styles.values().map(|d| (Some(LineStyleRef::Project(d.id)), d.name.clone())));
+    combo_row(ui, edits, &t!("mark-line-style"), ("mark-line-style", tid.0), value, &options);
+}
+
 fn mark_sections(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, kind: MarkKind, style: &MarkStyle) {
     let mut s = style.clone();
     let mut edits = Edits::default();
@@ -431,6 +489,7 @@ fn mark_sections(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, kind: Ma
         mark_text_rows(ui, &mut edits, &t!("mark-top"), (tid.0, "top"), &mut s.top);
         mark_text_rows(ui, &mut edits, &t!("mark-bottom"), (tid.0, "bottom"), &mut s.bottom);
         mark_text_rows(ui, &mut edits, &t!("mark-label"), (tid.0, "label"), &mut s.label);
+        font_rows(ui, &mut edits, ("mark-font", tid.0), &mut s.font);
     });
     section(ui, "mark-type-graphics", t!("section-graphics"), |ui| {
         let arrows = [MarkArrow::Filled, MarkArrow::Narrow, MarkArrow::Open, MarkArrow::None];
@@ -440,17 +499,70 @@ fn mark_sections(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, kind: Ma
         if kind == MarkKind::Section {
             let options: Vec<_> = BubbleEnds::ALL.iter().map(|e| (*e, ends_label(*e))).collect();
             combo_row(ui, &mut edits, &t!("mark-heads"), ("mark-heads", tid.0), &mut s.heads, &options);
-            let r = row(ui, &t!("mark-line-weight"), |ui| {
-                let range = cc_core::tag::MIN_PEN..=cc_core::tag::MAX_PEN;
-                ui.add(crate::properties::weight_drag(&mut s.line_weight).speed(0.01).range(range))
-            });
-            edits.add(&r);
+            line_style_row(ui, state, &mut edits, tid, &mut s.line_style);
+            // A line style gives the line its weight and pattern.
+            if s.line_style.is_none() {
+                let r = row(ui, &t!("mark-line-weight"), |ui| {
+                    let range = cc_core::tag::MIN_PEN..=cc_core::tag::MAX_PEN;
+                    ui.add(crate::properties::weight_drag(&mut s.line_weight).speed(0.01).range(range))
+                });
+                edits.add(&r);
+                let options: Vec<_> = LinePattern::ALL.iter().map(|p| (*p, tr(p.key()))).collect();
+                let id = ("mark-line-pattern", tid.0);
+                combo_row(ui, &mut edits, &t!("mark-line-pattern"), id, &mut s.line_pattern, &options);
+            }
         }
     });
     if s != *style {
         edits.changed = true;
     }
     apply(state, tid, &edits, TypeData::ViewMark { kind, style: s });
+}
+
+/// The `{Field}`s of a level head's texts.
+fn level_head_fields() -> Vec<(String, String)> {
+    vec![("Name".into(), t!("level-field-name")), ("Elevation".into(), t!("level-field-elevation"))]
+}
+
+/// A level head type, the level head "family": its symbol, texts and pen.
+fn level_head_sections(
+    ui: &mut Ui,
+    state: &mut AppState,
+    tid: ElementTypeId,
+    style: &cc_core::level_head::LevelHeadStyle,
+) {
+    use cc_core::view_mark::{MAX_TEXT, MAX_TEXT_SIZE, MIN_TEXT_SIZE};
+    let mut s = style.clone();
+    let mut edits = Edits::default();
+    let fields = level_head_fields();
+    section(ui, "level-head-type-symbol", t!("section-level-head"), |ui| {
+        let shapes = [TagSymbol::Triangle, TagSymbol::Circle, TagSymbol::Diamond, TagSymbol::None];
+        symbol_row(ui, state.project(), &mut edits, "level-head-symbol", &mut s.symbol, &shapes);
+        let r = crate::table::row_tip(ui, &t!("level-head-size"), Some(&t!("level-head-size-hint")), |ui| {
+            ui.add(paper_drag(&mut s.size).speed(0.05).range(0.0..=cc_core::level_head::MAX_SYMBOL))
+        });
+        edits.add(&r);
+    });
+    section(ui, "level-head-type-text", t!("section-text"), |ui| {
+        for (label, key, text) in
+            [(t!("level-head-name"), "name", &mut s.name), (t!("level-head-elevation"), "elevation", &mut s.elevation)]
+        {
+            let r = row(ui, &label, |ui| {
+                template_edit(ui, &mut edits, ("level-head-text", tid.0, key), &mut text.text, (MAX_TEXT, &fields))
+            });
+            edits.add(&r);
+            mm_row(ui, &mut edits, &t!("tag-line-size"), &mut text.size, (MIN_TEXT_SIZE, MAX_TEXT_SIZE));
+        }
+        font_rows(ui, &mut edits, ("level-head-font", tid.0), &mut s.font);
+    });
+    section(ui, "level-head-type-graphics", t!("section-graphics"), |ui| {
+        crate::dim_type_ui::weight_row(ui, &mut edits, &t!("mark-line-weight"), &mut s.line_weight);
+        color_row(ui, &mut edits, &t!("mat-color"), &mut s.color);
+    });
+    if s != *style {
+        edits.changed = true;
+    }
+    apply(state, tid, &edits, TypeData::LevelHead { style: s });
 }
 
 // --- The Tag Types dialog ---
@@ -541,48 +653,92 @@ pub fn show(ctx: &Context, state: &mut AppState) {
     }
     let mut ok = 0;
     let mut action: Option<&str> = None;
-    let response = crate::dialog::Dialog::new("tag-types", t!("dlg-tag-types")).width(520.0).show(
+    let mut add_to: Option<Kind> = None;
+    let response = crate::dialog::Dialog::new("tag-types", t!("dlg-tag-types")).width(720.0).show(
         ctx,
         |ui| {
-            ui.label(RichText::new(t!("tag-types-hint")).size(11.0).color(PALETTE.text_faint));
-            ui.add_space(4.0);
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                egui::Grid::new("tag-types-table").num_columns(2).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
-                    crate::graphics_dialog::header(ui, t!("tag-target"));
-                    crate::graphics_dialog::header(ui, t!("type-type"));
-                    ui.end_row();
-                    let mut last = None;
-                    for (kind, pick, name) in &list {
-                        let first = last != Some(*kind);
-                        last = Some(*kind);
-                        ui.label(if first { kind.label() } else { String::new() });
-                        let text = match pick {
-                            Pick::Default(_) => RichText::new(name).italics().color(PALETTE.text_muted),
-                            Pick::Type(_) => RichText::new(name),
-                        };
-                        let r = ui.selectable_label(selected == Some(*pick), text);
-                        if r.clicked() {
-                            selected = Some(*pick);
-                        }
-                        if r.double_clicked() {
-                            action = Some("edit");
-                        }
-                        ui.end_row();
+            ui.add(egui::Label::new(RichText::new(t!("tag-types-hint")).size(12.0).color(PALETTE.text_muted)).wrap());
+            ui.add_space(14.0);
+            egui::ScrollArea::vertical().max_height(500.0).auto_shrink([false, true]).show(ui, |ui| {
+                let groups = [
+                    (t!("tag-types-tags"), TagTarget::ALL.map(Kind::Tag).to_vec()),
+                    (t!("tag-types-marks"), MarkKind::ALL.map(Kind::Mark).to_vec()),
+                ];
+                for (g, (title, kinds)) in groups.into_iter().enumerate() {
+                    if g > 0 {
+                        ui.add_space(18.0);
                     }
-                });
+                    crate::settings::list_title(ui, &title, None, |_| {});
+                    crate::settings::card(ui, |ui| {
+                        let count = kinds.len();
+                        for (i, kind) in kinds.into_iter().enumerate() {
+                            let picks: Vec<&(Kind, Pick, String)> =
+                                list.iter().filter(|(k, _, _)| *k == kind).collect();
+                            let height = 48.0;
+                            crate::settings::card_row(
+                                ui,
+                                ("tag-kind", kind.label()),
+                                height,
+                                false,
+                                i + 1 == count,
+                                |ui| {
+                                    kind_badge(ui, kind);
+                                    crate::settings::cell(ui, 150.0, |ui| {
+                                        ui.label(
+                                            RichText::new(kind.label()).family(crate::theme::semibold()).size(13.0),
+                                        );
+                                    });
+                                    let room = ui.available_width() - 40.0;
+                                    crate::settings::cell(ui, room, |ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        for (_, pick, name) in picks {
+                                            let r = chip(
+                                                ui,
+                                                name,
+                                                selected == Some(*pick),
+                                                matches!(pick, Pick::Default(_)),
+                                            );
+                                            if r.clicked() {
+                                                selected = Some(*pick);
+                                            }
+                                            if r.double_clicked() {
+                                                selected = Some(*pick);
+                                                action = Some("edit");
+                                            }
+                                        }
+                                    });
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        let label = format!("{}: {}", t!("tag-types-new"), kind.label());
+                                        if crate::settings::icon_button(ui, Icon::Plus, &label, true, false).clicked() {
+                                            add_to = Some(kind);
+                                        }
+                                    });
+                                },
+                            );
+                        }
+                    });
+                }
             });
-            ui.add_space(6.0);
+            ui.add_space(12.0);
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 let some = selected.is_some();
                 let is_type = matches!(selected, Some(Pick::Type(_)));
-                if ui.add_enabled(some, egui::Button::new(t!("tag-types-new"))).clicked() {
+                if crate::settings::button(ui, some, &t!("tag-types-new")).clicked() {
                     action = Some("new");
                 }
-                if ui.add_enabled(is_type, egui::Button::new(t!("type-duplicate"))).clicked() {
+                if crate::settings::button(ui, is_type, &t!("type-duplicate")).clicked() {
                     action = Some("duplicate");
                 }
-                if ui.add_enabled(some, egui::Button::new(t!("tag-types-edit"))).clicked() {
+                if crate::settings::button(ui, some, &t!("tag-types-edit")).clicked() {
                     action = Some("edit");
+                }
+                if let Some(pick) = selected
+                    && let Some((kind, _, name)) = list.iter().find(|(_, p, _)| *p == pick)
+                {
+                    ui.add_space(6.0);
+                    let text = format!("{} · {}", kind.label(), name);
+                    ui.label(RichText::new(text).size(12.0).color(PALETTE.text_muted));
                 }
             });
         },
@@ -591,6 +747,11 @@ pub fn show(ctx: &Context, state: &mut AppState) {
             f.secondary(t!("action-cancel"));
         },
     );
+    if let Some(kind) = add_to
+        && let Some(id) = create(state, kind)
+    {
+        selected = Some(Pick::Type(id));
+    }
     let kind_of = |state: &AppState, pick: Pick| match pick {
         Pick::Default(kind) => Some(kind),
         Pick::Type(id) => state.project().element_type(id).and_then(|t| Kind::of(&t.data)),
@@ -640,13 +801,17 @@ pub fn show(ctx: &Context, state: &mut AppState) {
 
 // --- Properties ---
 
-/// The view where a selected element's tag is adjusted: the active view
-/// when it is a floor or ceiling plan (for grids, also an elevation or a
-/// section).
-fn tag_view(state: &AppState, grid: bool) -> Option<ViewId> {
+/// The view where a selected element's tag (of `target`; `None`: a grid's
+/// bubbles) is adjusted: the active view when it is a floor or ceiling
+/// plan, an elevation or a section that tags it.
+fn tag_view(state: &AppState, target: Option<TagTarget>) -> Option<ViewId> {
     let id = state.active_view?;
     let v = state.project().view(id)?;
-    let fits = v.level().is_some() || (grid && MarkKind::of_view(&v.kind).is_some());
+    let fits = match target {
+        None => v.level().is_some() || is_projected(&v.kind),
+        Some(t) if TagTarget::opt_in(&v.kind).contains(&t) => v.tagged.contains(&t),
+        Some(t) => v.level().is_some() && t != TagTarget::Wall,
+    };
     fits.then_some(id)
 }
 
@@ -661,6 +826,11 @@ fn tag_set_of(view: ViewId, id: ElementId) -> TagSet {
 
 /// Put the tag of `id` in `view` back as the view draws it by default.
 pub fn reset_tag(state: &mut AppState, view: ViewId, id: ElementId) {
+    // An elevation's or a section's grid gets its line's own ends back too.
+    let grid = state.project().element(id).is_some_and(|e| matches!(e.kind, ElementKind::Grid(_)));
+    if grid && crate::grid_head_ui::applies(state, view) {
+        return crate::grid_head_ui::reset(state, view, id);
+    }
     tag_set(state, None, TagSet { reset: true, ..tag_set_of(view, id) });
 }
 
@@ -670,15 +840,14 @@ pub fn hide_tag(state: &mut AppState, view: ViewId, id: ElementId) {
 }
 
 /// The *Tag* section of a selected element that has a tag in the active
-/// view (a tagged element in a plan, a grid in a plan, an elevation or a
-/// section).
+/// view (in a plan, an elevation or a section).
 pub fn element_section(ui: &mut Ui, state: &mut AppState, el: &Element) {
     let grid = matches!(el.kind, ElementKind::Grid(_));
     let target = TagTarget::of(el, state.project());
     if target.is_none() && !grid {
         return;
     }
-    let Some(view) = tag_view(state, grid) else { return };
+    let Some(view) = tag_view(state, target) else { return };
     let id = el.id;
     let placement = state.project().view(view).and_then(|v| v.tags.get(&id).copied()).unwrap_or_default();
     section(ui, "element-tag", t!("section-tag"), |ui| {
@@ -728,7 +897,9 @@ pub fn element_section(ui: &mut Ui, state: &mut AppState, el: &Element) {
                 tag_set(state, None, TagSet { leader: Some(name), ..tag_set_of(view, id) });
             }
         }
-        if let ElementKind::Grid(g) = &el.kind {
+        if grid && crate::grid_head_ui::applies(state, view) {
+            crate::grid_head_ui::rows(ui, state, view, id);
+        } else if let ElementKind::Grid(g) = &el.kind {
             // The grid's own bubble ends, else its type's.
             let mut ends = g.ends;
             let mut options = vec![(None, t!("grid-ends-type"))];
@@ -755,7 +926,8 @@ pub fn element_section(ui: &mut Ui, state: &mut AppState, el: &Element) {
             tag_set(state, None, TagSet { hidden: Some(hidden), ..tag_set_of(view, id) });
         }
         crate::table::button_row(ui, |ui| {
-            if ui.add_enabled(!placement.is_default(), egui::Button::new(t!("action-reset-tag"))).clicked() {
+            let own = state.project().view(view).is_some_and(|v| v.grid_heads.contains_key(&id));
+            if ui.add_enabled(own || !placement.is_default(), egui::Button::new(t!("action-reset-tag"))).clicked() {
                 reset_tag(state, view, id);
             }
         });
@@ -782,13 +954,31 @@ fn view_type_row(
     (value != current).then_some(value)
 }
 
-/// A view's tag rows: the tag type per target of a floor or ceiling plan,
-/// the mark type of a section or an elevation.
+/// A view's tag rows: what it tags on demand, the tag type per target it
+/// tags, and the mark type of a section or an elevation.
 pub fn view_rows(ui: &mut Ui, state: &mut AppState, id: ViewId) {
     let Some(view) = state.project().view(id).cloned() else { return };
-    if view.level().is_some() {
+    let opt_in = TagTarget::opt_in(&view.kind);
+    if !opt_in.is_empty() {
+        section(ui, "view-tagged", t!("section-view-tagged"), |ui| {
+            for &target in opt_in {
+                let mut on = view.tagged.contains(&target);
+                if row(ui, &target_label(target), |ui| crate::table::checkbox(ui, &mut on)).changed() {
+                    crate::engine_edit::view(state, id, None, |v| {
+                        if on {
+                            v.tagged.insert(target);
+                        } else {
+                            v.tagged.remove(&target);
+                        }
+                    });
+                }
+            }
+        });
+    }
+    let targets: &[TagTarget] = if view.level().is_some() { &TagTarget::ALL } else { opt_in };
+    if !targets.is_empty() {
         section(ui, "view-tag-types", t!("section-tag-types"), |ui| {
-            for target in TagTarget::ALL {
+            for &target in targets {
                 let mut options = vec![(None, t!("tag-type-auto"))];
                 options.extend(state.project().tag_types_of(target).map(|t| (Some(t.id), t.name.clone())));
                 let current = view.tag_types.get(&target).copied();
@@ -805,18 +995,62 @@ pub fn view_rows(ui: &mut Ui, state: &mut AppState, id: ViewId) {
                     });
                 }
             }
-        });
-    }
-    if let Some(kind) = MarkKind::of_view(&view.kind)
-        && !view.is_detail()
-    {
-        section(ui, "view-mark-type", t!("section-tag-types"), |ui| {
-            let mut options = vec![(None, t!("tag-type-auto"))];
-            options.extend(state.project().mark_types_of(kind).map(|t| (Some(t.id), t.name.clone())));
-            let label = t!("prop-mark-type");
-            if let Some(new) = view_type_row(ui, &label, ("view-mark-type", id.0), view.mark_type, &options) {
-                crate::engine_edit::view(state, id, None, |v| v.mark_type = new);
+            // How plans mark a section or an elevation.
+            if let Some(kind) = MarkKind::of_view(&view.kind)
+                && !view.is_detail()
+            {
+                let mut options = vec![(None, t!("tag-type-auto"))];
+                options.extend(state.project().mark_types_of(kind).map(|t| (Some(t.id), t.name.clone())));
+                let label = t!("prop-mark-type");
+                if let Some(new) = view_type_row(ui, &label, ("view-mark-type", id.0), view.mark_type, &options) {
+                    crate::engine_edit::view(state, id, None, |v| v.mark_type = new);
+                }
             }
         });
     }
+}
+
+/// The icon of what a kind of tag or mark is for, on a tinted square.
+fn kind_badge(ui: &mut egui::Ui, kind: Kind) {
+    let icon = match kind {
+        Kind::Tag(TagTarget::Door) => Icon::Door,
+        Kind::Tag(TagTarget::Window) => Icon::Window,
+        Kind::Tag(TagTarget::Room) => Icon::Room,
+        Kind::Tag(TagTarget::Column) => Icon::Column,
+        Kind::Tag(TagTarget::Beam) => Icon::Beam,
+        Kind::Tag(TagTarget::Foundation) => Icon::Footing,
+        Kind::Tag(TagTarget::Pipe) => Icon::Pipe,
+        Kind::Tag(TagTarget::Conduit) => Icon::Conduit,
+        Kind::Tag(TagTarget::CableTray) => Icon::CableTray,
+        Kind::Tag(TagTarget::Wall) => Icon::Wall,
+        Kind::Mark(MarkKind::Section) => Icon::Section,
+        Kind::Mark(MarkKind::Elevation) => Icon::Elevation,
+    };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 6.0, PALETTE.accent_soft);
+    crate::icons::paint(ui.painter(), rect.shrink(6.0), icon, PALETTE.accent_text);
+}
+
+/// A type as a rounded chip: picked ones in the accent, the built-in
+/// default in muted italics.
+fn chip(ui: &mut egui::Ui, name: &str, selected: bool, default: bool) -> egui::Response {
+    let mut text = RichText::new(name).size(12.5);
+    text = if default { text.italics().color(PALETTE.text_muted) } else { text.color(PALETTE.text) };
+    if selected {
+        text = text.color(PALETTE.accent_text);
+    }
+    let galley =
+        egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), 220.0, egui::TextStyle::Body);
+    let (rect, r) = ui.allocate_exact_size(galley.size() + egui::vec2(22.0, 10.0), egui::Sense::click());
+    let (fill, stroke) = if selected {
+        (PALETTE.accent_soft, egui::Stroke::new(1.5, PALETTE.accent))
+    } else if r.hovered() {
+        (PALETTE.hover, egui::Stroke::new(1.0, PALETTE.border_strong))
+    } else {
+        (PALETTE.canvas, egui::Stroke::new(1.0, PALETTE.border))
+    };
+    ui.painter().rect(rect, rect.height() / 2.0, fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, PALETTE.text);
+    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, name));
+    r
 }

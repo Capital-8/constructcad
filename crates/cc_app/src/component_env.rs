@@ -23,8 +23,10 @@ use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 use glam::DVec2;
 use std::collections::BTreeMap;
 
-/// Scale the views are drawn at (text and dimension sizes).
+/// Scale the views open at (text and dimension sizes): 1:10.
 pub(crate) const VIEW_SCALE: u32 = 10;
+/// Scales the views can be drawn at, picked in the options bar.
+const SCALES: [u32; 8] = [1, 2, 5, 10, 20, 25, 50, 100];
 /// Pick distance, screen points.
 const PICK_PX: f32 = 6.0;
 
@@ -84,6 +86,8 @@ pub struct Env {
     cameras: BTreeMap<u8, Camera>,
     /// Text being typed in the panel's fields, until committed.
     drafts: BTreeMap<String, String>,
+    /// Scale the views are drawn at (1:`scale`): the size of their texts and dimensions.
+    pub scale: u32,
     /// A title block shows on one Sheet view instead ([`crate::title_block_env`]).
     pub sheet: Option<crate::title_block_env::SheetEditor>,
 }
@@ -103,6 +107,7 @@ impl Env {
             start_depth,
             created: false,
             cameras: BTreeMap::new(),
+            scale: VIEW_SCALE,
             drafts: BTreeMap::new(),
             sheet: None,
         }
@@ -217,9 +222,14 @@ pub(crate) fn type_ref(state: &AppState) -> Ref {
 }
 
 /// The view of the environment's component in `kind`.
+/// The scale the views are drawn at (1:10 with no environment open).
+pub(crate) fn view_scale(state: &AppState) -> u32 {
+    state.component_env.as_ref().map_or(VIEW_SCALE, |e| e.scale)
+}
+
 fn view(state: &AppState, kind: ComponentViewKind) -> Option<ComponentView> {
     let (_, def) = component(state)?;
-    Some(component_view(&def, &BTreeMap::new(), kind, VIEW_SCALE))
+    Some(component_view(&def, &BTreeMap::new(), kind, view_scale(state)))
 }
 
 // --- Picking (pure, tested) ---
@@ -340,14 +350,51 @@ fn paint_connectors(painter: &egui::Painter, view: &ComponentView, xf: &Xf, pick
     }
 }
 
-/// The dimension whose text is within `tol` of `p`.
+/// The dimension whose line or text is within `tol` of `p`.
 pub fn dimension_at(view: &ComponentView, p: DVec2, tol: f64) -> Option<usize> {
-    view.dimensions
-        .iter()
-        .map(|d| (d.text_pos.distance(p), d.index))
+    nearest_dimension(&view.dimensions, p, tol)
+}
+
+/// The equality (EQ) one of whose dimensions is within `tol` of `p`.
+pub fn equal_at(view: &ComponentView, p: DVec2, tol: f64) -> Option<usize> {
+    nearest_dimension(&view.equals, p, tol)
+}
+
+fn nearest_dimension(dims: &[cc_views::ViewDimension], p: DVec2, tol: f64) -> Option<usize> {
+    dims.iter()
+        .map(|d| (d.distance_to(p), d.index))
         .filter(|(dist, _)| *dist <= tol)
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, i)| i)
+}
+
+/// Three planes picked for an equality, in any order, as outer, middle
+/// (the one between the others where the view shows them) and outer; `None`
+/// unless they are three parallel planes of the view.
+pub fn equal_order(view: &ComponentView, picked: &[String]) -> Option<[String; 3]> {
+    let mut planes: Vec<(f64, bool, &String)> = picked
+        .iter()
+        .map(|n| {
+            let pl = view.planes.iter().find(|pl| pl.name == *n)?;
+            let vertical = (pl.b - pl.a).x.abs() < 1e-9;
+            Some((if vertical { pl.a.x } else { pl.a.y }, vertical, n))
+        })
+        .collect::<Option<_>>()?;
+    let [first, ..] = planes.as_slice() else { return None };
+    if planes.len() != 3 || planes.iter().any(|p| p.1 != first.1) {
+        return None;
+    }
+    planes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let [a, m, b] = planes.as_slice() else { return None };
+    Some([a.2.clone(), m.2.clone(), b.2.clone()])
+}
+
+/// Where the padlock of a dimension sits on screen: past the end of its text.
+fn padlock_rect(d: &cc_views::ViewDimension, xf: &Xf) -> egui::Rect {
+    let along = DVec2::from_angle(d.text_angle);
+    let at = d.text_pos + along.perp() * (d.text_height / 2.0) + along * (d.text_width / 2.0);
+    let dir = egui::vec2(along.x as f32, -along.y as f32);
+    egui::Rect::from_center_size(xf.to_screen(at) + dir * 12.0, egui::vec2(14.0, 14.0))
 }
 
 fn view_name(kind: ComponentViewKind) -> &'static str {
@@ -368,7 +415,7 @@ pub fn ribbon(ui: &mut Ui, state: &mut AppState) {
     }
     use crate::commands::UiCommand::*;
     let title = component(state).map(|(name, _)| name).unwrap_or_default();
-    ui.horizontal(|ui| {
+    crate::title_bar::row(ui, &crate::title_bar::title(state), |ui| {
         ui.label(theme::title(t!("comp-env-title", "name" => title)));
     });
     ui.add_space(4.0);
@@ -407,6 +454,22 @@ pub fn options(ui: &mut Ui, state: &mut AppState) {
         EnvTool::SheetImage { .. } => t!("tb-hint-image"),
     };
     ui.label(theme::muted(hint));
+    scale_picker(ui, state);
+}
+
+/// The scale the views are drawn at, which sizes their texts and
+/// dimensions (a small component reads better at 1:1, a large one at 1:50).
+fn scale_picker(ui: &mut Ui, state: &mut AppState) {
+    let Some(env) = state.component_env.as_mut() else { return };
+    ui.separator();
+    ui.label(t!("prop-scale"));
+    let mut scale = env.scale;
+    egui::ComboBox::from_id_salt("comp-env-scale").selected_text(format!("1:{scale}")).show_ui(ui, |ui| {
+        for s in SCALES {
+            ui.selectable_value(&mut scale, s, format!("1:{s}"));
+        }
+    });
+    env.scale = scale;
 }
 
 /// The central area: the component's views in tabs.
@@ -483,9 +546,9 @@ fn canvas(ui: &mut Ui, state: &mut AppState, kind: ComponentViewKind) {
         cam = fit(&view, rect);
     }
     env.cameras.insert(key, cam);
-    let xf = Xf { screen: rect.center(), origin: cam.center, scale: cam.scale };
+    let xf = Xf { screen: rect.center(), origin: cam.center, scale: cam.scale, turn: glam::DVec2::X };
     // Text stays readable when zoomed out.
-    let px_per_mm = (cam.scale * f64::from(VIEW_SCALE) / 1000.0).max(4.5);
+    let px_per_mm = (cam.scale * f64::from(env.scale) / 1000.0).max(4.5);
     let none = Default::default();
     paint_drawing(&painter, &view.drawing, &xf, &PaintOptions { highlight: &none, px_per_mm, mono: None, only: None });
     if !view.errors.is_empty() {
@@ -508,16 +571,61 @@ fn canvas(ui: &mut Ui, state: &mut AppState, kind: ComponentViewKind) {
     if let Some(Pick::Plane(name)) = &pick {
         highlight(name, PALETTE.accent);
     }
+    let mark_dimension = |d: &cc_views::ViewDimension, color: Color32| {
+        painter.line_segment([xf.to_screen(d.line.0), xf.to_screen(d.line.1)], Stroke::new(2.0, color));
+        let along = DVec2::from_angle(d.text_angle);
+        let up = along.perp();
+        let (w, h) = (along * (d.text_width / 2.0 + 2.0 / xf.scale), up * d.text_height);
+        let base = d.text_pos;
+        let corners = [base - w, base + w, base + w + h, base - w + h].map(|p| xf.to_screen(p));
+        painter.add(egui::Shape::closed_line(corners.to_vec(), Stroke::new(1.0, color)));
+    };
     if let Some(Pick::Dimension(i)) = pick
         && let Some(d) = view.dimensions.iter().find(|d| d.index == i)
     {
-        painter.circle_stroke(xf.to_screen(d.text_pos), 10.0, Stroke::new(1.5, PALETTE.accent));
+        mark_dimension(d, PALETTE.accent);
     }
     if let Some(Pick::Equal(i)) = pick {
         for d in view.equals.iter().filter(|d| d.index == i) {
-            painter.circle_stroke(xf.to_screen(d.text_pos), 10.0, Stroke::new(1.5, PALETTE.accent));
+            mark_dimension(d, PALETTE.accent);
         }
     }
+    // Locked dimensions show a closed padlock; the picked one (not driven by
+    // a label) an open or closed one that a click toggles.
+    let picked_dim = match pick {
+        Some(Pick::Dimension(i)) => view.dimensions.iter().find(|d| d.index == i && d.label.is_none()),
+        _ => None,
+    };
+    for d in view.dimensions.iter().filter(|d| d.locked && picked_dim.is_none_or(|p| p.index != d.index)) {
+        crate::dim_edit::paint_padlock(&painter, padlock_rect(d, &xf), true, PALETTE.text_muted);
+    }
+    let mut toggle_lock = None;
+    if let Some(d) = picked_dim {
+        let rect = padlock_rect(d, &xf);
+        let hovered = resp.hover_pos().is_some_and(|p| rect.expand(2.0).contains(p));
+        let color = if hovered || d.locked { PALETTE.accent } else { PALETTE.text_muted };
+        crate::dim_edit::paint_padlock(&painter, rect, d.locked, color);
+        if hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            resp.clone().on_hover_text_at_pointer(t!("hint-comp-dim-lock"));
+            if resp.clicked_by(egui::PointerButton::Primary) {
+                toggle_lock = Some((d.index, !d.locked));
+            }
+        }
+    }
+    if let Some((index, locked)) = toggle_lock {
+        let command = cmd::ComponentDimensionSet {
+            type_ref: type_ref(state),
+            index,
+            label: None,
+            value: None,
+            place: None,
+            locked: Some(locked),
+        };
+        crate::actions::run_command(state, command);
+        return;
+    }
+    let Some(env) = state.component_env.as_mut() else { return };
     if let Some(Pick::Piece(i)) = pick
         && let Some((_, edges)) = view.pieces.iter().find(|(item, _)| *item == i)
     {
@@ -525,7 +633,16 @@ fn canvas(ui: &mut Ui, state: &mut AppState, kind: ComponentViewKind) {
             painter.line_segment([xf.to_screen(*a), xf.to_screen(*b)], Stroke::new(2.0, PALETTE.accent));
         }
     }
-    let hovered_plane = hover.and_then(|p| plane_at(&view, p, tol));
+    // In Select, a dimension or EQ under the pointer wins over the planes.
+    let selecting = env.tool == EnvTool::Select && state.sketch.is_none();
+    let hovered_dim = hover.filter(|_| selecting).and_then(|p| {
+        let equal = equal_at(&view, p, tol * 2.0).and_then(|i| view.equals.iter().find(|d| d.index == i));
+        equal.or_else(|| dimension_at(&view, p, tol * 2.0).and_then(|i| view.dimensions.iter().find(|d| d.index == i)))
+    });
+    if let Some(d) = hovered_dim {
+        mark_dimension(d, PALETTE.accent.gamma_multiply(0.5));
+    }
+    let hovered_plane = hover.and_then(|p| plane_at(&view, p, tol)).filter(|_| hovered_dim.is_none());
     if let Some(name) = &hovered_plane {
         highlight(name, PALETTE.accent.gamma_multiply(0.5));
     }
@@ -544,17 +661,10 @@ fn canvas(ui: &mut Ui, state: &mut AppState, kind: ComponentViewKind) {
     match tool {
         EnvTool::Select => {
             if clicked && let Some(p) = hover {
-                let equal = view
-                    .equals
-                    .iter()
-                    .map(|d| (d.text_pos.distance(p), d.index))
-                    .filter(|(dist, _)| *dist <= tol * 2.0)
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
-                    .map(|(_, i)| Pick::Equal(i));
                 let picked = connector_at(&view, p, tol * 2.0)
                     .map(Pick::Connector)
-                    .or(equal)
-                    .or(dimension_at(&view, p, tol * 2.0).map(Pick::Dimension))
+                    .or_else(|| equal_at(&view, p, tol * 2.0).map(Pick::Equal))
+                    .or_else(|| dimension_at(&view, p, tol * 2.0).map(Pick::Dimension))
                     .or(hovered_plane.map(Pick::Plane))
                     .or_else(|| piece_at(&view, p, tol).map(Pick::Piece));
                 if let Some(env) = state.component_env.as_mut() {
@@ -574,17 +684,20 @@ fn canvas(ui: &mut Ui, state: &mut AppState, kind: ComponentViewKind) {
                 return;
             }
             picked.push(name);
-            if let [a, middle, b] = picked.as_slice() {
-                let place = match view.planes.iter().find(|pl| pl.name == *a) {
+            if let [first, second, third] = picked.as_slice() {
+                // In any order: the plane between the others is kept halfway.
+                let [a, middle, b] =
+                    equal_order(&view, &picked).unwrap_or_else(|| [first.clone(), second.clone(), third.clone()]);
+                let place = match view.planes.iter().find(|pl| pl.name == a) {
                     Some(pl) if (pl.b - pl.a).x.abs() < 1e-9 => p.y,
                     _ => p.x,
                 };
                 let command = cmd::ComponentEqualAdd {
                     type_ref: type_ref(state),
                     view: view_name(kind).into(),
-                    a: a.clone(),
-                    middle: middle.clone(),
-                    b: b.clone(),
+                    a,
+                    middle,
+                    b,
                     place: Some(place),
                 };
                 if let Some(out) = crate::actions::run_command(state, command)
@@ -663,6 +776,7 @@ fn canvas(ui: &mut Ui, state: &mut AppState, kind: ComponentViewKind) {
                         to: name,
                         label: None,
                         place: Some(place),
+                        locked: false,
                     };
                     if let Some(out) = crate::actions::run_command(state, command)
                         && let Some(env) = state.component_env.as_mut()
@@ -678,7 +792,7 @@ fn canvas(ui: &mut Ui, state: &mut AppState, kind: ComponentViewKind) {
 }
 
 fn to_world(cam: Camera, rect: egui::Rect, p: Pos2) -> DVec2 {
-    Xf { screen: rect.center(), origin: cam.center, scale: cam.scale }.to_world(p)
+    Xf { screen: rect.center(), origin: cam.center, scale: cam.scale, turn: glam::DVec2::X }.to_world(p)
 }
 
 /// The camera that shows the whole view.
@@ -805,7 +919,10 @@ fn panel_content(ui: &mut Ui, state: &mut AppState, name: &str, def: &cc_core::C
     ui.label(theme::title(name.to_string()));
     types_row(ui, state);
     ui.add_space(6.0);
+    hosting_row(ui, state, def);
     crate::table::section(ui, "comp-env-params", t!("comp-params"), |ui| params(ui, state, def, false));
+    crate::table::section(ui, "comp-env-actions", t!("section-actions"), |ui| actions(ui, state, def));
+    nest_button(ui, state);
     let pick = state.component_env.as_ref().and_then(|e| e.pick.clone());
     match pick {
         Some(Pick::Plane(plane)) => {
@@ -897,6 +1014,7 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
         let mut rename = None;
         let mut text = None;
         let mut delete = false;
+        let mut options_open = false;
         let r = ui.horizontal(|ui| {
             let width = if title_block { 100.0 } else { 110.0 };
             rename = draft_field(ui, state, &format!("param:{}", p.name), &p.name, width);
@@ -909,9 +1027,25 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
                 Some(ui.add(crate::properties::param_value(&mut value, p.kind)))
             };
             crate::table::checkbox(ui, &mut instance).on_hover_text(t!("comp-param-instance"));
+            // How a placed component's options show it (not for a title block's fields).
+            if !title_block {
+                let id = ui.make_persistent_id(("comp-param-options", p.name.as_str()));
+                let mut open = ui.data_mut(|d| *d.get_temp_mut_or(id, false));
+                let label = t!("comp-param-options");
+                let r = ui.selectable_label(open, "⋯").on_hover_text(label.as_str());
+                r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, open, label.as_str()));
+                if r.clicked() {
+                    open = !open;
+                    ui.data_mut(|d| d.insert_temp(id, open));
+                }
+                options_open = open;
+            }
             delete = ui.small_button("×").on_hover_text(t!("action-delete")).clicked();
             r
         });
+        if options_open {
+            param_options(ui, state, p);
+        }
         let t = type_ref(state);
         if r.inner.as_ref().is_some_and(egui::Response::changed) {
             // A dragged value is one undo step per drag (merged until let go).
@@ -922,6 +1056,12 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
                 kind: None,
                 instance: None,
                 rename: None,
+                group: None,
+                hidden: None,
+                clear_range: false,
+                label: None,
+                min: None,
+                max: None,
             };
             let type_id = state.component_env.as_ref().map(|e| e.type_id.0);
             let k = crate::graphics_dialog::key(("comp-param", type_id, &p.name));
@@ -940,6 +1080,12 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
                 kind: None,
                 instance: Some(instance),
                 rename: None,
+                group: None,
+                hidden: None,
+                clear_range: false,
+                label: None,
+                min: None,
+                max: None,
             };
             crate::actions::run_command(state, command);
         }
@@ -960,6 +1106,12 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
                 kind: None,
                 instance: None,
                 rename: Some(new),
+                group: None,
+                hidden: None,
+                clear_range: false,
+                label: None,
+                min: None,
+                max: None,
             };
             crate::actions::run_command(state, command);
         }
@@ -976,6 +1128,244 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
             kind: title_block.then(|| "number".to_string()),
             instance: None,
             text: None,
+            label: None,
+            group: None,
+            hidden: None,
+            min: None,
+            max: None,
+        };
+        crate::actions::run_command(state, command);
+    }
+}
+
+/// A parameter's command with nothing set, for one change.
+fn param_set(state: &AppState, name: &str) -> cmd::ComponentParamSet {
+    cmd::ComponentParamSet {
+        type_ref: type_ref(state),
+        name: name.to_string(),
+        value: None,
+        kind: None,
+        instance: None,
+        rename: None,
+        label: None,
+        group: None,
+        hidden: None,
+        min: None,
+        max: None,
+        clear_range: false,
+    }
+}
+
+/// How a placed component's options show the parameter `p`: its kind, the
+/// label and the group it is listed under, whether it is left out, and the
+/// range its value stays in (which gives it a slider).
+fn param_options(ui: &mut Ui, state: &mut AppState, p: &cc_core::ComponentParam) {
+    use cc_core::ParamKind as K;
+    let numeric = matches!(p.kind, K::Length | K::Angle | K::Number);
+    let mut change: Option<cmd::ComponentParamSet> = None;
+    egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 2, bottom: 6 }).show(ui, |ui| {
+        // The kinds made by hand; a script's parameter keeps the kind it declared.
+        if !p.from_script && (numeric || p.kind == K::Boolean) {
+            let mut kind = p.kind;
+            crate::table::row(ui, &t!("comp-param-kind"), |ui| {
+                egui::ComboBox::from_id_salt(("comp-param-kind", p.name.as_str()))
+                    .selected_text(crate::i18n::tr(kind.key()))
+                    .show_ui(ui, |ui| {
+                        for k in [K::Length, K::Angle, K::Number, K::Boolean] {
+                            ui.selectable_value(&mut kind, k, crate::i18n::tr(k.key()));
+                        }
+                    });
+            });
+            if kind != p.kind {
+                let mut set = param_set(state, &p.name);
+                set.kind = Some(kind.name().to_string());
+                // A yes/no value is 1 or 0, and has no range.
+                if kind == K::Boolean {
+                    set.value = Some(f64::from(u8::from(p.value != 0.0)));
+                    set.clear_range = p.min.is_some() || p.max.is_some();
+                }
+                change = Some(set);
+            }
+        }
+        crate::table::row(ui, &t!("comp-param-label"), |ui| {
+            if let Some(label) = draft_field(ui, state, &format!("param-label:{}", p.name), &p.label, 150.0) {
+                let mut set = param_set(state, &p.name);
+                set.label = Some(label);
+                change = Some(set);
+            }
+        });
+        crate::table::row(ui, &t!("comp-param-group"), |ui| {
+            if let Some(group) = draft_field(ui, state, &format!("param-group:{}", p.name), &p.group, 150.0) {
+                let mut set = param_set(state, &p.name);
+                set.group = Some(group);
+                change = Some(set);
+            }
+        });
+        let mut hidden = p.hidden;
+        crate::table::row(ui, &t!("comp-param-hidden"), |ui| {
+            crate::table::checkbox(ui, &mut hidden).on_hover_text(t!("comp-param-hidden-tip"))
+        });
+        if hidden != p.hidden {
+            let mut set = param_set(state, &p.name);
+            set.hidden = Some(hidden);
+            change = Some(set);
+        }
+        if numeric {
+            let (lo, hi) = p.range();
+            let mut ranged = lo.is_some() || hi.is_some();
+            crate::table::row(ui, &t!("comp-param-range"), |ui| {
+                crate::table::checkbox(ui, &mut ranged).on_hover_text(t!("comp-param-range-tip"))
+            });
+            if ranged != (lo.is_some() || hi.is_some()) {
+                let mut set = param_set(state, &p.name);
+                if ranged {
+                    // From zero (or the value, when it is below) to the value (or one).
+                    (set.min, set.max) = (Some(p.value.min(0.0)), Some(if p.value > 0.0 { p.value } else { 1.0 }));
+                } else {
+                    set.clear_range = true;
+                }
+                change = Some(set);
+            } else if ranged {
+                let (mut min, mut max) = (lo.unwrap_or(p.value.min(0.0)), hi.unwrap_or(p.value.max(1.0)));
+                let ends = crate::table::row(ui, &t!("comp-param-ends"), |ui| {
+                    ui.horizontal(|ui| {
+                        let a = ui.add(crate::properties::param_value(&mut min, p.kind));
+                        ui.label("…");
+                        let b = ui.add(crate::properties::param_value(&mut max, p.kind));
+                        a.union(b)
+                    })
+                    .inner
+                });
+                if ends.changed() && min <= max {
+                    let mut set = param_set(state, &p.name);
+                    (set.min, set.max) = (Some(min), Some(max));
+                    let type_id = state.component_env.as_ref().map(|e| e.type_id.0);
+                    let k = crate::graphics_dialog::key(("comp-param-range", type_id, &p.name));
+                    if let Err(e) = state.session.run_merged(k, set) {
+                        state.message = e.message;
+                    }
+                }
+                if ends.drag_stopped() || ends.lost_focus() {
+                    state.session.doc.break_merge();
+                }
+            }
+        }
+    });
+    if let Some(set) = change {
+        crate::actions::run_command(state, set);
+    }
+}
+
+/// The values of an action as text, `0; 0.2; 0.4`.
+fn action_values_text(values: &[f64]) -> String {
+    values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join("; ")
+}
+
+/// The numbers of a text of values split by `;` (or spaces); `None` when a part is not a number.
+fn parse_action_values(text: &str) -> Option<Vec<f64>> {
+    text.split(|c: char| c == ';' || c.is_whitespace())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite()))
+        .collect()
+}
+
+/// The component's actions (what a click with the Interact tool does to a
+/// placed component): each with its name, the instance parameter it changes
+/// and, for a number, the values it steps through; then *Add*.
+fn actions(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDef) {
+    use cc_core::ParamKind as K;
+    use cc_engine::commands::component_script::{ComponentActionAdd, ComponentActionDelete, ComponentActionSet};
+    // The parameters an action can change: instance ones with a next value.
+    let numeric = |k: K| matches!(k, K::Length | K::Angle | K::Number);
+    let usable: Vec<&cc_core::ComponentParam> = def
+        .params
+        .iter()
+        .filter(|p| {
+            p.instance && (numeric(p.kind) || p.kind == K::Boolean || (p.kind == K::Choice && p.choices.len() >= 2))
+        })
+        .collect();
+    if usable.is_empty() {
+        ui.label(theme::muted(t!("comp-action-none")));
+        return;
+    }
+    let set = |state: &AppState, name: &str| ComponentActionSet {
+        type_ref: type_ref(state),
+        name: name.to_string(),
+        rename: None,
+        label: None,
+        param: None,
+        values: None,
+    };
+    // A parameter's starting values: from zero to its value (or to one).
+    let start = |p: &cc_core::ComponentParam| -> Vec<f64> {
+        if numeric(p.kind) { vec![0.0, if p.value != 0.0 { p.value } else { 1.0 }] } else { Vec::new() }
+    };
+    for a in &def.actions {
+        let mut change: Option<ComponentActionSet> = None;
+        let mut delete = false;
+        ui.horizontal(|ui| {
+            if let Some(name) = draft_field(ui, state, &format!("action:{}", a.name), &a.name, 100.0) {
+                let mut s = set(state, &a.name);
+                s.rename = Some(name);
+                change = Some(s);
+            }
+            let mut param = a.param.clone();
+            egui::ComboBox::from_id_salt(("comp-action-param", a.name.as_str()))
+                .selected_text(def.param(&a.param).map_or(a.param.clone(), |p| p.display().to_string()))
+                .width(90.0)
+                .show_ui(ui, |ui| {
+                    for p in &usable {
+                        ui.selectable_value(&mut param, p.name.clone(), p.display());
+                    }
+                })
+                .response
+                .on_hover_text(t!("comp-action-param"));
+            if param != a.param {
+                let mut s = set(state, &a.name);
+                // The values go with the parameter: a number needs its own, the others none.
+                s.values = usable.iter().find(|p| p.name == param).map(|p| start(p));
+                s.param = Some(param);
+                change = Some(s);
+            }
+            delete = ui.small_button("×").on_hover_text(t!("action-delete")).clicked();
+        });
+        if def.param(&a.param).is_some_and(|p| numeric(p.kind)) {
+            let current = action_values_text(&a.values);
+            crate::table::row_tip(ui, &t!("comp-action-values"), Some(&t!("comp-action-values-tip")), |ui| {
+                let typed = draft_field(ui, state, &format!("action-values:{}", a.name), &current, 150.0);
+                if let Some(text) = typed {
+                    match parse_action_values(&text) {
+                        Some(values) => {
+                            let mut s = set(state, &a.name);
+                            s.values = Some(values);
+                            change = Some(s);
+                        }
+                        None => state.message = t!("comp-action-values-tip"),
+                    }
+                }
+            });
+        }
+        if let Some(command) = change {
+            crate::actions::run_command(state, command);
+        }
+        if delete {
+            let command = ComponentActionDelete { type_ref: type_ref(state), name: a.name.clone() };
+            crate::actions::run_command(state, command);
+        }
+    }
+    if ui.button(format!("+ {}", t!("comp-env-add-action"))).clicked()
+        && let Some(p) = usable.iter().find(|p| !def.actions.iter().any(|a| a.param == p.name)).or(usable.first())
+    {
+        let name = (1..)
+            .map(|i| format!("{} {i}", t!("comp-action-name")))
+            .find(|n| !def.actions.iter().any(|a| a.name == *n))
+            .unwrap_or_default();
+        let command = ComponentActionAdd {
+            type_ref: type_ref(state),
+            name,
+            param: p.name.clone(),
+            label: None,
+            values: start(p),
         };
         crate::actions::run_command(state, command);
     }
@@ -1024,8 +1414,31 @@ fn dimension_props(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDe
         let before = value;
         let r = crate::table::row(ui, &t!("prop-value"), |ui| ui.add(crate::properties::length_drag(&mut value)));
         if r.changed() && value > 0.0 && (value - before).abs() > 1e-12 {
-            let command =
-                cmd::ComponentDimensionSet { type_ref: t.clone(), index, label: None, value: Some(value), place: None };
+            let command = cmd::ComponentDimensionSet {
+                type_ref: t.clone(),
+                index,
+                label: None,
+                value: Some(value),
+                place: None,
+                locked: None,
+            };
+            crate::actions::run_command(state, command);
+        }
+    }
+    // Locked: it keeps its distance (a labeled one is held by its parameter).
+    if d.label.is_none() {
+        let mut locked = d.locked;
+        let r = crate::table::row(ui, &t!("prop-dim-locked"), |ui| crate::table::checkbox(ui, &mut locked))
+            .on_hover_text(t!("hint-comp-dim-lock"));
+        if r.changed() {
+            let command = cmd::ComponentDimensionSet {
+                type_ref: t.clone(),
+                index,
+                label: None,
+                value: None,
+                place: None,
+                locked: Some(locked),
+            };
             crate::actions::run_command(state, command);
         }
     }
@@ -1044,8 +1457,14 @@ fn dimension_props(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDe
             });
     });
     if label != before {
-        let command =
-            cmd::ComponentDimensionSet { type_ref: t.clone(), index, label: Some(label), value: None, place: None };
+        let command = cmd::ComponentDimensionSet {
+            type_ref: t.clone(),
+            index,
+            label: Some(label),
+            value: None,
+            place: None,
+            locked: None,
+        };
         crate::actions::run_command(state, command);
     }
     // A new parameter named here labels it at once.
@@ -1054,7 +1473,14 @@ fn dimension_props(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDe
         new_label = draft_field(ui, state, &format!("dim-new:{index}"), "", 120.0)
     });
     if let Some(name) = new_label.filter(|n| !n.is_empty()) {
-        let command = cmd::ComponentDimensionSet { type_ref: t, index, label: Some(name), value: None, place: None };
+        let command = cmd::ComponentDimensionSet {
+            type_ref: t,
+            index,
+            label: Some(name),
+            value: None,
+            place: None,
+            locked: None,
+        };
         crate::actions::run_command(state, command);
     }
     if ui.button(t!("action-delete")).clicked() {
@@ -1253,6 +1679,7 @@ pub fn piece_props(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDe
         axis: None,
         angle: None,
         detail: None,
+        visible: None,
     };
     crate::table::row(ui, &t!("prop-name"), |ui| {
         set.name = draft_field(ui, state, &format!("piece-name:{index}"), &item.name, 150.0)
@@ -1289,6 +1716,10 @@ pub fn piece_props(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDe
     if in_plan != item.in_plan {
         set.in_plan = Some(in_plan);
     }
+    // The condition the piece is part of the component under (empty: always).
+    crate::table::row_tip(ui, &t!("comp-env-visible"), Some(&t!("comp-env-visible-tip")), |ui| {
+        set.visible = draft_field(ui, state, &format!("piece-visible:{index}"), &item.visible, 150.0);
+    });
     let materials: Vec<String> = state.project().materials.iter().map(|m| m.name.clone()).collect();
     let mut material = item.material.clone();
     crate::table::row(ui, &t!("col-material"), |ui| {
@@ -1364,6 +1795,7 @@ pub fn piece_props(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDe
         }
     }
     let changed = set.name.is_some()
+        || set.visible.is_some()
         || set.points.is_some()
         || set.path.is_some()
         || set.top.is_some()
@@ -1378,8 +1810,204 @@ pub fn piece_props(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDe
     if changed {
         crate::actions::run_command(state, set);
     }
+    if let S::Nested(nested) = &item.shape {
+        nested_rows(ui, state, def, index, nested);
+    }
+    array_rows(ui, state, def, index, item.array.as_deref());
     if ui.button(t!("action-delete")).clicked() {
         delete_pick(state);
+    }
+}
+
+/// A component inside this one: which, where it stands, how it is turned,
+/// and an expression for each of its numeric parameters (its own value when
+/// left empty).
+fn nested_rows(
+    ui: &mut Ui,
+    state: &mut AppState,
+    def: &cc_core::ComponentDef,
+    index: usize,
+    nested: &cc_core::NestedComponent,
+) {
+    use cc_engine::commands::component_piece::{ComponentPieceNest, ExprArg};
+    crate::table::readonly_row(ui, &t!("comp-env-nested"), nested.component.clone());
+    let mut set = ComponentPieceNest {
+        type_ref: type_ref(state),
+        component: None,
+        index: Some(index),
+        name: None,
+        x: None,
+        y: None,
+        z: None,
+        rotation: None,
+        params: Default::default(),
+    };
+    for (label, key, value, axis, slot) in [
+        ("X", "x", &nested.x, PlaneAxis::X, &mut set.x),
+        ("Y", "y", &nested.y, PlaneAxis::Y, &mut set.y),
+        ("Z", "z", &nested.z, PlaneAxis::Z, &mut set.z),
+    ] {
+        *slot = expr_row(ui, state, label, &format!("nested-{key}:{index}"), value, &planes_on(def, axis))
+            .map(ExprArg::Text);
+    }
+    set.rotation = expr_row(ui, state, &t!("comp-env-angle"), &format!("nested-angle:{index}"), &nested.rotation, &[])
+        .map(ExprArg::Text);
+    for p in nested.def.params.iter().filter(|p| !p.kind.is_text() && !p.hidden) {
+        let current = nested.params.get(&p.name).cloned().unwrap_or_default();
+        crate::table::row_tip(ui, p.display(), Some(&t!("comp-env-nested-param-tip", "value" => p.value)), |ui| {
+            if let Some(text) = draft_field(ui, state, &format!("nested-{}:{index}", p.name), &current, 130.0) {
+                set.params.insert(p.name.clone(), (!text.is_empty()).then_some(ExprArg::Text(text)));
+            }
+        });
+    }
+    let moved = [&set.x, &set.y, &set.z, &set.rotation].iter().any(|v| v.is_some());
+    if moved || !set.params.is_empty() {
+        crate::actions::run_command(state, set);
+    }
+}
+
+/// What the component is made to be placed on (not for what goes in a wall's opening).
+fn hosting_row(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDef) {
+    use cc_core::{ComponentHosting, ComponentKind as K};
+    if matches!(def.kind, K::Door | K::Window | K::Niche | K::WallOpening) || def.kind.is_2d() {
+        return;
+    }
+    let mut chosen = def.host;
+    crate::table::row_tip(ui, &t!("comp-env-hosting"), Some(&t!("comp-env-hosting-tip")), |ui| {
+        egui::ComboBox::from_id_salt("comp-env-hosting").selected_text(crate::i18n::tr(chosen.key())).show_ui(
+            ui,
+            |ui| {
+                for h in ComponentHosting::ALL {
+                    ui.selectable_value(&mut chosen, h, crate::i18n::tr(h.key()));
+                }
+            },
+        );
+    });
+    if chosen != def.host {
+        let command = cc_engine::commands::component_host::ComponentHostingSet {
+            type_ref: type_ref(state),
+            hosting: chosen.name().to_string(),
+        };
+        crate::actions::run_command(state, command);
+    }
+}
+
+/// A button listing the project's components, to put one inside this one.
+fn nest_button(ui: &mut Ui, state: &mut AppState) {
+    let Some(own) = component(state).map(|(name, _)| name) else { return };
+    let types: Vec<(ElementTypeId, String)> = state
+        .project()
+        .types
+        .values()
+        .filter_map(|t| match &t.data {
+            TypeData::Component { component, def } if *component != own && !def.kind.is_2d() => {
+                let name = if t.name == *component { t.name.clone() } else { format!("{component}: {}", t.name) };
+                Some((t.id, name))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut picked = None;
+    ui.add_enabled_ui(!types.is_empty(), |ui| {
+        ui.menu_button(format!("+ {}", t!("comp-env-nested")), |ui| {
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                for (id, name) in &types {
+                    if ui.button(name).clicked() {
+                        picked = Some(*id);
+                        ui.close();
+                    }
+                }
+            });
+        })
+        .response
+        .on_hover_text(t!("comp-env-nested-tip"));
+    });
+    if let Some(id) = picked {
+        let command = cc_engine::commands::component_piece::ComponentPieceNest {
+            type_ref: type_ref(state),
+            component: Some(cc_engine::Ref::Id(id.0)),
+            index: None,
+            name: None,
+            x: None,
+            y: None,
+            z: None,
+            rotation: None,
+            params: Default::default(),
+        };
+        if let Some(out) = crate::actions::run_command(state, command)
+            && let Some(index) = out["index"].as_u64()
+            && let Some(env) = state.component_env.as_mut()
+        {
+            env.pick = Some(Pick::Piece(index as usize));
+        }
+    }
+}
+
+/// How a piece repeats: not at all, along a line or about an axis, how many
+/// times and how far, each an expression lockable to a plane.
+fn array_rows(
+    ui: &mut Ui,
+    state: &mut AppState,
+    def: &cc_core::ComponentDef,
+    index: usize,
+    array: Option<&cc_core::component_array::PieceArray>,
+) {
+    use cc_core::component_array::{ArrayPath, PieceArray};
+    use cc_engine::commands::component_piece::ComponentPieceArray;
+    let kind = array.map_or(0, |a| match a.path {
+        ArrayPath::Linear { .. } => 1,
+        ArrayPath::Radial { .. } => 2,
+    });
+    let names = [t!("comp-env-array-none"), t!("comp-env-array-linear"), t!("comp-env-array-radial")];
+    let mut picked = kind;
+    crate::table::row_tip(ui, &t!("comp-env-array"), Some(&t!("comp-env-array-tip")), |ui| {
+        egui::ComboBox::from_id_salt("comp-env-array")
+            .selected_text(names.get(kind).cloned().unwrap_or_default())
+            .show_ui(ui, |ui| {
+                for (i, name) in names.iter().enumerate() {
+                    ui.selectable_value(&mut picked, i, name);
+                }
+            });
+    });
+    if picked != kind {
+        let (count, zero) = (array.map_or_else(|| "3".to_string(), |a| a.count.clone()), String::new);
+        let new = match picked {
+            1 => Some(ArrayPath::Linear { x: "0.2".into(), y: zero(), z: zero() }),
+            2 => Some(ArrayPath::Radial { x: zero(), y: zero(), angle: "30".into() }),
+            _ => None,
+        }
+        .map(|path| PieceArray { path, count, extent: false });
+        crate::actions::run_command(state, ComponentPieceArray::of(type_ref(state), index, new.as_ref()));
+        return;
+    }
+    let Some(mut new) = array.cloned() else { return };
+    let mut changed = false;
+    let mut field =
+        |ui: &mut Ui, state: &mut AppState, label: String, key: &str, value: &mut String, axis: Option<PlaneAxis>| {
+            let planes = axis.map(|a| planes_on(def, a)).unwrap_or_default();
+            if let Some(text) = expr_row(ui, state, &label, &format!("array-{key}:{index}"), value, &planes) {
+                *value = text;
+                changed = true;
+            }
+        };
+    field(ui, state, t!("comp-env-array-count"), "count", &mut new.count, None);
+    match &mut new.path {
+        ArrayPath::Linear { x, y, z } => {
+            field(ui, state, t!("comp-env-array-move", "axis" => "X"), "x", x, Some(PlaneAxis::X));
+            field(ui, state, t!("comp-env-array-move", "axis" => "Y"), "y", y, Some(PlaneAxis::Y));
+            field(ui, state, t!("comp-env-array-move", "axis" => "Z"), "z", z, Some(PlaneAxis::Z));
+        }
+        ArrayPath::Radial { x, y, angle } => {
+            field(ui, state, t!("comp-env-array-axis", "axis" => "X"), "x", x, Some(PlaneAxis::X));
+            field(ui, state, t!("comp-env-array-axis", "axis" => "Y"), "y", y, Some(PlaneAxis::Y));
+            field(ui, state, t!("comp-env-angle"), "angle", angle, None);
+        }
+    }
+    crate::table::row_tip(ui, &t!("comp-env-array-extent"), Some(&t!("comp-env-array-extent-tip")), |ui| {
+        changed |= crate::table::checkbox(ui, &mut new.extent).changed();
+    });
+    if changed {
+        crate::actions::run_command(state, ComponentPieceArray::of(type_ref(state), index, Some(&new)));
     }
 }
 
@@ -1400,6 +2028,27 @@ mod tests {
             .map(|t| t.id)
             .unwrap();
         (state, table)
+    }
+
+    /// #499: the three planes of an equality may be clicked in any order.
+    #[test]
+    fn equality_planes_are_ordered_by_where_they_are() {
+        let (mut state, table) = table_state();
+        open(&mut state, table);
+        add_plane(&mut state, PlaneAxis::X, 0.4);
+        add_plane(&mut state, PlaneAxis::X, -0.4);
+        add_plane(&mut state, PlaneAxis::Y, 0.2);
+        let plan = view(&state, ComponentViewKind::Plan).unwrap();
+        let names = |n: [&str; 3]| n.map(String::from).to_vec();
+        let ordered = equal_order(&plan, &names(["CenterX", "Plane1", "Plane2"]));
+        assert_eq!(ordered, Some(["Plane2", "CenterX", "Plane1"].map(String::from)));
+        assert_eq!(equal_order(&plan, &names(["Plane1", "Plane2", "Plane3"])), None);
+        // CenterX in the middle: the outer planes move to keep it halfway.
+        let [a, middle, b] = ordered.unwrap();
+        let command =
+            cmd::ComponentEqualAdd { type_ref: type_ref(&state), view: "plan".into(), a, middle, b, place: None };
+        crate::actions::run_command(&mut state, command).unwrap();
+        assert_eq!(component(&state).unwrap().1.equals.len(), 1);
     }
 
     #[test]
@@ -1485,11 +2134,23 @@ mod tests {
             to: "Plane1".into(),
             label: Some("Half".into()),
             place: Some(-0.6),
+            locked: false,
         };
         crate::actions::run_command(&mut state, command).unwrap();
         let plan = view(&state, ComponentViewKind::Plan).unwrap();
         let text = plan.dimensions[0].text_pos;
         assert_eq!(dimension_at(&plan, text + DVec2::splat(0.001), 0.01), Some(0));
+        // #499: anywhere along its line or its text picks it, not just the text's middle.
+        let (a, b) = plan.dimensions[0].line;
+        assert!((a.y + 0.6).abs() < 1e-9 && (b.y + 0.6).abs() < 1e-9, "{a} {b}");
+        assert_eq!(dimension_at(&plan, DVec2::new(0.05, -0.6 + 0.004), 0.01), Some(0));
+        assert_eq!(dimension_at(&plan, text + DVec2::new(0.07, 0.015), 0.01), Some(0));
+        assert_eq!(dimension_at(&plan, DVec2::new(0.05, -0.7), 0.01), None);
+        // #499: the views' scale sizes their texts.
+        state.component_env.as_mut().unwrap().scale = 50;
+        let big = view(&state, ComponentViewKind::Plan).unwrap();
+        assert!((big.dimensions[0].text_height - 5.0 * plan.dimensions[0].text_height).abs() < 1e-12);
+        state.component_env.as_mut().unwrap().scale = VIEW_SCALE;
         // Delete takes the selected dimension away; Cancel undoes the whole session.
         state.component_env.as_mut().unwrap().pick = Some(Pick::Dimension(0));
         delete_pick(&mut state);

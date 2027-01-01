@@ -269,6 +269,10 @@ pub fn legend(project: &Project, types: &[ElementTypeId], scale: u32) -> Drawing
             // Filtered out above: annotation types have no legend symbol.
             TypeData::Door { .. } | TypeData::Window { .. } => {}
             TypeData::Room {}
+            | TypeData::RoomSeparator {}
+            | TypeData::AreaBoundary {}
+            | TypeData::Area {}
+            | TypeData::PropertyLine {}
             | TypeData::Grid { .. }
             | TypeData::Dimension { .. }
             | TypeData::Text { .. }
@@ -276,18 +280,22 @@ pub fn legend(project: &Project, types: &[ElementTypeId], scale: u32) -> Drawing
             | TypeData::BarTag { .. }
             | TypeData::Tag { .. }
             | TypeData::ViewMark { .. }
+            | TypeData::LevelHead { .. }
             | TypeData::CadImport {}
             | TypeData::DetailLine {}
             | TypeData::FilledRegion { .. }
             | TypeData::MaskingRegion {}
+            | TypeData::RevisionCloud {}
             | TypeData::Mass { .. }
             | TypeData::Shaft {}
+            | TypeData::InteriorMarker {}
             | TypeData::SteelBuilding {}
             | TypeData::Truss {}
             | TypeData::Bracing {}
             | TypeData::Connection {}
             | TypeData::WallFraming {}
             | TypeData::Topography { .. }
+            | TypeData::Trench(_)
             | TypeData::Pad { .. } => {}
         }
         let width = plan_bounds.map_or(0.0, |(lo, hi)| hi.x - lo.x);

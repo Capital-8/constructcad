@@ -155,7 +155,7 @@ pub struct PileCapRebarCreate {
 
 /// A family's values: `None` for `false` (none), the defaults for a missing
 /// value or `true`.
-fn family<T: DeserializeOwned + Default>(value: &Option<Value>, what: &str) -> Result<Option<T>> {
+pub(super) fn family<T: DeserializeOwned + Default>(value: &Option<Value>, what: &str) -> Result<Option<T>> {
     match value {
         None | Some(Value::Bool(true)) => Ok(Some(T::default())),
         Some(Value::Bool(false)) | Some(Value::Null) => Ok(None),
@@ -166,7 +166,7 @@ fn family<T: DeserializeOwned + Default>(value: &Option<Value>, what: &str) -> R
 }
 
 /// A bar type given by reference, else the type nearest `diameter`.
-fn bar(p: &Project, r: &Option<Ref>, diameter: f64) -> Result<ElementTypeId> {
+pub(super) fn bar(p: &Project, r: &Option<Ref>, diameter: f64) -> Result<ElementTypeId> {
     match r {
         Some(r) => refs::type_of(p, Category::Rebar, Some(r)),
         None => bar_type(p, diameter),
@@ -174,7 +174,7 @@ fn bar(p: &Project, r: &Option<Ref>, diameter: f64) -> Result<ElementTypeId> {
 }
 
 /// The diameter of a bar type (1 cm when it is none).
-fn diameter(p: &Project, type_id: ElementTypeId) -> f64 {
+pub(super) fn diameter(p: &Project, type_id: ElementTypeId) -> f64 {
     match p.element_type(type_id).map(|t| &t.data) {
         Some(TypeData::Rebar { diameter, .. }) if diameter.is_finite() && *diameter > 0.0 => *diameter,
         _ => 0.01,
@@ -182,7 +182,7 @@ fn diameter(p: &Project, type_id: ElementTypeId) -> f64 {
 }
 
 /// A spacing of at least the least one.
-fn spacing(value: f64, what: &str) -> Result<f64> {
+pub(super) fn spacing(value: f64, what: &str) -> Result<f64> {
     let value = finite(value, what)?;
     if value < wall_bars::MIN_SPACING {
         return Err(EngineError::invalid(format!("{what} must be at least {}", wall_bars::MIN_SPACING)));
@@ -191,7 +191,7 @@ fn spacing(value: f64, what: &str) -> Result<f64> {
 }
 
 /// A length from 0 to `max`.
-fn length(value: f64, what: &str, max: f64) -> Result<f64> {
+pub(super) fn length(value: f64, what: &str, max: f64) -> Result<f64> {
     let value = finite(value, what)?;
     if !(0.0..=max).contains(&value) {
         return Err(EngineError::invalid(format!("{what} must be 0 to {max} m")));
@@ -200,7 +200,7 @@ fn length(value: f64, what: &str, max: f64) -> Result<f64> {
 }
 
 /// The sets to add: host, level, bar type, layout and splice.
-type Todo = Vec<(ElementId, LevelId, ElementTypeId, RebarLayout, Option<Splice>)>;
+pub(super) type Todo = Vec<(ElementId, LevelId, ElementTypeId, RebarLayout, Option<Splice>)>;
 
 impl Command for PileCapRebarCreate {
     const NAME: &'static str = "pile_cap_rebar_create";
@@ -309,7 +309,7 @@ impl Command for PileCapRebarCreate {
 }
 
 /// Add the sets of `todo`, `cover` inside their hosts' faces, in one undo step.
-fn add_sets(s: &mut Session, todo: Todo, cover: f64, partition: Option<&str>) -> Result<Vec<ElementId>> {
+pub(super) fn add_sets(s: &mut Session, todo: Todo, cover: f64, partition: Option<&str>) -> Result<Vec<ElementId>> {
     for (_, _, _, layout, _) in &todo {
         if !layout.is_valid() {
             return Err(EngineError::invalid("a value is out of range"));

@@ -2,8 +2,9 @@
 //! and the snap points of the elements a view draws, so that every element
 //! shown has them, not only those the tools know by their geometry.
 
+use cc_core::ElementId;
 use cc_core::cad::CadSnap;
-use cc_views::Drawing2D;
+use cc_views::{Drawing2D, LineStyle};
 use glam::DVec2;
 
 /// Which object snaps are on. Rounding free points to the zoom's increment
@@ -185,34 +186,43 @@ const SMOOTH_DEG: f64 = 30.0;
 /// How close two line ends are to be the same point (drawing units).
 const SAME: f64 = 1e-6;
 
+/// Which lines of a drawing to snap to, by their style and element.
+pub type Keep<'a> = &'a dyn Fn(LineStyle, ElementId) -> bool;
+
+/// Whether the line of `element` coming from `from` carries on smoothly past its end `at`.
+fn smooth(drawing: &Drawing2D, keep: Keep, element: ElementId, at: DVec2, from: DVec2) -> bool {
+    let along = (at - from).normalize_or_zero();
+    drawing.lines_near_where(at, SAME, keep).into_iter().any(|(c, d, other)| {
+        let next = if c.distance(at) <= SAME {
+            d
+        } else if d.distance(at) <= SAME {
+            c
+        } else {
+            return false;
+        };
+        let onward = (next - at).normalize_or_zero();
+        other == element && next.distance(from) > SAME && along.dot(onward) > SMOOTH_DEG.to_radians().cos()
+    })
+}
+
 /// Snap features of the elements `drawing` shows near `raw`: the lines
 /// passing within `r`, their ends where they are corners and their
 /// midpoints. See [`Drawing2D::lines_near`] for what is left out.
 pub fn drawing_snap(drawing: &Drawing2D, raw: DVec2, r: f64, out: &mut CadSnap) {
+    drawing_snap_where(drawing, raw, r, &|_, _| true, out);
+}
+
+/// [`drawing_snap`] of the lines `keep` accepts.
+pub fn drawing_snap_where(drawing: &Drawing2D, raw: DVec2, r: f64, keep: Keep, out: &mut CadSnap) {
     if !(raw.is_finite() && r.is_finite() && r > 0.0) {
         return;
     }
-    for (a, b, element) in drawing.lines_near(raw, r) {
+    for (a, b, element) in drawing.lines_near_where(raw, r, keep) {
         if !(a.is_finite() && b.is_finite()) || a.distance(b) < SAME {
             continue;
         }
         out.lines.push((a, b));
-        // Whether the line carries on smoothly past its end `at` (coming from `from`).
-        let smooth = |at: DVec2, from: DVec2| {
-            let along = (at - from).normalize_or_zero();
-            drawing.lines_near(at, SAME).into_iter().any(|(c, d, other)| {
-                let next = if c.distance(at) <= SAME {
-                    d
-                } else if d.distance(at) <= SAME {
-                    c
-                } else {
-                    return false;
-                };
-                let onward = (next - at).normalize_or_zero();
-                other == element && next.distance(from) > SAME && along.dot(onward) > SMOOTH_DEG.to_radians().cos()
-            })
-        };
-        let (smooth_a, smooth_b) = (smooth(a, b), smooth(b, a));
+        let (smooth_a, smooth_b) = (smooth(drawing, keep, element, a, b), smooth(drawing, keep, element, b, a));
         if a.distance(raw) <= r && !smooth_a {
             out.ends.push(a);
         }
@@ -226,11 +236,38 @@ pub fn drawing_snap(drawing: &Drawing2D, raw: DVec2, r: f64, out: &mut CadSnap) 
     }
 }
 
+/// The point to measure to on a side shorter than `short` through `p`, in
+/// place of its middle or any other point of it (issue #791): that side is
+/// the thickness of a board or a wall, and its middle the axis, which is no
+/// face. Square to the side from `anchor` when that falls on it (the length
+/// of a board from end to end), else the corner nearest to `raw`.
+pub fn short_side_point(
+    drawing: &Drawing2D,
+    p: DVec2,
+    raw: DVec2,
+    anchor: Option<DVec2>,
+    short: f64,
+    keep: Keep,
+) -> Option<DVec2> {
+    let (a, b, _) = drawing.lines_near_where(p, SAME, keep).into_iter().find(|(a, b, element)| {
+        let length = a.distance(*b);
+        length > SAME
+            && length < short
+            && !smooth(drawing, keep, *element, *a, *b)
+            && !smooth(drawing, keep, *element, *b, *a)
+    })?;
+    let along = (b - a).normalize_or_zero();
+    let square = anchor.and_then(|o| {
+        let t = (o - a).dot(along);
+        let foot = a + along * t.clamp(0.0, a.distance(b));
+        ((-SAME..=a.distance(b) + SAME).contains(&t) && foot.distance(o) > SAME).then_some(foot)
+    });
+    square.or(Some(if a.distance(raw) <= b.distance(raw) { a } else { b }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cc_core::ElementId;
-    use cc_views::LineStyle;
 
     #[test]
     fn settings_round_trip_and_new_options_default_on() {
@@ -295,5 +332,25 @@ mod tests {
         let mut joined = CadSnap::default();
         drawing_snap(&d, arc[9], 0.05, &mut joined);
         assert_eq!(joined.ends, [arc[9]]);
+    }
+
+    /// Issue #791: on the thin side of a board, measuring takes its corners,
+    /// or the point square to where the dimension starts; never its middle.
+    #[test]
+    fn the_thin_side_of_a_board_is_measured_at_its_faces() {
+        let mut d = Drawing2D::default();
+        let (w, t) = (2.0, 0.018);
+        let corners = [DVec2::ZERO, DVec2::new(w, 0.0), DVec2::new(w, t), DVec2::new(0.0, t)];
+        d.polyline(&corners, true, LineStyle::Projection, Some(ElementId(7)));
+        let mid = DVec2::new(w, t / 2.0);
+        let at = |raw: DVec2, anchor: Option<DVec2>| short_side_point(&d, mid, raw, anchor, 0.05, &|_, _| true);
+        assert_eq!(at(mid + DVec2::new(0.0, 0.001), None), Some(corners[2]));
+        assert_eq!(at(mid - DVec2::new(0.0, 0.001), None), Some(corners[1]));
+        // Its thickness, from one corner to the other.
+        assert_eq!(at(mid + DVec2::new(0.0, 0.001), Some(corners[1])), Some(corners[2]));
+        // Its length, straight along it.
+        assert_eq!(at(mid + DVec2::new(0.0, 0.001), Some(corners[0])), Some(corners[1]));
+        // A long side keeps its middle.
+        assert_eq!(short_side_point(&d, DVec2::new(1.0, 0.0), mid, None, 0.05, &|_, _| true), None);
     }
 }

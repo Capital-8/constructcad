@@ -38,7 +38,7 @@ pub enum SizeArg {
 }
 
 impl SizeArg {
-    fn size(&self) -> Result<SheetSize> {
+    pub(crate) fn size(&self) -> Result<SheetSize> {
         let size = match self {
             SizeArg::Iso(s) => SheetSize::from_name(s).ok_or_else(|| {
                 EngineError::invalid(format!(
@@ -60,7 +60,7 @@ impl SizeArg {
 }
 
 /// A title block type by id or name.
-fn title_block_type(p: &Project, r: &Ref) -> Result<ElementTypeId> {
+pub(crate) fn title_block_type(p: &Project, r: &Ref) -> Result<ElementTypeId> {
     let id = refs::element_type(p, r)?;
     if p.title_blocks().contains(&id) { Ok(id) } else { Err(EngineError::invalid("not a title block type")) }
 }
@@ -122,6 +122,10 @@ pub struct SheetSet {
     /// Issue date, `YYYY-MM-DD`; empty to clear.
     #[serde(default)]
     pub issue_date: Option<String>,
+    /// The revisions set on the sheet by hand (id, number as written or
+    /// description), besides those of the clouds in its views; `[]` clears them.
+    #[serde(default)]
+    pub revisions: Option<Vec<Ref>>,
 }
 
 impl Command for SheetSet {
@@ -142,6 +146,7 @@ impl Command for SheetSet {
             Some(d) => return Err(EngineError::invalid(format!("'{d}' is not a YYYY-MM-DD date"))),
             None => None,
         };
+        let revisions = self.revisions.as_deref().map(|r| super::revisions::revision_list(p, r)).transpose()?;
         let mut changes: Vec<(String, Option<String>)> = Vec::new();
         for (name, value) in self.fields.iter().flatten() {
             let name = name.trim();
@@ -159,8 +164,16 @@ impl Command for SheetSet {
             changes.push((name.to_string(), value));
         }
         edit(s, t!("tx-sheet-set"), |e| {
-            let Some(ViewKind::Sheet { number, size: sz, portrait, title_block: tb, fields, issue_date: date, .. }) =
-                e.view_mut(id).map(|v| &mut v.kind)
+            let Some(ViewKind::Sheet {
+                number,
+                size: sz,
+                portrait,
+                title_block: tb,
+                fields,
+                issue_date: date,
+                revisions: revs,
+                ..
+            }) = e.view_mut(id).map(|v| &mut v.kind)
             else {
                 return Err(EngineError::invalid("not a sheet"));
             };
@@ -178,6 +191,9 @@ impl Command for SheetSet {
             }
             if let Some(v) = issue_date {
                 *date = v;
+            }
+            if let Some(v) = revisions {
+                *revs = v;
             }
             for (name, value) in changes {
                 match value {
@@ -342,7 +358,7 @@ pub enum SheetPieceArg {
         #[serde(default)]
         fill: Option<[u8; 3]>,
         /// Dash pattern (detail components): solid (default), dash,
-        /// short_dash, dot or dash_dot.
+        /// short_dash, dot, dash_dot or dash_dot_dot.
         #[serde(default)]
         pattern: Option<String>,
     },
@@ -375,6 +391,13 @@ pub enum SheetPieceArg {
         /// Height, millimeters (default 2.5).
         #[serde(default)]
         size: Option<ExprArg>,
+        /// Widest a line may be, millimeters: longer ones wrap (default: no limit).
+        #[serde(default)]
+        width: Option<ExprArg>,
+        /// Tallest the wrapped text may be, millimeters, from the top of its first line: the text
+        /// is made smaller to fit. Goes with `width` (default: no limit).
+        #[serde(default)]
+        height: Option<ExprArg>,
         /// `left` (default), `center`, `right` (on the baseline) or `middle` (centered).
         #[serde(default)]
         anchor: Option<String>,
@@ -432,7 +455,7 @@ impl SheetPieceArg {
                     mirrored: *mirrored,
                 }
             }
-            SheetPieceArg::Text { x, y, text, size, anchor, rotation } => {
+            SheetPieceArg::Text { x, y, text, size, width, height, anchor, rotation } => {
                 if text.chars().count() > title_block::MAX_SHEET_TEXT {
                     return Err(EngineError::invalid(format!(
                         "a text holds at most {} characters",
@@ -459,8 +482,11 @@ impl SheetPieceArg {
                     y: y.text()?,
                     text: text.clone(),
                     size,
+                    width: opt(width)?,
+                    height: opt(height)?,
                     anchor,
                     rotation: opt(rotation)?,
+                    font: Default::default(),
                 }
             }
             SheetPieceArg::Image { x, y, width, height, image_path, image } => SheetShape::Image {
@@ -488,9 +514,10 @@ pub(crate) fn pattern_arg(code: &str) -> Result<cc_core::LinePattern> {
         "short_dash" | "hidden" => P::ShortDash,
         "dot" | "dotted" => P::Dot,
         "dash_dot" | "center" => P::DashDot,
+        "dash_dot_dot" | "boundary" => P::DashDotDot,
         other => {
             return Err(EngineError::invalid(format!(
-                "unknown pattern '{other}' (solid, dash, short_dash, dot or dash_dot)"
+                "unknown pattern '{other}' (solid, dash, short_dash, dot, dash_dot or dash_dot_dot)"
             )));
         }
     })
@@ -652,7 +679,8 @@ pub(crate) fn check_nested_in(p: &Project, component: &str, shapes: &[SheetShape
 }
 
 /// Change a 2D piece of a title block or detail component: `piece` is a merge patch over its
-/// form in `component_get` `def.sheet` (e.g. `{"Text": {"size": "4"}}`);
+/// form in `component_get` `def.sheet` (e.g. `{"Text": {"size": "4"}}`, or
+/// `{"Text": {"font": {"family": "Inter", "bold": true}}}`);
 /// an image piece's picture is replaced with `image_path` or `image`, not
 /// by the patch.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]

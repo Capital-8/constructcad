@@ -1648,7 +1648,7 @@ mod tests {
             .filter_map(|i| {
                 let (a, b) = (profile[i], profile[(i + 1) % n]);
                 let (lo, hi) = (a.0.min(b.0), a.0.max(b.0));
-                (s >= lo && s <= hi && hi - lo > 1e-12).then(|| a.1 + (b.1 - a.1) * (s - a.0) / (b.0 - a.0))
+                (s >= lo && s <= hi && hi - lo > 1e-12).then_some(a.1 + (b.1 - a.1) * (s - a.0) / (b.0 - a.0))
             })
             .collect();
         let (lo, hi) = zs.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(*z), hi.max(*z)));

@@ -82,6 +82,7 @@ fn instance_pieces<T>(
         extra,
         scripts: cc_script::shared(),
         owner: ScriptOwner { type_uid: ty.uid, element: Some(element.uid), piece: 0 },
+        depth: 0,
     };
     f(&ctx)
 }
@@ -230,6 +231,8 @@ mod tests {
             void,
             plan_only: false,
             detail: Default::default(),
+            visible: String::new(),
+            array: None,
         }
     }
 
@@ -379,7 +382,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             id
         });
@@ -467,7 +472,9 @@ mod tests {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
+            params: Default::default(),
         };
         let mut c = cc_core::Component::default();
         c.overrides.insert("width".into(), 3.0);

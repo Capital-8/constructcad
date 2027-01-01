@@ -19,12 +19,26 @@ pub struct ProjectNew {
     /// `imperial` (feet and inches, round imperial sizes).
     #[serde(default)]
     pub template: Option<String>,
+    /// Instead of `template`: the path of a template file (.cctpl, see `project_template_save`) or of a
+    /// project to start from. The new project has no file yet; that one is left as it is.
+    #[serde(default)]
+    pub file: Option<PathBuf>,
 }
 
 impl Command for ProjectNew {
     const NAME: &'static str = "project_new";
     const KIND: CommandKind = CommandKind::File;
     fn run(self, s: &mut Session) -> Result<Value> {
+        if let Some(file) = &self.file {
+            if self.template.is_some() {
+                return Err(EngineError::invalid("give template or file, not both"));
+            }
+            let (project, repairs) = super::project_template::project_from_template(file)?;
+            s.replace(Document::new(project));
+            let mut out = summary(s);
+            out["repairs"] = json!(repairs);
+            return Ok(out);
+        }
         let system = match self.template.as_deref() {
             None => MeasurementSystem::Metric,
             Some(code) => MeasurementSystem::from_code(code).ok_or_else(|| {
@@ -38,7 +52,9 @@ impl Command for ProjectNew {
 }
 
 /// Open a ConstructCraft project (.ccad), replacing the session's project.
-/// Damaged files are repaired and the number of repairs reported.
+/// Damaged files are repaired and the number of repairs reported. Fonts the
+/// project uses that this computer lacks are listed in `missing_fonts`:
+/// their texts are drawn in Inter, and the file keeps their names.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectOpen {
@@ -55,6 +71,10 @@ impl Command for ProjectOpen {
         s.replace(opened.doc);
         let mut out = summary(s);
         out["repairs"] = json!(repairs);
+        let missing = cc_views::text_fonts::missing(&s.project().text_fonts());
+        if !missing.is_empty() {
+            out["missing_fonts"] = json!(missing);
+        }
         Ok(out)
     }
 }
@@ -205,15 +225,29 @@ impl Command for ProjectInfoSet {
 }
 
 /// Undo the last edit.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
-pub struct Undo {}
+pub struct Undo {
+    /// Undo only if the last edit is this one: the `undo_step` a `macro_run`
+    /// returned. Refused when something else changed the model since, so an
+    /// agent never undoes the work of the user or of another agent.
+    #[serde(default)]
+    pub step: Option<u64>,
+}
 
 impl Command for Undo {
     const NAME: &'static str = "undo";
     const KIND: CommandKind = CommandKind::Edit;
     fn run(self, s: &mut Session) -> Result<Value> {
         let name = s.doc.undo_name().map(str::to_string);
+        if let Some(step) = self.step
+            && s.doc.undo_top_id() != Some(step)
+        {
+            return Err(EngineError::rejected(match name {
+                Some(last) => format!("nothing was undone: step {step} is not the last edit any more ({last} is)"),
+                None => format!("nothing was undone: step {step} is not in the undo history"),
+            }));
+        }
         if !s.doc.undo() {
             return Err(EngineError::rejected("nothing to undo"));
         }
@@ -255,7 +289,9 @@ impl Command for UnitsGet {
 /// returns (only the fields given change), after `preset` when given.
 /// Length units are `Millimeter`, `Centimeter`, `Meter`, `Foot`, `Inch`,
 /// `FeetInches` (`12'-6 1/2"`) and `FractionalInch`; for the last two,
-/// `decimals` is the precision, 1/2^decimals of an inch.
+/// `decimals` is the precision, 1/2^decimals of an inch, and
+/// `suppress_zero_feet` writes feet and inches under a foot without the
+/// feet (`5"` instead of `0'-5"`).
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UnitsSet {
@@ -290,11 +326,11 @@ impl Command for UnitsSet {
     }
 }
 
-/// Language of default names, messages and sheet labels (`en`, `pt-BR`, `es`, `fr`, `de`, `it`, `lo`, `pl`, `uk-UA`, `zh-TW`, `zh-CN` or `ja`).
+/// Language of default names, messages and sheet labels (`en`, `pt-BR`, `es`, `fr`, `de`, `it`, `lo`, `pl`, `uk-UA`, `ru`, `zh-TW`, `zh-CN` or `ja`).
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LanguageSet {
-    /// Language code: `en`, `pt-BR`, `es`, `fr`, `de`, `it`, `lo`, `pl`, `uk-UA`, `zh-TW`, `zh-CN` or `ja`.
+    /// Language code: `en`, `pt-BR`, `es`, `fr`, `de`, `it`, `lo`, `pl`, `uk-UA`, `ru`, `zh-TW`, `zh-CN` or `ja`.
     pub language: String,
 }
 

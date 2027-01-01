@@ -26,6 +26,22 @@ pub(crate) fn validate(def: &ComponentDef) -> Result<()> {
             return Err(EngineError::invalid(format!("parameter '{}' is repeated", p.name)));
         }
     }
+    // Actions: named, unique, each on an instance parameter it can give a next value.
+    if def.actions.len() > cc_core::component::MAX_ACTIONS {
+        return Err(EngineError::invalid("too many actions"));
+    }
+    for (i, a) in def.actions.iter().enumerate() {
+        let long = |t: &str| t.chars().count() > cc_core::component::MAX_ACTION_TEXT;
+        if a.name.trim().is_empty() || long(&a.name) || long(&a.label) {
+            return Err(EngineError::invalid("an action needs a name (64 characters at most, like its label)"));
+        }
+        if def.actions[..i].iter().any(|b| b.name == a.name) {
+            return Err(EngineError::invalid(format!("action '{}' is repeated", a.name)));
+        }
+        if let Some(problem) = a.problem(def) {
+            return Err(EngineError::invalid(problem));
+        }
+    }
     let title_block = def.kind == cc_core::ComponentKind::TitleBlock;
     let two_d = def.kind.is_2d();
     let detail = def.kind == cc_core::ComponentKind::Detail;
@@ -46,9 +62,14 @@ pub(crate) fn validate(def: &ComponentDef) -> Result<()> {
         return Err(EngineError::invalid(problem));
     }
     // Doors and windows are checked in a wall 15 cm thick, and need their opening.
-    if matches!(def.kind, cc_core::ComponentKind::Door | cc_core::ComponentKind::Window) && def.opening_size().is_none()
+    if matches!(
+        def.kind,
+        cc_core::ComponentKind::Door | cc_core::ComponentKind::Window | cc_core::ComponentKind::WallOpening
+    ) && def.opening_size().is_none()
     {
-        return Err(EngineError::invalid("a door or window needs an opening with a positive width and height"));
+        return Err(EngineError::invalid(
+            "a door, window or wall opening needs an opening with a positive width and height",
+        ));
     }
     if def.kind == cc_core::ComponentKind::Niche && (def.opening_size().is_none() || def.opening_depth().is_none()) {
         return Err(EngineError::invalid("a niche needs an opening with a positive width, height and depth"));
@@ -105,6 +126,15 @@ fn check_layer_extents(data: &TypeData) -> Result<()> {
     }
 }
 
+/// A mark type's `params` with its style's `line_style` given by code
+/// resolved (see `view_mark_type_create`).
+fn mark_patch(p: &cc_core::Project, mut patch: Value) -> Result<Value> {
+    if let Some(style) = patch.get("style") {
+        patch["style"] = super::view_marks::resolve_line_style(p, style)?;
+    }
+    Ok(patch)
+}
+
 pub(crate) fn type_out(s: &Session, id: ElementTypeId) -> Value {
     super::query::type_json(s, id).unwrap_or_else(|| json!({ "id": id.0 }))
 }
@@ -126,8 +156,25 @@ pub(crate) fn type_out(s: &Session, id: ElementTypeId) -> Value {
 /// negative runs below; within ±100 m; 0 when left out) and `height` (meters
 /// from the layer's own bottom, 0.001 to 1000, never past the wall's top;
 /// null or left out: up to the wall's top). Floors and roofs take neither.
+/// A text type takes `size` (paper mm), `symbol` (of new leaders) and `color`
+/// (`[r, g, b]`, 0–255; null: the annotation ink), and its notes follow.
+/// Every type that writes text takes `font`, `{"family": "Arial", "bold":
+/// true, "italic": false}`: the family by the name programs list it by
+/// (bundled: `Inter`, `IBM Plex Sans`, `IBM Plex Sans Condensed`, `Liberation
+/// Sans`, `Architects Daughter`, `Source Serif 4`, `IBM Plex Mono`; else one
+/// installed); `{"family": ""}` goes back to the default font, which has no
+/// bold or italic. It is in `params` of text, level mark and bar tag types
+/// and in `style` of dimension, tag, grid, view mark and level head types.
+/// A dimension type's `style` takes `color` (its lines and marks) and
+/// `text_color` (its text), each `[r, g, b]` or null for the annotation ink.
+/// A view mark type's `style` takes what `view_mark_type_create` does, its
+/// `line_style` by code or name.
 /// Changing a component's definition updates every type of that component,
 /// each keeping its own parameter values.
+/// A wall (not curtain), floor, ceiling or roof type takes `coarse_fill`:
+/// how its cut is filled at the coarse detail level, where its layers are
+/// not drawn (plans and sections); `{"pattern": "none"}` brings back the
+/// neutral poche.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TypeSet {
@@ -146,6 +193,55 @@ pub struct TypeSet {
     /// order, so the component's other types keep their values.
     #[serde(default)]
     pub renames: Vec<[String; 2]>,
+    /// The fill of the cut at the coarse detail level (layered types only):
+    /// `pattern` (a built-in code or a project fill pattern's name; `none`
+    /// clears it), `color` and `background` (`[r, g, b]`, 0–255).
+    #[serde(default)]
+    pub coarse_fill: Option<CoarseFill>,
+    /// Values of project parameters to change, by parameter name or id
+    /// (`null` removes a value; see `parameters_list`): text, a whole number,
+    /// a number (meters, m², m³ or degrees for measures) or true/false.
+    #[serde(default)]
+    pub parameters: Option<serde_json::Map<String, Value>>,
+}
+
+/// How the cut of a layered type is filled at the coarse detail level.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoarseFill {
+    /// The pattern: a built-in code (`solid`, `diagonal`, `crosshatch`,
+    /// `brick`, `concrete`…) or a project fill pattern's name; `none` clears
+    /// the coarse fill (the neutral poche). Left out: unchanged.
+    #[serde(default)]
+    pub pattern: Option<String>,
+    /// The pattern's color, `[r, g, b]` (0–255); for `solid`, the region's
+    /// color. Left out: unchanged.
+    #[serde(default)]
+    pub color: Option<[u8; 3]>,
+    /// A solid color under the pattern's lines, `[r, g, b]` (0–255). Left
+    /// out: unchanged; with no background the lines are drawn over white.
+    #[serde(default)]
+    pub background: Option<[u8; 3]>,
+}
+
+/// `fill` changed as `arg` says.
+fn coarse_fill(p: &cc_core::Project, mut fill: cc_core::PatternFill, arg: &CoarseFill) -> Result<cc_core::PatternFill> {
+    use cc_core::Pattern;
+    if let Some(code) = &arg.pattern {
+        let pattern = super::fill_patterns::pattern_arg(p, code)?;
+        if pattern == Pattern::None {
+            return Ok(cc_core::PatternFill::default());
+        }
+        fill.foreground = pattern;
+    }
+    if let Some(c) = arg.color {
+        fill.foreground_color = c;
+    }
+    if let Some(c) = arg.background {
+        fill.background = Pattern::Solid;
+        fill.background_color = c;
+    }
+    Ok(fill)
 }
 
 impl Command for TypeSet {
@@ -161,6 +257,10 @@ impl Command for TypeSet {
             return Err(EngineError::invalid(format!("the name '{name}' is empty or already used")));
         }
         let params = self.params.as_ref().map(|patch| profile_patch(p, &ty.data, patch)).transpose()?;
+        let params = match (params, &ty.data) {
+            (Some(patch), TypeData::ViewMark { .. }) => Some(mark_patch(p, patch)?),
+            (params, _) => params,
+        };
         let params = params.map(|patch| super::pipes::pipe_patch(p, &ty.data, patch)).transpose()?;
         let mut data = params.as_ref().map(|patch| patch_variant(&ty.data, patch)).transpose()?;
         // A pipe type's size must be a row of its series (checked before the
@@ -168,6 +268,12 @@ impl Command for TypeSet {
         if let Some(d) = &data {
             super::pipes::check_size(p, d)?;
             check_layer_extents(d)?;
+            if let TypeData::Trench(spec) = d {
+                super::trench::check_spec(spec)?;
+            }
+            if let TypeData::ViewMark { style, .. } = d {
+                super::view_marks::check_style(p, style)?;
+            }
         }
         // A new roof covering brings the framing it usually lies on, if none was chosen.
         if let (
@@ -183,7 +289,33 @@ impl Command for TypeSet {
         if data.as_ref().is_some_and(|d| std::mem::discriminant(d) != std::mem::discriminant(&ty.data)) {
             return Err(EngineError::invalid("params cannot change the type's category"));
         }
-        let info = self.info.as_ref().map(|patch| patch_value(&ty.info, patch)).transpose()?;
+        if self.info.as_ref().and_then(Value::as_object).is_some_and(|o| o.contains_key("params")) {
+            return Err(EngineError::invalid("set project parameters with `parameters`, not in `info`"));
+        }
+        let mut info = self.info.as_ref().map(|patch| patch_value(&ty.info, patch)).transpose()?;
+        if let Some(patch) = &self.parameters {
+            let mut i = info.unwrap_or_else(|| ty.info.clone());
+            i.params = super::parameters::patch_values(p, ty.category(), true, &ty.info.params, patch)?;
+            info = Some(i);
+        }
+        if let Some(arg) = &self.coarse_fill {
+            let probe = ElementType { data: data.clone().unwrap_or_else(|| ty.data.clone()), ..ty.clone() };
+            if !probe.takes_coarse_fill() {
+                return Err(EngineError::invalid(
+                    "coarse_fill applies to wall (not curtain wall), floor, ceiling and roof types",
+                ));
+            }
+            let mut i = info.unwrap_or_else(|| ty.info.clone());
+            i.coarse_fill = coarse_fill(p, i.coarse_fill, arg)?;
+            info = Some(i);
+        }
+        // A coarse fill's patterns must be the project's.
+        if let Some(i) = &info {
+            let fill = i.coarse_fill;
+            if !p.has_pattern(fill.foreground) || !p.has_pattern(fill.background) {
+                return Err(EngineError::invalid("coarse_fill: unknown fill pattern"));
+            }
+        }
         // A new component definition goes to every type of the component.
         let mut siblings = Vec::new();
         if let (
@@ -379,7 +511,9 @@ impl Command for TypeDelete {
 /// `plan_only: true` is a plan symbol (a door's swing), drawn in plans and
 /// not a solid. A `kind` of
 /// `Door` or `Window` with an `opening` {width, height, sill, own_symbol,
-/// operation, door_operation} (expressions, then a window's `operation`:
+/// own_swing, operation, door_operation} (expressions, then `own_symbol:
+/// true` for plans that draw its `in_plan` pieces instead of the usual
+/// symbol, with the swing arcs too with `own_swing: true`, a window's `operation`:
 /// `Fixed`, `SideHungLeft`, `SideHungRight` or `DoubleSideHung`, drawn as
 /// swings in plans and written as IFC panel properties, and a door's
 /// `door_operation`: `SingleSwingLeft` (default), `SingleSwingRight` or
@@ -440,6 +574,8 @@ pub fn starter_def(kind: ComponentKind) -> Option<ComponentDef> {
         void: false,
         plan_only: false,
         detail: Default::default(),
+        visible: String::new(),
+        array: None,
     };
     // A box standing on the origin, centered in plan.
     let boxed = |[w, d, h]: [&str; 3]| ComponentShape::Box {
@@ -488,6 +624,7 @@ pub fn starter_def(kind: ComponentKind) -> Option<ComponentDef> {
         ComponentKind::Door => cc_core::openings::door_def(&names(), 0.8, 2.1, ""),
         ComponentKind::Window => cc_core::openings::window_def(&names(), 1.2, 1.2, 1.0, ""),
         ComponentKind::Niche => cc_core::openings::niche_def(&names(), (0.6, 0.6, 0.1, 0.9)),
+        ComponentKind::WallOpening => cc_core::openings::wall_opening_def(&names(), (0.9, 2.1, 0.0)),
         ComponentKind::TitleBlock | ComponentKind::Detail => return None,
     })
 }

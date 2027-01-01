@@ -61,12 +61,18 @@ pub struct Listed {
     pub name: String,
     pub version: String,
     pub description: String,
+    /// How to use it (the manifest's `usage`, in the current language).
+    pub usage: String,
     pub authors: Vec<String>,
     pub license: String,
     pub homepage: String,
     pub asks_files: bool,
     /// It asks for the `tools` permission.
     pub asks_tools: bool,
+    /// It asks for the `network` permission (api 3).
+    pub asks_network: bool,
+    /// The HTTPS hosts declared in `allowed_hosts`.
+    pub allowed_hosts: Vec<String>,
     /// Its external programs, with the paths chosen for them.
     pub tools: Vec<Tool>,
     /// For each tool, a program of its name found on `PATH` (offered, never
@@ -98,6 +104,7 @@ pub struct RibbonButton {
 /// Import groups.
 #[derive(Debug, Clone)]
 pub struct FileEntry {
+    pub plugin_id: String,
     /// The plugin's name, in the current language (the tooltip).
     pub plugin: String,
     pub action: cc_plugins::FileAction,
@@ -157,6 +164,8 @@ pub struct Plugins {
     loaded_from: Option<(Option<PathBuf>, Option<PathBuf>)>,
     /// The loaded plugins' ribbon buttons, in load order then manifest order.
     pub buttons: Vec<RibbonButton>,
+    /// The loaded plugins' Component Library catalog sources (api 3).
+    pub catalogs: Vec<cc_plugins::Catalog>,
     /// The loaded plugins' exporters and importers, in load order then
     /// manifest order.
     pub exporters: Vec<FileEntry>,
@@ -220,13 +229,13 @@ fn listed_item(
                 .unwrap_or_default();
             // A plugin turned off is not loaded: its own text is
             // looked up in its locales here.
-            let (name, description) = match loaded {
-                Some(p) => (p.display_name(), p.display_description()),
+            let (name, description, usage) = match loaded {
+                Some(p) => (p.display_name(), p.display_description(), p.display_usage()),
                 None if m.api >= 2 => match cc_plugins::Locales::load(&dir) {
-                    Ok(l) => (l.resolve(&m.name), l.resolve(&m.description)),
-                    Err(_) => (m.name.clone(), m.description.clone()),
+                    Ok(l) => (l.resolve(&m.name), l.resolve(&m.description), l.resolve(&m.usage)),
+                    Err(_) => (m.name.clone(), m.description.clone(), m.usage.clone()),
                 },
-                None => (m.name.clone(), m.description.clone()),
+                None => (m.name.clone(), m.description.clone(), m.usage.clone()),
             };
             // Read from the manifest, so a plugin turned off has them too.
             let tools = cc_plugins::plugin::tools_schema(&dir, folder).map(|(_, t)| t).unwrap_or_default();
@@ -234,6 +243,8 @@ fn listed_item(
             Listed {
                 asks_files: m.requested().files,
                 asks_tools: m.requested().tools,
+                asks_network: m.requested().network,
+                allowed_hosts: m.allowed_hosts,
                 tools,
                 suggestions,
                 has_settings: !m.settings.is_empty(),
@@ -241,6 +252,7 @@ fn listed_item(
                 name,
                 version: m.version,
                 description,
+                usage,
                 authors: m.authors,
                 license: m.license,
                 homepage: m.homepage,
@@ -255,11 +267,14 @@ fn listed_item(
             name: dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             version: String::new(),
             description: String::new(),
+            usage: String::new(),
             authors: Vec::new(),
             license: String::new(),
             homepage: String::new(),
             asks_files: false,
             asks_tools: false,
+            asks_network: false,
+            allowed_hosts: Vec::new(),
             tools: Vec::new(),
             suggestions: Vec::new(),
             has_settings: false,
@@ -296,8 +311,13 @@ pub fn load(state: &mut AppState) {
     let off = state.prefs.plugins_off.clone();
     let files = state.prefs.plugins_files.clone();
     let tools = state.prefs.plugins_tools.clone();
+    let network = state.prefs.plugins_network.clone();
     let grant = |m: &cc_plugins::Manifest| {
-        (!off.contains(&m.id)).then(|| Permissions { files: files.contains(&m.id), tools: tools.contains(&m.id) })
+        (!off.contains(&m.id)).then(|| Permissions {
+            files: files.contains(&m.id),
+            tools: tools.contains(&m.id),
+            network: network.contains(&m.id),
+        })
     };
     let mut errors = Vec::new();
     // The ids of the development folder, also of those that fail to load.
@@ -352,7 +372,7 @@ pub fn load(state: &mut AppState) {
             }
         }
         let name = plugin.display_name();
-        let entry = |action| FileEntry { plugin: name.clone(), action };
+        let entry = |action| FileEntry { plugin_id: plugin.manifest.id.clone(), plugin: name.clone(), action };
         exporters.extend(plugin.exporters().into_iter().map(entry));
         importers.extend(plugin.importers().into_iter().map(entry));
         for button in plugin.buttons() {
@@ -364,6 +384,10 @@ pub fn load(state: &mut AppState) {
             });
         }
     }
+    if let Some(cache) = crate::recovery::data_dir().map(|d| d.join("plugin-cache")) {
+        host.set_cache_dir(&cache);
+    }
+    let catalogs = host.catalogs();
     let count = host.plugins().len();
     state.plugins.console.push("", Kind::Info, t!("pcon-loaded", "count" => count));
     for (plugin, kind, text) in notes {
@@ -373,6 +397,7 @@ pub fn load(state: &mut AppState) {
     state.session.set_extension(Some(Box::new(host)));
     state.plugins.listed = listed;
     state.plugins.buttons = buttons;
+    state.plugins.catalogs = catalogs;
     state.plugins.exporters = exporters;
     state.plugins.importers = importers;
     state.plugins.titles = titles;
@@ -722,6 +747,7 @@ fn installed_tab(ui: &mut Ui, ctx: &Context, state: &mut AppState) {
     let mut remove = None;
     let mut settings_action = None;
     let mut tool_action = None;
+    let mut run = None;
     crate::dialog::two_columns(ui, [300.0, 540.0], |ui, column| {
         if column == 0 {
             name_list(ui, &rows, &mut selected, &t!("plug-none-installed"));
@@ -774,19 +800,21 @@ fn installed_tab(ui: &mut Ui, ctx: &Context, state: &mut AppState) {
             }
             ui.label(RichText::new(t!("plug-tools-hint")).size(11.5).color(PALETTE.warning));
         }
-        ui.add_space(6.0);
-        ui.label(RichText::new(t!("plug-commands")).strong());
-        if item.commands.is_empty() {
-            ui.label(theme::muted(t!("plug-no-commands")));
-        }
-        egui::ScrollArea::vertical().id_salt("plugin-commands").max_height(150.0).show(ui, |ui| {
-            for (name, description) in &item.commands {
-                ui.label(RichText::new(name).monospace().size(12.0));
-                if !description.is_empty() {
-                    ui.label(theme::muted(description).size(11.5));
+        if item.asks_network {
+            let mut network = state.prefs.plugins_network.contains(&item.id);
+            if ui.checkbox(&mut network, t!("plug-network")).changed() {
+                if network {
+                    state.prefs.plugins_network.insert(item.id.clone());
+                } else {
+                    state.prefs.plugins_network.remove(&item.id);
                 }
+                changed = true;
             }
-        });
+            let hosts = item.allowed_hosts.join(", ");
+            ui.label(theme::muted(t!("plug-network-hint", "hosts" => hosts)).size(11.5));
+        }
+        ui.add_space(6.0);
+        run = usage_section(ui, state, &item);
         // A development copy is set up and removed in its own folder.
         if item.dev {
             return;
@@ -801,6 +829,11 @@ fn installed_tab(ui: &mut Ui, ctx: &Context, state: &mut AppState) {
     state.plugins.selected = selected;
     if changed {
         load(state);
+    }
+    // The form is a dialog of its own: the Plugins window steps aside.
+    if let Some(command) = run {
+        state.plugins.open = false;
+        crate::plugin_form::open(state, &command);
     }
     match settings_action {
         Some(SettingsAction::Save) => save_settings(state),
@@ -817,6 +850,7 @@ fn installed_tab(ui: &mut Ui, ctx: &Context, state: &mut AppState) {
                 state.prefs.plugins_off.remove(&item.id);
                 state.prefs.plugins_files.remove(&item.id);
                 state.prefs.plugins_tools.remove(&item.id);
+                state.prefs.plugins_network.remove(&item.id);
                 state.plugins.selected = None;
                 Ok(t!("plug-removed", "name" => item.name.clone()))
             }
@@ -824,6 +858,82 @@ fn installed_tab(ui: &mut Ui, ctx: &Context, state: &mut AppState) {
         });
         load(state);
     }
+}
+
+/// Where a loaded plugin's command `command` is found in the ribbon: its
+/// buttons (Plugins tab), exporters (File → Export) and importers (Insert →
+/// Import), each as `tab › group › label`.
+pub fn command_places(plugins: &Plugins, plugin_id: &str, command: &str) -> Vec<String> {
+    let path = |tab: String, group: String, label: &str| format!("{tab} › {group} › {label}");
+    let buttons = plugins
+        .buttons
+        .iter()
+        .filter(|b| b.plugin_id == plugin_id && b.button.command == command)
+        .map(|b| path(t!("ribbon-plugins"), b.button.panel.clone(), &b.button.label));
+    let files = |list: &[FileEntry], tab: String, group: String| -> Vec<String> {
+        list.iter()
+            .filter(|e| e.plugin_id == plugin_id && e.action.command == command)
+            .map(|e| path(tab.clone(), group.clone(), &e.action.label))
+            .collect()
+    };
+    let exporters = files(&plugins.exporters, t!("ribbon-file"), t!("group-export"));
+    let importers = files(&plugins.importers, t!("ribbon-insert"), t!("group-import"));
+    buttons.chain(exporters).chain(importers).collect()
+}
+
+/// The *How to use* section of the selected plugin: the plugin's own
+/// `usage` text, then each command with its title, what it does, where the
+/// ribbon has it, its name for scripts and *Run*, and a note that the
+/// palette has them all. Returns the command whose *Run* was clicked.
+fn usage_section(ui: &mut Ui, state: &AppState, item: &Listed) -> Option<String> {
+    ui.label(RichText::new(t!("plug-usage")).strong());
+    if !item.usage.trim().is_empty() {
+        egui::ScrollArea::vertical().id_salt("plugin-usage").max_height(110.0).show(ui, |ui| {
+            ui.label(item.usage.trim());
+        });
+        ui.add_space(4.0);
+    }
+    if item.commands.is_empty() {
+        let text = if state.prefs.plugins_off.contains(&item.id) || item.error.is_some() {
+            t!("plug-no-commands")
+        } else {
+            t!("plug-no-commands-loaded")
+        };
+        ui.label(theme::muted(text));
+        return None;
+    }
+    let busy = busy(state);
+    let mut run = None;
+    egui::ScrollArea::vertical().id_salt("plugin-commands").max_height(260.0).show(ui, |ui| {
+        for (name, description) in &item.commands {
+            let title = state
+                .plugins
+                .command_title(name)
+                .map(str::to_string)
+                .unwrap_or_else(|| name.split_once("__").map_or(name.as_str(), |(_, c)| c).replace('_', " "));
+            ui.horizontal(|ui| {
+                let r = ui.add_enabled(!busy, egui::Button::new(t!("plug-run")).small());
+                let r = if busy { r.on_disabled_hover_text(t!("plug-reload-busy")) } else { r };
+                if r.clicked() {
+                    run = Some(name.clone());
+                }
+                ui.label(RichText::new(&title).strong());
+            });
+            ui.indent(name, |ui| {
+                if !description.is_empty() && *description != title {
+                    ui.label(theme::muted(description).size(11.5));
+                }
+                for place in command_places(&state.plugins, &item.id, name) {
+                    ui.label(RichText::new(t!("plug-where", "place" => place)).size(11.5));
+                }
+                ui.label(theme::muted(t!("plug-script-name", "name" => name.clone())).size(11.0));
+            });
+            ui.add_space(2.0);
+        }
+    });
+    let keys = crate::commands::UiCommand::CommandPalette.shortcut().unwrap_or_default();
+    ui.label(theme::muted(t!("plug-usage-palette", "keys" => keys)).size(11.5));
+    run
 }
 
 /// The *External programs* section of the selected plugin: for each tool its

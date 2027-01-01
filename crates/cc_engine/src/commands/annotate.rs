@@ -86,7 +86,8 @@ impl Command for DimensionCreate {
             "diameter" => DimensionKind::Diameter,
             other => return Err(EngineError::invalid(format!("unknown dimension kind '{other}'"))),
         };
-        let dim = Dimension { view: view_id, a, b, offset, kind, refs: Default::default(), locked: None };
+        let dim =
+            Dimension { view: view_id, a, b, offset, kind, refs: Default::default(), locked: None, text_only: false };
         if dim.value().is_nan() || dim.value() <= 1e-6 {
             return Err(EngineError::invalid(t!("msg-dimension-zero")));
         }
@@ -133,7 +134,7 @@ pub struct DimensionChainCreate {
 }
 
 /// Most points of a dimension chain.
-const MAX_CHAIN_POINTS: usize = 500;
+pub(crate) const MAX_CHAIN_POINTS: usize = 500;
 
 impl Command for DimensionChainCreate {
     const NAME: &'static str = "dimension_chain_create";
@@ -404,6 +405,7 @@ fn type_symbol(p: &cc_core::Project, type_id: cc_core::ElementTypeId) -> LeaderS
 /// breaks in `text` break it); with `width` (paper millimeters) it is
 /// multiline text wrapped to that width. Leaders point from the text to
 /// what it describes, each with one segment or two (with an `elbow`).
+/// The text's color is its type's (`type_set` `params.color`).
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct TextCreate {

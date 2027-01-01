@@ -52,6 +52,22 @@ pub fn guid(seed: &str, tag: &str) -> String {
     encode(fnv1a_128(&[seed.as_bytes(), tag.as_bytes()]))
 }
 
+/// The seed of a project's derived GlobalIds (see [`guid`]).
+pub fn project_seed(info: &cc_core::ProjectInfo) -> String {
+    if info.uid.is_nil() { format!("{}\u{1f}{}", info.number, info.name) } else { info.uid.to_string() }
+}
+
+/// The GlobalId an IFC export gives element `id` (`None` if there is no
+/// such element): its persistent id, or one derived from the project.
+pub fn element_guid(project: &cc_core::Project, id: cc_core::ElementId) -> Option<String> {
+    let e = project.element(id)?;
+    Some(if e.uid.is_nil() {
+        guid(&project_seed(&project.info), &format!("element-{}", e.id))
+    } else {
+        encode(e.uid.0)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,7 +8,7 @@ use crate::{actions, canvas, dialogs, ribbon, schedule_ui, sheet, t, theme, view
 use cc_core::{Document, Project, ViewCategory, ViewId};
 use egui::{Event, Key, Modifiers, Ui, WidgetText};
 use egui_dock::tab_viewer::OnCloseResponse;
-use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
+use egui_dock::{DockArea, DockState, NodeIndex, Surface, SurfaceIndex, TabViewer, Tree};
 
 /// Command-line options.
 #[derive(Debug, Default, Clone)]
@@ -32,6 +32,8 @@ pub struct ConstructApp {
     look: crate::preferences::Look,
     /// The window title last sent (see [`set_title`]).
     title: String,
+    /// The live link for AI agents (`ccad mcp`).
+    live: crate::live_link::Link,
 }
 
 /// Set the window title when it changed. Every viewport command asks egui
@@ -111,7 +113,8 @@ impl ConstructApp {
         let dock = if named.is_empty() { initial_dock(state.project()) } else { named_dock(&named) };
         let dock_generation = state.generation;
         let recovery = crate::recovery::Recovery::new(crate::recovery::folder());
-        Self { state, dock, dock_generation, recovery, look, title: String::new() }
+        let live = crate::live_link::Link::default();
+        Self { state, dock, dock_generation, recovery, look, title: String::new(), live }
     }
 }
 
@@ -145,11 +148,20 @@ fn named_dock(views: &[ViewId]) -> DockState<ViewId> {
     dock
 }
 
-/// Active tab of the focused leaf, if any.
+/// Active tab of the focused leaf, if any. egui_dock's focus lookups panic
+/// when the focused surface has no tree, so the main surface always gets
+/// one back; and when the focus was left on a surface emptied by a drag (the
+/// only tab dragged into a floating window, #485), the first tab's leaf
+/// takes it.
 fn active_tab(dock: &mut DockState<ViewId>) -> Option<ViewId> {
-    // With no tabs left the main surface has no tree, and egui_dock's focus
-    // lookups panic on it, so only ask when a tab exists.
-    dock.iter_all_tabs().next()?;
+    if let Some(main @ Surface::Empty) = dock.get_surface_mut(SurfaceIndex::main()) {
+        *main = Surface::Main(Tree::new(Vec::new()));
+    }
+    if let Some((_, tab)) = dock.find_active_focused() {
+        return Some(*tab);
+    }
+    let first = dock.iter_all_tabs().next()?.0;
+    dock.set_focused_node_and_surface(first.node_path());
     dock.find_active_focused().map(|(_, tab)| *tab)
 }
 
@@ -229,7 +241,7 @@ impl ConstructApp {
     }
 }
 
-/// The keyboard shortcuts of the app: Ctrl ones, plain keys and two-letter tool keys.
+/// The keyboard shortcuts of the app: Ctrl ones, plain keys and the tools' typed keys.
 pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
     let cmd = |i: &mut egui::InputState, k| i.consume_key(Modifiers::COMMAND, k);
     let cmd_shift = |i: &mut egui::InputState, k| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, k);
@@ -301,7 +313,7 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
     if space && state.tool == Tool::Select && state.selection.is_empty() && crate::section_mark::flip(state) {
         // The selected section mark was flipped.
     } else if space && state.tool == Tool::Select {
-        // Turns components and columns, flips doors, windows and walls (the status bar says which).
+        // Turns components, columns, stairs and ramps, flips doors, windows and walls (the status bar says which).
         crate::tools::rotate_selection(state);
     }
     // An open sketch has its own picks and selection.
@@ -310,7 +322,9 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
             crate::sketch_mode::escape(state);
         }
         if let Some(s) = state.sketch.as_mut() {
-            if delete {
+            // Backspace deletes too while no curve is being drawn: a Mac
+            // keyboard has no Delete key (issue #581).
+            if delete || (backspace && s.picks.is_empty()) {
                 s.delete_selected();
             }
             // Lengths typed after the first point (issue #179).
@@ -333,55 +347,29 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
         if escape {
             crate::component_env::escape(state);
         }
-        if delete {
+        if delete || backspace {
             crate::component_env::delete_pick(state);
         }
         return;
     }
     if escape {
-        if !state.typed.is_empty() || state.typed.angle_active {
-            state.typed.clear();
-        } else if crate::detail_ui::escape(state) {
-            // The curve being drawn was dropped; the tool stays.
-        } else if crate::tools::spline_wall_escape(state) {
-            // The spline wall being drawn was ended where it was.
-        } else if crate::modify::roof_join_escape(state) {
-            // Join Roof is back at its first pick.
-        } else if !state.interaction.is_idle() {
-            state.interaction = Default::default();
-        } else if state.tool != Tool::Select {
-            state.set_tool(Tool::Select);
-        } else {
-            state.selection.clear();
-            state.sheet_selection = None;
-            state.section_selection = None;
-        }
-        state.key_buffer.clear();
-    }
-    if delete {
-        match state.sheet_selection {
-            Some((sheet, index)) if state.active_view == Some(sheet) => actions::remove_viewport(state, sheet, index),
-            _ if state.selection.is_empty() && state.section_selection.is_some() => {
-                if let Some(view) = state.section_selection.take() {
-                    actions::run_command(
-                        state,
-                        cc_engine::commands::views::ViewDelete { view: cc_engine::Ref::Id(view.0) },
-                    );
-                }
-            }
-            _ => state.delete_selection(),
-        }
+        escape_step(state);
     }
     // The tools that take a typed length, and the detail line being drawn (issue #159).
     let typing_length = state.typing_segment() || crate::detail_ui::typing(state);
     let two_lengths = state.typing_two_lengths();
-    // Backspace edits a typed length, or else steps a chain back one segment.
-    if backspace {
-        if typing_length && !crate::detail_ui::typed_target(state).is_empty() {
+    // Backspace edits a typed length, or else steps a chain back one segment,
+    // or else, in the Select tool, deletes like Delete: a Mac keyboard has no
+    // Delete key (issue #581).
+    let backspace_deletes = backspace
+        && if typing_length && !crate::detail_ui::typed_target(state).is_empty() {
             crate::detail_ui::typed_target(state).pop();
+            false
         } else {
-            crate::tools::chain_back(state);
-        }
+            !crate::tools::chain_back(state) && state.tool == Tool::Select && state.interaction.points.is_empty()
+        };
+    if delete || backspace_deletes {
+        delete_picked(state);
     }
     for event in &events {
         match event {
@@ -393,25 +381,70 @@ pub(crate) fn shortcuts(ctx: &egui::Context, state: &mut AppState) {
             _ => {}
         }
     }
+    let now = ctx.input(|i| i.time);
+    if let Some(command) = state.key_sequence.due(now) {
+        run_typed(state, ctx, command);
+    }
+    // The keys come from the command table, as the tooltips show them.
+    let table = crate::commands::UiCommand::typed_keys();
+    // The text of a key that ran a shortcut with Shift.
+    let mut used = false;
     for event in events {
+        if let Some(key) = crate::key_sequence::shift_key(&event)
+            && !(typing_length && key.is_ascii_digit())
+        {
+            let keys = format!("{}{key}", crate::key_sequence::SHIFT);
+            used = false;
+            if let Some((_, command)) = table.iter().find(|(k, _)| *k == keys) {
+                state.key_sequence.clear();
+                run_typed(state, ctx, *command);
+                used = true;
+            }
+            continue;
+        }
         let Event::Text(text) = event else { continue };
+        if std::mem::take(&mut used) {
+            continue;
+        }
         for ch in text.chars() {
             if typing_length && crate::detail_ui::typed_target(state).type_char(ch, two_lengths) {
                 continue;
             }
-            if !ch.is_ascii_alphabetic() {
-                continue;
-            }
-            state.key_buffer.push(ch.to_ascii_uppercase());
-            if state.key_buffer.len() > 2 {
-                state.key_buffer.remove(0);
-            }
-            // Two-letter shortcuts come from the command table, as the tooltips show them.
-            if let Some(command) = crate::commands::UiCommand::from_keys(&state.key_buffer) {
-                crate::commands::invoke(state, ctx, command);
-                state.key_buffer.clear();
+            for command in state.key_sequence.push(ch, now, &table) {
+                run_typed(state, ctx, command);
             }
         }
+    }
+    if let Some(wait) = state.key_sequence.waits(now) {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+    }
+}
+
+/// Run the command of typed keys. Keys given to Delete delete what the
+/// Delete key does.
+fn run_typed(state: &mut AppState, ctx: &egui::Context, command: crate::commands::UiCommand) {
+    let picked = state.sheet_selection.is_some() || state.section_selection.is_some();
+    if command == crate::commands::UiCommand::Delete && picked {
+        delete_picked(state);
+    } else {
+        crate::commands::invoke(state, ctx, command);
+    }
+}
+
+/// What the Delete key deletes: the selected viewport of the open sheet, the
+/// selected section mark, or else the selection.
+fn delete_picked(state: &mut AppState) {
+    match state.sheet_selection {
+        Some((sheet, index)) if state.active_view == Some(sheet) => actions::remove_viewport(state, sheet, index),
+        _ if state.selection.is_empty() && state.section_selection.is_some() => {
+            if let Some(view) = state.section_selection.take() {
+                actions::run_command(
+                    state,
+                    cc_engine::commands::views::ViewDelete { view: cc_engine::Ref::Id(view.0) },
+                );
+            }
+        }
+        _ => state.delete_selection(),
     }
 }
 
@@ -501,6 +534,8 @@ impl ConstructApp {
         self.recovery.tick(&self.state);
         self.state.updates.poll();
         crate::jobs::poll(&mut self.state);
+        self.live.follow(&ctx, self.state.prefs.live_link);
+        self.live.poll(&ctx, &mut self.state);
         self.state.follow_selection();
         self.state.hint.begin_frame();
         if !self.state.textures_to_free.is_empty()
@@ -523,13 +558,7 @@ impl ConstructApp {
         self.handle_close(&ctx);
         self.sync_dock();
 
-        let title = if self.state.project_open {
-            let dirty = if self.state.session.doc.is_dirty() { " *" } else { "" };
-            format!("ConstructCraft — {}{dirty}", self.state.project().info.name)
-        } else {
-            "ConstructCraft".to_string()
-        };
-        set_title(&ctx, &mut self.title, title);
+        set_title(&ctx, &mut self.title, crate::title_bar::title(&self.state));
 
         if self.state.show_home {
             crate::home::show(ui, &mut self.state);
@@ -546,7 +575,7 @@ impl ConstructApp {
         egui::Panel::top("ribbon").frame(bar(PALETTE.panel, 6).stroke(egui::Stroke::new(1.0, PALETTE.border))).show(
             ui,
             |ui| {
-                if state.sketch.is_some() {
+                if env && state.sketch.is_some() {
                     crate::sketch_mode::ribbon(ui, state)
                 } else if env {
                     crate::component_env::ribbon(ui, state)
@@ -631,6 +660,8 @@ impl ConstructApp {
     /// next (one more frame when that changed), and Tab presses no canvas
     /// took dropped rather than kept for a later frame.
     fn end_frame(&mut self, ctx: &egui::Context) {
+        // Last, so the window edges stay above every other widget.
+        crate::title_bar::resize_edges(ctx);
         self.state.interaction.tab.steps = 0;
         if self.state.hint.end_frame() {
             ctx.request_repaint();
@@ -712,10 +743,28 @@ pub(crate) fn sync_tabs(dock: &mut DockState<ViewId>, state: &mut AppState) {
 /// and a bar whose index is past the end draws no view at all (#431). The
 /// active tab stays active; when it was closed, the tab now at its place
 /// (or the bar's last) takes over.
-fn retain_tabs(dock: &mut DockState<ViewId>, keep: impl FnMut(&mut ViewId) -> bool) {
+///
+/// Tabs are pruned surface by surface, not with `DockState::retain_tabs`:
+/// that one turns an emptied main surface into one without a tree and
+/// shifts the indices of the windows after an emptied one, both of which
+/// leave the focus on a surface that egui_dock then panics on (#485).
+/// Emptied windows are removed with `remove_surface`, last first, which
+/// keeps the other indices and moves the focus to the main surface.
+fn retain_tabs(dock: &mut DockState<ViewId>, mut keep: impl FnMut(&mut ViewId) -> bool) {
     let active: Vec<ViewId> =
         dock.iter_leaves().filter_map(|(_, leaf)| leaf.tabs.get(leaf.active.0).copied()).collect();
-    dock.retain_tabs(keep);
+    let mut emptied = Vec::new();
+    for (index, surface) in dock.iter_surfaces_mut_indexed() {
+        if let Some(tree) = surface.node_tree_mut() {
+            tree.retain_tabs(&mut keep);
+            if tree.is_empty() && !index.is_main() {
+                emptied.push(index);
+            }
+        }
+    }
+    for index in emptied.into_iter().rev() {
+        dock.remove_surface(index);
+    }
     for (_, leaf) in dock.iter_leaves_mut() {
         let index = match leaf.tabs.iter().position(|tab| active.contains(tab)) {
             Some(kept) => kept,
@@ -723,6 +772,31 @@ fn retain_tabs(dock: &mut DockState<ViewId>, keep: impl FnMut(&mut ViewId) -> bo
         };
         leaf.active = egui_dock::TabIndex(index);
     }
+}
+
+/// What one press of Esc does outside sketches and the component
+/// environment: drop a typed value, then what the tool is drawing, then the
+/// tool (back to Select), then the selection.
+pub(crate) fn escape_step(state: &mut AppState) {
+    if !state.typed.is_empty() || state.typed.angle_active {
+        state.typed.clear();
+    } else if crate::detail_ui::escape(state) || crate::wall_draw_ui::escape(state) {
+        // The curve being drawn was dropped; the tool stays.
+    } else if crate::tools::spline_wall_escape(state) {
+        // The spline wall being drawn was ended where it was.
+    } else if crate::modify::roof_join_escape(state) {
+        // Join Roof is back at its first pick.
+    } else if !state.interaction.is_idle() {
+        state.interaction = Default::default();
+    } else if state.tool != Tool::Select {
+        state.set_tool(Tool::Select);
+    } else {
+        state.selection.clear();
+        state.sheet_selection = None;
+        state.section_selection = None;
+        state.crop_selection = None;
+    }
+    state.key_sequence.clear();
 }
 
 #[cfg(test)]
@@ -750,6 +824,17 @@ mod tests {
         assert_eq!(settle(&mut { every_frame }), None, "sending it every frame never settles");
     }
 
+    /// #498: the title names the open file, not the project's name.
+    #[test]
+    fn the_window_title_names_the_open_file() {
+        use crate::title_bar::window_title;
+        let path = std::path::Path::new("projetos/casa.ccad");
+        assert_eq!(window_title(Some(path), "Novo projeto", false), "ConstructCraft — casa.ccad");
+        assert_eq!(window_title(Some(path), "Novo projeto", true), "ConstructCraft — casa.ccad *");
+        // Not saved yet: the project's name.
+        assert_eq!(window_title(None, "Novo projeto", true), "ConstructCraft — Novo projeto *");
+    }
+
     #[test]
     fn closing_the_last_tab_leaves_no_active_view() {
         let mut dock = DockState::new(vec![ViewId(1)]);
@@ -763,6 +848,39 @@ mod tests {
         // Opening a view again recreates the tree.
         dock.push_to_focused_leaf(ViewId(2));
         assert_eq!(active_tab(&mut dock), Some(ViewId(2)));
+    }
+
+    /// Dragging the only tab out of the main area into a floating window
+    /// left the main surface without a tree but still focused, and the next
+    /// focus lookup panicked (#485). The tab in the window stays the active
+    /// view, and closing it too leaves none.
+    #[test]
+    fn dragging_the_only_tab_into_a_window_keeps_it_active() {
+        let mut state = AppState::new(cc_core::Document::new(crate::home::sample_project("casa_simples").unwrap()));
+        state.project_open = true;
+        state.show_home = false;
+        let view = *state.project().views.keys().next().unwrap();
+        let mut dock = DockState::new(vec![view]);
+        sync_tabs(&mut dock, &mut state);
+        let path = dock.find_tab(&view).unwrap();
+        dock.set_focused_node_and_surface(path.node_path());
+        dock.detach_tab(path, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0)));
+        for _ in 0..3 {
+            sync_tabs(&mut dock, &mut state);
+        }
+        assert_eq!((state.active_view, state.open_tabs), (Some(view), 1));
+        // Opening another view puts it next to the focused one.
+        let other = *state.project().views.keys().nth(1).unwrap();
+        state.open_view(other);
+        sync_tabs(&mut dock, &mut state);
+        assert_eq!((state.active_view, state.open_tabs), (Some(other), 2));
+        // Closing every tab leaves no active view and no panic.
+        state.tab_bar.close = vec![view, other];
+        sync_tabs(&mut dock, &mut state);
+        assert_eq!((state.active_view, state.open_tabs), (None, 0));
+        state.open_view(view);
+        sync_tabs(&mut dock, &mut state);
+        assert_eq!((state.active_view, state.open_tabs), (Some(view), 1));
     }
 
     /// Closing the last view closes the project and goes back to the home

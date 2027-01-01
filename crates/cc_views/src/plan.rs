@@ -1,4 +1,4 @@
-use crate::{Drawing2D, LineStyle};
+use crate::{Drawing2D, LineStyle, Prim};
 use cc_core::tag::TagSymbol;
 use cc_core::view_mark::{MarkArrow, MarkStyle};
 use cc_core::{
@@ -31,7 +31,7 @@ fn column_state(c: &Column, cut_z: f64) -> ColumnCut {
 
 /// The functions of a wall's layers, in the order of [`WallGeom::layers`]
 /// (empty when its type's layers do not match them).
-fn layer_functions(project: &Project, g: &WallGeom) -> Vec<LayerFunction> {
+pub(crate) fn layer_functions(project: &Project, g: &WallGeom) -> Vec<LayerFunction> {
     let ty = project.element(g.element).and_then(|e| project.element_type(e.type_id));
     let functions: Vec<LayerFunction> = ty.map(|t| t.layers().iter().map(|l| l.function).collect()).unwrap_or_default();
     if functions.len() == g.layers.len() { functions } else { Vec::new() }
@@ -40,7 +40,7 @@ fn layer_functions(project: &Project, g: &WallGeom) -> Vec<LayerFunction> {
 /// The subcategory of the line between layers `k` and `k + 1` (#452): the
 /// core's when either is structure, else that of the one nearer the core
 /// (nearer the middle of the wall when it has none).
-fn boundary_function(functions: &[LayerFunction], k: usize) -> Option<LayerFunction> {
+pub(crate) fn boundary_function(functions: &[LayerFunction], k: usize) -> Option<LayerFunction> {
     let (a, b) = (*functions.get(k)?, *functions.get(k + 1)?);
     if a == b || a == LayerFunction::Structure {
         return Some(a);
@@ -58,7 +58,7 @@ fn boundary_function(functions: &[LayerFunction], k: usize) -> Option<LayerFunct
 }
 
 /// A pen that only says which layer function a line belongs to.
-fn layer_pen(function: Option<LayerFunction>) -> Option<crate::Pen> {
+pub(crate) fn layer_pen(function: Option<LayerFunction>) -> Option<crate::Pen> {
     function.map(|f| crate::Pen { layer: Some(f), ..Default::default() })
 }
 
@@ -116,23 +116,25 @@ pub fn plan_of(
     scale: u32,
     drawn: (DetailLevel, VisualStyle),
 ) -> Drawing2D {
-    plan_drawing(project, geom, level, cut_height, (ceiling, structural), (scale, &BTreeMap::new()), drawn)
+    let marks = (scale, &BTreeMap::new(), &cc_core::ViewGraphics::default());
+    plan_drawing(project, geom, level, cut_height, (ceiling, structural), marks, drawn)
 }
 
 /// [`plan_of`] with the elevation markers moved by `marks` (a plan's
-/// [`cc_core::View::mark_offsets`]).
+/// [`cc_core::View::mark_offsets`]) and shown as its `graphics` say
+/// ([`cc_core::ViewGraphics::shows_mark`]).
 pub(crate) fn plan_drawing(
     project: &Project,
     geom: &ModelGeometry,
     level: LevelId,
     cut_height: f64,
     (ceiling, structural): (bool, bool),
-    (scale, marks): (u32, &BTreeMap<ViewId, DVec2>),
+    (scale, marks, graphics): (u32, &BTreeMap<ViewId, DVec2>, &cc_core::ViewGraphics),
     (detail, style): (DetailLevel, VisualStyle),
 ) -> Drawing2D {
     let shown = |e: &cc_core::Element| !structural || is_structural(e);
     let spacing = crate::cut::spacing(scale);
-    // Section lines are excluded from the model's zoom-to-fit bounds.
+    // Zoom to fit leaves the elevation and section markers out.
     let mut d = Drawing2D { fit_elements: true, ..Default::default() };
     let level_z = project.level_elevation(level);
     let cut_z = level_z + cut_height;
@@ -150,66 +152,60 @@ pub(crate) fn plan_drawing(
         false => component_pieces(project, geom, level, (cut_z, ceiling, detail), cover.as_mut()),
     };
 
+    match ceiling {
+        false => draw_floors(&mut d, project, level, cut_z),
+        true => draw_ceilings(&mut d, project, level),
+    }
     for e in project.elements.values().filter(|e| e.level == level && shown(e)) {
+        let ElementKind::Roof(r) = &e.kind else { continue };
         let id = Some(e.id);
-        match &e.kind {
-            ElementKind::Floor(f) if !ceiling => {
-                d.polyline(&f.boundary, true, LineStyle::Projection, id);
-                for o in f.all_openings() {
-                    d.polyline(o, true, LineStyle::Projection, id);
-                }
+        let joined = geom.roof_joins.get(&e.id).filter(|j| j.active());
+        // Joined to another roof, or cut by one: its outline as the joins left it
+        // (the valleys are drawn with the ridges).
+        for &(a, b) in joined.iter().flat_map(|j| &j.outline_edges) {
+            d.line(a, b, LineStyle::Projection, id);
+        }
+        if joined.is_none() {
+            d.polyline(&cc_geom::roofs::outline(r).points, true, LineStyle::Projection, id);
+        }
+        if r.overhang > 0.0 || r.edge_overhangs.iter().flatten().any(|o| *o > 0.0) {
+            d.polyline(&r.footprint, true, LineStyle::Hidden, id);
+        }
+        // Courtyards: the eaves reach over them by the overhang.
+        for hole in &r.holes {
+            if joined.is_none() {
+                d.polyline(&polygon::offset(hole, -r.overhang), true, LineStyle::Projection, id);
             }
-            ElementKind::Ceiling(c) if ceiling => {
-                d.polyline(&c.boundary, true, LineStyle::Projection, id);
-                ceiling_grid(&mut d, &c.boundary, e.id);
-                for cut in &c.cuts {
-                    d.polyline(cut, true, LineStyle::Projection, id);
-                }
+            if r.overhang > 0.0 {
+                d.polyline(hole, true, LineStyle::Hidden, id);
             }
-            ElementKind::Roof(r) => {
-                let joined = geom.roof_joins.get(&e.id).filter(|j| j.active());
-                // Joined to another roof, or cut by one: its outline as the joins left it
-                // (the valleys are drawn with the ridges).
-                for &(a, b) in joined.iter().flat_map(|j| &j.outline_edges) {
-                    d.line(a, b, LineStyle::Projection, id);
-                }
-                if joined.is_none() {
-                    d.polyline(&cc_geom::roofs::outline(r).points, true, LineStyle::Projection, id);
-                }
-                if r.overhang > 0.0 || r.edge_overhangs.iter().flatten().any(|o| *o > 0.0) {
-                    d.polyline(&r.footprint, true, LineStyle::Hidden, id);
-                }
-                // Courtyards: the eaves reach over them by the overhang.
-                for hole in &r.holes {
-                    if joined.is_none() {
-                        d.polyline(&polygon::offset(hole, -r.overhang), true, LineStyle::Projection, id);
-                    }
-                    if r.overhang > 0.0 {
-                        d.polyline(hole, true, LineStyle::Hidden, id);
-                    }
-                }
-                for cut in r.cuts.iter().filter(|_| joined.is_none()) {
-                    d.polyline(cut, true, LineStyle::Projection, id);
-                }
-                for &(a, b) in geom.roof_ridges.get(&e.id).into_iter().flatten() {
-                    d.line(a, b, LineStyle::Projection, id);
-                }
-            }
-            _ => {}
+        }
+        for cut in r.cuts.iter().filter(|_| joined.is_none()) {
+            d.polyline(cut, true, LineStyle::Projection, id);
+        }
+        for &(a, b) in geom.roof_ridges.get(&e.id).into_iter().flatten() {
+            d.line(a, b, LineStyle::Projection, id);
         }
     }
     if !ceiling && !structural {
         crate::topography::draw(&mut d, project, geom, level, cut_z, scale);
+        // Trenches with the terrain (plumbing plans draw them with the pipes).
+        let terrain = |id| project.element(id).is_some_and(|e| e.level == level);
+        if geom.topographies.keys().any(|id| terrain(*id)) {
+            crate::trench::plan(&mut d, project, geom, level, |_| false);
+        }
     }
     if !ceiling {
-        draw_structure(&mut d, project, geom, level, cut_z, spacing, structural);
+        // What lies over the beams below the cut plane (the wireframe sees through it).
+        let mut over_beams = style.fills().then(|| beam_cover(project, geom, level, cut_z, &shown)).flatten();
+        draw_structure(&mut d, project, geom, level, (cut_z, spacing, structural), over_beams.as_mut());
         draw_pieces(&mut d, &connections, cut_z, false, cover.as_mut());
     }
     if !structural {
         draw_pieces(&mut d, &components, cut_z, ceiling, cover.as_mut());
     }
     if !structural && !ceiling {
-        draw_masses(&mut d, project, geom, level, cut_z);
+        draw_masses(&mut d, project, geom, level, cut_z, scale);
     }
     draw_shafts(&mut d, project, level, cut_z);
     if !ceiling {
@@ -218,8 +214,14 @@ pub(crate) fn plan_drawing(
     }
 
     for (e, _) in project.walls().filter(|(e, _)| e.level == level && shown(e)) {
-        if let Some(g) = geom.walls.get(&e.id) {
+        if let Some(upright) = geom.walls.get(&e.id) {
+            // A slanted wall is cut where it stands at the cut height (or at its base or top when
+            // the cut passes below or above it); what leans out below shows as projection.
+            let g = &*upright.at_height(cut_z.clamp(upright.base_z, upright.top_z));
             draw_wall(&mut d, project, g, cut_z, spacing, detail);
+            if upright.slant != 0.0 {
+                draw_lean(&mut d, upright, g);
+            }
             draw_recesses(&mut d, g, (cut_z, ceiling), &|id| project.element(id).is_some_and(shown));
             if !structural {
                 draw_openings(&mut d, project, geom, g, (ceiling, cut_z), (detail, scale));
@@ -227,33 +229,76 @@ pub(crate) fn plan_drawing(
         }
     }
     // Columns over the walls they stand in (issue 276).
-    if !ceiling {
-        draw_columns(&mut d, project, level, (cut_z, spacing, detail), structural);
-    }
+    draw_columns(&mut d, project, geom, level, (cut_z, spacing, detail), (ceiling, structural));
 
     if !ceiling {
-        // A new project has no geometry yet, but its elevation views still
-        // need markers around a useful initial building area.
-        let (lo, hi) = geom.bounds().unwrap_or((DVec3::ZERO, DVec3::new(10.0, 8.0, 0.0)));
-        // Markers stay outside the grid lines too, which usually extend past the model.
-        let grid_ends = project.elements.values().filter_map(|e| match &e.kind {
-            ElementKind::Grid(g) => Some([g.start, g.end]),
-            _ => None,
-        });
-        let (lo, hi) = grid_ends
-            .flatten()
-            .fold((DVec2::new(lo.x, lo.y), DVec2::new(hi.x, hi.y)), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        let (lo, hi) = marker_extents(project, geom);
         for v in project.views.values() {
             // A detail view of an elevation is drawn as a callout in it, not here.
             if let ViewKind::Elevation { direction } = v.kind
                 && !v.is_detail()
+                && graphics.shows_mark(cc_core::Category::ElevationMark, v.id)
             {
                 let offset = marks.get(&v.id).copied().filter(|o| o.is_finite()).unwrap_or(DVec2::ZERO);
+                let from = d.prims.len();
                 elevation_mark(&mut d, project, v, (lo, hi), direction.look(), (scale, offset));
+                mark_graphics(&mut d, from, graphics, cc_core::Category::ElevationMark);
             }
         }
     }
+    if !ceiling {
+        crate::interior::marks(&mut d, project, geom, level, scale);
+    }
     d
+}
+
+/// What elevation markers stand around while there is nothing built: a
+/// small house's plot about the origin, in meters. They are then in plans
+/// from the start, to open the elevations, and move out to the model with
+/// the first elements.
+const EMPTY_EXTENTS: (DVec2, DVec2) = (DVec2::new(-5.0, -4.0), DVec2::new(5.0, 4.0));
+
+/// The extents elevation markers stand outside of: the model's, and the
+/// grid lines', which usually extend past it ([`EMPTY_EXTENTS`] when there
+/// are neither).
+fn marker_extents(project: &Project, geom: &ModelGeometry) -> (DVec2, DVec2) {
+    let model = geom.bounds().map(|(lo, hi)| [lo.truncate(), hi.truncate()]);
+    let grids = project.elements.values().filter_map(|e| match &e.kind {
+        ElementKind::Grid(g) => Some([g.start, g.end]),
+        _ => None,
+    });
+    let points = model.into_iter().chain(grids).flatten();
+    points
+        .fold(None, |found: Option<(DVec2, DVec2)>, p| Some(found.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p)))))
+        .unwrap_or(EMPTY_EXTENTS)
+}
+
+/// Where an elevation marker looking along `look` stands outside the
+/// extents `(lo, hi)`, moved by `offset` in a plan.
+fn marker_at((lo, hi): (DVec2, DVec2), look: DVec2, offset: DVec2) -> DVec2 {
+    let center = (lo + hi) * 0.5;
+    let half = (hi - lo) * 0.5;
+    let reach = (half.x * look.x.abs() + half.y * look.y.abs()) + ELEVATION_MARK_OFFSET;
+    center - look * reach + offset
+}
+
+/// Where elevation `view`'s marker stands in plan: as the lowest floor plan
+/// that moved it shows it, else where every plan draws it (its far clip is
+/// measured from here).
+pub fn elevation_marker(project: &Project, geom: &ModelGeometry, view: &cc_core::View) -> Option<DVec2> {
+    let ViewKind::Elevation { direction } = view.kind else { return None };
+    let extents = marker_extents(project, geom);
+    let offset = project
+        .views
+        .values()
+        .filter(|p| matches!(p.kind, ViewKind::FloorPlan { .. }))
+        .filter_map(|p| {
+            let o = p.mark_offsets.get(&view.id).copied().filter(|o| o.is_finite())?;
+            Some((p.level().map_or(0.0, |l| project.level_elevation(l)), p.id, o))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        .map_or(DVec2::ZERO, |(_, _, o)| o);
+    Some(marker_at(extents, direction.look(), offset))
 }
 
 /// Distance from the model extents to elevation markers, in meters.
@@ -274,15 +319,15 @@ fn elevation_mark(
     (scale, offset): (u32, DVec2),
 ) {
     let Some(style) = project.mark_style(view) else { return };
-    let center = (lo + hi) * 0.5;
-    let half = (hi - lo) * 0.5;
-    let reach = (half.x * look.x.abs() + half.y * look.y.abs()) + ELEVATION_MARK_OFFSET;
-    let c = center - look * reach + offset;
+    let c = marker_at((lo, hi), look, offset);
     let r = head_radius(&style, scale);
     let fields = MarkFields::of(project, view);
     draw_head(d, project, &style, &fields, (c, look, r), (24, scale));
     d.marks.push(crate::MarkHandle { view: view.id, center: c, half: DVec2::splat(1.6 * r), offset });
 }
+
+/// The number and the sheet of a view on no sheet, in its marks.
+pub(crate) const UNPLACED: &str = "-";
 
 /// Radius of a mark's head at 1:`scale`, meters.
 fn head_radius(style: &MarkStyle, scale: u32) -> f64 {
@@ -369,7 +414,7 @@ fn draw_head(
     for (t, at) in texts {
         let text = fields.fill(&t.text);
         if !text.is_empty() {
-            d.colored_text(at, text, t.size, (crate::Anchor::Center, 0.0), None, style.color);
+            d.styled_text(at, text, t.size, (crate::Anchor::Center, 0.0), None, (style.color, &style.font));
         }
     }
     if style.arrow == MarkArrow::Narrow {
@@ -380,7 +425,7 @@ fn draw_head(
     let label = fields.fill(&style.label.text);
     if !label.is_empty() {
         let at = c + DVec2::new(r + r * 0.32, -r - r * 0.2);
-        d.colored_text(at, label, style.label.size, (crate::Anchor::LeftBottom, 0.0), None, style.color);
+        d.styled_text(at, label, style.label.size, (crate::Anchor::LeftBottom, 0.0), None, (style.color, &style.font));
     }
 }
 
@@ -439,8 +484,11 @@ fn component_pieces<'a>(
             continue;
         }
         // Floor plans leave electrical devices out: electrical plans draw their symbols.
-        if !ceiling && matches!(project.mep_data(e), Some(cc_core::MepData::Device { .. })) {
-            continue;
+        // Devices have their symbols, and supports theirs in plumbing plans.
+        match project.mep_data(e) {
+            Some(cc_core::MepData::Device { .. }) if !ceiling => continue,
+            Some(cc_core::MepData::PipeSupport) => continue,
+            _ => {}
         }
         for part in geom.components.get(&e.id).into_iter().flatten().filter(|p| p.in_plan && p.detail.shows(detail)) {
             let symbol = part.plan_only;
@@ -498,26 +546,57 @@ fn draw_pieces(d: &mut Drawing2D, pieces: &[PlanPiece], cut_z: f64, ceiling: boo
 
 /// Conceptual masses in a floor plan: those on its level or cut by its cut
 /// plane, as their body cuts and shows (see [`draw_mesh`]), with the mass
-/// floor of the level and its area.
-fn draw_masses(d: &mut Drawing2D, project: &Project, geom: &ModelGeometry, level: LevelId, cut_z: f64) {
+/// floor of the level and what the mass's `plan_label` writes: the floor's
+/// area, the mass's volume or both, one line under the other.
+fn draw_masses(d: &mut Drawing2D, project: &Project, geom: &ModelGeometry, level: LevelId, cut_z: f64, scale: u32) {
+    const TEXT_MM: f64 = 2.5;
     for (id, g) in &geom.masses {
-        let own = project.element(*id).is_some_and(|e| e.level == level);
+        let Some(el) = project.element(*id) else { continue };
+        let own = el.level == level;
         if !own && !(g.z_range.0 <= cut_z && cut_z <= g.z_range.1) {
             continue;
         }
         draw_mesh(d, &g.faces, &[], cut_z, false, *id);
-        if let Some(floor) = g.floors.iter().find(|f| f.level == level) {
+        let label = match &el.kind {
+            cc_core::ElementKind::Mass(m) => m.plan_label,
+            _ => cc_core::mass::MassLabel::default(),
+        };
+        let floor = g.floors.iter().find(|f| f.level == level);
+        if let Some(floor) = floor {
             d.polyline(&floor.outline, true, LineStyle::Thin, Some(*id));
-            let n = floor.outline.len().max(1) as f64;
-            let center = floor.outline.iter().copied().sum::<DVec2>() / n;
+        }
+        let mut lines = Vec::new();
+        if label.area()
+            && let Some(floor) = floor
+        {
+            lines.push(crate::format::area(floor.area));
+        }
+        // The volume shows where the mass has a floor on this level, or on the level it stands on.
+        if label.volume() && (floor.is_some() || own) {
+            lines.push(crate::format::volume(g.volume));
+        }
+        let outline = match (floor, &el.kind) {
+            (Some(f), _) => f.outline.clone(),
+            (None, cc_core::ElementKind::Mass(m)) => m.section(0.0),
+            _ => continue,
+        };
+        if lines.is_empty() || outline.is_empty() {
+            continue;
+        }
+        let center = outline.iter().copied().sum::<DVec2>() / outline.len() as f64;
+        // Lines 1.6 text heights apart (in model meters at the view's scale), centered on the floor.
+        let step = 1.6 * TEXT_MM * scale.max(1) as f64 / 1000.0;
+        let first = (lines.len() - 1) as f64 * step / 2.0;
+        for (i, text) in lines.into_iter().enumerate() {
             d.prims.push(crate::Prim::Text {
-                pos: center,
-                text: crate::format::area(floor.area),
-                size: 2.5,
+                pos: center + DVec2::new(0.0, first - i as f64 * step),
+                text,
+                size: TEXT_MM,
                 anchor: crate::Anchor::Center,
                 angle: 0.0,
                 element: Some(*id),
                 color: None,
+                font: None,
             });
         }
     }
@@ -542,7 +621,14 @@ fn connection_pieces(
 }
 
 /// A mesh as it cuts and shows (see [`draw_plan`]), hiding nothing.
-fn draw_mesh(d: &mut Drawing2D, faces: &[Vec<DVec3>], smooth: &[bool], cut_z: f64, ceiling: bool, id: ElementId) {
+pub(crate) fn draw_mesh(
+    d: &mut Drawing2D,
+    faces: &[Vec<DVec3>],
+    smooth: &[bool],
+    cut_z: f64,
+    ceiling: bool,
+    id: ElementId,
+) {
     draw_plan(d, &cc_geom::mesh_plan(faces, smooth, cut_z), ceiling, id, None);
 }
 
@@ -569,20 +655,282 @@ fn draw_plan(d: &mut Drawing2D, plan: &MeshPlan, ceiling: bool, id: ElementId, c
     plan.above.iter().for_each(|&(a, b)| d.line(a, b, LineStyle::Hidden, id));
 }
 
+/// The base and top elevations of a stair or a ramp, or of the one a
+/// railing runs along.
+fn rising_span(project: &Project, e: &cc_core::Element) -> Option<(f64, f64)> {
+    let host = match &e.kind {
+        ElementKind::Railing(r) => r.stair.and_then(|s| project.element(s.host)),
+        _ => Some(e),
+    };
+    match host.map(|h| (h, &h.kind)) {
+        Some((h, ElementKind::Stair(st))) => Some(project.stair_span(h, st)),
+        Some((h, ElementKind::Ramp(r))) => Some(project.ramp_span(h, r)),
+        _ => None,
+    }
+}
+
+/// Whether a stair or a ramp of another level, or a railing along one, shows
+/// in the plan of a level at `level_z` cut at `cut_z`: it starts below the
+/// cut plane and reaches up to the level's floor, so the plan of the level it
+/// arrives at sees it through the opening in its floor (issue 549), and the
+/// plan of a level it passes through sees it to the cut, dashed beyond.
+fn rises_into(project: &Project, e: &cc_core::Element, (level_z, cut_z): (f64, f64)) -> bool {
+    rising_span(project, e).is_some_and(|(base, top)| base <= cut_z && top >= level_z - 1e-6)
+}
+
+/// A floor seen from above: the elevation of its top and its outline with
+/// its openings (the shafts' cuts too).
+type Slab<'a> = (f64, Vec<&'a Vec<DVec2>>);
+
+/// The floors a plan cut at `cut_z` sees from above (see [`Slab`]).
+fn slabs_below(project: &Project, cut_z: f64) -> Vec<Slab<'_>> {
+    let floors = project.elements.values().filter_map(|e| match &e.kind {
+        ElementKind::Floor(f) => Some((project.level_elevation(e.level) + f.height_offset, f)),
+        _ => None,
+    });
+    floors
+        .filter(|(top, f)| top.is_finite() && *top <= cut_z + 1e-6 && f.boundary.len() >= 3)
+        .map(|(top, f)| (top, std::iter::once(&f.boundary).chain(f.all_openings()).collect()))
+        .collect()
+}
+
+/// How the floor plan of `level` cut at `cut_z` sees the floor `e`, by its
+/// elevation, whichever level holds it (issue 607): as projection when its
+/// top lies at or under the cut plane and above the level below (the plan's
+/// depth), or when the cut plane passes through it; dashed, overhead, when
+/// it lies over the cut plane and its underside below the level above (the
+/// top of the plan's range); `None` when the plan does not see it.
+pub(crate) fn floor_in_plan(project: &Project, e: &cc_core::Element, level: LevelId, cut_z: f64) -> Option<LineStyle> {
+    let ElementKind::Floor(f) = &e.kind else { return None };
+    let (bottom, top) = project.floor_span(e, f);
+    if !(bottom.is_finite() && top.is_finite()) {
+        return None;
+    }
+    let depth = project.level_below(level).map_or(f64::NEG_INFINITY, |l| l.elevation);
+    let range_top = project.level_above(level).map_or(f64::INFINITY, |l| l.elevation);
+    if top <= cut_z + 1e-6 {
+        (top > depth + 1e-6).then_some(LineStyle::Projection)
+    } else if bottom <= cut_z {
+        Some(LineStyle::Projection)
+    } else {
+        (bottom < range_top - 1e-6).then_some(LineStyle::Hidden)
+    }
+}
+
+/// The floors the floor plan of `level` cut at `cut_z` sees (see
+/// [`floor_in_plan`]): their outlines and openings, those under the cut
+/// plane only where no floor above them and under the cut lies over them.
+fn draw_floors(d: &mut Drawing2D, project: &Project, level: LevelId, cut_z: f64) {
+    let slabs = slabs_below(project, cut_z);
+    for e in project.elements.values() {
+        let (ElementKind::Floor(f), Some(style)) = (&e.kind, floor_in_plan(project, e, level, cut_z)) else {
+            continue;
+        };
+        let id = Some(e.id);
+        let start = d.prims.len();
+        for ring in std::iter::once(&f.boundary).chain(f.all_openings()) {
+            d.polyline(ring, true, style, id);
+        }
+        if style == LineStyle::Projection {
+            let top = project.floor_span(e, f).1;
+            let covering: Vec<&[&Vec<DVec2>]> =
+                slabs.iter().filter(|(z, _)| *z > top + 1e-6).map(|(_, r)| r.as_slice()).collect();
+            hide_under_slabs(d, start, &covering);
+        }
+    }
+}
+
+/// The ceilings the ceiling plan of `level` sees, by their elevation,
+/// whichever level holds them: those whose underside lies from the level up
+/// to (not at) the level above.
+fn draw_ceilings(d: &mut Drawing2D, project: &Project, level: LevelId) {
+    let level_z = project.level_elevation(level);
+    let range_top = project.level_above(level).map_or(f64::INFINITY, |l| l.elevation);
+    for e in project.elements.values() {
+        let ElementKind::Ceiling(c) = &e.kind else { continue };
+        let bottom = project.level_elevation(e.level) + c.height_offset;
+        if !(bottom.is_finite() && bottom >= level_z - 1e-6 && bottom < range_top - 1e-6) {
+            continue;
+        }
+        let id = Some(e.id);
+        d.polyline(&c.boundary, true, LineStyle::Projection, id);
+        ceiling_grid(d, &c.boundary, e.id);
+        for cut in &c.cuts {
+            d.polyline(cut, true, LineStyle::Projection, id);
+        }
+    }
+}
+
+/// Whether `p` lies within the solid part of a slab of outline and openings
+/// `rings` (even-odd), and not on any of its edges.
+fn under_slab(rings: &[&Vec<DVec2>], p: DVec2) -> bool {
+    let on_edge = rings.iter().any(|ring| {
+        let n = ring.len();
+        (0..n).any(|i| polygon::closest_on_segment(ring[i], ring[(i + 1) % n], p).0.distance(p) < 1e-6)
+    });
+    !on_edge && rings.iter().filter(|ring| polygon::contains(ring, p)).count() % 2 == 1
+}
+
+/// The parts of the line `a..b` no slab of `slabs` lies over, in order from `a`.
+fn outside_slabs(slabs: &[&[&Vec<DVec2>]], a: DVec2, b: DVec2) -> Vec<(DVec2, DVec2)> {
+    let d = b - a;
+    let mut ts = vec![0.0, 1.0];
+    for ring in slabs.iter().flat_map(|rings| rings.iter()) {
+        let n = ring.len();
+        for i in 0..n {
+            let (p, q) = (ring[i], ring[(i + 1) % n]);
+            let e = q - p;
+            let denom = d.perp_dot(e);
+            if denom.abs() < 1e-12 {
+                continue;
+            }
+            let w = p - a;
+            let (t, s) = (w.perp_dot(e) / denom, w.perp_dot(d) / denom);
+            if (0.0..=1.0).contains(&s) && t > 0.0 && t < 1.0 {
+                ts.push(t);
+            }
+        }
+    }
+    ts.sort_by(f64::total_cmp);
+    let mut out: Vec<(DVec2, DVec2)> = Vec::new();
+    for w in ts.windows(2) {
+        let (t0, t1) = (w[0], w[1]);
+        if t1 - t0 < 1e-9 {
+            continue;
+        }
+        let mid = a + d * ((t0 + t1) * 0.5);
+        if slabs.iter().any(|rings| under_slab(rings, mid)) {
+            continue;
+        }
+        let (p, q) = (a + d * t0, a + d * t1);
+        match out.last_mut() {
+            Some(last) if last.1.distance(p) < 1e-9 => last.1 = q,
+            _ => out.push((p, q)),
+        }
+    }
+    out
+}
+
+/// Hide what `slabs` lie over among the primitives `d` drew from `start` on
+/// (issue 603): the parts of lines under them, and texts placed under them.
+fn hide_under_slabs(d: &mut Drawing2D, start: usize, slabs: &[&[&Vec<DVec2>]]) {
+    if slabs.is_empty() || start >= d.prims.len() {
+        return;
+    }
+    for prim in d.prims.split_off(start) {
+        match prim {
+            Prim::Line { a, b, style, element, pen } => {
+                for (a, b) in outside_slabs(slabs, a, b) {
+                    d.prims.push(Prim::Line { a, b, style, element, pen });
+                }
+            }
+            Prim::Text { pos, .. } if slabs.iter().any(|rings| under_slab(rings, pos)) => {}
+            other => d.prims.push(other),
+        }
+    }
+}
+
+/// A face at least this opaque hides what lies under it in a plan, as it
+/// casts a shadow in the 3D view.
+const OPAQUE: f64 = 0.999;
+
+/// What hides the beams of `level` below the cut plane at `cut_z` from
+/// above, to draw them dashed there (issue 735): the faces turned up, under
+/// the cut plane, of the opaque solids of the elements the plan shows
+/// (`shown`), whichever level holds them, that may lie over one of those
+/// beams: a slab a tank stands on over the beams that carry it, a beam over
+/// a lower one. `None` when no beam of the level lies below the cut plane.
+fn beam_cover(
+    project: &Project,
+    geom: &ModelGeometry,
+    level: LevelId,
+    cut_z: f64,
+    shown: &dyn Fn(&cc_core::Element) -> bool,
+) -> Option<PlanCover> {
+    // The extents in plan of the beams below the cut plane and their lowest top.
+    let mut reach: Option<(DVec2, DVec2, f64)> = None;
+    for (id, g) in &geom.beams {
+        let top = g.z_bounds().1;
+        if !project.element(*id).is_some_and(|e| e.level == level && shown(e)) || !top.is_finite() || top >= cut_z {
+            continue;
+        }
+        for p in g.outline().into_iter().filter(|p| p.is_finite()) {
+            let (lo, hi, low) = reach.unwrap_or((p, p, top));
+            reach = Some((lo.min(p), hi.max(p), low.min(top)));
+        }
+    }
+    let (lo, hi, low) = reach?;
+    // A box over that reach, from the lowest top up to the cut plane.
+    let near = |min: DVec3, max: DVec3| {
+        max.x >= lo.x && min.x <= hi.x && max.y >= lo.y && min.y <= hi.y && max.z > low && min.z < cut_z
+    };
+    let mut cover = PlanCover::new(cut_z);
+    for solid in &geom.solids {
+        if !project.element(solid.element).is_some_and(shown) || !solid.bounds().is_some_and(|(a, b)| near(a, b)) {
+            continue;
+        }
+        let opaque = |i: usize| 1.0 - solid.paint_of(i).map_or(solid.transparency, |p| p.transparency) >= OPAQUE;
+        let faces: Vec<Vec<DVec3>> = solid
+            .faces
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| f.normal.z > 0.0 && opaque(*i))
+            .filter(|(_, f)| {
+                let first = f.verts.first().copied().unwrap_or(DVec3::NAN);
+                let (min, max) = f.verts.iter().fold((first, first), |(a, b), v| (a.min(*v), b.max(*v)));
+                near(min, max)
+            })
+            .map(|(_, f)| f.verts.clone())
+            .collect();
+        cover.add_faces(&faces);
+    }
+    Some(cover)
+}
+
+/// A beam below the cut plane: its outline, its top edges, solid where they
+/// are seen from above and dashed where `cover` lies over them.
+fn draw_beam_below(d: &mut Drawing2D, g: &cc_geom::BeamGeom, cover: &mut PlanCover, id: ElementId) {
+    let outline = g.outline();
+    let top = |p: DVec2| p.extend(g.z_at(g.locate(p)).1);
+    for (i, &a) in outline.iter().enumerate() {
+        let Some(&b) = outline.get((i + 1) % outline.len()) else { continue };
+        for (p, q, seen) in cover.split(top(a), top(b), None) {
+            d.line(p, q, if seen { LineStyle::Projection } else { LineStyle::Hidden }, Some(id));
+        }
+    }
+}
+
 /// Foundations, beams, stairs, ramps and railings of `level` as seen from the
-/// cut plane (columns: [`draw_columns`]).
+/// cut plane (columns: [`draw_columns`]), and the stairs and ramps of other
+/// levels that rise into its plan (see [`rises_into`]) where no floor above
+/// their base lies over them: through the openings of the floor they arrive
+/// at (issue 603). The beams below the cut plane are dashed where `cover`
+/// (see [`beam_cover`]) lies over them.
 fn draw_structure(
     d: &mut Drawing2D,
     project: &Project,
     geom: &ModelGeometry,
     level: LevelId,
-    cut_z: f64,
-    spacing: f64,
-    structural: bool,
+    (cut_z, spacing, structural): (f64, f64, bool),
+    mut cover: Option<&mut PlanCover>,
 ) {
-    for e in project.elements.values().filter(|e| e.level == level && (!structural || is_structural(e))) {
+    let level_z = project.level_elevation(level);
+    let shown = |e: &&cc_core::Element| {
+        (!structural || is_structural(e))
+            && (e.level == level
+                || rises_into(project, e, (level_z, cut_z))
+                || pile_in_plan(project, geom, e, level, cut_z))
+    };
+    let slabs = slabs_below(project, cut_z);
+    for e in project.elements.values().filter(shown) {
         let id = Some(e.id);
         let data = project.element_type(e.type_id).map(|t| &t.data);
+        // A stair, ramp or railing of another level: the floors above its base hide it.
+        let start = d.prims.len();
+        let covering: Vec<&[&Vec<DVec2>]> = match (e.level != level).then(|| rising_span(project, e)).flatten() {
+            Some((base, _)) => slabs.iter().filter(|(top, _)| *top > base + 1e-6).map(|(_, r)| r.as_slice()).collect(),
+            None => Vec::new(),
+        };
         match (&e.kind, data) {
             (ElementKind::Foundation(_), Some(TypeData::Foundation { .. })) => {
                 // Foundations lie under the floor: dashed, unless the cut plane passes through them.
@@ -639,7 +987,14 @@ fn draw_structure(
                 } else {
                     LineStyle::Projection
                 };
-                d.polyline(&g.outline(), true, style, id);
+                match cover.as_deref_mut().filter(|_| top < cut_z) {
+                    // Below the cut plane, it is hidden where something lies over it (issue 735).
+                    Some(cover) => draw_beam_below(d, g, cover, e.id),
+                    None => d.polyline(&g.outline(), true, style, id),
+                }
+                if bottom <= cut_z && cut_z <= top {
+                    draw_member_finishes(d, project, geom, e.id, cut_z, spacing);
+                }
             }
             (ElementKind::Stair(st), Some(TypeData::Stair { .. })) => {
                 if let Some(g) = cc_geom::stair_geom(project, e, st) {
@@ -657,31 +1012,104 @@ fn draw_structure(
             }
             _ => {}
         }
+        hide_under_slabs(d, start, &covering);
     }
 }
 
-/// Columns of `level` as seen from the cut plane. They are drawn after the
+/// Whether the column `e` shows in the plan of `level` cut at `cut_z`: a
+/// column of the level, or one of another level that stands below the cut
+/// plane and reaches above the level's floor, so the plan sees it cut (a
+/// column from a level below to one above, issue 573) or below the cut. A
+/// column of a level below that ends at this level's floor is seen in a
+/// `structural` plan alone, which shows what holds the level up, unless
+/// another column goes on from its top (see [`column_ends_at`], issue 799).
+pub(crate) fn column_in_plan(
+    project: &Project,
+    e: &cc_core::Element,
+    level: LevelId,
+    cut_z: f64,
+    structural: bool,
+) -> bool {
+    if e.level == level {
+        return true;
+    }
+    let ElementKind::Column(c) = &e.kind else { return false };
+    let (base, top) = project.column_span(e, c);
+    let level_z = project.level_elevation(level);
+    (base <= cut_z && (top > level_z + 1e-6 || top >= cut_z)) || (structural && column_ends_at(project, e, c, level_z))
+}
+
+/// How far from a level a column's top may lie and still end at it, meters.
+const ENDS_AT: f64 = 0.01;
+
+/// Whether the structural column `e` ends at the elevation `z`: its top is
+/// there and no other structural column goes on up from it.
+fn column_ends_at(project: &Project, e: &cc_core::Element, c: &cc_core::Column, z: f64) -> bool {
+    let (base, top) = project.column_span(e, c);
+    if !c.structural || (top - z).abs() > ENDS_AT || base >= z - ENDS_AT {
+        return false;
+    }
+    let outline = |e: &cc_core::Element, c: &cc_core::Column| {
+        let data = project.element_type(e.type_id).map(|t| &t.data);
+        data.map(|d| cc_geom::column_outline(project, d, c.position, c.rotation_deg)).unwrap_or_default()
+    };
+    let own = outline(e, c);
+    let goes_on = |other: &cc_core::Element| {
+        let ElementKind::Column(o) = &other.kind else { return false };
+        if other.id == e.id || !o.structural {
+            return false;
+        }
+        let (from, to) = project.column_span(other, o);
+        from <= z + ENDS_AT
+            && to > z + ENDS_AT
+            && (cc_geom::polygon::contains(&own, o.position)
+                || cc_geom::polygon::contains(&outline(other, o), c.position))
+    };
+    !project.elements.values().any(goes_on)
+}
+
+/// Whether the pile `e` of another level passes through the plan of `level`
+/// cut at `cut_z`, as a column does (see [`column_in_plan`], issue 799).
+fn pile_in_plan(project: &Project, geom: &ModelGeometry, e: &cc_core::Element, level: LevelId, cut_z: f64) -> bool {
+    matches!(e.kind, ElementKind::Pile(_))
+        && geom.piles.get(&e.id).is_some_and(|g| {
+            let (bottom, top) = g.z_range;
+            bottom <= cut_z && top > project.level_elevation(level) + 1e-6
+        })
+}
+
+/// Columns of `level` as seen from the cut plane, and those of other levels
+/// that pass through it (see [`column_in_plan`]). They are drawn after the
 /// walls, so a column standing in or crossing a wall shows whole over the
 /// wall's cut; a wall joined with an architectural column still cuts it, as
 /// [`crate::joins::merge`] paints the cutting element over the one it cuts.
+/// A ceiling plan, which looks up, draws those its plane cuts (issue 753).
 fn draw_columns(
     d: &mut Drawing2D,
     project: &Project,
+    geom: &ModelGeometry,
     level: LevelId,
     (cut_z, spacing, detail): (f64, f64, DetailLevel),
-    structural: bool,
+    (ceiling, structural): (bool, bool),
 ) {
-    for e in project.elements.values().filter(|e| e.level == level && (!structural || is_structural(e))) {
+    for e in project.elements.values().filter(|e| !structural || is_structural(e)) {
         let id = Some(e.id);
         let (ElementKind::Column(c), Some(data @ TypeData::Column { .. })) =
             (&e.kind, project.element_type(e.type_id).map(|t| &t.data))
         else {
             continue;
         };
+        if !column_in_plan(project, e, level, cut_z, structural) {
+            continue;
+        }
+        let (base, top) = project.column_span(e, c);
+        let cut = base <= cut_z && cut_z <= top;
+        if ceiling && !cut {
+            continue;
+        }
         let Some(section) = cc_geom::section::detailed(project, data, detail) else { continue };
         let (outer, holes) = cc_geom::section::column_body(&section, c.position, c.rotation_deg);
-        let (base, top) = project.column_span(e, c);
-        let style = if base <= cut_z && cut_z <= top {
+        let style = if cut {
             let material = data.cut_material();
             crate::cut::cut_fill_with_holes(d, project, material, &outer, &holes, spacing, id);
             LineStyle::Cut
@@ -690,8 +1118,44 @@ fn draw_columns(
         } else {
             LineStyle::Projection
         };
+        if cut {
+            draw_member_finishes(d, project, geom, e.id, cut_z, spacing);
+        }
         for outline in std::iter::once(&outer).chain(&holes) {
             d.polyline(outline, true, style, id);
+        }
+    }
+}
+
+/// The layers of the finishes on a column or beam where the plane at `cut_z`
+/// cuts them (see [`cc_geom::member_finish`]).
+fn draw_member_finishes(
+    d: &mut Drawing2D,
+    project: &Project,
+    geom: &ModelGeometry,
+    id: cc_core::ElementId,
+    cut_z: f64,
+    spacing: f64,
+) {
+    for part in geom.member_finishes.get(&id).iter().flat_map(|g| &g.parts) {
+        let at = glam::DVec3::new(0.0, 0.0, cut_z);
+        let segments: Vec<(DVec2, DVec2)> = (part.solid.faces.iter())
+            .flat_map(|f| cc_geom::face_plane_segments(f, at, glam::DVec3::Z))
+            .map(|(a, b)| (a.truncate(), b.truncate()))
+            .collect();
+        let mut loops = crate::projected::chain_loops(&segments);
+        // A layer all around is a ring: its inner loop is a hole.
+        loops.sort_by(|a, b| cc_geom::polygon::area(b).total_cmp(&cc_geom::polygon::area(a)));
+        let ring = match loops.as_slice() {
+            [outer, hole] => hole.first().is_some_and(|p| cc_geom::polygon::contains(outer, *p)),
+            _ => false,
+        };
+        let (outer, holes) = loops.split_at(if ring { 1 } else { loops.len() });
+        for poly in outer {
+            crate::cut::cut_fill_with_holes(d, project, &part.material, poly, holes, spacing, Some(id));
+        }
+        for poly in &loops {
+            d.polyline(poly, true, LineStyle::Thin, Some(id));
         }
     }
 }
@@ -870,6 +1334,23 @@ fn draw_ramp(d: &mut Drawing2D, g: &cc_geom::RampGeom, cut_z: f64, element: cc_c
 /// coarse level one plain region), or seen below or above the cut. Where a
 /// layered wall meets another in a T, its core runs on through the other
 /// wall's outer layers to its core (layer cleanup).
+/// What a slanted wall shows below the cut besides its cut (`upright` is
+/// the wall at its base, `cut` where it is drawn): the foot of its face
+/// that turns up, and its ends running from there to the cut, as projection.
+fn draw_lean(d: &mut Drawing2D, upright: &WallGeom, cut: &WallGeom) {
+    let id = Some(upright.element);
+    let v = if upright.slant > 0.0 { -upright.half } else { upright.half };
+    let (u0, u1) =
+        if v < 0.0 { (upright.start_ext.1, upright.end_ext.1) } else { (upright.start_ext.0, upright.end_ext.0) };
+    if cut.origin.distance(upright.origin) < 1e-6 {
+        return;
+    }
+    d.polyline(&upright.path(u0, u1, v), false, LineStyle::Projection, id);
+    for u in [u0, u1] {
+        d.line(upright.world(u, v), cut.world(u, v), LineStyle::Projection, id);
+    }
+}
+
 fn draw_wall(d: &mut Drawing2D, project: &Project, g: &WallGeom, cut_z: f64, spacing: f64, detail: DetailLevel) {
     if let Some(c) = &g.curtain {
         draw_curtain(d, project, g, c, cut_z, spacing, detail);
@@ -892,16 +1373,29 @@ fn draw_wall(d: &mut Drawing2D, project: &Project, g: &WallGeom, cut_z: f64, spa
         // Each layer with its material's cut pattern; coarse, one plain region.
         let layers: &[_] = if state == ColumnCut::Cut && detail.shows_layers() { &g.layers } else { &[] };
         if state == ColumnCut::Cut {
-            if layers.is_empty() {
+            if layers.is_empty() && detail.shows_layers() {
                 d.cut_fill(poly.to_vec(), POCHE, id);
+            } else if layers.is_empty() {
+                crate::cut::coarse_cut_fill(d, project, g.element, poly.to_vec(), spacing, g.element);
             }
-            for (v0, v1, material) in layers {
+            for (k, (v0, v1, material)) in layers.iter().enumerate() {
+                let from = d.prims.len();
                 let (a, b) = (g.layer_span(c, i, count, *v0), g.layer_span(c, i, count, *v1));
                 for ((a0, a1), (b0, b1)) in g.layer_pieces(*v0, *v1, a, b) {
                     let mut strip = g.path(a0, a1, *v0);
                     strip.extend(g.path(b1, b0, *v1));
                     crate::cut::cut_fill(d, project, material, strip, spacing, id);
                 }
+                crate::cut::tag_layer(d, from, functions.get(k).copied());
+            }
+            // The tip of an end at a junction of walls, in the material of the wall's middle layer.
+            let middle = layers.iter().position(|(v0, v1, _)| *v0 >= 0.0 && *v1 <= 0.0).unwrap_or(0);
+            if let Some((_, _, material)) = layers.get(middle) {
+                let from = d.prims.len();
+                for tip in g.column_tips(c) {
+                    crate::cut::cut_fill(d, project, material, tip, spacing, id);
+                }
+                crate::cut::tag_layer(d, from, functions.get(middle).copied());
             }
             // Interior layer boundaries; the outer faces are drawn below.
             for (k, &(_, v, _)) in layers.iter().take(layers.len().saturating_sub(1)).enumerate() {
@@ -1000,17 +1494,19 @@ fn draw_banded_wall(d: &mut Drawing2D, project: &Project, g: &WallGeom, cut_z: f
                 let (a, b) = (g.span_at(c, band.v_hi), g.span_at(c, band.v_lo));
                 let mut strip = g.path(a.0, a.1, band.v_hi);
                 strip.extend(g.path(b.1, b.0, band.v_lo));
-                d.cut_fill(strip, POCHE, id);
+                crate::cut::coarse_cut_fill(d, project, g.element, strip, spacing, g.element);
                 continue;
             }
             for k in band.layers.0..=band.layers.1 {
                 let Some((v0, v1, material)) = g.layers.get(k) else { continue };
+                let from = d.prims.len();
                 let (a, b) = (g.layer_span(c, i, count, *v0), g.layer_span(c, i, count, *v1));
                 for ((a0, a1), (b0, b1)) in g.layer_pieces(*v0, *v1, a, b) {
                     let mut strip = g.path(a0, a1, *v0);
                     strip.extend(g.path(b1, b0, *v1));
                     crate::cut::cut_fill(d, project, material, strip, spacing, id);
                 }
+                crate::cut::tag_layer(d, from, functions.get(k).copied());
             }
             // The lines between its own layers.
             for k in band.layers.0..band.layers.1 {
@@ -1142,6 +1638,17 @@ fn draw_curtain(
     for p in &c.panels {
         let Some(cell) = c.layout.panels.get(p.cell) else { continue };
         match &cell.panel {
+            // Fine plans show the pane's thickness, in thin lines where cut.
+            CurtainPanel::Glass { thickness, .. } if detail == DetailLevel::Fine && *thickness > 1e-4 => {
+                let (_, n) = p.frame();
+                let t = n * (thickness * 0.5);
+                let style = match state(p.z) {
+                    Some(LineStyle::Cut) => LineStyle::Thin,
+                    Some(style) => style,
+                    None => continue,
+                };
+                d.polyline(&[p.start - t, p.end - t, p.end + t, p.start + t], true, style, id);
+            }
             CurtainPanel::Glass { .. } => {
                 if let Some(style) = state(p.z) {
                     d.line(p.start, p.end, style, id);
@@ -1207,18 +1714,41 @@ fn draw_openings(
         if own_symbol {
             if !ceiling {
                 let shown = |p: &&cc_core::component::ComponentPart| p.in_plan && !p.void && p.detail.shows(detail);
+                // (Moved with a slanted wall to where it is cut.)
+                let lean = g.lean_at(cut_z.clamp(g.base_z, g.top_z));
                 for p in geom.opening_fills.get(&e.id).into_iter().flatten().filter(shown) {
-                    d.polyline(&p.footprint, true, LineStyle::Projection, id);
+                    let footprint: Vec<DVec2> = p.footprint.iter().map(|q| *q + lean).collect();
+                    d.polyline(&footprint, true, LineStyle::Projection, id);
+                }
+                // Its leaves are its own, the arcs they run the category's (issue 755).
+                let hinges = match (&e.kind, opening.filter(|o| o.own_swing)) {
+                    (ElementKind::Door(_), Some(o)) => Some((o.door_operation.hinges(), LineStyle::Thin)),
+                    (ElementKind::Window(_), Some(o)) => Some((o.operation.hinges(), LineStyle::Hidden)),
+                    _ => None,
+                };
+                let width = o.u1 - o.u0;
+                let side = if host.flip_facing { -1.0 } else { 1.0 };
+                for (&(at, toward), arc) in hinges.iter().flat_map(|(h, arc)| h.iter().map(move |h| (h, *arc))) {
+                    let (at, toward) = if host.flip_hand { (1.0 - at, -toward) } else { (at, toward) };
+                    let leaf = width / hinges.map_or(1, |(h, _)| h.len()).max(1) as f64;
+                    let hinge = (o.u0 + at * width, toward);
+                    swing_arc(d, g, (o.u0 + o.u1) * 0.5, hinge, (leaf, arc, scale), side, id);
                 }
             }
             continue;
         }
         let width = o.u1 - o.u0;
         let side = if host.flip_facing { -1.0 } else { 1.0 };
+        // Fine plans draw doors and windows the plan cuts from their pieces (issue 588).
+        let fine = detail == DetailLevel::Fine && !ceiling;
         match e.kind {
             ElementKind::Door(_) if !ceiling => {
                 // A swing per leaf: a double door's two meet in the middle.
                 let hinges = opening.map(|o| o.door_operation).unwrap_or_default().hinges();
+                let leaves = crate::fine_openings::Swing { hinges, flip_hand: host.flip_hand, side };
+                if fine && crate::fine_openings::draw(d, project, geom, (g, o, e), Some(leaves), (cut_z, scale)) {
+                    continue;
+                }
                 let leaf = width / hinges.len().max(1) as f64;
                 for &(at, toward) in hinges {
                     let (at, toward) = if host.flip_hand { (1.0 - at, -toward) } else { (at, toward) };
@@ -1238,15 +1768,19 @@ fn draw_openings(
                     }
                     continue;
                 }
-                if operation == cc_core::WindowOperation::Sliding {
-                    // Two panels on their tracks, overlapping in the middle.
-                    let (mid, lap) = ((o.u0 + o.u1) * 0.5, SLIDING_LAP.min(width / 4.0));
-                    let (first, second) = if host.flip_hand { (0.02, -0.02) } else { (-0.02, 0.02) };
-                    d.polyline(&g.path(o.u0, mid + lap, first), false, LineStyle::Thin, id);
-                    d.polyline(&g.path(mid - lap, o.u1, second), false, LineStyle::Thin, id);
-                } else {
-                    for v in [-0.01, 0.01] {
-                        d.polyline(&g.path(o.u0, o.u1, v), false, LineStyle::Thin, id);
+                // Drawn from its pieces, the swings below still show how it opens.
+                let pieces = fine && crate::fine_openings::draw(d, project, geom, (g, o, e), None, (cut_z, scale));
+                if !pieces {
+                    if operation == cc_core::WindowOperation::Sliding {
+                        // Two panels on their tracks, overlapping in the middle.
+                        let (mid, lap) = ((o.u0 + o.u1) * 0.5, SLIDING_LAP.min(width / 4.0));
+                        let (first, second) = if host.flip_hand { (0.02, -0.02) } else { (-0.02, 0.02) };
+                        d.polyline(&g.path(o.u0, mid + lap, first), false, LineStyle::Thin, id);
+                        d.polyline(&g.path(mid - lap, o.u1, second), false, LineStyle::Thin, id);
+                    } else {
+                        for v in [-0.01, 0.01] {
+                            d.polyline(&g.path(o.u0, o.u1, v), false, LineStyle::Thin, id);
+                        }
                     }
                 }
                 if ceiling {
@@ -1261,6 +1795,23 @@ fn draw_openings(
                     swing(d, g, (o.u0 + o.u1) * 0.5, hinge, (leaf, LineStyle::Hidden, scale), side, id);
                 }
             }
+            // A plain hole: the cut wall's ends at its jambs show the gap; its head, above the
+            // cut, is dashed along both faces. One wholly above the cut (the wall drawn whole
+            // under it) has its jambs dashed across the wall.
+            ElementKind::WallOpening(_) if !ceiling => {
+                // Above the cut: hidden lines with longer dashes, as for niches.
+                let overhead = Some(crate::Pen { pattern: Some(cc_core::LinePattern::Dash), ..Default::default() });
+                let head_shown = o.z1 < g.top_z - 1e-6;
+                if o.z0 > cut_z {
+                    for u in [o.u0, o.u1] {
+                        d.line_pen(g.world(u, -g.half), g.world(u, g.half), LineStyle::Hidden, overhead, id);
+                    }
+                } else if o.z1 >= cut_z && head_shown {
+                    for v in [-g.half, g.half] {
+                        d.polyline_pen(&g.path(o.u0, o.u1, v), false, LineStyle::Hidden, overhead, id);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1273,7 +1824,23 @@ const SLIDING_LAP: f64 = 0.05;
 /// wall's face on `side`, square to the wall at `center_u` (an arc wall's
 /// chord), and the arc (in style `arc`: windows dash it) its free end runs
 /// back to the wall `toward` the opening's other end (+1 along the wall).
-fn swing(
+pub(crate) fn swing(
+    d: &mut Drawing2D,
+    g: &WallGeom,
+    center_u: f64,
+    (hinge_u, toward): (f64, f64),
+    (width, arc, scale): (f64, LineStyle, u32),
+    side: f64,
+    id: Option<cc_core::ElementId>,
+) {
+    let hinge = g.world(hinge_u, side * g.half);
+    let (_, _, normal) = g.frame_at(center_u);
+    d.line(hinge, hinge + normal * side * width, LineStyle::Projection, id);
+    swing_arc(d, g, center_u, (hinge_u, toward), (width, arc, scale), side, id);
+}
+
+/// The arc of a [`swing`], without its leaf.
+fn swing_arc(
     d: &mut Drawing2D,
     g: &WallGeom,
     center_u: f64,
@@ -1285,7 +1852,6 @@ fn swing(
     let hinge = g.world(hinge_u, side * g.half);
     let (_, dir, normal) = g.frame_at(center_u);
     let leaf_dir = normal * side;
-    d.line(hinge, hinge + leaf_dir * width, LineStyle::Projection, id);
     let a0 = leaf_dir.to_angle();
     let mut a1 = (dir * toward).to_angle();
     if a1 - a0 > PI {
@@ -1320,24 +1886,77 @@ fn ceiling_grid(d: &mut Drawing2D, boundary: &[DVec2], id: cc_core::ElementId) {
 }
 
 /// The marks of every section in a plan at 1:`scale`, as their mark types
-/// say, each listed in `d.sections` to be picked, moved and flipped.
-pub(crate) fn section_marks(d: &mut Drawing2D, project: &Project, scale: u32) {
+/// say, each listed in `d.sections` to be picked, moved and flipped; those
+/// the plan's `graphics` hide are left out.
+pub(crate) fn section_marks(d: &mut Drawing2D, project: &Project, scale: u32, graphics: &cc_core::ViewGraphics) {
+    let from = d.prims.len();
     for v in project.views.values() {
         // A detail view of a section is drawn as a callout in it, not here.
-        if let ViewKind::Section { start, end, depth, segments } = v.kind
+        if let ViewKind::Section { start, end, segments, .. } = v.kind
             && !v.is_detail()
+            && graphics.shows_mark(cc_core::Category::SectionMark, v.id)
             && let Some(style) = project.mark_style(v)
         {
             let fields = MarkFields::of(project, v);
-            let handle = section_mark(d, project, (start, end), (depth, segments), scale, (&style, &fields));
+            let handle = section_mark(d, project, (start, end), segments, scale, (&style, &fields));
             d.sections.push(crate::SectionHandle { view: v.id, ..handle });
+        }
+    }
+    mark_graphics(d, from, graphics, cc_core::Category::SectionMark);
+}
+
+/// Draw what was added to `d` since prim `from` (marks of views) as the
+/// view's `graphics` override their `category` (#599): the projection
+/// lines' color and halftone go to the whole mark (lines, texts, arrows;
+/// white fills stay white), their weight and pattern to the section line
+/// alone (the heads keep their own pen).
+pub(crate) fn mark_graphics(
+    d: &mut Drawing2D,
+    from: usize,
+    graphics: &cc_core::ViewGraphics,
+    category: cc_core::Category,
+) {
+    let o = graphics.category(category).overrides;
+    let lines = o.projection_lines;
+    let faint = o.halftone == Some(true);
+    if lines.is_empty() && !faint {
+        return;
+    }
+    let tone = |c: [u8; 3]| if faint { crate::drawing::halftone(c) } else { c };
+    for p in d.prims.iter_mut().skip(from) {
+        match p {
+            crate::Prim::Line { style, pen, .. } => {
+                let mut q = pen.unwrap_or_default();
+                q.color = lines.color.or(q.color);
+                // The section line alone (heads, symbols and components keep their pen).
+                if *style == LineStyle::Center {
+                    q.weight = lines.weight.or(q.weight);
+                    q.pattern = lines.pattern.or(q.pattern);
+                }
+                q.halftone |= faint;
+                *pen = Some(q);
+            }
+            crate::Prim::Fill { color, .. } => {
+                let [r, g, b, a] = *color;
+                if a <= 1 || [r, g, b] == [255, 255, 255] {
+                    continue;
+                }
+                let [r, g, b] = tone(lines.color.unwrap_or([r, g, b]));
+                *color = [r, g, b, a];
+            }
+            crate::Prim::Text { color, .. } => {
+                // Texts without a color of their own are written in the ink, black.
+                let base = lines.color.or(*color);
+                *color = if faint { Some(tone(base.unwrap_or([0, 0, 0]))) } else { base };
+            }
+            crate::Prim::Image { faded, .. } => *faded |= faint,
         }
     }
 }
 
 /// What a section head shows: the drawing's number on its sheet and the
-/// sheet's number, or, while the section is on no sheet, the last word of
-/// its name (its letter, as in "Section A") over a dash.
+/// sheet's number, or, while the section is on no sheet, a dash over a
+/// dash (never a word of its name, which need not be a letter: #574).
 pub(crate) fn section_labels(project: &Project, view: &cc_core::View) -> (String, String) {
     for sheet in project.views.values() {
         if let ViewKind::Sheet { number, viewports, .. } = &sheet.kind
@@ -1346,8 +1965,16 @@ pub(crate) fn section_labels(project: &Project, view: &cc_core::View) -> (String
             return ((i + 1).to_string(), number.clone());
         }
     }
-    let short = view.name.split_whitespace().last().unwrap_or_default();
-    (short.chars().take(4).collect(), "-".into())
+    (UNPLACED.into(), UNPLACED.into())
+}
+
+/// The far clip line of a section from `start` to `end` looking `depth`
+/// meters (to the right of its line): what the app draws, dashed, while the
+/// section is selected; `None` for a line of no length.
+pub fn section_far_line(start: DVec2, end: DVec2, depth: f64) -> Option<(DVec2, DVec2)> {
+    let look = -(end - start).try_normalize()?.perp();
+    let far = (start + look * depth, end + look * depth);
+    (far.0.is_finite() && far.1.is_finite()).then_some(far)
 }
 
 /// The pieces of a section line drawn between its heads: the whole line, or
@@ -1379,16 +2006,16 @@ pub fn section_pieces(start: DVec2, end: DVec2, segments: Option<[f64; 2]>, head
 /// A section mark (NBR 6492, figure A.19): at each end a 12 mm circle split
 /// by a horizontal line, the drawing number above it and the sheet number
 /// below, on a filled triangle pointing where the section looks; between
-/// the heads an extra-wide dash-dot line (split with `segments`), and the
-/// far extent dashed. Sizes are on paper at 1:`scale`. That is the default
+/// the heads an extra-wide dash-dot line (split with `segments`); the far
+/// extent is left to the app. Sizes are on paper at 1:`scale`. That is the default
 /// style ([`cc_core::view_mark::MarkKind::default_style`]); a mark type's
 /// `style` changes the heads, their texts (`fields`), the ends with one,
-/// the arrow, the line's weight and the color.
+/// the arrow, the line's weight, pattern (or line style) and the color.
 fn section_mark(
     d: &mut Drawing2D,
     project: &Project,
     (start, end): (DVec2, DVec2),
-    (depth, segments): (f64, Option<[f64; 2]>),
+    segments: Option<[f64; 2]>,
     scale: u32,
     (style, fields): (&MarkStyle, &MarkFields),
 ) -> crate::SectionHandle {
@@ -1398,7 +2025,8 @@ fn section_mark(
     // The triangle's base runs along the line, twice the circle wide.
     let half_base = 2.0 * r;
     let pieces = section_pieces(start, end, segments, half_base);
-    let pen = crate::Pen { weight: Some(style.line_weight), color: style.color, ..Default::default() };
+    let (weight, color, pattern) = style.line_pen(&project.line_styles);
+    let pen = crate::Pen { weight: Some(weight), color, pattern: Some(pattern), ..Default::default() };
     for &(a, b) in &pieces {
         d.prims.push(crate::Prim::Line { a, b, style: LineStyle::Center, element: None, pen: Some(pen) });
     }
@@ -1407,8 +2035,8 @@ fn section_mark(
             draw_head(d, project, style, fields, (c, look, r), (32, scale));
         }
     }
-    // Far clip extent, dashed.
-    d.line(start + look * depth, end + look * depth, LineStyle::Hidden, None);
+    // The far clip extent is no part of the plan: the app shows it while
+    // the section is selected (`section_far_line`), so sheets and exports leave it out.
     crate::SectionHandle { view: cc_core::ViewId(0), start, end, segments, pieces, radius: r, head: half_base }
 }
 
@@ -1488,14 +2116,15 @@ fn draw_shafts(d: &mut Drawing2D, project: &Project, level: LevelId, cut_z: f64)
 /// ([`crate::shadow::Catch::Site`]): the whole model casts them, what
 /// stands above the cut plane too, on the faces and on the ground, but for
 /// what is indoors of them (the spaces the look's shadows carry; none
-/// when it carries none). A ceiling plan draws none.
+/// when it carries none). A ceiling plan draws none. With the prims,
+/// whether some shadows were left out ([`Drawing2D::shadows_left_out`]).
 pub fn style_underlay(
     geom: &ModelGeometry,
     cut_z: f64,
     ceiling: bool,
     mut look: crate::Look<'_>,
     patterns: &cc_core::fill_pattern::FillPatterns,
-) -> Vec<crate::Prim> {
+) -> (Vec<crate::Prim>, bool) {
     look.shadows = look.shadows.filter(|_| !ceiling);
     if let Some(shadows) = look.shadows.as_mut() {
         use crate::shadow::{Catch, OPEN_AIR};
@@ -1510,7 +2139,8 @@ pub fn style_underlay(
     let d = crate::projected::render(geom, &frame, None, look, patterns);
     // Looking up, the frame's up is -y: back to plan coordinates.
     let flip = |p: DVec2| if ceiling { DVec2::new(p.x, -p.y) } else { p };
-    d.prims
+    let prims = d
+        .prims
         .into_iter()
         .filter(|p| match p {
             crate::Prim::Fill { cut, .. } => !cut,
@@ -1518,7 +2148,99 @@ pub fn style_underlay(
             _ => false,
         })
         .map(|p| p.mapped(flip))
+        .collect();
+    (prims, d.shadows_left_out)
+}
+
+/// The surface patterns of the faces a hidden-line plan of `level` sees
+/// beyond its cut plane at `cut_z` (tiles on a floor; issue 757), as lines
+/// alone, less what lies under other faces: a plan in this style has no
+/// fills under its linework to hide them. It sees down to the level below
+/// (a ceiling plan up to the level above). None, without rendering the
+/// model, when no material shown has a pattern.
+pub fn surface_patterns(
+    project: &Project,
+    geom: &ModelGeometry,
+    (level, cut_z): (LevelId, f64),
+    ceiling: bool,
+    look: crate::Look<'_>,
+) -> Vec<crate::Prim> {
+    use cc_core::Pattern;
+    let lined = |f: &cc_core::PatternFill| {
+        [f.foreground, f.background].iter().any(|p| !matches!(p, Pattern::None | Pattern::Solid))
+    };
+    if !geom.solids.iter().any(|s| lined(&s.surface) || s.painted.values().any(|p| lined(&p.surface))) {
+        return Vec::new();
+    }
+    let forward = if ceiling { DVec3::Z } else { -DVec3::Z };
+    let mut frame = crate::projected::Frame::looking(DVec3::new(0.0, 0.0, cut_z), forward);
+    frame.near = Some(0.0);
+    let reach = if ceiling { project.level_above(level) } else { project.level_below(level) };
+    // (What lies on the other level belongs to its own plan.)
+    frame.far = reach.map(|l| (l.elevation - cut_z).abs() - 1e-3).filter(|far| *far > 0.0);
+    let look = crate::Look { shadows: None, patterns: true, ..look };
+    let d = crate::projected::render(geom, &frame, None, look, &project.fill_patterns);
+    let Ok(seen) = crate::linework::for_paper(&d) else { return Vec::new() };
+    let flip = |p: DVec2| if ceiling { DVec2::new(p.x, -p.y) } else { p };
+    seen.prims
+        .into_iter()
+        .filter(
+            |p| matches!(p, crate::Prim::Line { style: LineStyle::Thin, pen: Some(pen), .. } if pen.color.is_some()),
+        )
+        .map(|p| p.mapped(flip))
         .collect()
+}
+
+/// A roof plan of `level`: the model seen from above, uncut, what stands
+/// higher hiding what is under it, down to `depth` below the level (`None`:
+/// to the bottom of the model).
+pub fn roof_drawing(
+    project: &Project,
+    geom: &ModelGeometry,
+    level: LevelId,
+    depth: Option<f64>,
+    look: crate::Look<'_>,
+) -> Drawing2D {
+    let top = geom.solids.iter().flat_map(|s| &s.faces).flat_map(|f| &f.verts).map(|v| v.z);
+    let top = top.filter(|z| z.is_finite()).fold(project.level_elevation(level), f64::max) + 1.0;
+    let mut frame = crate::projected::Frame::looking(DVec3::new(0.0, 0.0, top), -DVec3::Z);
+    frame.far = depth.map(|d| top - (project.level_elevation(level) - d));
+    crate::projected::render(geom, &frame, None, look, &project.fill_patterns)
+}
+
+/// What a floor plan of `level` with a view depth sees under its floor, down
+/// to `depth` below the level (issue 582): the lines of the elements lying
+/// wholly under the level (a lower terrace, a step, the ground) that
+/// nothing under the cut plane at `cut_z` hides. The services are left to
+/// their own plans.
+pub fn beyond_floor(
+    project: &Project,
+    geom: &ModelGeometry,
+    (level, cut_z): (LevelId, f64),
+    depth: f64,
+    look: crate::Look<'_>,
+) -> Vec<crate::Prim> {
+    let floor = project.level_elevation(level);
+    let mut tops: BTreeMap<ElementId, f64> = BTreeMap::new();
+    for s in &geom.solids {
+        let top = s.faces.iter().flat_map(|f| &f.verts).map(|v| v.z).fold(f64::NEG_INFINITY, f64::max);
+        let known = tops.entry(s.element).or_insert(top);
+        *known = known.max(top);
+    }
+    let under = |id: &ElementId| {
+        tops.get(id).is_some_and(|top| *top < floor - 1e-3 && *top > floor - depth)
+            && project.element(*id).is_some_and(|e| !e.category().is_mep())
+    };
+    if !tops.keys().any(under) {
+        return Vec::new();
+    }
+    let mut frame = crate::projected::Frame::looking(DVec3::new(0.0, 0.0, cut_z), -DVec3::Z);
+    frame.near = Some(0.0);
+    frame.far = Some(cut_z - floor + depth);
+    let look = crate::Look { shadows: None, style: cc_core::VisualStyle::HiddenLine, ..look };
+    let d = crate::projected::render(geom, &frame, None, look, &project.fill_patterns);
+    let Ok(seen) = crate::linework::for_paper(&d) else { return Vec::new() };
+    seen.prims.into_iter().filter(|p| matches!(p, crate::Prim::Line { element: Some(id), .. } if under(id))).collect()
 }
 
 /// The wireframe style of a plan: no fills (but the invisible room areas
@@ -1536,6 +2258,94 @@ mod tests {
     use super::*;
     use crate::Prim;
     use cc_core::{Category, Document, Element, ElementId, Hosted, Wall};
+
+    /// The weight and pattern of the Section Marks overrides go to the
+    /// section line alone: a head drawn from a detail component (projection
+    /// lines) keeps its pen, and takes only the color.
+    #[test]
+    fn mark_overrides_give_weight_and_pattern_to_the_section_line_alone() {
+        let line = |style| Prim::Line { a: DVec2::ZERO, b: DVec2::X, style, element: None, pen: None };
+        let mut d =
+            Drawing2D { prims: vec![line(LineStyle::Center), line(LineStyle::Projection)], ..Default::default() };
+        let mut graphics = cc_core::ViewGraphics::default();
+        let mut g = graphics.category(Category::SectionMark);
+        g.overrides.projection_lines = cc_core::LineGraphics {
+            color: Some([0, 0, 200]),
+            weight: Some(0.7),
+            pattern: Some(cc_core::LinePattern::Dash),
+        };
+        graphics.set_category(Category::SectionMark, g);
+        mark_graphics(&mut d, 0, &graphics, Category::SectionMark);
+        let pens: Vec<_> = d
+            .prims
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Line { pen: Some(q), .. } => Some((q.color, q.weight, q.pattern)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            pens,
+            [(Some([0, 0, 200]), Some(0.7), Some(cc_core::LinePattern::Dash)), (Some([0, 0, 200]), None, None)]
+        );
+    }
+
+    /// At the coarse level a wall's cut in plan takes its type's coarse
+    /// fill (a solid color here) instead of the poche; its layers are drawn
+    /// above that level whatever the coarse fill.
+    #[test]
+    fn coarse_wall_cuts_take_the_types_coarse_fill() {
+        let mut doc = Document::new(Project::from_template());
+        let level = doc.project.levels[0].id;
+        let type_id = doc.project.default_type(Category::Wall).unwrap();
+        let id = doc.edit("t", |e| {
+            let id = ElementId(e.alloc_id());
+            e.add_element(Element {
+                id,
+                level,
+                type_id,
+                mark: String::new(),
+                comments: String::new(),
+                uid: Default::default(),
+                kind: ElementKind::Wall(Wall {
+                    start: DVec2::ZERO,
+                    end: DVec2::new(4.0, 0.0),
+                    base_offset: 0.0,
+                    height: 3.0,
+                    ..Default::default()
+                }),
+                phase_created: Default::default(),
+                phase_demolished: None,
+                design_option: None,
+                paints: Vec::new(),
+                side_finishes: Default::default(),
+                plugin_data: Default::default(),
+                params: Default::default(),
+            })
+        });
+        let fills = |d: &Drawing2D| -> Vec<[u8; 4]> {
+            d.prims
+                .iter()
+                .filter_map(|p| match p {
+                    Prim::Fill { cut: true, element: Some(e), color, .. } if *e == id => Some(*color),
+                    _ => None,
+                })
+                .collect()
+        };
+        let drawn = |doc: &Document, detail| {
+            let geom = ModelGeometry::build(&doc.project);
+            plan_of(&doc.project, &geom, level, 1.2, (false, false), 50, (detail, VisualStyle::HiddenLine))
+        };
+        assert_eq!(fills(&drawn(&doc, DetailLevel::Coarse)), vec![POCHE]);
+        doc.edit("t", |e| {
+            let t = e.type_mut(type_id).unwrap();
+            t.info.coarse_fill.foreground = cc_core::Pattern::Solid;
+            t.info.coarse_fill.foreground_color = [10, 90, 200];
+        });
+        assert_eq!(fills(&drawn(&doc, DetailLevel::Coarse)), vec![[10, 90, 200, 255]]);
+        let medium = fills(&drawn(&doc, DetailLevel::Medium));
+        assert!(medium.len() > 1 && !medium.contains(&[10, 90, 200, 255]));
+    }
 
     /// A steel building draws its footprint dashed as its own lines, so it
     /// can be picked; its members draw themselves.
@@ -1562,7 +2372,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         });
         let geom = ModelGeometry::build(&doc.project);
@@ -1602,7 +2414,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         });
         let geom = ModelGeometry::build(&doc.project);
@@ -1633,7 +2447,9 @@ mod tests {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
+            params: Default::default(),
         };
         let conn = doc.edit("t", |e| {
             let column_t = e.project().default_type(Category::Column).unwrap();
@@ -1647,6 +2463,7 @@ mod tests {
                 height: 3.0,
                 top: cc_core::WallTop::Unconnected,
                 structural: true,
+                base_support: Default::default(),
             };
             e.add_element(element(col, column_t, ElementKind::Column(column)));
             let id = ElementId(e.alloc_id());
@@ -1690,7 +2507,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             (id, half, t0, t2)
         });
@@ -1758,7 +2577,9 @@ mod tests {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
+            params: Default::default(),
         };
         let (wall, column) = doc.edit("t", |e| {
             let wall_t = e.project().default_type(Category::Wall).unwrap();
@@ -1774,6 +2595,7 @@ mod tests {
                 height: 3.0,
                 top: Default::default(),
                 structural,
+                base_support: Default::default(),
             });
             e.add_element(element(c, column_t, kind));
             if joined {
@@ -1846,7 +2668,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             let dr = ElementId(e.alloc_id());
             e.add_element(Element {
@@ -1867,7 +2691,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             (w, dr)
         });
@@ -1924,7 +2750,9 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 });
                 id
             })
@@ -2004,7 +2832,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             w
         });
@@ -2068,6 +2898,8 @@ mod tests {
             void: false,
             plan_only: false,
             detail: Default::default(),
+            visible: String::new(),
+            array: None,
         };
         let id = doc.edit("t", |e| {
             let type_id = ElementTypeId(e.alloc_id());
@@ -2102,7 +2934,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             id
         });
@@ -2134,6 +2968,8 @@ mod tests {
             void: false,
             plan_only,
             detail: Default::default(),
+            visible: String::new(),
+            array: None,
         }
     }
 
@@ -2198,7 +3034,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             id
         });

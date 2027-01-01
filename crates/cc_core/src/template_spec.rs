@@ -76,7 +76,9 @@ pub(crate) struct TemplateSpec {
     /// Supply pipes, then drain pipes: key, old diameter, series code, size.
     pub pipes: [PipeSpec; 7],
     /// Conduits: key, diameter.
+    /// Flexible conduits.
     pub conduits: [Sized1; 3],
+    pub rigid_conduits: [Sized1; 3],
     /// Grid: key, bubble size (paper mm).
     pub grid: Sized1,
     /// Linear dimension: key, text size (paper mm).
@@ -165,6 +167,11 @@ const METRIC: TemplateSpec = TemplateSpec {
         ("tpl-type-pipe-sewer-100", 0.100, "BR-PVC-ESG-N", "DN 100"),
     ],
     conduits: [("tpl-type-conduit-20", 0.020), ("tpl-type-conduit-25", 0.025), ("tpl-type-conduit-32", 0.032)],
+    rigid_conduits: [
+        ("tpl-type-conduit-rigid-20", 0.020),
+        ("tpl-type-conduit-rigid-25", 0.025),
+        ("tpl-type-conduit-rigid-32", 0.032),
+    ],
     grid: ("tpl-type-grid", 8.0),
     dimension: ("tpl-type-dimension", 2.5),
     texts: [("tpl-type-text", 2.5), ("tpl-type-text-large", 3.5)],
@@ -246,6 +253,11 @@ const IMPERIAL: TemplateSpec = TemplateSpec {
         ("tpl-imp-type-conduit-1-2", 0.5 * INCH),
         ("tpl-imp-type-conduit-3-4", 0.75 * INCH),
         ("tpl-imp-type-conduit-1", 1.0 * INCH),
+    ],
+    rigid_conduits: [
+        ("tpl-imp-type-conduit-rigid-1-2", 0.5 * INCH),
+        ("tpl-imp-type-conduit-rigid-3-4", 0.75 * INCH),
+        ("tpl-imp-type-conduit-rigid-1", 1.0 * INCH),
     ],
     grid: ("tpl-imp-type-grid", 0.375 * PAPER_INCH),
     dimension: ("tpl-imp-type-dimension", 3.0 / 32.0 * PAPER_INCH),
@@ -453,11 +465,17 @@ mod tests {
         assert_eq!(p.units, crate::Units::default());
         let levels: Vec<_> = p.levels.iter().map(|l| (l.id, l.elevation)).collect();
         assert_eq!(levels, [(LevelId(1), 0.0), (LevelId(2), 3.0)]);
-        assert_eq!((p.types.len(), p.views.len(), p.materials.len(), p.profiles.len()), (77, 15, 13, 6));
+        assert_eq!((p.types.len(), p.views.len(), p.materials.len(), p.profiles.len()), (80, 15, 13, 6));
         // The two pipe series take ids 110 and 111, the niche type (issue #304) 112,
         // the concrete wall types (issue #366) 113 to 115 and the Ø 6,3 mm bar
-        // type (issue #437) the last one.
-        assert_eq!(p.next_id(), 117);
+        // type (issue #437) 116, then the rigid conduits (issue #680).
+        assert_eq!(p.next_id(), 120);
+        for id in 117..120 {
+            let data = &p.types[&ElementTypeId(id)].data;
+            assert!(matches!(data, TypeData::Conduit { flexible: false, .. }), "{data:?}");
+        }
+        let default = p.default_type(Category::Conduit).map(|id| &p.types[&id].data);
+        assert!(matches!(default, Some(TypeData::Conduit { flexible: true, .. })), "{default:?}");
         let bar = &p.types[&ElementTypeId(116)];
         assert_eq!((bar.category(), bar.name.as_str()), (Category::Rebar, "Barra Ø 6,3 mm"));
         assert!(

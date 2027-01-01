@@ -4,7 +4,8 @@ use crate::common;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cc_skp::{
-    AttributeKind, Definition, EntityId, Material, ParseOptions, ParseStage, SkpFile, SkpModel, Vec3, parse_skp,
+    AttributeKind, Definition, EntityId, Material, ModelHeader, ParseOptions, ParseStage, SkpFile, SkpModel,
+    SkpVisitor, Vec3, parse_skp, parse_skp_streaming,
 };
 use common::{assert_near, fixture};
 
@@ -14,6 +15,152 @@ fn opts() -> ParseOptions {
 
 fn parse(name: &str) -> SkpModel {
     SkpFile::open(fixture(name)).unwrap().parse(&opts()).unwrap()
+}
+
+struct StreamingCollector {
+    header: Option<ModelHeader>,
+    definitions: BTreeMap<EntityId, Definition>,
+    root: Option<Definition>,
+}
+
+impl SkpVisitor for StreamingCollector {
+    fn on_header(&mut self, header: ModelHeader) -> Result<(), cc_skp::SkpParseError> {
+        self.header = Some(header);
+        Ok(())
+    }
+
+    fn on_definition(&mut self, id: EntityId, definition: Definition) -> Result<(), cc_skp::SkpParseError> {
+        assert_eq!(definition.id, id);
+        assert!(self.definitions.insert(id, definition).is_none());
+        Ok(())
+    }
+
+    fn on_root(&mut self, root: Definition) -> Result<(), cc_skp::SkpParseError> {
+        self.root = Some(root);
+        Ok(())
+    }
+}
+
+fn collect_streaming(name: &str) -> (SkpModel, StreamingCollector) {
+    let data = std::fs::read(fixture(name)).unwrap();
+    let model = parse_skp(&data, &opts()).unwrap();
+    let mut collector = StreamingCollector { header: None, definitions: BTreeMap::new(), root: None };
+    parse_skp_streaming(&data, &opts(), &mut collector).unwrap();
+    (model, collector)
+}
+
+fn expect_header_matches_model(header: &ModelHeader, model: &SkpModel) {
+    assert_eq!(header.name, model.name);
+    assert_eq!(header.description, model.description);
+    assert_eq!(header.version, model.version);
+    assert_eq!(header.units, model.units);
+    assert_eq!(header.layers, model.layers);
+    assert_eq!(header.pages, model.pages);
+    assert_eq!(header.camera, model.camera);
+    assert_eq!(header.unread_root_entities, model.unread_root_entities);
+    assert_eq!(header.dimensions, model.dimensions);
+    assert_eq!(header.materials, model.materials);
+    assert_eq!(header.styles, model.styles);
+    assert_eq!(header.face_front_color, model.face_front_color);
+    assert_eq!(header.face_back_color, model.face_back_color);
+    assert_eq!(header.color_by_tag, model.color_by_tag);
+    assert_eq!(header.attribute_dictionaries, model.attribute_dictionaries);
+    assert_eq!(header.typed_attribute_dictionaries, model.typed_attribute_dictionaries);
+}
+
+/// Why: `parse_skp_streaming` must deliver exactly the same header,
+/// definitions and root values as `parse_skp` for every VFF fixture,
+/// including annotation files (5BCC/55F0) and the large `coedge` regression
+/// model, while freeing each definition before the next record is read.
+#[test]
+fn streaming_visitor_matches_parse_skp_across_fixtures() {
+    for name in [
+        "arcs_2021.skp",
+        "definition_attribute_dictionaries_2026.skp",
+        "annotation_layers_vff.skp",
+        "vff_face_text_anchors_2025.skp",
+        "vff_doubling_chain.skp",
+        "instanced_hidden_vff.skp",
+        "coedge_orientation_regression.skp",
+        "gondola_v20.skp",
+        "legacy_empty_2020.skp",
+        "Untitled.skp",
+    ] {
+        let (model, collected) = collect_streaming(name);
+        expect_header_matches_model(collected.header.as_ref().unwrap_or_else(|| panic!("{name}: header")), &model);
+        assert_eq!(collected.definitions, model.definitions, "{name}: definitions");
+        assert_eq!(collected.root, Some(model.root().clone()), "{name}: root");
+    }
+}
+
+struct RejectingVisitor {
+    reject: &'static str,
+    header_seen: bool,
+    definitions_seen: usize,
+    root_seen: bool,
+}
+
+impl RejectingVisitor {
+    fn at(stage: &'static str) -> Self {
+        Self { reject: stage, header_seen: false, definitions_seen: 0, root_seen: false }
+    }
+}
+
+impl SkpVisitor for RejectingVisitor {
+    fn on_header(&mut self, _header: ModelHeader) -> Result<(), cc_skp::SkpParseError> {
+        self.header_seen = true;
+        if self.reject == "header" {
+            return Err(cc_skp::SkpParseError::new("header rejected"));
+        }
+        Ok(())
+    }
+
+    fn on_definition(&mut self, _id: EntityId, _definition: Definition) -> Result<(), cc_skp::SkpParseError> {
+        self.definitions_seen += 1;
+        if self.reject == "definition" && self.definitions_seen == 1 {
+            return Err(cc_skp::SkpParseError::new("definition rejected"));
+        }
+        Ok(())
+    }
+
+    fn on_root(&mut self, _root: Definition) -> Result<(), cc_skp::SkpParseError> {
+        self.root_seen = true;
+        if self.reject == "root" {
+            return Err(cc_skp::SkpParseError::new("root rejected"));
+        }
+        Ok(())
+    }
+}
+
+/// Why: a host may reject a callback (for example when it exceeds its memory
+/// budget); `parse_skp_streaming` must return that error unchanged and stop
+/// calling the visitor on both the streaming VFF path and the buffered
+/// classic fallback.
+#[test]
+fn streaming_visitor_errors_abort_the_parse() {
+    for name in ["definition_attribute_dictionaries_2026.skp", "gondola_v20.skp"] {
+        let data = std::fs::read(fixture(name)).unwrap();
+
+        let mut header = RejectingVisitor::at("header");
+        let err = parse_skp_streaming(&data, &opts(), &mut header).unwrap_err();
+        assert_eq!(err.message(), "header rejected", "{name}: header");
+        assert!(header.header_seen);
+        assert_eq!(header.definitions_seen, 0, "{name}: after header error");
+        assert!(!header.root_seen);
+
+        let mut definition = RejectingVisitor::at("definition");
+        let err = parse_skp_streaming(&data, &opts(), &mut definition).unwrap_err();
+        assert_eq!(err.message(), "definition rejected", "{name}: definition");
+        assert!(definition.header_seen);
+        assert_eq!(definition.definitions_seen, 1, "{name}: stops at first definition");
+        assert!(!definition.root_seen);
+
+        let mut root = RejectingVisitor::at("root");
+        let err = parse_skp_streaming(&data, &opts(), &mut root).unwrap_err();
+        assert_eq!(err.message(), "root rejected", "{name}: root");
+        assert!(root.header_seen);
+        assert!(root.root_seen);
+    }
 }
 
 fn expect_connected_normalized_loops(definition: &Definition) {
@@ -66,7 +213,7 @@ fn modern_untitled() {
     assert_eq!(model.version, "{25.0.575}");
     assert_eq!(model.units.as_deref(), Some("Millimeter"));
     assert_eq!(model.layers.len(), 14);
-    assert_eq!(model.materials.len(), 15);
+    assert_eq!(model.materials.len(), 1);
     assert_eq!(model.definitions.len(), 46);
 
     // Exact FILE order, not alphabetical.
@@ -119,12 +266,9 @@ fn modern_untitled() {
     let in_list = model.materials.iter().find(|m| m.name == "*").unwrap();
     assert!(std::ptr::eq(joined, in_list));
 
-    let layer_material = model.materials.iter().find(|m| m.name == "Layer_Layer0").unwrap();
-    assert_eq!(layer_material.transparency, 1.0);
-    assert!(layer_material.id.is_none());
-    assert!(layer_material.texture.is_none());
-    assert!(!layer_material.colorized);
-    assert_eq!(layer_material.colorize_type, 0);
+    assert_eq!(in_list.transparency, 1.0);
+    assert!(!in_list.colorized);
+    assert_eq!(in_list.colorize_type, 0);
 
     assert_eq!(model.styles.len(), 2);
     let s0 = &model.styles[0];
@@ -180,8 +324,7 @@ fn modern_root_only() {
     assert_eq!(model.root().name, "ROOT_MODEL");
     assert_eq!(model.layers.len(), 1);
     assert_eq!(model.layers[0].name, "Layer0");
-    assert_eq!(model.materials.len(), 1);
-    assert_eq!(model.materials[0].name, "Layer_Layer0");
+    assert!(model.materials.is_empty());
 }
 
 #[test]
@@ -189,7 +332,8 @@ fn modern_root_only_scene() {
     let scene = SkpFile::open(fixture("SU_File.skp")).unwrap().build_scene(&opts()).unwrap();
     assert_eq!(scene.scene_hierarchy.name, "ROOT");
     assert_eq!(scene.scene_hierarchy.definition_name, "ROOT_MODEL");
-    assert_eq!(scene.mesh_index.len(), 1);
+    assert_eq!(scene.surface_primitives().len(), 1);
+    assert_eq!(scene.mesh_index.len(), 2);
     assert_eq!(scene.mesh_index.values().next().unwrap().definition_name, "ROOT_MODEL");
 }
 
@@ -207,9 +351,15 @@ fn modern_model_attribute_dictionaries() {
     assert_eq!(model.attribute_dictionaries["IfcGUIDs"]["ModelGUID"], "0Fvty1LOz2pP0l6Q3tLacy");
 }
 
+// A classic file's own dictionaries sit in the header region before the
+// material manager (#532); Python reads the same three here.
 #[test]
-fn legacy_model_attribute_dictionaries_are_empty() {
-    assert!(parse("capilla_quiroz_v17.skp").attribute_dictionaries.is_empty());
+fn legacy_model_attribute_dictionaries_come_from_the_header() {
+    let model = parse("capilla_quiroz_v17.skp");
+    let names: Vec<&str> = model.attribute_dictionaries.keys().map(String::as_str).collect();
+    assert_eq!(names, ["GSU_ContributorsInfo", "GeoReference", "temp"]);
+    assert_eq!(model.attribute_dictionaries["GeoReference"].len(), 7);
+    assert_eq!(model.root().parsed_dictionaries, model.attribute_dictionaries);
 }
 
 #[test]
@@ -233,12 +383,20 @@ fn modern_instances_carry_unique_entity_ids() {
 }
 
 #[test]
-fn legacy_instances_have_no_entity_id() {
+fn classic_instances_carry_entity_ids_from_sketchup_2017_on() {
     let model = parse("gondola_v20.skp");
-    for definition in model.definitions.values() {
+    let mut ids = BTreeSet::new();
+    for definition in model.definitions.values().chain([model.root()]) {
+        for instance in &definition.instances {
+            assert!(ids.insert(instance.id.expect("no id")));
+        }
+    }
+    assert_eq!(ids.len(), 53);
+
+    let older = parse("nesting_2013.skp");
+    for definition in older.definitions.values().chain([older.root()]) {
         assert!(definition.instances.iter().all(|i| i.id.is_none()));
     }
-    assert!(model.root().instances.iter().all(|i| i.id.is_none()));
 }
 
 #[test]
@@ -353,8 +511,9 @@ fn legacy_matches_reference() {
 fn legacy_scene_matches_reference() {
     let file = SkpFile::open(fixture("capilla_quiroz_v17.skp")).unwrap();
     let scene = file.build_scene(&opts()).unwrap();
-    assert_eq!(scene.glb_primitives.len(), 21);
-    assert_eq!(scene.mesh_index.len(), 21);
+    assert_eq!(scene.surface_primitives().len(), 21);
+    assert_eq!(scene.glb_primitives.len(), 22);
+    assert_eq!(scene.mesh_index.len(), 22);
     assert_eq!(scene.gltf_materials.len(), 13);
     assert_eq!(scene.scene_hierarchy.children.len(), 3);
     let mut placed: Vec<&str> = scene.scene_hierarchy.children.iter().map(|c| c.definition_name.as_str()).collect();
@@ -375,8 +534,9 @@ fn modern_scene_matches_reference() {
     assert_eq!(scene.scene_hierarchy.name, "ROOT");
     assert_eq!(scene.scene_hierarchy.definition_name, "ROOT_MODEL");
     assert!(!scene.scene_hierarchy.children.is_empty());
-    assert_eq!(scene.mesh_index.len(), 43);
-    assert_eq!(scene.glb_primitives.len(), 43);
+    assert_eq!(scene.surface_primitives().len(), 43);
+    assert_eq!(scene.mesh_index.len(), 86);
+    assert_eq!(scene.glb_primitives.len(), 86);
     for (name, metadata) in &scene.mesh_index {
         assert!(!name.is_empty());
         assert!(!metadata.layer.is_empty());
@@ -425,7 +585,7 @@ fn streaming_definitions_preserves_geometry() {
     let model = parse("Untitled.skp");
     assert_eq!(model.definitions.len(), 46);
     assert_eq!(model.layers.len(), 14);
-    assert_eq!(model.materials.len(), 15);
+    assert_eq!(model.materials.len(), 1);
     assert_eq!(model.dimensions.len(), 13);
 }
 
@@ -435,10 +595,21 @@ fn streaming_definitions_preserves_hierarchy() {
     assert!(!scene.mesh_resources.is_empty());
     assert_eq!(scene.scene_hierarchy.name, "ROOT");
     assert!(!scene.scene_hierarchy.children.is_empty());
-    assert_eq!(scene.gltf_materials.len(), 8);
+    assert_eq!(scene.gltf_materials.len(), 2);
+    let surface_faces: usize = scene
+        .mesh_resources
+        .iter()
+        .flat_map(|r| &r.primitives)
+        .filter(|p| !p.unpainted_back)
+        .map(|p| p.indices.len() / 3)
+        .sum();
     let total_faces: usize = scene.mesh_resources.iter().flat_map(|r| &r.primitives).map(|p| p.indices.len() / 3).sum();
-    // 16883: the post-openskp#285 overlapping-hole triangulation count.
-    assert_eq!(total_faces, 16883);
+    // 18636 surface triangles (matching TypeScript, .NET, Dart, and C++):
+    // replacing the hand-rolled ear-clipper with Mapbox Earcut recovered
+    // 1,753 dropped triangles on multi-hole stud faces while preserving the
+    // overlapping-hole filter path.
+    assert_eq!(surface_faces, 18636);
+    assert_eq!(total_faces, 37272);
 }
 
 #[test]
@@ -483,5 +654,77 @@ fn loose_edge_runs_follow_curve_ids() {
         let edge = &root.edges[e];
         let ends = [edge.v1_id, edge.v2_id];
         assert!(ends.contains(&run.vertex_ids[k]) && ends.contains(&run.vertex_ids[k + 1]));
+    }
+}
+
+#[test]
+fn component_guid_matches_across_classic_and_vff_containers() {
+    for filename in ["nesting_2017.skp", "nesting_2020.skp", "nesting_2021.skp"] {
+        let model = parse(filename);
+        let shelves: Vec<_> = model.definitions.values().filter(|d| d.name == "Shelf").collect();
+        assert_eq!(shelves.len(), 1, "{filename}");
+        assert_eq!(shelves[0].guid, "1614E9C58C0B40338881DDE62E6E2D80");
+        let mut references = 0usize;
+        for defn in std::iter::once(model.root()).chain(model.definitions.values()) {
+            for inst in &defn.instances {
+                let Some(ref_idx) = inst.ref_idx else {
+                    continue;
+                };
+                assert!(model.definitions.contains_key(&ref_idx));
+                references += 1;
+            }
+        }
+        assert!(references > 0);
+        if filename == "nesting_2021.skp" {
+            assert_eq!(model.root().instances.len(), 1);
+            assert_eq!(model.root().instances[0].guid, "0BFF75653E97458E9B7238A6E9CF1A99");
+        }
+    }
+}
+
+#[test]
+fn legacy_dual_face_texture_coords_uses_first_record() {
+    let model = parse("legacy_attribute_dictionaries_2017.skp");
+    let sree = model.definitions.values().find(|d| d.name == "Sree").expect("Sree definition");
+
+    let face12 = sree.faces.values().find(|f| f.persistent_id == 44886).expect("12-corner dual-FTC face");
+    let face4 = sree.faces.values().find(|f| f.persistent_id == 45773).expect("4-corner dual-FTC face");
+
+    assert_eq!(face12.loops.len(), 1);
+    assert_eq!(face12.loops[0].len(), 12);
+    assert_eq!(face4.loops.len(), 1);
+    assert_eq!(face4.loops[0].len(), 4);
+    for face in [face12, face4] {
+        let n = face.normal.expect("face normal");
+        assert_near(n[0], 0.0, 1e-6);
+        assert_near(n[1], -1.0, 1e-6);
+        assert_near(n[2], 0.0, 1e-6);
+    }
+
+    // 12-corner face: first record starts ~(0, -0.834765), not ~(0, -0.95).
+    let f12_front = face12.uv_transform.expect("face12 front uv");
+    let f12_back = face12.uv_transform_back.expect("face12 back uv");
+    assert_near(f12_front[0], 0.0, 1e-6);
+    assert_near(f12_front[1], -0.834765, 1e-5);
+    assert_near(f12_back[0], 0.0, 1e-6);
+    assert_near(f12_back[1], -0.834765, 1e-5);
+    assert!(face12.uv_projected);
+    assert!(face12.uv_projected_back);
+
+    // 4-corner face: first record has identity front (unprojected) and ~(0, -0.834765) back.
+    let f4_front = face4.uv_transform.expect("face4 front uv");
+    let f4_back = face4.uv_transform_back.expect("face4 back uv");
+    assert_near(f4_front[0], 1.0, 1e-6);
+    assert_near(f4_front[1], 0.0, 1e-6);
+    assert_near(f4_front[4], 1.0, 1e-6);
+    assert_near(f4_back[0], 0.0, 1e-6);
+    assert_near(f4_back[1], -0.834765, 1e-5);
+    assert!(!face4.uv_projected);
+    assert!(face4.uv_projected_back);
+
+    for face in sree.faces.values() {
+        for mat in [face.uv_transform, face.uv_transform_back].into_iter().flatten() {
+            assert!(!(mat[0].abs() < 1e-3 && (mat[1] + 0.95).abs() < 0.02));
+        }
     }
 }

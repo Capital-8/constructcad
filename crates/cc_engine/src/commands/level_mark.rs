@@ -7,7 +7,7 @@ use crate::refs::{self, Point, Ref, finite, point};
 use crate::registry::{Command, CommandKind};
 use crate::session::Session;
 use crate::t;
-use cc_core::level_mark::{LevelMark, MAX_LEVEL};
+use cc_core::level_mark::{LevelMark, MAX_LEVEL, MAX_ORIGIN, SlopeFormat, SpotKind};
 use cc_core::{Category, ElementKind, ElementType, ElementTypeId, MeasurementSystem, TypeData, ViewKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -24,6 +24,14 @@ use serde_json::Value;
 /// the raw level of a floor whose top the point lies on, in sections.
 /// `element_get` gives the levels and texts (`derived`); `element_set`
 /// changes the mark's `params`.
+///
+/// A mark is one of the spot dimensions (`spot`): `elevation` (the level,
+/// the default; in plans the top of the highest floor, roof, terrain, pad,
+/// stair or ramp of the plan's level under the point), or in plans
+/// `coordinates` (the point's north and east coordinates, from the type's
+/// `origin` along the site's true north, by a cross) or `slope` (the slope
+/// of that surface under the point as the type writes it, on an arrow
+/// pointing down it).
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct LevelMarkCreate {
@@ -48,6 +56,15 @@ pub struct LevelMarkCreate {
     /// Write the raw level when there is one (default true).
     #[serde(default)]
     pub show_raw: Option<bool>,
+    /// What it writes: `elevation` (default), `coordinates` or `slope` (plans only).
+    #[serde(default)]
+    pub spot: Option<String>,
+}
+
+fn spot_kind(code: Option<&str>) -> Result<SpotKind> {
+    let Some(code) = code else { return Ok(SpotKind::Elevation) };
+    SpotKind::from_code(code)
+        .ok_or_else(|| EngineError::invalid(format!("unknown spot {code:?}: elevation, coordinates or slope")))
 }
 
 fn level_value(v: Option<f64>, name: &str) -> Result<Option<f64>> {
@@ -75,6 +92,10 @@ impl Command for LevelMarkCreate {
         ) {
             return Err(EngineError::invalid(t!("msg-level-mark-view")));
         }
+        let spot = spot_kind(self.spot.as_deref())?;
+        if !spot.fits(view.is_plan()) {
+            return Err(EngineError::invalid(t!("msg-spot-plan-only")));
+        }
         let level = view
             .level()
             .or_else(|| p.levels.first().map(|l| l.id))
@@ -89,6 +110,7 @@ impl Command for LevelMarkCreate {
             finished: level_value(self.finished, "finished")?,
             raw: level_value(self.raw, "raw")?,
             show_raw: self.show_raw.unwrap_or(true),
+            spot,
             ..LevelMark::new(view_id, point(self.position)?)
         };
         let kind = ElementKind::LevelMark(Box::new(mark));
@@ -149,6 +171,13 @@ pub struct LevelMarkTypeCreate {
     /// Text after the raw level (default: the language's, e.g. "(N.O.)").
     #[serde(default)]
     pub raw_suffix: Option<String>,
+    /// How spot slopes are written: `percent` (default), `degrees` or `ratio`.
+    #[serde(default)]
+    pub slope_format: Option<String>,
+    /// The east and north coordinates of the project origin that spot
+    /// coordinates start from, meters (default `[0, 0]`).
+    #[serde(default)]
+    pub origin: Option<Point>,
 }
 
 impl Command for LevelMarkTypeCreate {
@@ -166,10 +195,31 @@ impl Command for LevelMarkTypeCreate {
             None => None,
         };
         let datum = level_value(self.datum, "datum")?;
+        let format = match self.slope_format.as_deref() {
+            Some(code) => Some(SlopeFormat::from_code(code).ok_or_else(|| {
+                EngineError::invalid(format!("unknown slope_format {code:?}: percent, degrees or ratio"))
+            })?),
+            None => None,
+        };
+        let at = match self.origin {
+            Some(o) => {
+                let o = point(o)?;
+                if o.abs().max_element() > MAX_ORIGIN {
+                    return Err(EngineError::invalid(format!("origin must be within ±{MAX_ORIGIN} m")));
+                }
+                Some(o.to_array())
+            }
+            None => None,
+        };
         let id = edit(s, t!("tx-create-level-mark-type"), |e| {
             let id = ElementTypeId(e.alloc_id());
             let mut ty = new_type(id, self.name.clone(), e.project().measurement_system());
-            if let TypeData::LevelMark { text_size, datum: d, finished_suffix, raw_suffix } = &mut ty.data {
+            if let TypeData::LevelMark {
+                text_size, datum: d, finished_suffix, raw_suffix, slope_format, origin, ..
+            } = &mut ty.data
+            {
+                *slope_format = format.unwrap_or(*slope_format);
+                *origin = at.unwrap_or(*origin);
                 *text_size = size.unwrap_or(*text_size);
                 *d = datum.unwrap_or(*d);
                 if let Some(text) = &self.finished_suffix {

@@ -12,7 +12,33 @@ use std::path::Path;
 /// 33: plugin data on elements and the project (`plugin_data`), which older
 /// builds would drop.
 /// 34: roof joins (`Roof::join_to`), which older builds would drop.
-pub const FORMAT_VERSION: u32 = 34;
+/// 35: tag types of pipes, conduits and cable trays (`TagTarget::Pipe`,
+/// `Conduit`, `CableTray`) and fitting labels (`View::fitting_tags`,
+/// `fitting_placements`), which older builds cannot read or would drop.
+/// 36: interior elevations (`ElementKind::InteriorMarker`,
+/// `ViewKind::InteriorElevation`), which older builds cannot read.
+/// 37: interior elevations of walls (`interior::Face`, `FaceMode`); files
+/// of format 36 wrote a view's side alone and still read.
+/// 38: a column's `base_support` (fixed or pinned), which older builds would drop.
+/// 39: a bar tag's `marks`, `prefix` and `suffix`, which older builds would drop.
+/// 40: slanted walls (`Wall::cross_section`, `slant_angle`), which older builds would drop.
+/// 41: a group's `source` (the group it was placed as a copy of), which older builds would drop.
+/// 42: a view's crop settings (`View::crop_settings`: crop view, crop
+/// region visible, annotation crop, far clipping, crop rotation, an edited
+/// crop shape and view breaks) and a viewport's title placement and
+/// crop on the sheet (`Viewport::title_offset`, `title_line`, `show_crop`),
+/// which older builds would drop.
+/// 43: a conduit type's `flexible` and a pipe series' `transitions`, which
+/// older builds would drop.
+/// 44: trenches and pipe supports, which older builds cannot read.
+/// 45: dimension ends on the outline of a floor or ceiling
+/// (`RefAnchor::Edge`), which older builds cannot read.
+/// 46: tag types of walls (`TagTarget::Wall`), which older builds cannot
+/// read, and what elevations, sections and plans tag (`View::tagged`) and
+/// how they show each grid (`View::grid_heads`), which they would drop.
+/// 47: imported drawings in a color of the user's choice
+/// (`CadColorMode::Custom`), which older builds cannot read.
+pub const FORMAT_VERSION: u32 = 47;
 
 /// Largest project file read, bytes (pictures and textures are kept in it).
 pub const MAX_FILE_BYTES: u64 = 1 << 30;
@@ -86,7 +112,8 @@ pub fn from_ron_with_repairs_localized(
     // version 29 adds tag types and per-view tag placements (older files: the
     // default tag types, and their moved tags as placements);
     // version 30 adds pipe series (older files: the template's pipe types, by name and
-    // diameter, become sizes of the template's series).
+    // diameter, become sizes of the template's series); version 43 tells flexible
+    // conduits from rigid ones (older files: the template's, by name, are flexible).
     let mut project = file.project;
     if file.format_version < 11 {
         project.ensure_phases(&|key| crate::project::template_default(key).to_string());
@@ -102,6 +129,9 @@ pub fn from_ron_with_repairs_localized(
     project.ensure_annotation_types();
     if file.format_version < 30 {
         project.link_old_template_pipes(translate);
+    }
+    if file.format_version < 43 {
+        project.mark_old_flexible_conduits(translate);
     }
     // After repair, so types whose profile was gone get one again, and after
     // the annotation types, which may add a column or beam type.
@@ -333,7 +363,9 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 },
             );
             ids.push(id);
@@ -404,7 +436,9 @@ mod tests {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
+            params: Default::default(),
         };
         p.elements.insert(id, e);
         let text = to_ron(&p).unwrap();

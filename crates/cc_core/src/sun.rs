@@ -1444,7 +1444,13 @@ mod tests {
 
     #[test]
     fn serde_defaults_and_round_trips() {
-        let kind = ViewKind::ThreeD { camera: Default::default(), analytical: false, rebar: false };
+        let kind = ViewKind::ThreeD {
+            camera: Default::default(),
+            home: None,
+            analytical: false,
+            rebar: false,
+            section_box: None,
+        };
         let view = View::new(ViewId(7), "3D", 100, kind);
         let text = ron::to_string(&view).unwrap();
         assert!(!text.contains("sun"), "{text}");
@@ -1507,8 +1513,10 @@ mod tests {
         assert!(p.sun_state(&view).unwrap().direction.abs_diff_eq(DVec3::NEG_X, 1e-9));
         view.kind = ViewKind::ThreeD {
             camera: crate::CameraState { yaw_deg: 90.0, pitch_deg: 90.0, ..Default::default() },
+            home: None,
             analytical: false,
             rebar: false,
+            section_box: None,
         };
         assert!(p.sun_state(&view).unwrap().direction.abs_diff_eq(DVec3::X, 1e-9));
         view.kind = ViewKind::floor_plan(p.levels[0].id);
@@ -1614,7 +1622,7 @@ mod tests {
         let view = doc.project.views.values().find(|v| v.kind.takes_sun()).unwrap().id;
         let level = doc.edit("level", |e| {
             let id = LevelId(e.alloc_id());
-            e.levels_mut().push(Level { id, name: "Sun".into(), elevation: 50.0 });
+            e.levels_mut().push(Level { id, name: "Sun".into(), elevation: 50.0, head_type: None });
             if let Some(v) = e.view_mut(view) {
                 v.sun = Some(SunSettings { ground: Some(id), ..SunSettings::default() });
             }

@@ -104,6 +104,9 @@ impl RenderScene {
         // The solids the view shows, with their element's graphics.
         let mut resolver = cc_views::graphics::Resolver::new(project, geom, view, temporary);
         let mut styles: HashMap<ElementId, Option<Style>> = HashMap::new();
+        // A section box cuts away what lies outside it.
+        let clipped = cc_geom::section_box::shown(geom, view.kind.section_box());
+        let geom: &ModelGeometry = &clipped;
         let shown: Vec<(&Solid, Style)> = geom
             .solids
             .iter()
@@ -160,7 +163,10 @@ impl RenderScene {
             }
             builder.build()
         })?;
-        let camera = crate::camera::tracer_camera(camera, settings.fov_deg, settings.width, settings.height, &space)?;
+        // An orthographic camera looks from behind the whole model.
+        let reach = radius * 2.0 + camera.target.distance(origin);
+        let picture = (settings.width, settings.height);
+        let camera = crate::camera::tracer_camera(camera, settings.fov_deg, picture, reach, &space)?;
         let tracer = TracerSettings {
             samples_per_pixel: settings.samples,
             max_depth: settings.max_depth,

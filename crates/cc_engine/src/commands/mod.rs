@@ -3,16 +3,21 @@
 
 pub mod analytical;
 pub mod annotate;
+pub mod areas;
+pub mod auto_dimension;
 pub mod bar_marks;
 pub mod bracing;
 pub mod browser;
+pub mod buried;
 pub mod cable_tray;
 pub mod cabling;
 pub mod cad;
 pub mod cad_explode;
 pub mod callout;
+pub mod clash;
 pub mod component;
 pub mod component_connector;
+pub mod component_host;
 pub mod component_piece;
 pub mod component_script;
 pub mod connection;
@@ -25,17 +30,23 @@ pub mod devices;
 pub mod doors;
 pub mod edit;
 pub mod fill_patterns;
+pub mod finishes;
 pub mod foundation;
 pub mod framing;
+pub mod global_params;
 pub mod graph;
 pub mod graphics;
 pub mod grid_frame;
+pub mod grid_heads;
+pub mod hydraulics;
+pub mod interior;
 pub mod io;
 pub mod level_heads;
 pub mod level_mark;
 pub mod levels;
 pub mod lightning;
 pub mod line_style;
+pub mod links;
 pub mod macros;
 pub mod mass;
 pub mod materials;
@@ -43,22 +54,32 @@ pub mod mep;
 pub mod modify;
 pub mod niche;
 pub mod pad;
+pub mod pad_rebar;
 pub mod paint;
+pub mod parameters;
 pub mod phases;
 pub mod pile_rebar;
 pub mod piles;
+pub mod pipe_supports;
+pub mod pipe_takeoff;
+pub mod pipe_transition;
 pub mod pipes;
 pub mod plugin_data;
 pub mod profiles;
 pub mod project;
+pub mod project_template;
+pub mod property_line;
 pub mod query;
 pub mod ramp;
 pub mod rebar;
 pub mod region;
 pub mod render;
+pub mod revisions;
 pub mod roof_join;
 pub mod roofing;
+pub mod room_colors;
 pub mod schedule;
+pub mod section_box;
 pub mod shaft;
 pub mod sheets;
 pub mod site;
@@ -73,14 +94,19 @@ pub mod sun;
 pub mod sweep;
 pub mod tags;
 pub mod topography;
+pub mod trench;
 pub mod types;
 pub mod valve;
 pub mod view_marks;
 pub mod views;
+pub mod wall_draw;
 pub mod wall_framing;
+pub mod wall_opening;
 pub mod wall_profile;
 pub mod wall_rebar;
+pub(crate) mod wall_slant;
 pub(crate) mod wall_spline;
+pub mod zones;
 
 use crate::error::{EngineError, Result};
 use crate::session::Session;
@@ -91,7 +117,20 @@ use serde_json::{Value, json};
 /// project that needs no repair (no dangling references, no invalid numbers).
 pub(crate) fn edit<R>(s: &mut Session, tx: String, f: impl FnOnce(&mut EditCtx) -> Result<R>) -> Result<R> {
     let key = s.take_merge_key();
-    s.doc.try_edit_merged(tx, key, f, check)
+    // The clouds of issued revisions stay as they are.
+    let locked = revisions::issued_clouds(s.project());
+    let driving = s.driving_globals;
+    // Buried pipes follow the ground and their own ends in the same step.
+    let f = |e: &mut EditCtx| {
+        let out = f(e)?;
+        buried::follow(e);
+        Ok(out)
+    };
+    s.doc.try_edit_merged(tx, key, f, |p| {
+        check(p)?;
+        global_params::check(driving, p)?;
+        revisions::check_issued(&locked, p)
+    })
 }
 
 /// The project is consistent: repairing a copy would change nothing.
@@ -105,6 +144,13 @@ pub(crate) fn check(p: &Project) -> Result<()> {
         0 => Ok(()),
         n => Err(EngineError::rejected(format!("the edit would leave the model invalid ({n} problems)"))),
     }
+}
+
+/// The surface of terrain `id`, graded by its pads.
+pub(crate) fn triangles_of(p: &Project, id: ElementId) -> Option<Vec<[glam::DVec3; 3]>> {
+    let e = p.element(id)?;
+    let ElementKind::Topography(t) = &e.kind else { return None };
+    cc_geom::topography::topo_geom(p, e, t).map(|g| g.triangles)
 }
 
 /// Add an element (doors and windows get the next free mark).
@@ -122,7 +168,9 @@ pub(crate) fn add_element(e: &mut EditCtx, level: LevelId, type_id: ElementTypeI
         phase_demolished: None,
         design_option: None,
         paints: Vec::new(),
+        side_finishes: Default::default(),
         plugin_data: Default::default(),
+        params: Default::default(),
     };
     if matches!(element.category(), Category::Door | Category::Window) {
         element.mark = e.project().next_mark(element.category());
@@ -274,7 +322,25 @@ pub(crate) fn patch_variant<T: serde::Serialize + serde::de::DeserializeOwned>(v
     } else {
         json!({ name: fields })
     };
-    serde_json::from_value(rebuilt).map_err(|e| EngineError::invalid(format!("invalid params: {e}")))
+    from_value_strict(rebuilt, "invalid params")
+}
+
+/// Read `value` as a `T`, refusing a field `T` does not have (at any depth)
+/// instead of dropping it: a patch merged into a value's own fields only
+/// adds unknown ones through the patch, so a typo or a field of another
+/// version is reported, never silently lost.
+pub(crate) fn from_value_strict<T: serde::de::DeserializeOwned>(value: Value, what: &str) -> Result<T> {
+    let mut unknown: Vec<String> = Vec::new();
+    // Paths without serde's `?` steps (enum variants, options): `layout.Ties.faces`.
+    let clean = |path: &serde_ignored::Path| {
+        path.to_string().split('.').filter(|step| *step != "?").collect::<Vec<_>>().join(".")
+    };
+    let result: T = serde_ignored::deserialize(value, |path| unknown.push(clean(&path)))
+        .map_err(|e: serde_json::Error| EngineError::invalid(format!("{what}: {e}")))?;
+    match unknown.first() {
+        Some(field) => Err(EngineError::invalid(format!("unknown field `{field}`"))),
+        None => Ok(result),
+    }
 }
 
 /// Apply a merge patch to a whole serializable value.

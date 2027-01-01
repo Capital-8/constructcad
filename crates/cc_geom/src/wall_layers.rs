@@ -44,7 +44,7 @@ impl Lin {
     /// Where along the wall it meets `other`, if they are not parallel.
     fn meets(self, other: Lin) -> Option<f64> {
         let dk = self.k - other.k;
-        (dk.abs() > 1e-12).then(|| (other.z0 - self.z0) / dk).filter(|u| u.is_finite())
+        (dk.abs() > 1e-12).then_some((other.z0 - self.z0) / dk).filter(|u| u.is_finite())
     }
 }
 
@@ -133,7 +133,7 @@ fn area_and_centroid_x(poly: &[DVec2]) -> Option<(f64, f64)> {
         area += cross;
         moment += (a.x + b.x) * cross;
     }
-    (area.abs() > 1e-15).then(|| (area * 0.5, moment / (3.0 * area)))
+    (area.abs() > 1e-15).then_some((area * 0.5, moment / (3.0 * area)))
 }
 
 impl WallGeom {
@@ -410,6 +410,52 @@ impl WallGeom {
                 (body - recessed).max(0.0)
             })
             .collect()
+    }
+
+    /// How much of `common`, a closed body inside this wall of the given
+    /// `volume`, lies in each layer. The parts are scaled to add up to
+    /// `volume` (the layers of a curved wall are cut in facets).
+    pub(crate) fn split_by_layer(&self, common: &Solid, volume: f64) -> Vec<f64> {
+        let last = self.layers.len().saturating_sub(1);
+        if last == 0 {
+            return self.layers.iter().map(|_| volume).collect();
+        }
+        let Some((lo, hi)) = common.bounds() else { return vec![0.0; self.layers.len()] };
+        let mesh: Vec<Vec<DVec3>> = common.faces.iter().map(crate::Face::outward).collect();
+        let ends = [self.start_ext.0, self.start_ext.1, self.end_ext.0, self.end_ext.1];
+        let (mut u0, mut u1) = ends.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), u| (a.min(*u), b.max(*u)));
+        if !self.is_curved() {
+            // Past the tips and pulled ends too.
+            (u0, u1) = (u0 - 10.0, u1 + 10.0);
+        }
+        let parts: Vec<f64> = (0..self.layers.len())
+            .map(|k| {
+                let Some(&(v_from, v_to, _)) = self.layers.get(k) else { return 0.0 };
+                // The outer layers take whatever lies beyond the faces.
+                let v_hi = if k == 0 { self.half + 1e-3 } else { v_from };
+                let v_lo = if k == last { -self.half - 1e-3 } else { v_to };
+                if v_hi - v_lo < 1e-6 {
+                    return 0.0;
+                }
+                let mut outline = self.path(u0, u1, v_lo);
+                outline.extend(self.path(u1, u0, v_hi));
+                let mut band = Solid::new(self.element, Category::Wall, [0, 0, 0]);
+                band.add_prism(&outline, |_| lo.z - 0.1, |_| hi.z + 0.1);
+                if self.slant != 0.0 {
+                    band.shear(self.base_z, self.normal * self.slant);
+                }
+                let band: Vec<Vec<DVec3>> = band.faces.iter().map(crate::Face::outward).collect();
+                let Some(inside) = crate::csg::intersect(&mesh, &band) else { return 0.0 };
+                let mut s = Solid::new(self.element, Category::Wall, [0, 0, 0]);
+                s.add_polygons(inside);
+                s.volume().max(0.0)
+            })
+            .collect();
+        let sum: f64 = parts.iter().sum();
+        if sum <= 1e-12 {
+            return parts;
+        }
+        parts.into_iter().map(|v| v * volume / sum).collect()
     }
 
     /// The layers' volumes added up by material, in the order the

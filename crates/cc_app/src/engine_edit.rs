@@ -28,6 +28,22 @@ fn json<T: serde::Serialize>(v: &T) -> serde_json::Value {
     serde_json::to_value(v).unwrap_or_default()
 }
 
+/// The project parameter values that differ from `old` to `new`, by
+/// parameter id: the new value, or null for one taken away.
+fn params_diff(
+    old: &cc_core::parameter::ParamValues,
+    new: &cc_core::parameter::ParamValues,
+) -> serde_json::Map<String, serde_json::Value> {
+    let ids: std::collections::BTreeSet<_> = old.keys().chain(new.keys()).copied().collect();
+    ids.into_iter()
+        .filter(|id| old.get(id) != new.get(id))
+        .map(|id| {
+            let v = new.get(&id).map_or(serde_json::Value::Null, cc_engine::commands::parameters::value_json);
+            (id.0.to_string(), v)
+        })
+        .collect()
+}
+
 /// Change elements `ids` at once (`elements_set`): a new `level` and the
 /// same `params` merged into each, in one undo step per `key`.
 pub fn elements(
@@ -43,6 +59,7 @@ pub fn elements(
         params,
         mark: None,
         comments: None,
+        parameters: None,
     };
     run(state, key, command)
 }
@@ -56,8 +73,14 @@ pub fn elements_identity(
     mark: Option<String>,
     comments: Option<String>,
 ) -> bool {
-    let command =
-        edit::ElementsSet { ids: ids.iter().map(|id| id.0).collect(), level: None, params: None, mark, comments };
+    let command = edit::ElementsSet {
+        ids: ids.iter().map(|id| id.0).collect(),
+        level: None,
+        params: None,
+        mark,
+        comments,
+        parameters: None,
+    };
     run(state, key, command)
 }
 
@@ -76,6 +99,7 @@ pub fn element(state: &mut AppState, id: ElementId, key: Option<u64>, f: impl Fn
         mark: (new.mark != old.mark).then_some(new.mark),
         comments: (new.comments != old.comments).then_some(new.comments),
         params: (new.kind != old.kind).then(|| cc_engine::element_params_patch(&old.kind, &new.kind)),
+        parameters: (new.params != old.params).then(|| params_diff(&old.params, &new.params)),
     };
     run(state, key, command)
 }
@@ -97,8 +121,21 @@ pub fn element_type(
         type_ref: Ref::Id(id.0),
         name: (new.name != old.name).then_some(new.name),
         params: (new.data != old.data).then(|| cc_engine::params_patch(&old.data, &new.data)),
-        info: (new.info != old.info).then(|| json(&new.info)),
+        // Project parameter values go by `parameters`, not in `info`.
+        info: (cc_core::TypeInfo { params: Default::default(), ..new.info.clone() }
+            != cc_core::TypeInfo { params: Default::default(), ..old.info.clone() })
+        .then(|| {
+            let mut info = json(&new.info);
+            // An empty coarse fill is left out of the type's data: sent anyway, so clearing it clears it.
+            if let Some(o) = info.as_object_mut() {
+                o.insert("coarse_fill".into(), json(&new.info.coarse_fill));
+                o.remove("params");
+            }
+            info
+        }),
         renames: Vec::new(),
+        coarse_fill: None,
+        parameters: (new.info.params != old.info.params).then(|| params_diff(&old.info.params, &new.info.params)),
     };
     run(state, key, command)
 }
@@ -124,6 +161,8 @@ pub fn view(state: &mut AppState, id: ViewId, key: Option<u64>, f: impl FnOnce(&
             .then(|| new.visual_style.map_or("default", |s| s.name()).to_string()),
         phase_filter: (new.phase_filter != old.phase_filter).then(|| new.phase_filter.map(|f| Ref::Id(f.0))),
         crop,
+        crop_settings: (new.crop_settings != old.crop_settings)
+            .then(|| cc_engine::commands::views::crop_settings_arg(&new.crop_settings)),
         sun: (new.sun != old.sun)
             .then(|| new.sun.as_ref().map(|sun| cc_engine::commands::sun::sun_arg(state.project(), sun))),
         render: (new.render != old.render).then(|| new.render.as_ref().map(json)),
@@ -135,7 +174,16 @@ pub fn view(state: &mut AppState, id: ViewId, key: Option<u64>, f: impl FnOnce(&
                 .map(|t| (t.code().to_string(), new.tag_types.get(&t).map(|id| Ref::Id(id.0))))
                 .collect()
         }),
+        tagged: (new.tagged != old.tagged).then(|| {
+            cc_core::tag::TagTarget::ALL
+                .into_iter()
+                .filter(|t| new.tagged.contains(t) != old.tagged.contains(t))
+                .map(|t| (t.code().to_string(), new.tagged.contains(&t)))
+                .collect()
+        }),
         mark_type: (new.mark_type != old.mark_type).then(|| new.mark_type.map(|t| Ref::Id(t.0))),
+        rebar: (new.rebar != old.rebar).then_some(new.rebar),
+        fitting_tags: (new.fitting_tags != old.fitting_tags).then_some(new.fitting_tags),
     };
     run(state, key, command)
 }
@@ -148,8 +196,26 @@ pub fn sheet(state: &mut AppState, id: ViewId, key: Option<u64>, f: impl FnOnce(
     let mut new = old.clone();
     f(&mut new);
     let (
-        ViewKind::Sheet { number: n0, size: s0, portrait: p0, title_block: t0, fields: f0, issue_date: d0, .. },
-        ViewKind::Sheet { number: n1, size: s1, portrait: p1, title_block: t1, fields: f1, issue_date: d1, .. },
+        ViewKind::Sheet {
+            number: n0,
+            size: s0,
+            portrait: p0,
+            title_block: t0,
+            fields: f0,
+            issue_date: d0,
+            revisions: r0,
+            ..
+        },
+        ViewKind::Sheet {
+            number: n1,
+            size: s1,
+            portrait: p1,
+            title_block: t1,
+            fields: f1,
+            issue_date: d1,
+            revisions: r1,
+            ..
+        },
     ) = (&old.kind, &new.kind)
     else {
         return false;
@@ -175,13 +241,15 @@ pub fn sheet(state: &mut AppState, id: ViewId, key: Option<u64>, f: impl FnOnce(
         title_block: (t1 != t0).then(|| t1.map(|t| Ref::Id(t.0))),
         fields: (!fields.is_empty()).then_some(fields),
         issue_date: (d1 != d0).then(|| d1.clone()),
+        revisions: (r1 != r0).then(|| r1.iter().map(|r| Ref::Id(r.0)).collect()),
     };
     let nothing = command.number.is_none()
         && command.size.is_none()
         && command.portrait.is_none()
         && command.title_block.is_none()
         && command.fields.is_none()
-        && command.issue_date.is_none();
+        && command.issue_date.is_none()
+        && command.revisions.is_none();
     !nothing && run(state, key, command)
 }
 
@@ -262,13 +330,15 @@ pub fn level(state: &mut AppState, id: LevelId, key: Option<u64>, f: impl FnOnce
         name: (new.name != old.name).then_some(new.name),
         elevation: (new.elevation != old.elevation).then_some(new.elevation),
         height: None,
+        head_type: (new.head_type != old.head_type).then(|| new.head_type.map(|t| Ref::Id(t.0))),
     };
     run(state, key, command)
 }
 
 /// Set the height from a level up to the next one; the levels above move along (`level_set`).
 pub fn level_height(state: &mut AppState, id: LevelId, key: Option<u64>, height: f64) -> bool {
-    let command = levels::LevelSet { level: Ref::Id(id.0), name: None, elevation: None, height: Some(height) };
+    let command =
+        levels::LevelSet { level: Ref::Id(id.0), name: None, elevation: None, height: Some(height), head_type: None };
     run(state, key, command)
 }
 

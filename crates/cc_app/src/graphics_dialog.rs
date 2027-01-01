@@ -82,6 +82,8 @@ enum Tab {
     Model,
     Annotation,
     Filters,
+    /// The project's linked models (while it has any).
+    Links,
 }
 
 /// The open Visibility/Graphics dialog.
@@ -232,6 +234,12 @@ fn color_option(ui: &mut Ui, label: &str, color: &mut Option<[u8; 3]>) -> bool {
 }
 
 fn line_cell(ui: &mut Ui, label: &str, lines: &mut LineGraphics, enabled: bool) -> bool {
+    line_cell_of(ui, label, lines, enabled, true)
+}
+
+/// A projection or cut lines cell; without `weight_pattern` it offers only
+/// the color (the lines it overrides keep their own weight and pattern).
+fn line_cell_of(ui: &mut Ui, label: &str, lines: &mut LineGraphics, enabled: bool, weight_pattern: bool) -> bool {
     let shown = *lines;
     let r = cell(ui, label, enabled, |p, rect| {
         if shown.is_empty() {
@@ -258,6 +266,14 @@ fn line_cell(ui: &mut Ui, label: &str, lines: &mut LineGraphics, enabled: bool) 
     let mut changed = false;
     popup(&r, |ui| {
         changed |= color_option(ui, &t!("vg-color"), &mut lines.color);
+        if !weight_pattern {
+            ui.separator();
+            if ui.button(t!("vg-reset")).clicked() {
+                *lines = LineGraphics::default();
+                changed = true;
+            }
+            return;
+        }
         ui.separator();
         let mut on = lines.weight.is_some();
         if ui.checkbox(&mut on, t!("vg-weight")).changed() {
@@ -412,6 +428,22 @@ pub(crate) fn override_cells(
     changed
 }
 
+/// The override cells of a row of the marks of views (sections, elevations,
+/// callouts): only their lines and halftone draw them, so the fill, cut and
+/// transparency cells stay empty. The lines' weight and pattern go to the
+/// section line alone, so only Section Marks offer them; the other marks
+/// take the color.
+fn mark_override_cells(ui: &mut Ui, category: Category, ov: &mut GraphicOverride, enabled: bool) -> bool {
+    let full = category == Category::SectionMark;
+    let mut changed = line_cell_of(ui, &t!("vg-projection-lines"), &mut ov.projection_lines, enabled, full);
+    ui.label("");
+    ui.label("");
+    ui.label("");
+    changed |= halftone_cell(ui, &t!("vg-halftone"), &mut ov.halftone, enabled);
+    ui.label("");
+    changed
+}
+
 pub(crate) fn header(ui: &mut Ui, text: String) {
     ui.label(RichText::new(text).size(11.5).color(PALETTE.text_muted));
 }
@@ -496,6 +528,9 @@ fn graphics_dialog(ctx: &Context, state: &mut AppState) {
                 ] {
                     ui.selectable_value(&mut new_tab, t, label);
                 }
+                if !state.project().links.is_empty() {
+                    ui.selectable_value(&mut new_tab, Tab::Links, t!("dlg-links"));
+                }
             });
             ui.separator();
             let filters = new_tab == Tab::Filters;
@@ -513,6 +548,7 @@ fn graphics_dialog(ctx: &Context, state: &mut AppState) {
                     categories_table(ui, state, target, &graphics, &annotation, enabled)
                 }
                 Tab::Filters => filters_table(ui, state, target, &graphics, enabled),
+                Tab::Links => links_table(ui, state, target, &graphics, enabled),
             });
             if let Target::View(v) = target
                 && !graphics.hidden.is_empty()
@@ -588,7 +624,7 @@ fn categories_table(
             let on = g.visible;
             r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, &label));
             let mut changed = r.changed();
-            // A category with layers opens to its subcategories: the cut lines of each layer function (#452).
+            // A category with layers opens to its subcategories: the cut lines and fill of each layer function (#452, #770).
             let layered = cc_core::has_layer_lines(*c);
             let open_id = egui::Id::new(("vg-layers-open", target, *c));
             let mut open = layered && ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
@@ -605,7 +641,11 @@ fn categories_table(
             } else {
                 ui.label(name.as_str());
             }
-            changed |= override_cells(ui, &mut g.overrides, enabled, &choices);
+            changed |= if c.is_view_mark() {
+                mark_override_cells(ui, *c, &mut g.overrides, enabled)
+            } else {
+                override_cells(ui, &mut g.overrides, enabled, &choices)
+            };
             let empty = g.overrides.is_empty() && g.layers.is_empty();
             if ui.add_enabled(enabled && !empty, egui::Button::new(t!("vg-reset")).small()).clicked() {
                 g.overrides = GraphicOverride::default();
@@ -620,14 +660,49 @@ fn categories_table(
                     ui.label("");
                     ui.label("");
                     let label = format!("{} — {}: {}", name, tr(f.key()), t!("vg-cut-lines"));
+                    let fill_label = format!("{} — {}: {}", name, tr(f.key()), t!("vg-cut-fill"));
                     ui.push_id(("vg-layer", *c, f.key()), |ui| {
-                        changed |= line_cell(ui, &label, g.layers.get_mut(f), enabled);
+                        let layer = g.layers.get_mut(f);
+                        let mut lines = layer.lines();
+                        if line_cell(ui, &label, &mut lines, enabled) {
+                            layer.set_lines(lines);
+                            changed = true;
+                        }
+                        changed |= fill_cell(ui, &fill_label, &mut layer.cut_fill, enabled, &choices);
                     });
                     ui.end_row();
                 }
             }
             if changed {
                 set_category(state, target, *c, g, Some(key(("vg", target, *c))));
+            }
+        }
+    });
+}
+
+/// The linked models, each shown or hidden in the view.
+fn links_table(ui: &mut Ui, state: &mut AppState, target: Target, graphics: &ViewGraphics, enabled: bool) {
+    let links: Vec<(cc_core::LinkId, String)> = state.project().links.iter().map(|l| (l.id, l.name.clone())).collect();
+    egui::Grid::new("vg-links").num_columns(2).striped(true).spacing([8.0, 4.0]).show(ui, |ui| {
+        header(ui, t!("vg-visible"));
+        header(ui, t!("prop-name"));
+        ui.end_row();
+        for (id, name) in links {
+            let mut on = !graphics.hidden_links.contains(&id);
+            let r =
+                ui.push_id(("link", id.0), |ui| ui.add_enabled(enabled, egui::Checkbox::without_text(&mut on))).inner;
+            let label = format!("{}: {name}", t!("vg-visible"));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, &label));
+            ui.label(name);
+            ui.end_row();
+            if r.changed() {
+                let command = cmd::ViewLinkSet {
+                    view: target.view_ref(),
+                    template: target.template_ref(),
+                    link: Ref::Id(id.0),
+                    visible: on,
+                };
+                run(state, None, command);
             }
         }
     });
@@ -946,21 +1021,24 @@ fn filter_form(ui: &mut Ui, state: &mut AppState, mut f: cc_core::ViewFilter) {
         let gap = ui.spacing().item_spacing.x;
         let column = ((ui.available_width() - gap * (COLUMNS - 1) as f32) / COLUMNS as f32).max(60.0);
         let grid = egui::Grid::new("filter-cats").num_columns(COLUMNS).min_col_width(column).max_col_width(column);
-        grid.show(ui, |ui| {
-            for (i, c) in Category::ALL.iter().enumerate() {
-                let mut on = f.categories.contains(c);
-                if ui.checkbox(&mut on, crate::actions::t_category(*c)).changed() {
-                    if on {
-                        f.categories.insert(*c);
-                    } else {
-                        f.categories.remove(c);
+        // The list scrolls past a fixed height, so a new category does not grow the dialog.
+        egui::ScrollArea::vertical().id_salt("filter-cats-scroll").max_height(336.0).show(ui, |ui| {
+            grid.show(ui, |ui| {
+                for (i, c) in Category::ALL.iter().enumerate() {
+                    let mut on = f.categories.contains(c);
+                    if ui.checkbox(&mut on, crate::actions::t_category(*c)).changed() {
+                        if on {
+                            f.categories.insert(*c);
+                        } else {
+                            f.categories.remove(c);
+                        }
+                        changed = true;
                     }
-                    changed = true;
+                    if i % COLUMNS == COLUMNS - 1 {
+                        ui.end_row();
+                    }
                 }
-                if i % COLUMNS == COLUMNS - 1 {
-                    ui.end_row();
-                }
-            }
+            });
         });
     });
     section(ui, "filter-rules", t!("vg-filter-rules"), |ui| {
@@ -1147,12 +1225,7 @@ fn template_form(ui: &mut Ui, state: &mut AppState, t: cc_core::ViewTemplate, ac
         ui.label(t!("prop-scale"));
         let mut scale = t.scale;
         let system = state.project().measurement_system();
-        let label = |s: u32| cc_core::scale::label(system, s);
-        egui::ComboBox::from_id_salt(("tpl-scale", id)).selected_text(label(scale)).show_ui(ui, |ui| {
-            for &s in cc_core::scale::choices(system) {
-                ui.selectable_value(&mut scale, s, label(s));
-            }
-        });
+        crate::scale_picker::show(ui, ("template", id), system, &mut scale);
         if scale != t.scale {
             set.scale = Some(scale.into());
         }

@@ -23,6 +23,7 @@ Usage:
   ccad [options] script <file|-> [level=<id|name>]
                                       run a script of commands
   ccad [options] lua <file|-> [args]  run a Lua script
+  ccad [options] python <file|-> [args]  run a Python script
   ccad [options] graph <file> [inputs] run a visual programming graph (.ccgraph)
   ccad [options] plugins              list the plugins loaded with --plugins
   ccad plugins install <zip> <folder> install a plugin archive into a plugins folder
@@ -40,7 +41,9 @@ Usage:
   ccad [--tool ...] plugins test <plugin folder> [--filter <text>] [--tool ...]
                                       run the plugin's tests/*_test.lua, each
                                       over a new project with the plugin loaded
-  ccad [options] mcp                  serve the commands over MCP (stdio)
+  ccad [options] mcp                  serve the commands over MCP (stdio); while
+                                      the ConstructCraft app runs, they work on
+                                      the project open in its window
 
 Arguments of `run`: a JSON object, @file.json, - (standard input), or
 key=value pairs whose values are JSON or plain text, e.g.
@@ -74,13 +77,29 @@ Options:
   --allow-files          let a graph run commands that read or write files
                          (open, save, import, export); a graph file cannot
                          allow them itself
+  --no-app               mcp: never work on the app's open project, only on
+                         one of the server's own (also with -p or --plugins)
   --lang <code>          language of default names (default: the system's):
-                         en, pt-BR, es, fr, de, it, lo, pl, uk-UA, zh-TW, zh-CN or ja
+                         en, pt-BR, es, fr, de, it, lo, pl, uk-UA, ru, zh-TW, zh-CN or ja
   -V, --version          the version
   -h, --help             this help
 
-Environment: CCAD_LANG sets the language like --lang.
+Environment: CCAD_LANG sets the language like --lang; CCAD_LIVE_DIR is the
+folder where mcp looks for the running app's link file (default: the app's
+data folder).
 ";
+
+/// The help of the Revit import, in builds with the `rvt` feature.
+#[cfg(feature = "rvt")]
+const RVT_USAGE: &str = "
+Revit files (this build has the rvt feature):
+  ccad rvt-to-ifc <file.rvt> <out.ifc> [<report.json>]
+                         convert a Revit file to IFC4; the report (JSON) goes
+                         to <report.json> or standard output
+  -p also takes a .rvt file, which rvt_import converts in a child process
+";
+#[cfg(not(feature = "rvt"))]
+const RVT_USAGE: &str = "";
 
 struct Options {
     project: Option<PathBuf>,
@@ -91,6 +110,8 @@ struct Options {
     tools: Vec<(String, String, PathBuf)>,
     /// `graph` may run file commands (`graph_run`'s `allow_files`).
     allow_files: bool,
+    /// `mcp` keeps to its own session (`--no-app`).
+    no_app: bool,
     rest: Vec<String>,
 }
 
@@ -114,6 +135,7 @@ fn parse_options(args: Vec<String>) -> Result<Options, String> {
         plugins: Vec::new(),
         tools: Vec::new(),
         allow_files: false,
+        no_app: false,
         rest: Vec::new(),
     };
     let mut it = args.into_iter();
@@ -122,6 +144,7 @@ fn parse_options(args: Vec<String>) -> Result<Options, String> {
             "-p" | "--project" => o.project = Some(it.next().ok_or("--project needs a file")?.into()),
             "--save" => o.save = true,
             "--allow-files" => o.allow_files = true,
+            "--no-app" => o.no_app = true,
             "-V" | "--version" => o.rest.push("--version".into()),
             "--save-as" => o.save_as = Some(it.next().ok_or("--save-as needs a file")?.into()),
             "--plugins" => o.plugins.push(it.next().ok_or("--plugins needs a folder")?.into()),
@@ -141,6 +164,12 @@ fn parse_options(args: Vec<String>) -> Result<Options, String> {
     Ok(o)
 }
 
+/// Where `mcp` looks for the running app's link file: `CCAD_LIVE_DIR`, or
+/// the app's data folder.
+fn live_dir() -> Option<PathBuf> {
+    std::env::var_os("CCAD_LIVE_DIR").map(PathBuf::from).or_else(cc_engine::live::default_dir)
+}
+
 /// The plugins of `--plugins`, each granted what its manifest asks for (the
 /// user named the folders), with the programs of `--tool`; plugins that fail
 /// to load, and programs that do not fit their tool, are reported on
@@ -157,11 +186,26 @@ fn plugins(o: &Options) -> cc_plugins::PluginHost {
             eprintln!("ccad: --tool {plugin}.{tool}: {e}");
         }
     }
+    host.set_cache_dir(&default_plugin_cache_dir());
     host
 }
 
-/// The session for the options: a new project, or the given file (`.ifc`
-/// is imported), with the plugins of `--plugins`.
+fn default_plugin_cache_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir).join("constructcraft").join("plugin-cache");
+    }
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir).join("ConstructCAD").join("plugin-cache");
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(home).join(".cache").join("constructcraft").join("plugin-cache");
+    }
+    std::env::temp_dir().join("constructcraft-plugin-cache")
+}
+
+/// The session for the options: a new project, or the given file (`.ifc`,
+/// and `.rvt` with the `rvt` feature, are imported), with the plugins of
+/// `--plugins`.
 fn session(o: &Options) -> Result<Session, EngineError> {
     let mut s = Session::default();
     if !o.plugins.is_empty() {
@@ -169,8 +213,13 @@ fn session(o: &Options) -> Result<Session, EngineError> {
         flush_messages(&mut s);
     }
     if let Some(path) = &o.project {
-        let is_ifc = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifc"));
-        let command = if is_ifc { "ifc_import" } else { "project_open" };
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let command = match ext.as_str() {
+            "ifc" => "ifc_import",
+            #[cfg(feature = "rvt")]
+            "rvt" => "rvt_import",
+            _ => "project_open",
+        };
         s.execute(command, json!({ "path": path }))?;
     }
     Ok(s)
@@ -442,6 +491,16 @@ fn save(s: &mut Session, o: &Options) -> Result<(), EngineError> {
 }
 
 fn main() -> ExitCode {
+    // The Revit converter that `rvt_import` starts; read before `std::env::args`, which takes UTF-8 only.
+    #[cfg(feature = "rvt")]
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        if let Some((first, rest)) = args.split_first()
+            && first == cc_engine::rvt::SUBCOMMAND
+        {
+            return ExitCode::from(cc_engine::rvt::child_main(rest));
+        }
+    }
     if let Some(lang) = std::env::var("CCAD_LANG").ok().and_then(|c| cc_engine::i18n::Language::from_code(&c)) {
         cc_engine::i18n::set_language(lang);
     } else {
@@ -452,7 +511,7 @@ fn main() -> ExitCode {
         Err(e) => return usage_error(&e),
     };
     let Some((sub, rest)) = o.rest.split_first() else {
-        print!("{USAGE}");
+        print!("{USAGE}{RVT_USAGE}");
         return ExitCode::SUCCESS;
     };
     match sub.as_str() {
@@ -461,7 +520,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "-h" | "--help" | "help" => {
-            print!("{USAGE}");
+            print!("{USAGE}{RVT_USAGE}");
             ExitCode::SUCCESS
         }
         "commands" => {
@@ -598,8 +657,10 @@ fn main() -> ExitCode {
             print(&json!(results));
             ExitCode::SUCCESS
         }
-        "lua" => {
-            let Some((file, args)) = rest.split_first() else { return usage_error("lua needs a file (or -)") };
+        "lua" | "python" => {
+            let Some((file, args)) = rest.split_first() else {
+                return usage_error(&format!("{sub} needs a file (or -)"));
+            };
             let source = match read_input(file) {
                 Ok(t) => t,
                 Err(e) => return usage_error(&e),
@@ -613,7 +674,12 @@ fn main() -> ExitCode {
                 Err(e) => return fail(&e),
             };
             let name = if file == "-" { "stdin" } else { file.as_str() };
-            let out = cc_plugins::run_script(&mut s, &source, name, args, cc_plugins::ScriptOptions::default());
+            let options = cc_plugins::ScriptOptions::default();
+            let out = if sub == "python" {
+                cc_plugins::run_python_script(&mut s, &source, name, args, options)
+            } else {
+                cc_plugins::run_script(&mut s, &source, name, args, options)
+            };
             flush_messages(&mut s);
             for line in &out.output {
                 println!("{line}");
@@ -655,7 +721,13 @@ fn main() -> ExitCode {
                 Ok(s) => s,
                 Err(e) => return fail(&e),
             };
-            match mcp::serve(s, std::io::stdin().lock(), std::io::stdout().lock()) {
+            // A project or plugins given on the command line are what the tools work on.
+            let live = (!o.no_app && o.project.is_none() && o.plugins.is_empty()).then(live_dir).flatten();
+            let server = match live {
+                Some(dir) => mcp::Mcp::linked(s, dir),
+                None => mcp::Mcp::local(s),
+            };
+            match mcp::serve(server, std::io::stdin().lock(), std::io::stdout().lock()) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("ccad mcp: {e}");

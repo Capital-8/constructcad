@@ -11,13 +11,14 @@ repository.workspace = true
 [dependencies]
 cc_core.workspace = true
 cc_engine.workspace = true
-cc_script.workspace = true
+cc_script = { workspace = true, features = ["python"] }
 mlua.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 cc_skp.workspace = true
 toml.workspace = true
+ureq.workspace = true
 
 [lints]
 workspace = true

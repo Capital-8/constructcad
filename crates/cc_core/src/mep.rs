@@ -194,11 +194,32 @@ pub struct MepSegment {
     /// Systems it belongs to: one for a pipe, the circuits a conduit carries.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub systems: Vec<SystemId>,
+    /// A pipe kept at a depth under the ground, which it follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buried: Option<Buried>,
+}
+
+/// How a pipe lies under a terrain (the engine lays it again when the
+/// ground or its line changes).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Buried {
+    pub terrain: ElementId,
+    /// Meters from the ground down to the top of the pipe.
+    pub cover: f64,
+    /// Least fall from start to end, per unit of plan length (0: it may rise).
+    #[serde(default)]
+    pub min_slope: f64,
+}
+
+impl Buried {
+    pub fn is_valid(&self) -> bool {
+        self.cover.is_finite() && self.cover >= 0.0 && self.min_slope.is_finite() && self.min_slope >= 0.0
+    }
 }
 
 impl MepSegment {
     pub fn new(start: DVec2, end: DVec2, offset: f64) -> Self {
-        Self { start, end, start_offset: offset, end_offset: offset, systems: Vec::new() }
+        Self { start, end, start_offset: offset, end_offset: offset, systems: Vec::new(), buried: None }
     }
 
     /// Length in plan.
@@ -328,6 +349,11 @@ pub struct Valve {
     /// Distance from the start of the host pipe along its run, meters
     /// (clamped to the run where it is read).
     pub at: f64,
+    /// Turn of the stem about the pipe, degrees, counterclockwise seen
+    /// against the run (from its end looking back to its start). At 0 the
+    /// stem points up on a pipe that is not vertical, and to +Y on a riser.
+    #[serde(default)]
+    pub rotation_deg: f64,
 }
 
 impl Valve {
@@ -341,6 +367,37 @@ impl Valve {
     pub fn point(&self, run: &MepSegment, level_z: f64) -> DVec3 {
         let (a, b) = run.points(level_z);
         a.lerp(b, self.fraction(run))
+    }
+
+    /// Its distance along `run` after it alone (not its pipe) went through
+    /// `t` in plan: its plan point's image projected onto the run and kept
+    /// within it. A riser (no length in plan) keeps it.
+    pub fn at_after(&self, run: &MepSegment, t: &crate::PlanTransform) -> f64 {
+        let axis = run.end - run.start;
+        let plan = axis.length_squared();
+        if plan < 1e-18 || !plan.is_finite() {
+            return self.at;
+        }
+        let here = run.start + axis * self.fraction(run);
+        let fraction = ((t.apply(here) - run.start).dot(axis) / plan).clamp(0.0, 1.0);
+        let at = fraction * run.length();
+        if at.is_finite() { at } else { self.at }
+    }
+
+    /// Its rotation after its pipe, whose run was `run`, went through `t` in
+    /// plan, so that the stem keeps pointing at the image of what it pointed
+    /// at: a mirror turns it the other way, and on a riser (whose stem lies
+    /// in plan) it also turns with the plan.
+    pub fn rotation_after(&self, run: &MepSegment, t: &crate::PlanTransform) -> f64 {
+        let deg = if !run.is_vertical() {
+            if t.mirror { -self.rotation_deg } else { self.rotation_deg }
+        } else if run.rise() >= 0.0 {
+            // Going up, the stem points at 90° + rotation in plan; going down, at 90° − rotation.
+            t.apply_angle_deg(90.0 + self.rotation_deg) - 90.0
+        } else {
+            90.0 - t.apply_angle_deg(90.0 - self.rotation_deg)
+        };
+        if deg.is_finite() { deg.rem_euclid(360.0) } else { 0.0 }
     }
 }
 
@@ -475,6 +532,8 @@ pub enum MepData {
         #[serde(default = "one", skip_serializing_if = "is_one")]
         ports: u32,
     },
+    /// A support of pipes (see [`crate::pipe_support`]).
+    PipeSupport,
 }
 
 impl MepData {
@@ -486,7 +545,7 @@ impl MepData {
     pub fn device(&self) -> Option<DeviceKind> {
         match *self {
             MepData::Device { device, .. } => Some(device),
-            MepData::Fixture { .. } => None,
+            MepData::Fixture { .. } | MepData::PipeSupport => None,
         }
     }
 
@@ -494,7 +553,7 @@ impl MepData {
     pub fn power(&self) -> f64 {
         match *self {
             MepData::Device { power, .. } => power,
-            MepData::Fixture { .. } => 0.0,
+            MepData::Fixture { .. } | MepData::PipeSupport => 0.0,
         }
     }
 
@@ -539,6 +598,19 @@ mod tests {
         assert!((s.length() - 4.0f64.hypot(0.04)).abs() < 1e-12);
         let riser = MepSegment { end: DVec2::ZERO, end_offset: 2.8, ..s };
         assert!(riser.is_vertical());
+        // Files from before valves could turn open with upright valves.
+        let old: Valve = ron::from_str("(host:(7),at:1.5)").unwrap();
+        assert_eq!(old.rotation_deg, 0.0);
+        // A mirror turns the stem the other way; a riser's stem also turns with the plan.
+        let valve = Valve { rotation_deg: 30.0, ..old };
+        let flat = MepSegment::new(DVec2::ZERO, DVec2::new(4.0, 0.0), -0.3);
+        let mirror = crate::PlanTransform::mirror_across(DVec2::ZERO, DVec2::X);
+        let quarter = crate::PlanTransform::rotate_about(DVec2::ZERO, std::f64::consts::FRAC_PI_2);
+        assert!((valve.rotation_after(&flat, &mirror) - 330.0).abs() < 1e-9);
+        assert!((valve.rotation_after(&flat, &quarter) - 30.0).abs() < 1e-9);
+        assert!((valve.rotation_after(&riser, &quarter) - 120.0).abs() < 1e-9);
+        let down = MepSegment { start_offset: 3.0, end_offset: 0.0, ..riser.clone() };
+        assert!((valve.rotation_after(&down, &quarter) - 300.0).abs() < 1e-9);
         assert_eq!(riser.slope(), 0.0);
         assert!((riser.length() - 3.1).abs() < 1e-12);
     }

@@ -9,8 +9,14 @@ struct Uniforms {
     /// y what a face square to the light adds, z a cast shadow's (never
     /// lighter than the face); w the opacity of the ground's shadows.
     shading: vec4<f32>,
-    /// xyz: where the viewer is.
+    /// xyz: where the viewer is (w = 1), or the direction towards an
+    /// orthographic viewer (w = 0).
     eye: vec4<f32>,
+    /// x: 1 when the section box cuts the model (see `cut_away`).
+    cut: vec4<f32>,
+    /// The section box's sides: xyz the outward normal, w the offset; a
+    /// point is inside when `dot(normal, p) <= offset` for all six.
+    box_planes: array<vec4<f32>, 6>,
 };
 
 @group(0) @binding(0) var<uniform> u: Uniforms;
@@ -40,7 +46,22 @@ struct VsOut {
     @location(3) fg: vec4<f32>,
     @location(4) bg: vec4<f32>,
     @location(5) tex: vec4<f32>,
+    /// Where the fragment is in the model, meters (the section box).
+    @location(6) world: vec3<f32>,
 };
+
+// The point lies outside the section box, when one cuts the model.
+fn cut_away(p: vec3<f32>) -> bool {
+    if u.cut.x < 0.5 {
+        return false;
+    }
+    var outside = false;
+    for (var k = 0; k < 6; k++) {
+        let plane = u.box_planes[k];
+        outside = outside || dot(plane.xyz, p) > plane.w;
+    }
+    return outside;
+}
 
 // The target is a plain (non-sRGB) texture shown by egui, which expects
 // gamma-encoded values: shade in linear space, then encode.
@@ -61,6 +82,7 @@ fn vs_main(v: VsIn) -> VsOut {
     o.fg = v.fg;
     o.bg = v.bg;
     o.tex = v.tex;
+    o.world = v.pos;
     return o;
 }
 
@@ -174,8 +196,10 @@ fn vs_edge(v: VsIn) -> VsOut {
     o.fg = vec4<f32>(0.0);
     o.bg = vec4<f32>(0.0);
     o.tex = vec4<f32>(0.0);
+    o.world = v.pos;
     if v.tex.w > 0.5 {
-        let to_eye = u.eye.xyz - v.bg.xyz;
+        // A point eye (w = 1), or the direction to an orthographic one (w = 0).
+        let to_eye = select(u.eye.xyz, u.eye.xyz - v.bg.xyz, u.eye.w > 0.5);
         if dot(v.normal, to_eye) * dot(v.fg.xyz, to_eye) > 0.0 {
             o.clip = vec4<f32>(0.0, 0.0, 2.0, 1.0);
         }
@@ -197,6 +221,10 @@ fn greyed(base: vec3<f32>, grey: f32, alpha: f32) -> vec4<f32> {
 fn fs_face(i: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(i.normal);
     let base = surface(i.color.rgb, i.plane, i.fg, i.bg, i.tex);
+    // After the surface: it samples and takes derivatives in uniform control flow.
+    if cut_away(i.world) {
+        discard;
+    }
     if u.style.y > 0.5 {
         return greyed(base, shaded_grey(dot(n, normalize(u.light_dir.xyz))), i.color.a);
     }
@@ -210,5 +238,8 @@ fn fs_face(i: VsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_edge(i: VsOut) -> @location(0) vec4<f32> {
+    if cut_away(i.world) {
+        discard;
+    }
     return vec4<f32>(gamma_from_linear(i.color.rgb), 1.0);
 }

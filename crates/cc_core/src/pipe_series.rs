@@ -6,6 +6,7 @@
 //! Lengths are meters; files hold millimeters.
 
 use crate::Uid;
+use crate::pipe_support::{MAX_SUPPORT_ROWS, SupportRow};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -32,6 +33,13 @@ pub const MIN_DE: f64 = 0.001;
 pub const MAX_DE: f64 = 2.0;
 /// Largest fitting length (socket, laying length, body diameter), m.
 pub const MAX_FITTING_LENGTH: f64 = 2.0;
+/// Shortest and longest stock length (a bar or a coil), meters.
+pub const MIN_STOCK: f64 = 0.1;
+pub const MAX_STOCK: f64 = 1000.0;
+/// Largest waste percentage.
+pub const MAX_WASTE: f64 = 100.0;
+/// Most transitions to other series in a series.
+pub const MAX_TRANSITIONS: usize = 200;
 /// The range of fitting angles, degrees.
 pub const MIN_ANGLE: f64 = 1.0;
 pub const MAX_ANGLE: f64 = 180.0;
@@ -197,6 +205,15 @@ pub struct PipeSize {
     pub e: f64,
     /// Inside diameter.
     pub di: f64,
+    /// Length of the bars or coils this size is sold in, when it is not the
+    /// series' ([`PipeSeries::stock`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock: Option<f64>,
+}
+
+/// Whether `stock` is none or a length within bounds.
+fn stock_ok(stock: Option<f64>) -> bool {
+    stock.is_none_or(|s| s.is_finite() && (MIN_STOCK..=MAX_STOCK).contains(&s))
 }
 
 /// One fitting sold for a series. Lengths in meters, `None` where no source
@@ -255,6 +272,47 @@ impl CatalogFitting {
     }
 }
 
+/// The adapter between the fittings of a series and the pipes of another
+/// one (a PVC socket to a PE compression end): where pipes of both meet, the
+/// fitting is of the series that has the transition, and the pipes of the
+/// other join it through the adapter.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Transition {
+    /// The code of the other series.
+    pub to: String,
+    /// What the adapter is called; empty for a generic name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Distance between the two pipe ends in the adapter, m (`None`: by rule).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<f64>,
+    /// The sizes joined, as (this series', the other's) labels. Empty: each
+    /// size of the other series joins the nearest one of this series.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sizes: Vec<(String, String)>,
+}
+
+impl Transition {
+    /// Whether the transition of a series of sizes `own` is sound.
+    fn check(&self, own: &BTreeSet<&str>) -> Result<(), String> {
+        text("transition to", &self.to, MAX_TEXT, true)?;
+        text("transition name", &self.name, MAX_TEXT, false)?;
+        if self.length.is_some_and(|l| !(l.is_finite() && (0.0..=MAX_FITTING_LENGTH).contains(&l))) {
+            return Err("the transition's length is out of range".into());
+        }
+        if self.sizes.len() > MAX_SIZES {
+            return Err(format!("more than {MAX_SIZES} sizes in a transition"));
+        }
+        for (a, b) in &self.sizes {
+            if !own.contains(a.as_str()) {
+                return Err(format!("transition size {a:?} is not a pipe size of the series"));
+            }
+            text("transition size", b, MAX_TEXT, true)?;
+        }
+        Ok(())
+    }
+}
+
 /// A pipe series of the project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PipeSeries {
@@ -278,12 +336,29 @@ pub struct PipeSeries {
     /// The pressure class or series, as text (`"PN 7,5"`, `"Sch 40"`).
     #[serde(default)]
     pub pressure: String,
+    /// Length of the bars or coils the pipes are sold in (meters), for the
+    /// sizes without one of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stock: Option<f64>,
+    /// Percentage added to the number of bars for waste.
+    #[serde(default, skip_serializing_if = "no_waste")]
+    pub waste: f64,
     #[serde(default)]
     pub sources: Vec<SeriesSource>,
     #[serde(default)]
     pub pipes: Vec<PipeSize>,
     #[serde(default)]
     pub fittings: Vec<CatalogFitting>,
+    /// The adapters from its fittings to pipes of other series, one per series.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transitions: Vec<Transition>,
+    /// How far apart its supports stand, by size and temperature (see [`crate::pipe_support`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supports: Vec<SupportRow>,
+}
+
+fn no_waste(waste: &f64) -> bool {
+    *waste == 0.0
 }
 
 /// Why a series (or a series file) is refused. Row indices count from 0.
@@ -343,6 +418,9 @@ impl PipeSize {
         if !(self.di.is_finite() && self.di > 0.0 && (self.di - (self.de - 2.0 * self.e)).abs() <= DI_TOLERANCE) {
             return Err(format!("di {} is not de - 2e", self.di));
         }
+        if !stock_ok(self.stock) {
+            return Err("the stock length is out of range".into());
+        }
         Ok(())
     }
 }
@@ -391,6 +469,20 @@ impl PipeSeries {
         self.pipes.iter().find(|p| p.size == size)
     }
 
+    /// The transition to the series of code `code` (ignoring case), with its index.
+    pub fn transition_to(&self, code: &str) -> Option<(usize, &Transition)> {
+        self.transitions.iter().enumerate().find(|(_, t)| t.to.trim().eq_ignore_ascii_case(code.trim()))
+    }
+
+    /// Put `transition` in place of the one to the same series, or add it.
+    pub fn set_transition(&mut self, transition: Transition) {
+        let at = self.transition_to(&transition.to).map(|(i, _)| i);
+        match at.and_then(|i| self.transitions.get_mut(i)) {
+            Some(slot) => *slot = transition,
+            None => self.transitions.push(transition),
+        }
+    }
+
     /// The header's texts and the counts.
     fn check_header(&self) -> Result<(), String> {
         text("code", &self.code, MAX_TEXT, true)?;
@@ -398,6 +490,12 @@ impl PipeSeries {
         text("short", &self.short, MAX_TEXT, false)?;
         text("standard", &self.standard, MAX_TEXT, false)?;
         text("pressure", &self.pressure, MAX_TEXT, false)?;
+        if !stock_ok(self.stock) {
+            return Err("the stock length is out of range".into());
+        }
+        if !(0.0..=MAX_WASTE).contains(&self.waste) {
+            return Err(format!("waste {} is out of range", self.waste));
+        }
         if self.sources.len() > MAX_SOURCES {
             return Err(format!("more than {MAX_SOURCES} sources"));
         }
@@ -438,6 +536,29 @@ impl PipeSeries {
                 return Err(PipeFileError::Fitting { row, message: "the fitting repeats".into() });
             }
         }
+        if self.transitions.len() > MAX_TRANSITIONS {
+            return Err(PipeFileError::Header(format!("more than {MAX_TRANSITIONS} transitions")));
+        }
+        let mut to = BTreeSet::new();
+        for t in &self.transitions {
+            t.check(&sizes).map_err(PipeFileError::Header)?;
+            if !to.insert(t.to.trim().to_lowercase()) {
+                return Err(PipeFileError::Header(format!("the transition to {} repeats", t.to)));
+            }
+        }
+        if self.supports.len() > MAX_SUPPORT_ROWS {
+            return Err(PipeFileError::Header(format!("more than {MAX_SUPPORT_ROWS} support rows")));
+        }
+        let mut rows = BTreeSet::new();
+        for r in &self.supports {
+            r.check().map_err(PipeFileError::Header)?;
+            if !sizes.contains(r.size.as_str()) {
+                return Err(PipeFileError::Header(format!("supports: {:?} is not a pipe size of the series", r.size)));
+            }
+            if !rows.insert(r.key()) {
+                return Err(PipeFileError::Header(format!("the supports of size {:?} repeat", r.size)));
+            }
+        }
         Ok(())
     }
 
@@ -475,6 +596,16 @@ impl PipeSeries {
             cut(&mut s.title, MAX_SOURCE_TEXT, &mut fixes);
             cut(&mut s.covers, MAX_SOURCE_TEXT, &mut fixes);
         }
+        for stock in self.pipes.iter_mut().map(|p| &mut p.stock).chain([&mut self.stock]) {
+            if !stock_ok(*stock) {
+                *stock = None;
+                fixes += 1;
+            }
+        }
+        if !(0.0..=MAX_WASTE).contains(&self.waste) {
+            self.waste = 0.0;
+            fixes += 1;
+        }
         let before = self.pipes.len();
         let mut labels = BTreeSet::new();
         self.pipes.retain(|p| p.check().is_ok() && labels.insert(p.size.clone()));
@@ -498,6 +629,16 @@ impl PipeSeries {
             .take(MAX_FITTINGS)
             .collect();
         fixes += before - self.fittings.len();
+        let before = self.transitions.len();
+        let mut to = BTreeSet::new();
+        self.transitions.retain(|t| t.check(&sizes).is_ok() && to.insert(t.to.trim().to_lowercase()));
+        self.transitions.truncate(MAX_TRANSITIONS);
+        fixes += before - self.transitions.len();
+        let before = self.supports.len();
+        let mut rows = BTreeSet::new();
+        self.supports.retain(|r| r.check().is_ok() && sizes.contains(r.size.as_str()) && rows.insert(r.key()));
+        self.supports.truncate(MAX_SUPPORT_ROWS);
+        fixes += before - self.supports.len();
         fixes
     }
 }
@@ -518,10 +659,14 @@ mod tests {
             use_: PipeUse::Supply,
             joint: PipeJoint::Solvent,
             pressure: String::new(),
+            stock: None,
+            waste: 0.0,
+            transitions: Vec::new(),
+            supports: Vec::new(),
             sources: Vec::new(),
             pipes: vec![
-                PipeSize { size: "20".into(), de: 0.020, e: 0.0015, di: 0.017 },
-                PipeSize { size: "25".into(), de: 0.025, e: 0.0017, di: 0.0216 },
+                PipeSize { size: "20".into(), de: 0.020, e: 0.0015, di: 0.017, stock: None },
+                PipeSize { size: "25".into(), de: 0.025, e: 0.0017, di: 0.0216, stock: Some(6.0) },
             ],
             fittings: vec![CatalogFitting {
                 kind: FittingRowKind::Reducer,
@@ -545,6 +690,16 @@ mod tests {
         assert_eq!(s.check(), Ok(()));
         assert_eq!(s.repair(), 0);
         assert_eq!(s.row("25").map(|r| r.de), Some(0.025));
+    }
+
+    #[test]
+    fn bad_stock_lengths_are_refused_and_reset() {
+        let mut s = series();
+        (s.stock, s.waste, s.pipes[0].stock) = (Some(f64::NAN), -1.0, Some(0.0));
+        assert!(matches!(s.check(), Err(PipeFileError::Header(_))));
+        assert_eq!(s.repair(), 3);
+        assert_eq!((s.stock, s.waste, s.pipes.len(), s.pipes[1].stock), (None, 0.0, 2, Some(6.0)));
+        assert_eq!(s.check(), Ok(()));
     }
 
     #[test]

@@ -80,7 +80,7 @@ impl Drop for LanguageGuard {
 
 #[test]
 fn api_version_is_two_and_api_one_plugins_still_load() {
-    assert_eq!(cc_plugins::API_VERSION, 2);
+    assert_eq!(cc_plugins::API_VERSION, 3);
     let dir = plugin(
         "api1",
         1,
@@ -95,7 +95,7 @@ fn api_version_is_two_and_api_one_plugins_still_load() {
     assert_eq!(p.command_title("c").as_deref(), Some("%t%"));
     assert!(p.buttons().is_empty() && p.settings().is_empty());
     let mut s = session_with(p);
-    assert_eq!(s.execute("p__c", json!({})).unwrap(), json!({"api": 2}));
+    assert_eq!(s.execute("p__c", json!({})).unwrap(), json!({"api": 3}));
 }
 
 #[test]
@@ -449,6 +449,37 @@ fn locales_resolve_by_language_when_listed() {
     }
     let _guard = LanguageGuard::set(Language::ZhCn);
     assert_eq!(host.command_title("p__room").as_deref(), Some("房间"));
+}
+
+#[test]
+fn usage_text_is_translated_listed_and_bounded() {
+    let dir = plugin(
+        "usage",
+        2,
+        "usage = \"%usage%\"\n",
+        ROOM,
+        &[
+            ("locales/en.toml", "usage = \"Pick a wall, then click Room.\"\n"),
+            ("locales/pt-BR.toml", "usage = \"Escolha uma parede.\"\n"),
+        ],
+    );
+    let mut host = PluginHost::new();
+    host.add(load(&dir).unwrap()).unwrap();
+    {
+        let _guard = LanguageGuard::set(Language::En);
+        assert_eq!(host.plugin("p").unwrap().display_usage(), "Pick a wall, then click Room.");
+    }
+    let _guard = LanguageGuard::set(Language::PtBr);
+    assert_eq!(host.plugin("p").unwrap().display_usage(), "Escolha uma parede.");
+    assert_eq!(host.summary()[0]["usage"], "Escolha uma parede.");
+
+    // Optional (empty when absent), any api, and at most MAX_USAGE characters.
+    let plain = plugin("usage_none", 1, "", ROOM, &[]);
+    assert_eq!(load(&plain).unwrap().display_usage(), "");
+    let long = format!("usage = \"{}\"\n", "é".repeat(cc_plugins::plugin::MAX_USAGE));
+    assert!(load(&plugin("usage_max", 1, &long, ROOM, &[])).is_ok(), "counted in characters");
+    let longer = format!("usage = \"{}\"\n", "x".repeat(cc_plugins::plugin::MAX_USAGE + 1));
+    assert!(load(&plugin("usage_long", 1, &longer, ROOM, &[])).unwrap_err().contains("usage"));
 }
 
 #[test]

@@ -104,7 +104,9 @@ fn with_fill(shape: SheetShape, solid: Option<[u8; 3]>, pattern: Option<cc_core:
 fn element_points(p: &Project, e: &cc_core::Element) -> Vec<DVec2> {
     match &e.kind {
         ElementKind::DetailLine(l) => l.curve.points(),
-        ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => r.outline.clone(),
+        ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => {
+            r.outline.clone()
+        }
         ElementKind::Text(t) => vec![t.position],
         ElementKind::DetailComponent(c) => {
             let mut out = vec![c.position];
@@ -147,7 +149,7 @@ fn pieces_of(p: &Project, view: ViewId, ids: &[ElementId], origin: DVec2) -> Res
                     push(name("Line"), with_pen(s, w, color, pattern));
                 }
             }
-            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => {
+            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => {
                 let masking = matches!(e.kind, ElementKind::MaskingRegion(_));
                 let (solid, hatch) = if masking {
                     (Some([255, 255, 255]), None)
@@ -196,8 +198,11 @@ fn pieces_of(p: &Project, view: ViewId, ids: &[ElementId], origin: DVec2) -> Res
                         y: num(at.y),
                         text: note.text.chars().take(cc_core::title_block::MAX_SHEET_TEXT).collect(),
                         size: num(size),
+                        width: String::new(),
+                        height: String::new(),
                         anchor: TextAnchor::Left,
                         rotation: if note.rotation_deg == 0.0 { String::new() } else { num(note.rotation_deg) },
+                        font: Default::default(),
                     },
                 );
                 for l in &note.leaders {
@@ -531,8 +536,11 @@ fn prim_pieces(prim: &cc_core::CadPrim, f: f64, color: [u8; 3], out: &mut Vec<Sh
                 y: num(at.y),
                 text: text.chars().take(cc_core::title_block::MAX_SHEET_TEXT).collect(),
                 size: num(size),
+                width: String::new(),
+                height: String::new(),
                 anchor,
                 rotation: if deg.abs() < 1e-12 { String::new() } else { num(deg) },
+                font: Default::default(),
             });
         }
     }

@@ -47,6 +47,11 @@ pub struct Level {
     pub name: String,
     /// Elevation in meters.
     pub elevation: f64,
+    /// The level head type its heads are drawn with in elevations and
+    /// sections (`None`: the project's first, see
+    /// [`crate::Project::level_head_type_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_type: Option<crate::ElementTypeId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,6 +88,21 @@ pub struct Project {
     /// Construction phases, in time order (see [`crate::phase`]).
     #[serde(default)]
     pub phases: Vec<crate::Phase>,
+    /// Zones of rooms (see [`crate::zone`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub zones: Vec<crate::zone::Zone>,
+    /// The project's revisions, in sequence (see [`crate::revision`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<crate::revision::Revision>,
+    /// How revisions are numbered.
+    #[serde(default, skip_serializing_if = "crate::revision::RevisionNumbering::is_default")]
+    pub revision_numbering: crate::revision::RevisionNumbering,
+    /// Named values that drive elements, levels and dimensions (see [`crate::global_param`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub global_params: Vec<crate::global_param::GlobalParam>,
+    /// Ways of measuring areas (see [`crate::area`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub area_schemes: Vec<crate::area::AreaScheme>,
     /// Phase filters views choose from.
     #[serde(default)]
     pub phase_filters: BTreeMap<crate::PhaseFilterId, crate::PhaseFilter>,
@@ -107,15 +127,41 @@ pub struct Project {
     /// Pipe series (see [`crate::pipe_series`]; tracked as settings).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pipe_series: BTreeMap<crate::PipeSeriesId, crate::PipeSeries>,
+    /// Room finish definitions (see [`crate::finish`]; tracked as settings).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub finish_types: BTreeMap<crate::FinishId, crate::finish::FinishDef>,
+    /// Room finish schemes (see [`crate::finish`]; tracked as settings).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub finish_schemes: BTreeMap<crate::FinishSchemeId, crate::finish::FinishScheme>,
+    /// Custom surface kinds used by finishes and schemes (the four built-in
+    /// kinds need no entry).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub finish_surfaces: std::collections::BTreeSet<crate::finish::SurfaceKind>,
+    /// Room finish measurement convention (see [`crate::finish::FinishMeasurement`];
+    /// tracked as settings).
+    #[serde(default, skip_serializing_if = "crate::finish::FinishMeasurement::is_default")]
+    pub finish_measurement: crate::finish::FinishMeasurement,
     /// Design option sets (see [`crate::design_option`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub option_sets: Vec<crate::OptionSet>,
+    /// Parameters the project adds to elements and types (see [`crate::parameter`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parameters: Vec<crate::parameter::ProjectParameter>,
+    /// Clash tests and what their runs found (see [`crate::clash`]; tracked as settings).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clash_tests: Vec<crate::clash::ClashTest>,
+    /// Linked models (see [`crate::link`]; tracked as settings).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<crate::link::ModelLink>,
     /// How the project browser groups the views (see [`crate::browser`]).
     #[serde(default, skip_serializing_if = "crate::browser::BrowserOrganization::is_default")]
     pub browser: crate::browser::BrowserOrganization,
     /// How reinforcing bars are marked (see [`crate::bar_marks`]).
     #[serde(default, skip_serializing_if = "crate::bar_marks::BarMarking::is_default")]
     pub bar_marking: crate::bar_marks::BarMarking,
+    /// How the titles of viewports look (see [`crate::viewport_title`]).
+    #[serde(default, skip_serializing_if = "crate::viewport_title::ViewportTitle::is_default")]
+    pub viewport_title: crate::viewport_title::ViewportTitle,
     /// Named sun settings views can take (see [`crate::sun`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sun_presets: Vec<crate::sun::SunPreset>,
@@ -132,11 +178,23 @@ pub struct Project {
 }
 
 /// Elements kept together: selecting one selects them all. An element
-/// belongs to one group at most.
+/// belongs to one group at most; names are unique (the commands that name
+/// groups refuse a taken one) and a group is never empty.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Group {
     pub name: String,
     pub members: std::collections::BTreeSet<ElementId>,
+    /// The group this one was placed as a copy of (the first of a chain:
+    /// a copy of a copy names the original), while that group exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::GroupId>,
+}
+
+impl Group {
+    /// A group of `members` named `name`, placed from no other group.
+    pub fn new(name: String, members: std::collections::BTreeSet<ElementId>) -> Self {
+        Self { name, members, source: None }
+    }
 }
 
 impl Project {
@@ -157,6 +215,11 @@ impl Project {
             filters: BTreeMap::new(),
             templates: BTreeMap::new(),
             phases: Vec::new(),
+            zones: Vec::new(),
+            revisions: Vec::new(),
+            revision_numbering: Default::default(),
+            global_params: Vec::new(),
+            area_schemes: Vec::new(),
             phase_filters: BTreeMap::new(),
             phase_graphics: crate::PhaseGraphics::default(),
             graph_bindings: BTreeMap::new(),
@@ -164,9 +227,17 @@ impl Project {
             fill_patterns: BTreeMap::new(),
             profiles: BTreeMap::new(),
             pipe_series: BTreeMap::new(),
+            finish_types: BTreeMap::new(),
+            finish_schemes: BTreeMap::new(),
+            finish_surfaces: Default::default(),
+            finish_measurement: Default::default(),
             option_sets: Vec::new(),
+            parameters: Vec::new(),
+            clash_tests: Vec::new(),
+            links: Vec::new(),
             browser: Default::default(),
             bar_marking: Default::default(),
+            viewport_title: Default::default(),
             sun_presets: Vec::new(),
             plugin_data: BTreeMap::new(),
             active_option: None,
@@ -229,8 +300,8 @@ impl Project {
         let ground = LevelId(p.alloc_id());
         let first = LevelId(p.alloc_id());
         p.levels = vec![
-            Level { id: ground, name: n("tpl-level-ground"), elevation: 0.0 },
-            Level { id: first, name: n("tpl-level-first"), elevation: s.first_level },
+            Level { id: ground, name: n("tpl-level-ground"), elevation: 0.0, head_type: None },
+            Level { id: first, name: n("tpl-level-first"), elevation: s.first_level, head_type: None },
         ];
         use crate::material::MaterialClass as C;
         p.materials = [
@@ -404,7 +475,7 @@ impl Project {
             types.push((n(key), TypeData::pipe(diameter, n("tpl-mat-pvc"))));
         }
         for (key, diameter) in s.conduits {
-            types.push((n(key), TypeData::Conduit { diameter, material: n("tpl-mat-pvc") }));
+            types.push((n(key), TypeData::Conduit { diameter, material: n("tpl-mat-pvc"), flexible: true }));
         }
         types.extend([
             (n("tpl-type-room"), TypeData::Room {}),
@@ -412,7 +483,10 @@ impl Project {
             (n(s.dimension.0), TypeData::Dimension { text_size: s.dimension.1, style: DimensionStyle::of(system) }),
         ]);
         for (key, size) in s.texts {
-            types.push((n(key), TypeData::Text { size, symbol: crate::LeaderSymbol::Arrow }));
+            types.push((
+                n(key),
+                TypeData::Text { size, symbol: crate::LeaderSymbol::Arrow, color: None, font: Default::default() },
+            ));
         }
         types.push((
             n("tpl-type-roof-tile"),
@@ -448,7 +522,13 @@ impl Project {
             &mut p,
             "{3D}",
             model_scale,
-            ViewKind::ThreeD { camera: CameraState::default(), analytical: false, rebar: false },
+            ViewKind::ThreeD {
+                camera: CameraState::default(),
+                home: None,
+                analytical: false,
+                rebar: false,
+                section_box: None,
+            },
         );
         for (name, direction) in [
             (&n("tpl-elev-north"), Direction::North),
@@ -480,7 +560,8 @@ impl Project {
                 title_block: None,
                 fields: Default::default(),
                 issue_date: String::new(),
-                viewports: vec![Viewport { view: plan, center: plan_at }, Viewport { view: threed, center: threed_at }],
+                revisions: Vec::new(),
+                viewports: vec![Viewport::new(plan, plan_at), Viewport::new(threed, threed_at)],
             },
         );
         let tb = p.add_standard_title_block(&n);
@@ -491,7 +572,7 @@ impl Project {
         // Last, so the ids of everything above stay as they were.
         p.convert_sections_to_profiles(&n);
         // Tag and view mark types, after everything else for the same reason.
-        p.ensure_tag_types(&n);
+        p.ensure_tag_types_of(&crate::tag::TagTarget::IN_TEMPLATE, &n);
         p.ensure_mark_types(&n);
         // The pipe types are sizes of built-in series, copied in.
         p.link_template_pipes(system, &|key| vec![n(key)]);
@@ -505,6 +586,13 @@ impl Project {
         let data = TypeData::graded_rebar(diameter, n("tpl-mat-steel"), grade);
         p.types
             .insert(id, ElementType { id, name: n(key), data, info: Default::default(), uid: crate::Uid::generate() });
+        // The rigid conduits (issue #680), last for the same reason.
+        for (key, diameter) in s.rigid_conduits {
+            let id = ElementTypeId(p.alloc_id());
+            let data = TypeData::Conduit { diameter, material: n("tpl-mat-pvc"), flexible: false };
+            let uid = crate::Uid::generate();
+            p.types.insert(id, ElementType { id, name: n(key), data, info: Default::default(), uid });
+        }
         p
     }
 
@@ -535,6 +623,23 @@ impl Project {
         for view in self.views.values_mut() {
             if let ViewKind::Legend { types } = &mut view.kind {
                 types.extend(added.iter().copied());
+            }
+        }
+    }
+
+    /// Make flexible the conduit types of a file older than format 43 named
+    /// as the template's flexible ones (in either system, through `translate`
+    /// or the Portuguese defaults): they had nothing else to say so.
+    pub(crate) fn mark_old_flexible_conduits(&mut self, translate: &dyn Fn(&str) -> Option<String>) {
+        let names: std::collections::BTreeSet<String> = crate::MeasurementSystem::ALL
+            .into_iter()
+            .flat_map(|system| crate::template_spec::TemplateSpec::of(system).conduits)
+            .flat_map(|(key, _)| [Some(template_default(key).to_string()), translate(key)])
+            .flatten()
+            .collect();
+        for t in self.types.values_mut().filter(|t| names.contains(&t.name)) {
+            if let TypeData::Conduit { flexible, .. } = &mut t.data {
+                *flexible = true;
             }
         }
     }
@@ -678,7 +783,16 @@ impl Project {
                 s.dimension.0,
                 TypeData::Dimension { text_size: s.dimension.1, style: DimensionStyle::of(self.measurement_system()) },
             ),
-            (Category::Text, s.texts[0].0, TypeData::Text { size: s.texts[0].1, symbol: crate::LeaderSymbol::Arrow }),
+            (
+                Category::Text,
+                s.texts[0].0,
+                TypeData::Text {
+                    size: s.texts[0].1,
+                    symbol: crate::LeaderSymbol::Arrow,
+                    color: None,
+                    font: Default::default(),
+                },
+            ),
         ];
         for (category, key, data) in defaults {
             if self.default_type(category).is_none() {
@@ -764,7 +878,7 @@ impl Project {
             let pvc = n("tpl-mat-pvc");
             for (key, diameter) in s.conduits.into_iter().take(2) {
                 let id = ElementTypeId(self.alloc_id());
-                let data = TypeData::Conduit { diameter, material: pvc.clone() };
+                let data = TypeData::Conduit { diameter, material: pvc.clone(), flexible: true };
                 self.types.insert(
                     id,
                     ElementType { id, name: n(key), data, info: Default::default(), uid: crate::Uid::generate() },
@@ -930,6 +1044,19 @@ impl Project {
         (base, top.max(base + 0.01))
     }
 
+    /// Bottom and top elevation of a floor slab: its top at its level plus its
+    /// offset, its bottom its type's thickness below.
+    pub fn floor_span(&self, element: &Element, floor: &crate::Floor) -> (f64, f64) {
+        let top = self.level_elevation(element.level) + floor.height_offset;
+        (top - self.thickness_of(element).max(0.0), top)
+    }
+
+    /// The level directly below `id`, if any.
+    pub fn level_below(&self, id: LevelId) -> Option<&Level> {
+        let elevation = self.level_elevation(id);
+        self.levels.iter().filter(|l| l.elevation < elevation - 1e-9).max_by(|a, b| a.elevation.total_cmp(&b.elevation))
+    }
+
     /// Base and top elevation of a stair (the top at least one riser above).
     pub fn stair_span(&self, element: &Element, stair: &crate::Stair) -> (f64, f64) {
         let base = self.level_elevation(element.level) + stair.base_offset;
@@ -1063,16 +1190,29 @@ impl Project {
             filters,
             templates,
             phases,
+            zones,
+            revisions,
+            revision_numbering,
+            global_params,
+            area_schemes,
             phase_filters,
             phase_graphics,
             graph_bindings,
             line_styles,
             fill_patterns,
             option_sets,
+            parameters,
+            clash_tests,
+            links,
             browser,
             bar_marking,
+            viewport_title,
             profiles,
             pipe_series,
+            finish_types,
+            finish_schemes,
+            finish_surfaces,
+            finish_measurement,
             sun_presets,
             plugin_data,
             active_option,
@@ -1093,16 +1233,29 @@ impl Project {
             filters: filters.clone(),
             templates: templates.clone(),
             phases: phases.clone(),
+            zones: zones.clone(),
+            revisions: revisions.clone(),
+            revision_numbering: *revision_numbering,
+            global_params: global_params.clone(),
+            area_schemes: area_schemes.clone(),
             phase_filters: phase_filters.clone(),
             phase_graphics: *phase_graphics,
             graph_bindings: graph_bindings.clone(),
             line_styles: line_styles.clone(),
             fill_patterns: fill_patterns.clone(),
             option_sets: option_sets.clone(),
+            parameters: parameters.clone(),
+            clash_tests: clash_tests.clone(),
+            links: links.clone(),
             browser: browser.clone(),
             bar_marking: bar_marking.clone(),
+            viewport_title: viewport_title.clone(),
             profiles: profiles.clone(),
             pipe_series: pipe_series.clone(),
+            finish_types: finish_types.clone(),
+            finish_schemes: finish_schemes.clone(),
+            finish_surfaces: finish_surfaces.clone(),
+            finish_measurement: finish_measurement.clone(),
             sun_presets: sun_presets.clone(),
             plugin_data: plugin_data.clone(),
             active_option: *active_option,
@@ -1132,9 +1285,19 @@ impl Project {
         let fill_patterns = self.fill_patterns.keys().map(|k| k.0);
         let profiles = self.profiles.keys().map(|k| k.0);
         let pipe_series = self.pipe_series.keys().map(|k| k.0);
+        let finishes = self.finish_types.keys().map(|k| k.0);
+        let build_ups = self.finish_types.values().filter_map(|d| d.build_up.as_ref().map(|b| b.id.0));
+        let finish_schemes = self.finish_schemes.keys().map(|k| k.0);
         let option_sets = self.option_sets.iter().map(|s| s.id.0);
+        let zones = self.zones.iter().map(|z| z.id.0);
+        let revisions = self.revisions.iter().map(|r| r.id.0);
+        let globals = self.global_params.iter().map(|g| g.id.0);
+        let area_schemes = self.area_schemes.iter().map(|s| s.id.0);
         let options = self.option_sets.iter().flat_map(|s| s.options.iter().map(|o| o.id.0));
         let schemes = self.browser.schemes.iter().map(|s| s.id.0);
+        let parameters = self.parameters.iter().map(|p| p.id.0);
+        let clash_tests = self.clash_tests.iter().map(|t| t.id.0);
+        let links = self.links.iter().map(|l| l.id.0);
         levels
             .chain(phases)
             .chain(types)
@@ -1149,9 +1312,19 @@ impl Project {
             .chain(fill_patterns)
             .chain(profiles)
             .chain(pipe_series)
+            .chain(finishes)
+            .chain(build_ups)
+            .chain(finish_schemes)
             .chain(option_sets)
+            .chain(zones)
+            .chain(revisions)
+            .chain(globals)
+            .chain(area_schemes)
             .chain(options)
             .chain(schemes)
+            .chain(parameters)
+            .chain(clash_tests)
+            .chain(links)
             .max()
             .unwrap_or(0)
     }
@@ -1194,6 +1367,12 @@ impl Project {
     /// The group an element belongs to.
     pub fn group_of(&self, id: ElementId) -> Option<crate::GroupId> {
         self.groups.iter().find(|(_, g)| g.members.contains(&id)).map(|(gid, _)| *gid)
+    }
+
+    /// The group named `name` (trimmed).
+    pub fn group_named(&self, name: &str) -> Option<crate::GroupId> {
+        let name = name.trim();
+        self.groups.iter().find(|(_, g)| g.name == name).map(|(id, _)| *id)
     }
 
     /// `ids` plus every member of the groups they belong to.
@@ -1382,6 +1561,23 @@ impl Project {
         self.elements.values().filter(|e| e.paints.iter().any(|p| p.material == name)).map(|e| e.id).collect()
     }
 
+    /// Masses given material `name` of their own.
+    pub fn material_mass_users(&self, name: &str) -> Vec<ElementId> {
+        self.elements
+            .values()
+            .filter(|e| matches!(&e.kind, crate::ElementKind::Mass(m) if m.material.as_deref() == Some(name)))
+            .map(|e| e.id)
+            .collect()
+    }
+
+    /// The main material of element `e`: a mass's own material, else its type's.
+    pub fn element_material<'a>(&'a self, e: &'a crate::Element) -> &'a str {
+        match &e.kind {
+            crate::ElementKind::Mass(crate::mass::Mass { material: Some(m), .. }) => m,
+            _ => self.element_type(e.type_id).map_or("", |t| t.main_material()),
+        }
+    }
+
     /// Doors and windows hosted by `wall`.
     pub fn hosted_by(&self, wall: ElementId) -> impl Iterator<Item = &Element> {
         self.elements.values().filter(move |e| e.as_hosted().is_some_and(|h| h.host == wall))
@@ -1413,7 +1609,10 @@ impl Project {
             ElementKind::Foundation(f) => match f.shape {
                 crate::FoundationShape::Slab { .. } => r.layout.in_slab(),
                 crate::FoundationShape::Strip { .. } => r.layout.fits_strip(),
-                crate::FoundationShape::Pad { .. } => r.layout.fits_cap() && self.pile_cap(h).is_some(),
+                crate::FoundationShape::Pad { .. } => match self.pile_cap(h) {
+                    Some(_) => r.layout.fits_cap(),
+                    None => r.layout.in_pad(),
+                },
             },
             ElementKind::Pile(_) => r.layout.in_pile(),
             ElementKind::Beam(_) | ElementKind::Column(_) => {
@@ -1422,6 +1621,7 @@ impl Project {
                     && !r.layout.in_strip()
                     && !r.layout.in_cap()
                     && !r.layout.in_pile()
+                    && !r.layout.in_pad()
             }
             _ => false,
         })
@@ -1479,6 +1679,21 @@ impl Project {
         self.line_styles.get(&id)
     }
 
+    /// The section mark types whose section line is drawn with a project line style.
+    pub fn line_style_mark_types(&self, id: crate::LineStyleId) -> Vec<crate::ElementTypeId> {
+        let wanted = Some(crate::LineStyleRef::Project(id));
+        self.types
+            .values()
+            .filter(|t| matches!(&t.data, TypeData::ViewMark { style, .. } if style.line_style == wanted))
+            .map(|t| t.id)
+            .collect()
+    }
+
+    /// How many things use a project line style: detail lines, regions and section mark types.
+    pub fn line_style_use_count(&self, id: crate::LineStyleId) -> usize {
+        self.line_style_users(id).len() + self.line_style_mark_types(id).len()
+    }
+
     /// The detail lines and regions drawn with a project line style.
     pub fn line_style_users(&self, id: crate::LineStyleId) -> Vec<ElementId> {
         let wanted = Some(crate::LineStyleRef::Project(id));
@@ -1486,7 +1701,9 @@ impl Project {
             .values()
             .filter(|e| match &e.kind {
                 ElementKind::DetailLine(l) => Some(l.style) == wanted,
-                ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => r.boundary == wanted,
+                ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => {
+                    r.boundary == wanted
+                }
                 _ => false,
             })
             .map(|e| e.id)
@@ -1599,6 +1816,7 @@ pub fn template_default(key: &str) -> &'static str {
         "tpl-conn-hot-water" => "Água quente",
         "tpl-comp-window" => "Janela",
         "tpl-comp-niche" => "Nicho",
+        "tpl-comp-wall-opening" => "Abertura",
         "tpl-param-sill" => "Peitoril",
         "tpl-piece-frame" => "Batente",
         "tpl-piece-leaf" => "Folha",
@@ -1642,8 +1860,13 @@ pub fn template_default(key: &str) -> &'static str {
         "tpl-tag-column" => "Etiqueta de pilar",
         "tpl-tag-beam" => "Etiqueta de viga",
         "tpl-tag-foundation" => "Etiqueta de fundação",
+        "tpl-tag-pipe" => "Etiqueta de tubulação",
+        "tpl-tag-conduit" => "Etiqueta de eletroduto",
+        "tpl-tag-cable-tray" => "Etiqueta de eletrocalha",
+        "tpl-tag-wall" => "Etiqueta de parede",
         "tpl-mark-section" => "Marca de corte",
         "tpl-mark-elevation" => "Marca de elevação",
+        "tpl-level-head" => "Símbolo de nível",
         "tpl-type-column-rect" => "Pilar 20 x 20 cm",
         "tpl-type-column-round" => "Pilar circular 30 cm",
         "tpl-type-beam" => "Viga 15 x 40 cm",
@@ -1711,6 +1934,9 @@ pub fn template_default(key: &str) -> &'static str {
         "tpl-type-conduit-20" => "Eletroduto flexível 20 mm",
         "tpl-type-conduit-25" => "Eletroduto flexível 25 mm",
         "tpl-type-conduit-32" => "Eletroduto flexível 32 mm",
+        "tpl-type-conduit-rigid-20" => "Eletroduto rígido 20 mm",
+        "tpl-type-conduit-rigid-25" => "Eletroduto rígido 25 mm",
+        "tpl-type-conduit-rigid-32" => "Eletroduto rígido 32 mm",
         "tpl-sys-cold-water" => "Água fria",
         "tpl-sys-cold-water-code" => "AF",
         "tpl-sys-hot-water" => "Água quente",
@@ -1793,6 +2019,9 @@ pub fn template_default(key: &str) -> &'static str {
         "tpl-imp-type-conduit-1-2" => "Eletroduto flexível 1/2\"",
         "tpl-imp-type-conduit-3-4" => "Eletroduto flexível 3/4\"",
         "tpl-imp-type-conduit-1" => "Eletroduto flexível 1\"",
+        "tpl-imp-type-conduit-rigid-1-2" => "Eletroduto rígido 1/2\"",
+        "tpl-imp-type-conduit-rigid-3-4" => "Eletroduto rígido 3/4\"",
+        "tpl-imp-type-conduit-rigid-1" => "Eletroduto rígido 1\"",
         "tpl-imp-type-grid" => "Eixo 3/8\"",
         "tpl-imp-type-dimension" => "Cota linear 3/32\"",
         "tpl-imp-type-text" => "Texto 3/32\"",
@@ -1891,6 +2120,7 @@ mod sheet_order_tests {
                 title_block: None,
                 fields: Default::default(),
                 issue_date: String::new(),
+                revisions: Vec::new(),
             };
             p.views.insert(ViewId(id), View::new(ViewId(id), n, 100, kind));
         }

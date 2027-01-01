@@ -111,7 +111,8 @@ impl FramingRoleKind {
 }
 
 /// A member's place in its framing:
-/// - tracks: index 0 (the top plates from the topmost down);
+/// - tracks: index 0 (the top plates from the topmost down); in a wall with an elevation profile, `2p` and
+///   `2p + 1` (the lower top plate) for the piece `p` of its base or top line, from the start;
 /// - studs: index `k` for the stud at `k · spacing`, 0 at the wall start, [`END_STUD`] at its end;
 /// - king and jack studs, headers, sills: `opening` is the opening's order along the wall, index 0 on the start side, 1 on the end side;
 /// - cripples: index `2k` above the header and `2k + 1` below the sill;
@@ -190,14 +191,51 @@ impl Members {
 }
 
 /// The wall frame: the centerline's start and direction, its length, and
-/// the wall's base and top above the wall's level.
-#[derive(Debug, Clone, Copy)]
+/// the wall's base and the lines of its underside and top above the wall's
+/// level (one level piece each, or the pieces of its elevation profile).
+#[derive(Debug, Clone)]
 struct Frame {
     origin: DVec2,
     dir: DVec2,
-    length: f64,
+    /// Where the framing starts and ends along the wall (its profile's extent).
+    span: (f64, f64),
     base: f64,
-    top: f64,
+    under: Vec<Piece>,
+    over: Vec<Piece>,
+}
+
+/// A straight piece of a wall's top or underside, from `(u0, z0)` to `(u1, z1)`.
+#[derive(Debug, Clone, Copy)]
+struct Piece {
+    u0: f64,
+    u1: f64,
+    z0: f64,
+    z1: f64,
+}
+
+impl Piece {
+    fn z(&self, u: f64) -> f64 {
+        let run = self.u1 - self.u0;
+        if run > 0.0 { self.z0 + (self.z1 - self.z0) * ((u - self.u0) / run).clamp(0.0, 1.0) } else { self.z0 }
+    }
+
+    /// Height, measured plumb, of a track `t` thick laid along the piece.
+    fn plumb(&self, t: f64) -> f64 {
+        let run = self.u1 - self.u0;
+        if run > 0.0 { t * (self.z1 - self.z0).hypot(run) / run } else { t }
+    }
+}
+
+/// The heights the pieces of `line` reach between `a` and `b`, each moved by
+/// `shift`: the lowest and the highest (`None` where the line does not run).
+fn reach(line: &[Piece], (a, b): (f64, f64), shift: &dyn Fn(&Piece) -> f64) -> Option<(f64, f64)> {
+    let mut out: Option<(f64, f64)> = None;
+    for p in line.iter().filter(|p| p.u1 > a + 1e-9 && p.u0 < b - 1e-9) {
+        for z in [p.z(a.max(p.u0)), p.z(b.min(p.u1))].map(|z| z + shift(p)) {
+            out = Some(out.map_or((z, z), |(lo, hi)| (lo.min(z), hi.max(z))));
+        }
+    }
+    out
 }
 
 /// A door or window in the wall frame: its order along the wall, its span
@@ -296,6 +334,16 @@ impl WallFraming {
         if !(length.is_finite() && base.is_finite() && top.is_finite()) {
             return None;
         }
+        // The wall's face: its nominal box, or the outline of its elevation profile.
+        let level = |z: f64| vec![Piece { u0: 0.0, u1: length, z0: z, z1: z }];
+        let (mut span, mut under, mut over) = ((0.0, length), level(base), level(top));
+        if let Some(chains) = w.profile.as_ref().and_then(|p| p.chains()) {
+            let line = |chain: &[DVec2]| -> Vec<Piece> {
+                let pieces = crate::wall_profile::Chains::segments(chain).into_iter();
+                pieces.map(|(u0, u1, z0, z1)| Piece { u0, u1, z0: base + z0, z1: base + z1 }).collect()
+            };
+            (span, under, over) = (chains.span(), line(&chains.bottom), line(&chains.top));
+        }
         let mut hosted: Vec<(&crate::Element, &crate::Hosted)> =
             // Niches do not open the wall through: the framing passes behind them.
             project
@@ -313,7 +361,12 @@ impl WallFraming {
             if !(width.is_finite() && height.is_finite() && h.offset.is_finite() && width > 0.0 && height > 0.0) {
                 continue;
             }
-            let window = matches!(o.kind, ElementKind::Window(_));
+            // A wall opening above the floor is framed like a window: a sill under it.
+            let window = match o.kind {
+                ElementKind::Window(_) => true,
+                ElementKind::WallOpening(_) => h.sill_height > 1e-6,
+                _ => false,
+            };
             let sill = if window && h.sill_height.is_finite() { h.sill_height.max(0.0) } else { 0.0 };
             let u0 = (h.offset - width / 2.0).clamp(0.0, length);
             let u1 = (h.offset + width / 2.0).clamp(0.0, length);
@@ -321,18 +374,19 @@ impl WallFraming {
                 openings.push(Opening { index, u0, u1, sill: base + sill, head: base + sill + height, window });
             }
         }
-        Some((Frame { origin: a, dir, length, base, top }, openings))
+        Some((Frame { origin: a, dir, span, base, under, over }, openings))
     }
 
-    /// The regular stud positions `(index, u)`: the start stud flush with the
-    /// wall start, stud `k` at `k · spacing` while it clears the stud before
-    /// it and the end stud by a stud width, and the end stud flush with the end.
-    fn positions(&self, length: f64, w: f64) -> Vec<(u16, f64)> {
+    /// The regular stud positions `(index, u)` between `start` and `end`: the
+    /// start stud flush with the start, stud `k` at `k · spacing` from it
+    /// while it clears the stud before it and the end stud by a stud width,
+    /// and the end stud flush with the end.
+    fn positions(&self, (start, end): (f64, f64), w: f64) -> Vec<(u16, f64)> {
         let s = w / 2.0;
-        let end = length - s;
-        let mut out = vec![(0, s)];
+        let end = end - s;
+        let mut out = vec![(0, start + s)];
         for k in 1..END_STUD {
-            let u = f64::from(k) * self.spacing;
+            let u = start + f64::from(k) * self.spacing;
             if u > end - w + 1e-9 {
                 break;
             }
@@ -369,9 +423,19 @@ impl WallFraming {
         let (_, hd) = section_box(project, self.header_type);
         let s = w / 2.0;
         let plates = self.top_plates();
-        // Studs stand on the bottom track and stop under the top ones.
-        let (bottom, top) = (f.base + t, f.top - f64::from(plates) * t);
-        if f.length < 2.0 * w || top - bottom < MIN_PIECE {
+        // Studs stand on the bottom tracks and stop under the top ones, square:
+        // at the higher and the lower side of a sloped one.
+        let around = |u: f64| (u - s, u + s);
+        let bottom_over = |span: (f64, f64)| reach(&f.under, span, &|p| p.plumb(t)).map_or(f.base + t, |z| z.1);
+        let top_over =
+            |span: (f64, f64)| reach(&f.over, span, &|p| -f64::from(plates) * p.plumb(t)).map_or(f.base, |z| z.0);
+        let ends_at = |u: f64| (bottom_over(around(u)), top_over(around(u)));
+        let fits = |u: f64| {
+            let (bottom, top) = ends_at(u);
+            top - bottom >= MIN_PIECE
+        };
+        let positions = self.positions(f.span, w);
+        if f.span.1 - f.span.0 < 2.0 * w || !positions.iter().any(|&(_, u)| fits(u)) {
             return Ok(Vec::new());
         }
         // The section's width (local x) along the wall, its depth (local y) across it.
@@ -385,48 +449,62 @@ impl WallFraming {
                 height: z1 - z0,
                 top: WallTop::Unconnected,
                 structural: true,
+                base_support: Default::default(),
             })
         };
-        let beam = |u0: f64, u1: f64, top_z: f64| {
-            let mut b = Beam::new(at(u0), at(u1), top_z);
+        let sloped = |u0: f64, u1: f64, z0: f64, z1: f64| {
+            let mut b = Beam::new(at(u0), at(u1), z0);
+            b.end_offset = ((z1 - z0).abs() > 1e-9).then_some(z1);
             (b.join_start, b.join_end) = (false, false);
             ElementKind::Beam(b)
         };
+        let beam = |u0: f64, u1: f64, top_z: f64| sloped(u0, u1, top_z, top_z);
         let (studs, tracks, headers) = (self.stud_type, self.track_type, self.header_type);
-        out.push(K::BottomTrack, 0, 0, tracks, beam(0.0, f.length, bottom));
-        for i in 0..plates {
-            out.push(K::TopTrack, 0, i, tracks, beam(0.0, f.length, f.top - f64::from(i) * t));
+        // A track along each piece of the wall's underside and top.
+        for (line, kind, rows) in [(&f.under, K::BottomTrack, 1), (&f.over, K::TopTrack, plates)] {
+            for (n, p) in line.iter().enumerate().filter(|(_, p)| p.u1 - p.u0 >= MIN_PIECE) {
+                for i in 0..rows {
+                    let Ok(index) = u16::try_from(2 * n + usize::from(i)) else { break };
+                    let rise = if kind == K::BottomTrack { p.plumb(t) } else { -f64::from(i) * p.plumb(t) };
+                    out.push(kind, 0, index, tracks, sloped(p.u0, p.u1, p.z0 + rise, p.z1 + rise));
+                }
+            }
         }
-        let positions = self.positions(f.length, w);
         // What an opening's framing takes: its jacks and kings on both sides.
         let taken = |u: f64| openings.iter().any(|o| u + s > o.u0 - 2.0 * w + 1e-9 && u - s < o.u1 + 2.0 * w - 1e-9);
         // Full-height studs, with the key of the blocking that starts at each.
         let mut full: Vec<(f64, Option<(u16, u16)>)> = Vec::new();
         for &(k, u) in &positions {
-            if !taken(u) {
+            if !taken(u) && fits(u) {
+                let (bottom, top) = ends_at(u);
                 out.push(K::Stud, 0, k, studs, stud(u, bottom, top));
                 full.push((u, Some((0, k))));
             }
         }
-        let on_wall = |u: f64| u >= s - 1e-9 && u <= f.length - s + 1e-9;
+        let on_wall = |u: f64| u >= f.span.0 + s - 1e-9 && u <= f.span.1 - s + 1e-9;
         for o in &openings {
             let j = o.index;
             let elsewhere = |u: f64| openings.iter().any(|x| x.index != j && u > x.u0 && u < x.u1);
-            // The header's underside: the opening's head, kept under the top tracks.
-            let head = o.head.min(top - hd);
+            // The header, and its underside: the opening's head, kept under the top tracks.
+            let lintel = ((o.u0 - w).max(f.span.0), (o.u1 + w).min(f.span.1));
+            let head = o.head.min(top_over(lintel) - hd);
+            // The tracks' top under the opening.
+            let bottom = bottom_over((o.u0, o.u1));
             for (side, sign, edge) in [(0u16, -1.0, o.u0), (1, 1.0, o.u1)] {
                 let king = edge + sign * 3.0 * s;
-                if on_wall(king) && !elsewhere(king) {
+                if on_wall(king) && !elsewhere(king) && fits(king) {
+                    let (bottom, top) = ends_at(king);
                     out.push(K::KingStud, j, side, studs, stud(king, bottom, top));
                     full.push((king, j.checked_add(1).map(|g| (g, 1 - side))));
                 }
                 let jack = edge + sign * s;
+                let bottom = ends_at(jack).0;
                 if on_wall(jack) && !elsewhere(jack) && head - bottom >= MIN_PIECE {
                     out.push(K::JackStud, j, side, studs, stud(jack, bottom, head));
                 }
             }
             if head - bottom >= MIN_PIECE {
-                out.push(K::Header, j, 0, headers, beam((o.u0 - w).max(0.0), (o.u1 + w).min(f.length), head + hd));
+                out.push(K::Header, j, 0, headers, beam(lintel.0, lintel.1, head + hd));
             }
             // A window's sill, when it clears the bottom track.
             let sill = (o.window && o.sill - hd >= bottom - 1e-9).then_some(o.sill);
@@ -441,6 +519,7 @@ impl WallFraming {
                 else {
                     continue;
                 };
+                let (bottom, top) = ends_at(u);
                 if top - (head + hd) >= MIN_PIECE {
                     out.push(K::Cripple, j, above, studs, stud(u, head + hd, top));
                 }
@@ -453,11 +532,11 @@ impl WallFraming {
         }
         if self.blocking {
             full.sort_by(|a, b| a.0.total_cmp(&b.0));
-            // Centered at mid-height between the tracks.
-            let z = (bottom + top) / 2.0 + t / 2.0;
             for pair in full.windows(2) {
                 let ((a, key), (b, _)) = (pair[0], pair[1]);
                 let (a0, b0) = (a + s, b - s);
+                // Centered at mid-height between the tracks.
+                let z = (bottom_over((a0, b0)) + top_over((a0, b0))) / 2.0 + t / 2.0;
                 let across = openings.iter().any(|o| o.u0 < b0 && o.u1 > a0);
                 if let Some((group, index)) = key
                     && b0 - a0 >= MIN_PIECE
@@ -596,7 +675,9 @@ pub(crate) mod tests {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
+            params: Default::default(),
         }
     }
 
@@ -731,6 +812,61 @@ pub(crate) mod tests {
         assert!(near(bottom.start.x, 0.0) && near(bottom.end.x, 3.6) && near(bottom.top_offset, 0.04));
         assert!(!bottom.join_start && !bottom.join_end, "tracks keep their length");
         assert!(near(beam(find(&site, FramingRoleKind::TopTrack, 0, 0)).top_offset, 3.0));
+    }
+
+    #[test]
+    fn a_gable_wall_gets_sloped_tracks_and_studs_under_them() {
+        let mut site = site_with(4.0, |_| {});
+        let wall = site.wall;
+        // 2 m high at both ends, 3 m at the middle: slopes of 1 in 2.
+        let outline = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (2.0, 3.0), (0.0, 2.0)];
+        site.doc.edit("profile", |e| {
+            let outline = outline.iter().map(|&(u, z)| DVec2::new(u, z)).collect();
+            if let Some(ElementKind::Wall(w)) = e.element_mut(wall).map(|x| &mut x.kind) {
+                w.profile = Some(crate::wall_profile::WallProfile::from_outline(outline, 4.0).unwrap());
+            }
+        });
+        // The end studs and those at 0.4 to 3.6, one bottom track and a top track per slope.
+        assert_eq!(counts(&site), [1, 2, 11, 0, 0, 0, 0, 0, 0]);
+        let (up, down) =
+            (beam(find(&site, FramingRoleKind::TopTrack, 0, 0)), beam(find(&site, FramingRoleKind::TopTrack, 0, 2)));
+        assert!(near(up.top_offset, 2.0) && near(up.end_offset.unwrap(), 3.0) && near(up.end.x, 2.0));
+        assert!(near(down.top_offset, 3.0) && near(down.end_offset.unwrap(), 2.0) && near(down.end.x, 4.0));
+        // A stud stops under the lower side of its track, 0.04 thick square to the slope.
+        let plumb = 0.04 * 5f64.sqrt() / 2.0;
+        for (k, u) in [(1u16, 0.4f64), (4, 1.6), (8, 3.2)] {
+            let c = column(find(&site, FramingRoleKind::Stud, 0, k));
+            let under = 2.0 + 0.5 * (2.0 - (u - 2.0).abs() - 0.02) - plumb;
+            assert!(near(c.base_offset + c.height, under), "stud {k}: {} vs {under}", c.base_offset + c.height);
+        }
+        // A window's header stays under the slope, and the framing follows the profile's removal.
+        let window = site.window;
+        add_opening(&mut site, window, 1.0);
+        let header = beam(find(&site, FramingRoleKind::Header, 0, 0));
+        assert!(header.top_offset <= 2.0 + 0.5 * header.start.x + 1e-9, "{header:?}");
+        site.doc.edit("level", |e| {
+            if let Some(ElementKind::Wall(w)) = e.element_mut(wall).map(|x| &mut x.kind) {
+                w.profile = None;
+            }
+        });
+        assert_eq!(counts(&site)[..2], [1, 1]);
+    }
+
+    #[test]
+    fn a_stepped_base_gets_a_track_per_step() {
+        let mut site = site_with(4.0, |_| {});
+        let wall = site.wall;
+        let outline = [(0.0, 0.0), (2.0, 0.0), (2.0, 0.5), (4.0, 0.5), (4.0, 3.0), (0.0, 3.0)];
+        site.doc.edit("profile", |e| {
+            let outline = outline.iter().map(|&(u, z)| DVec2::new(u, z)).collect();
+            if let Some(ElementKind::Wall(w)) = e.element_mut(wall).map(|x| &mut x.kind) {
+                w.profile = Some(crate::wall_profile::WallProfile::from_outline(outline, 4.0).unwrap());
+            }
+        });
+        assert_eq!(counts(&site)[..2], [2, 1]);
+        let base = |k| column(find(&site, FramingRoleKind::Stud, 0, k)).base_offset;
+        assert!(near(base(1), 0.04) && near(base(8), 0.54));
+        assert!(near(base(5), 0.54), "the stud over the step stands on the higher track");
     }
 
     #[test]

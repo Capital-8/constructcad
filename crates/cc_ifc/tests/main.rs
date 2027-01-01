@@ -7,16 +7,20 @@
 
 mod attached_walls;
 mod bar_sets;
+mod beam_bodies;
 mod classes;
 mod connections;
 mod curved_elements;
 mod curved_profiles;
 mod foreign_bars;
 mod foreign_tags;
+mod parameters;
 mod pipe_fittings;
 mod rebar;
 mod roof_joins;
 mod round_trip;
+mod slanted_walls;
+mod sloped_slabs;
 mod spline_walls;
 mod tank;
 mod wall_profiles;

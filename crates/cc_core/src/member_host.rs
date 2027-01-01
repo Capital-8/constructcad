@@ -354,7 +354,9 @@ impl crate::EditCtx<'_> {
                 phase_demolished,
                 design_option,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             kept.push((role, id));
         }

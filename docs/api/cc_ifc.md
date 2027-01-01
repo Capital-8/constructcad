@@ -17,9 +17,9 @@ project (see the `import` module).
 | Module | Items | Summary |
 |---|---|---|
 | [`cc_ifc`](#mod-cc_ifc) | 0 | IFC export and import for ConstructCraft. |
-| [`cc_ifc::export`](#mod-cc_ifc-export) | 19 | Mapping of the ConstructCraft model to IFC4 entities. |
-| [`cc_ifc::geometry`](#mod-cc_ifc-geometry) | 12 | The IFC geometry resource turned into polygon meshes: placements, curves (polylines, indexed curves with arcs, conics, trimmed and composite curves, B-splines), parametric and arbitrary profiles (with voids), swept solids (extrusions, revolutions, swept disks, directrix sweeps), CSG primitives and trees, half-space clipping, boundary representations, face sets and mapped items. |
-| [`cc_ifc::guid`](#mod-cc_ifc-guid) | 3 | IFC GlobalId: a 128-bit identifier in the 22-character IFC base64 form. |
+| [`cc_ifc::export`](#mod-cc_ifc-export) | 24 | Mapping of the ConstructCraft model to IFC4 entities. |
+| [`cc_ifc::geometry`](#mod-cc_ifc-geometry) | 14 | The IFC geometry resource turned into polygon meshes: placements, curves (polylines, indexed curves with arcs, conics, trimmed and composite curves, B-splines), parametric and arbitrary profiles (with voids), swept solids (extrusions, revolutions, swept disks, directrix sweeps), CSG primitives and trees, half-space clipping, boundary representations, face sets and mapped items. |
+| [`cc_ifc::guid`](#mod-cc_ifc-guid) | 5 | IFC GlobalId: a 128-bit identifier in the 22-character IFC base64 form. |
 | [`cc_ifc::import`](#mod-cc_ifc-import) | 5 | IFC import: maps the spatial structure and building elements of an IFC file (IFC2X3 or IFC4) onto a ConstructCraft project. |
 | [`cc_ifc::parse`](#mod-cc_ifc-parse) | 5 | Reader for STEP physical files (ISO 10303-21): the header schema and the entity instances of the data section. |
 | [`cc_ifc::point_list`](#mod-cc_ifc-point_list) | 2 | Point lists as text, for the property sets that carry a terrain's points and boundary (`export::TOPOGRAPHY_PSET`): coordinates separated by spaces, points by `;`. |
@@ -35,7 +35,7 @@ project (see the `import` module).
 **Re-exports**
 
 - `pub use export::{ExportOptions, export, export_to_file, ifc_status}`
-- `pub use guid::guid`
+- `pub use guid::{element_guid, guid}`
 - `pub use import::{ImportError, ImportReport, import, import_file}`
 - `pub use schema::display_name`
 
@@ -47,7 +47,7 @@ project (see the `import` module).
 
 Mapping of the ConstructCraft model to IFC4 entities.
 
-**Items:** [`NICHE_PSET`](#cc_ifc-export-niche_pset) · [`ExportOptions`](#cc_ifc-export-exportoptions) · [`export`](#cc_ifc-export-export) · [`export_to_file`](#cc_ifc-export-export_to_file) · [`COMPONENT_PSET`](#cc_ifc-export-component_pset) · [`DESIGN_OPTION_PSET`](#cc_ifc-export-design_option_pset) · [`PHASING_PSET`](#cc_ifc-export-phasing_pset) · [`CURTAIN_PSET`](#cc_ifc-export-curtain_pset) · [`ROOFING_PSET`](#cc_ifc-export-roofing_pset) · [`COLD_FORMED_CATEGORY`](#cc_ifc-export-cold_formed_category) · [`TOPOGRAPHY_PSET`](#cc_ifc-export-topography_pset) · [`PADS_PSET`](#cc_ifc-export-pads_pset) · [`PILE_CAP_PSET`](#cc_ifc-export-pile_cap_pset) · [`PILE_PSET`](#cc_ifc-export-pile_pset) · [`pile_ifc`](#cc_ifc-export-pile_ifc) · [`REBAR_PSET`](#cc_ifc-export-rebar_pset) · [`ROOFING_SIZES`](#cc_ifc-export-roofing_sizes) · [`PHASES_PSET`](#cc_ifc-export-phases_pset) · [`ifc_status`](#cc_ifc-export-ifc_status)
+**Items:** [`NICHE_PSET`](#cc_ifc-export-niche_pset) · [`WALL_OPENING_PSET`](#cc_ifc-export-wall_opening_pset) · [`ExportOptions`](#cc_ifc-export-exportoptions) · [`export`](#cc_ifc-export-export) · [`export_to_file`](#cc_ifc-export-export_to_file) · [`COMPONENT_PSET`](#cc_ifc-export-component_pset) · [`DESIGN_OPTION_PSET`](#cc_ifc-export-design_option_pset) · [`PHASING_PSET`](#cc_ifc-export-phasing_pset) · [`CURTAIN_PSET`](#cc_ifc-export-curtain_pset) · [`WALL_PROFILE_PSET`](#cc_ifc-export-wall_profile_pset) · [`WALL_LAYERS_PSET`](#cc_ifc-export-wall_layers_pset) · [`ROOFING_PSET`](#cc_ifc-export-roofing_pset) · [`ROOF_JOIN_PSET`](#cc_ifc-export-roof_join_pset) · [`COLD_FORMED_CATEGORY`](#cc_ifc-export-cold_formed_category) · [`TOPOGRAPHY_PSET`](#cc_ifc-export-topography_pset) · [`PADS_PSET`](#cc_ifc-export-pads_pset) · [`PILE_CAP_PSET`](#cc_ifc-export-pile_cap_pset) · [`PILE_PSET`](#cc_ifc-export-pile_pset) · [`PIPE_SERIES_PSET`](#cc_ifc-export-pipe_series_pset) · [`pile_ifc`](#cc_ifc-export-pile_ifc) · [`REBAR_PSET`](#cc_ifc-export-rebar_pset) · [`ROOFING_SIZES`](#cc_ifc-export-roofing_sizes) · [`PHASES_PSET`](#cc_ifc-export-phases_pset) · [`ifc_status`](#cc_ifc-export-ifc_status)
 
 <a id="cc_ifc-export-niche_pset"></a>
 
@@ -59,6 +59,16 @@ pub const NICHE_PSET: &str
 
 Property set of a niche's opening element: its sizes, the face of the
 wall it is in and the volume it takes out.
+
+<a id="cc_ifc-export-wall_opening_pset"></a>
+
+### const `WALL_OPENING_PSET`
+
+```rust
+pub const WALL_OPENING_PSET: &str
+```
+
+Property set of a wall opening's opening element: its width, height and sill.
 
 <a id="cc_ifc-export-exportoptions"></a>
 
@@ -145,6 +155,33 @@ pub const CURTAIN_PSET: &str
 Property set of a curtain wall's grid: the type's `System` and the wall's
 `Edits` as text (see `cc_core::curtain::to_text`), its `Height` and `Bulge`.
 
+<a id="cc_ifc-export-wall_profile_pset"></a>
+
+### const `WALL_PROFILE_PSET`
+
+```rust
+pub const WALL_PROFILE_PSET: &str
+```
+
+Property set of a wall's elevation profile (see `cc_core::wall_profile`):
+the `Profile` as text (see `cc_core::curtain::to_text`; `u` along the
+wall's axis from its start, `z` above its base), its nominal `Height` and
+its `Width`, so import rebuilds the wall.
+
+<a id="cc_ifc-export-wall_layers_pset"></a>
+
+### const `WALL_LAYERS_PSET`
+
+```rust
+pub const WALL_LAYERS_PSET: &str
+```
+
+Property set of a wall type whose layers have vertical extents of their own
+(see `cc_core::layer_extent`): its `Extents`, one `(base_offset, height)`
+per layer in the order of its layer set, as text (see
+`cc_core::curtain::to_text`); on each of its walls, their nominal `Height`
+and `Width`, so import rebuilds the walls whose body is one item per layer.
+
 <a id="cc_ifc-export-roofing_pset"></a>
 
 ### const `ROOFING_PSET`
@@ -154,6 +191,19 @@ pub const ROOFING_PSET: &str
 ```
 
 Property set of a roof's covering and framing (see `write_roof_framing`).
+
+<a id="cc_ifc-export-roof_join_pset"></a>
+
+### const `ROOF_JOIN_PSET`
+
+```rust
+pub const ROOF_JOIN_PSET: &str
+```
+
+Property set of a roof joined to another, or cut by one (see
+`cc_core::Roof::join_to`): `JoinedTo`, the GlobalId of the roof it is
+joined to, and `Joined`, whether a join changed its body (then written
+as it is, and imported so).
 
 <a id="cc_ifc-export-cold_formed_category"></a>
 
@@ -213,6 +263,18 @@ Property set of a pile: its `Kind` (`cc_core::pile::PileKind::code`), its
 `Section` and `Embedment` as text, and for a pile of a cap the cap's
 GlobalId (`Cap`) and the pile's place in its layout (`CapIndex`).
 
+<a id="cc_ifc-export-pipe_series_pset"></a>
+
+### const `PIPE_SERIES_PSET`
+
+```rust
+pub const PIPE_SERIES_PSET: &str
+```
+
+Property set of a pipe segment type that is a size of a pipe series:
+the series' `Code`, the `Size`, `Standard`, `OutsideDiameter`,
+`InsideDiameter`, `WallThickness` and `Pressure`.
+
 <a id="cc_ifc-export-pile_ifc"></a>
 
 ### fn `pile_ifc`
@@ -236,7 +298,8 @@ pub const REBAR_PSET: &str
 
 What a reinforcement set says of its bars: `Partition`, `BarMark` (a mark
 given by hand), `Mark` (the mark its bars have, when they all have one)
-and `Grade` (see `Exporter::write_rebar`).
+and `Grade` (see `Exporter::write_rebar`); a set laid out in a host also
+its host's GlobalId (`Host`) and its `cc_core::Rebar` as text (`Layout`).
 
 <a id="cc_ifc-export-roofing_sizes"></a>
 
@@ -287,7 +350,7 @@ approximated by facets. Every walk over references is depth-bounded and
 malformed values are skipped, so a hostile file yields less geometry,
 never a panic.
 
-**Items:** [`Polygon`](#cc_ifc-geometry-polygon) · [`Profile`](#cc_ifc-geometry-profile) · [`ProfileKind`](#cc_ifc-geometry-profilekind) · [`Extrusion`](#cc_ifc-geometry-extrusion) · [`Solid`](#cc_ifc-geometry-solid) · [`subtract`](#cc_ifc-geometry-subtract) · [`bounds2`](#cc_ifc-geometry-bounds2) · [`affine`](#cc_ifc-geometry-affine) · [`frame`](#cc_ifc-geometry-frame) · [`clean_loop`](#cc_ifc-geometry-clean_loop) · [`clip_mesh`](#cc_ifc-geometry-clip_mesh) · [`Geometry`](#cc_ifc-geometry-geometry)
+**Items:** [`Polygon`](#cc_ifc-geometry-polygon) · [`Profile`](#cc_ifc-geometry-profile) · [`ProfileKind`](#cc_ifc-geometry-profilekind) · [`Extrusion`](#cc_ifc-geometry-extrusion) · [`Revolution`](#cc_ifc-geometry-revolution) · [`Solid`](#cc_ifc-geometry-solid) · [`subtract`](#cc_ifc-geometry-subtract) · [`bounds2`](#cc_ifc-geometry-bounds2) · [`affine`](#cc_ifc-geometry-affine) · [`frame`](#cc_ifc-geometry-frame) · [`clean_loop`](#cc_ifc-geometry-clean_loop) · [`clip_mesh`](#cc_ifc-geometry-clip_mesh) · [`Geometry`](#cc_ifc-geometry-geometry) · [`rect_kind_of`](#cc_ifc-geometry-rect_kind_of)
 
 <a id="cc_ifc-geometry-polygon"></a>
 
@@ -409,6 +472,49 @@ An extruded profile: its plane and extrusion vector in world coordinates.
 - `pub fn plane_point(&self, p: DVec2) -> DVec3`
 - `pub fn plane_vector(&self, v: DVec2) -> DVec3`
 
+<a id="cc_ifc-geometry-revolution"></a>
+
+### struct `Revolution`
+
+```rust
+pub struct Revolution
+```
+
+A profile revolved about an axis, in world coordinates.
+
+**Traits:** `Debug`, `Clone`
+
+**Fields**
+
+- `profile: Profile`
+- `xf: DAffine3`
+
+  Profile plane to world.
+
+- `origin: DVec3`
+
+  A point of the axis and its unit direction.
+
+- `axis: DVec3`
+- `angle: f64`
+
+  The turn about the axis (radians, right-handed), within one full turn.
+
+
+**Methods**
+
+- `pub fn section(&self) -> Option<Vec<DVec2>>`
+
+  The profile's outline in the half plane of the axis: distance from the
+  axis and height along it (`None` when the plane does not hold the axis,
+  the placement is not a similarity, or the outline reaches the axis).
+
+- `pub fn start_direction(&self) -> Option<DVec3>`
+
+  The unit direction from the axis towards the profile, square to the
+  axis (where the turn starts).
+
+
 <a id="cc_ifc-geometry-solid"></a>
 
 ### struct `Solid`
@@ -426,6 +532,10 @@ A representation item resolved to world coordinates.
 - `extrusion: Option<Extrusion>`
 
   The extruded profile, when the item is a plain extrusion.
+
+- `revolution: Option<Revolution>`
+
+  The revolved profile, when the item is a plain revolution of one profile.
 
 - `mesh: Vec<Polygon>`
 
@@ -596,6 +706,16 @@ Reads geometry from a parsed IFC file.
   Resolve a representation item into world solids (`xf`: item coordinates to world).
 
 
+<a id="cc_ifc-geometry-rect_kind_of"></a>
+
+### fn `rect_kind_of`
+
+```rust
+pub(crate) fn rect_kind_of(pts: &[DVec2]) -> ProfileKind
+```
+
+A rectangle's exact parameters when `pts` form one.
+
 <a id="mod-cc_ifc-guid"></a>
 
 ## `cc_ifc::guid`
@@ -604,7 +724,7 @@ Reads geometry from a parsed IFC file.
 
 IFC GlobalId: a 128-bit identifier in the 22-character IFC base64 form.
 
-**Items:** [`encode`](#cc_ifc-guid-encode) · [`decode`](#cc_ifc-guid-decode) · [`guid`](#cc_ifc-guid-guid)
+**Items:** [`encode`](#cc_ifc-guid-encode) · [`decode`](#cc_ifc-guid-decode) · [`guid`](#cc_ifc-guid-guid) · [`project_seed`](#cc_ifc-guid-project_seed) · [`element_guid`](#cc_ifc-guid-element_guid)
 
 <a id="cc_ifc-guid-encode"></a>
 
@@ -636,6 +756,27 @@ pub fn guid(seed: &str, tag: &str) -> String
 
 Deterministic GlobalId for the object named `tag` within the project
 identified by `seed`, so repeated exports keep the same ids.
+
+<a id="cc_ifc-guid-project_seed"></a>
+
+### fn `project_seed`
+
+```rust
+pub fn project_seed(info: &cc_core::ProjectInfo) -> String
+```
+
+The seed of a project's derived GlobalIds (see `guid`).
+
+<a id="cc_ifc-guid-element_guid"></a>
+
+### fn `element_guid`
+
+```rust
+pub fn element_guid(project: &cc_core::Project, id: cc_core::ElementId) -> Option<String>
+```
+
+The GlobalId an IFC export gives element `id` (`None` if there is no
+such element): its persistent id, or one derived from the project.
 
 <a id="mod-cc_ifc-import"></a>
 
@@ -805,7 +946,8 @@ pub struct Entity
 ```
 
 An entity instance: upper-case type name and attributes. Complex
-(multi-type) instances are kept with an empty name.
+(multi-type) instances have an empty name and hold one
+`Typed(record, List(attributes))` per record (see `Entity::record`).
 
 **Traits:** `Debug`, `Clone`, `PartialEq`
 
@@ -819,6 +961,15 @@ An entity instance: upper-case type name and attributes. Complex
 - `pub fn arg(&self, i: usize) -> &Param`
 
   Attribute `i`, or `Null` when missing.
+
+- `pub fn record(&self, name: &str) -> Option<&[Param]>`
+
+  The attributes of record `name` (upper case): those of a simple
+  instance of that type, or of that record of a complex instance.
+
+- `pub fn is(&self, name: &str) -> bool`
+
+  Whether it is of type `name`, or a complex instance with that record.
 
 
 <a id="cc_ifc-parse-stepfile"></a>
@@ -838,6 +989,10 @@ A parsed exchange structure.
 - `schema: String`
 
   First schema of `FILE_SCHEMA` (e.g. `IFC4`, `IFC2X3`).
+
+- `originating_system: String`
+
+  The program that wrote the file (`FILE_NAME`'s originating system).
 
 - `entities: BTreeMap<u32, Entity>`
 

@@ -14,9 +14,9 @@ lights it by a sun fixed in the world, with cast shadows.
 | Module | Items | Summary |
 |---|---|---|
 | [`cc_render`](#mod-cc_render) | 0 | Offscreen wgpu renderer for the 3D view. |
-| [`cc_render::camera`](#mod-cc_render-camera) | 2 |  |
+| [`cc_render::camera`](#mod-cc_render-camera) | 3 |  |
 | [`cc_render::mesh`](#mod-cc_render-mesh) | 9 |  |
-| [`cc_render::renderer`](#mod-cc_render-renderer) | 8 |  |
+| [`cc_render::renderer`](#mod-cc_render-renderer) | 9 |  |
 | [`cc_render::select`](#mod-cc_render-select) | 1 | Window and crossing selection in a 3D view: which elements a screen rectangle takes, as the plans do with their linework. |
 | [`cc_render::shadow`](#mod-cc_render-shadow) | 4 | The sun's GPU side: its pipelines and uniforms, made the first time a frame is lit by a sun, and its shadow map, made the first time it casts shadows (see `sun.rs` for the math). |
 | [`cc_render::sun`](#mod-cc_render-sun) | 10 | A sun fixed in the world: the light it casts, the orthographic shadow map fitted to the scene and the ground that catches its shadows. |
@@ -43,7 +43,19 @@ lights it by a sun fixed in the world, with cast shadows.
 
 <sub>`crates/cc_render/src/camera.rs`</sub>
 
-**Items:** [`view_proj`](#cc_render-camera-view_proj) · [`pick_ray`](#cc_render-camera-pick_ray)
+**Items:** [`projection`](#cc_render-camera-projection) · [`view_proj`](#cc_render-camera-view_proj) · [`pick_ray`](#cc_render-camera-pick_ray)
+
+<a id="cc_render-camera-projection"></a>
+
+### fn `projection`
+
+```rust
+pub fn projection(cam: &CameraState, aspect: f32) -> Mat4
+```
+
+The projection matrix of `cam` (Z up, wgpu depth range 0..1): a
+perspective of 45° vertically, or a parallel projection showing the
+height the perspective sees at the target (`CameraState::view_height`).
 
 <a id="cc_render-camera-view_proj"></a>
 
@@ -53,7 +65,7 @@ lights it by a sun fixed in the world, with cast shadows.
 pub fn view_proj(cam: &CameraState, aspect: f32) -> Mat4
 ```
 
-Perspective view-projection matrix (Z up, wgpu depth range 0..1).
+View-projection matrix of `cam` (perspective or orthographic, see `projection`).
 
 <a id="cc_render-camera-pick_ray"></a>
 
@@ -63,7 +75,9 @@ Perspective view-projection matrix (Z up, wgpu depth range 0..1).
 pub fn pick_ray(cam: &CameraState, aspect: f32, ndc_x: f32, ndc_y: f32) -> Ray
 ```
 
-World-space ray through normalized device coordinates (`x`, `y` in -1..1, y up).
+World-space ray through normalized device coordinates (`x`, `y` in -1..1,
+y up). An orthographic camera's rays are parallel to its direction and
+start behind everything it shows.
 
 <a id="mod-cc_render-mesh"></a>
 
@@ -115,6 +129,14 @@ pub struct Vertex
 - `pub fn plain(pos: [f32; 3], normal: [f32; 3], color: [f32; 4]) -> Self`
 
   A vertex with no surface pattern or texture.
+
+- `pub fn seam(pos: [f32; 3], middle: [f32; 3], normal: [f32; 3], other: [f32; 3], color: [f32; 4]) -> Self`
+
+  An end of an edge between two facets of a curved surface, whose
+  normals are `normal` and `other`: the edge shader (`vs_edge`) draws
+  it only where it is a silhouette, one facet turned to the eye and the
+  other away, as seen from the edge's `middle` (so both ends agree).
+  It reads `other` in `fg`, `middle` in `bg` and the mark in `tex.w`.
 
 
 <a id="cc_render-mesh-scenemesh"></a>
@@ -361,7 +383,7 @@ View graphics of an element's solids in 3D; `None` keeps the material's.
 
 <sub>`crates/cc_render/src/renderer.rs`</sub>
 
-**Items:** [`DEPTH_FORMAT`](#cc_render-renderer-depth_format) · [`FACE_BIAS`](#cc_render-renderer-face_bias) · [`Uniforms`](#cc_render-renderer-uniforms) · [`shading`](#cc_render-renderer-shading) · [`unlit_shadow`](#cc_render-renderer-unlit_shadow) · [`PipelineSpec`](#cc_render-renderer-pipelinespec) · [`frame_pipeline`](#cc_render-renderer-frame_pipeline) · [`Renderer3D`](#cc_render-renderer-renderer3d)
+**Items:** [`DEPTH_FORMAT`](#cc_render-renderer-depth_format) · [`FACE_BIAS`](#cc_render-renderer-face_bias) · [`Uniforms`](#cc_render-renderer-uniforms) · [`box_terms`](#cc_render-renderer-box_terms) · [`shading`](#cc_render-renderer-shading) · [`unlit_shadow`](#cc_render-renderer-unlit_shadow) · [`PipelineSpec`](#cc_render-renderer-pipelinespec) · [`frame_pipeline`](#cc_render-renderer-frame_pipeline) · [`Renderer3D`](#cc_render-renderer-renderer3d)
 
 <a id="cc_render-renderer-depth_format"></a>
 
@@ -406,6 +428,29 @@ pub(crate) struct Uniforms
   cast shadow's (never lighter than the face; see
   `cc_core::ShadingSettings`); w the opacity of the ground's shadows.
 
+- `eye: [f32; 4]`
+
+  xyz: where the viewer is (the edges that show only as silhouettes),
+  w = 1; for an orthographic camera the direction towards it, w = 0.
+
+- `cut: [f32; 4]`
+
+  x: 1 when the section box cuts the model.
+
+- `box_planes: [[f32; 4]; 6]`
+
+  The section box's sides: the outward normal and the offset.
+
+
+<a id="cc_render-renderer-box_terms"></a>
+
+### fn `box_terms`
+
+```rust
+pub(crate) fn box_terms(section_box: Option<&SectionBox>) -> ([f32; 4], [[f32; 4]; 6])
+```
+
+The section box's terms of `Uniforms`: `cut` and `box_planes`.
 
 <a id="cc_render-renderer-shading"></a>
 
@@ -489,6 +534,12 @@ a sun fixed in the world (see `Renderer3D::set_light`).
   number counts as `None`. The frame is drawn again, and the shadow map
   made again, only when the light changes.
 
+- `pub fn set_section_box(&mut self, section_box: Option<SectionBox>)`
+
+  Cut away what lies outside `section_box` (a 3D view's, when on;
+  `None`: the whole model). The frame and the shadow map are drawn
+  again only when it changes.
+
 - `pub fn set_shading(&mut self, shading: cc_core::ShadingSettings)`
 
   Shade the faces and cast the shadows as `shading` says (a view's
@@ -514,6 +565,12 @@ a sun fixed in the world (see `Renderer3D::set_light`).
 
   Upload a new base mesh; the highlight over the old one is dropped
   (its ranges refer to that mesh).
+
+- `pub fn set_caps(&mut self, device: &wgpu::Device, caps: Option<&SceneMesh>)`
+
+  The faces closing the cuts of the section box, drawn with the base
+  mesh (`None`: none). Their mesh lies just inside the box, so its cut
+  keeps them.
 
 - `pub fn set_highlight(&mut self, device: &wgpu::Device, highlight: Option<&Highlight>)`
 
@@ -596,6 +653,10 @@ The opaque triangles that cast shadows.
 - `vertices: &'a wgpu::Buffer`
 - `indices: &'a wgpu::Buffer`
 - `count: u32`
+- `section_box: Option<&'a cc_core::section_box::SectionBox>`
+
+  The section box that cuts the casters, when one is on.
+
 
 <a id="cc_render-shadow-sunpass"></a>
 

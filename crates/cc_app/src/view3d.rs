@@ -28,18 +28,44 @@ pub struct View3DState {
     forward: Vec<CameraState>,
     /// Time of the last wheel zoom: a pause starts a new history step.
     last_wheel: f64,
+    /// The arrow keys are moving the camera.
+    walking: bool,
     /// "Zoom in region" waits for a window; the drag's start once it began.
     zoom_region: bool,
     region_start: Option<egui::Pos2>,
     /// Where a window or crossing selection drag started.
     select_start: Option<egui::Pos2>,
+    /// What the orbit under way turns about: the middle of the selection
+    /// when the drag started (`None`: the camera's target, as with nothing selected).
+    orbit_pivot: Option<DVec3>,
     /// Snap points and previews of the modify tools.
     pub(crate) picks: crate::modify3d::PickCache,
+    /// The ghost of the opening being placed.
+    pub(crate) place: crate::place3d::Cache,
     /// The view's sun: the light and the sun path drawn over the image.
     sun: crate::sun_overlay::SunView,
     /// Size of the viewport in pixels when last drawn (the render window's *View size*).
     pub(crate) pixel_size: Option<[u32; 2]>,
+    /// The element under the pointer with the Select tool, and what it was picked for.
+    hover: Option<Hover>,
 }
+
+/// The element under the pointer (pre-selection), kept while the pointer,
+/// the camera and the model stay as they were.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Hover {
+    pos: egui::Pos2,
+    camera: CameraState,
+    revision: (u64, u64),
+    id: Option<cc_core::ElementId>,
+}
+
+/// What the arrow keys move the camera in a second, as a share of its
+/// distance to the target (at least [`WALK_MIN_DISTANCE`]); Shift is
+/// [`WALK_FAST`] times that.
+const WALK_RATE: f64 = 0.6;
+const WALK_FAST: f64 = 3.0;
+const WALK_MIN_DISTANCE: f64 = 2.0;
 
 /// Cameras kept for "previous" and "next".
 const HISTORY: usize = 50;
@@ -73,12 +99,16 @@ impl View3DState {
             back: Vec::new(),
             forward: Vec::new(),
             last_wheel: f64::NEG_INFINITY,
+            walking: false,
             zoom_region: false,
             region_start: None,
             select_start: None,
+            orbit_pivot: None,
             picks: Default::default(),
+            place: Default::default(),
             sun: Default::default(),
             pixel_size: None,
+            hover: None,
         }
     }
 
@@ -97,6 +127,26 @@ impl View3DState {
             }
         }
         self.forward.clear();
+    }
+
+    /// Move the camera with the arrow keys for `dt` seconds: `right` and
+    /// `forward` are -1, 0 or 1. It walks level, the way the camera faces,
+    /// faster the farther it is from its target; an orthographic camera,
+    /// which going forward would not change, zooms in and out instead.
+    fn walk(&mut self, right: f64, forward: f64, fast: bool, dt: f64) {
+        self.anim = None;
+        let rate = WALK_RATE * if fast { WALK_FAST } else { 1.0 } * dt.clamp(0.0, 0.1);
+        let cam = &mut self.camera;
+        let yaw = cam.yaw_deg.to_radians();
+        let (ahead, side) = (DVec3::new(yaw.sin(), yaw.cos(), 0.0), DVec3::new(yaw.cos(), -yaw.sin(), 0.0));
+        let step = cam.distance.max(WALK_MIN_DISTANCE) * rate;
+        cam.target += side * right * step;
+        if cam.is_orthographic() {
+            cam.distance = (cam.distance * (-forward * rate).exp()).clamp(0.5, 5000.0);
+        } else {
+            cam.target += ahead * forward * step;
+        }
+        self.camera_dirty = true;
     }
 
     /// Frame the model on the next frame, remembering the camera.
@@ -251,6 +301,8 @@ enum Mode {
 struct BaseKey {
     revision: u64,
     temporary: u64,
+    /// The reloads of the linked models (see [`cc_engine::Session::links_revision`]).
+    links: u64,
     mode: Mode,
     /// The hash of the selection built into the mesh: only a selection too
     /// scattered for a highlight (see [`cc_render::MAX_HIDDEN_RUNS`]).
@@ -262,6 +314,7 @@ trait SceneSink {
     fn set_textures(&mut self, set: &cc_render::TextureSet);
     fn upload(&mut self, mesh: &SceneMesh);
     fn set_highlight(&mut self, highlight: Option<&cc_render::Highlight>);
+    fn set_caps(&mut self, caps: Option<&SceneMesh>);
 }
 
 struct Gpu<'a> {
@@ -280,6 +333,9 @@ impl SceneSink for Gpu<'_> {
     fn set_highlight(&mut self, highlight: Option<&cc_render::Highlight>) {
         self.renderer.set_highlight(self.device, highlight);
     }
+    fn set_caps(&mut self, caps: Option<&SceneMesh>) {
+        self.renderer.set_caps(self.device, caps);
+    }
 }
 
 /// The meshes of a 3D view: a base mesh that follows the model and the
@@ -293,35 +349,50 @@ struct Scene {
     /// The base mesh and the selection hash the highlight was made for.
     highlight: Option<(BaseKey, u64)>,
     /// Triangles and edges of the geometry shown, with the revision they were made at.
-    tessellation: Option<(u64, cc_render::Tessellation)>,
+    tessellation: Option<((u64, u64), cc_render::Tessellation)>,
     /// The materials' textures, decoded, with the revision they follow.
     textures: (Option<u64>, cc_render::TextureSet),
     /// The analytical model, with the revision it was made at.
     analytical: Option<(u64, cc_geom::analytical::AnalyticalModel)>,
     /// How many base meshes were built.
     builds: usize,
+    /// The model state and box the caps of the section box were made for.
+    caps: Option<(u64, u64, Option<cc_core::section_box::SectionBox>)>,
 }
 
+/// How far inside the section box its caps lie, so the viewport's cut of
+/// the box keeps them (meters).
+const CAP_INSET: f64 = 5e-4;
+
 impl Scene {
-    /// Bring the meshes in `sink` up to date with the session and `selection`.
+    /// Bring the meshes in `sink` up to date with the session, `selection`
+    /// and the element under the pointer (`hover`, highlighted as selected).
     fn update(
         &mut self,
         session: &mut cc_engine::Session,
         view_id: ViewId,
         mode: Mode,
         selection: &BTreeSet<cc_core::ElementId>,
+        hover: Option<cc_core::ElementId>,
         sink: &mut dyn SceneSink,
     ) {
         session.view_geometry(view_id);
         let (revision, temporary) = (session.doc.revision(), session.temporary_revision());
-        let key = |baked| BaseKey { revision, temporary, mode, baked };
+        let links = session.links_revision();
+        let key = |baked| BaseKey { revision, temporary, links, mode, baked };
         let sel = selection_hash(selection);
+        let hover = hover.filter(|id| !selection.contains(id));
+        let lit_hash = {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (sel, hover).hash(&mut h);
+            h.finish()
+        };
         if self.base.is_none_or(|b| b != key(b.baked)) {
             self.build_base(session, view_id, mode, &BTreeSet::new(), sink);
             self.base = Some(key(None));
         }
         let Some(base) = self.base else { return };
-        if self.highlight == Some((base, sel)) {
+        if self.highlight == Some((base, lit_hash)) {
             return;
         }
         // A selection scattered over too many runs of the base mesh is built into it instead.
@@ -334,18 +405,52 @@ impl Scene {
             self.base = Some(key(baked));
         }
         let Some(base) = self.base else { return };
+        // What the highlight draws: the selection (unless built into the base
+        // mesh) and the element under the pointer.
+        let mut lit: BTreeSet<cc_core::ElementId> = if scattered { BTreeSet::new() } else { selection.clone() };
+        lit.extend(hover);
         let highlight = match mode {
-            _ if scattered || selection.is_empty() => None,
-            Mode::Model => {
-                self.tessellation.as_ref().map(|(_, tess)| SceneMesh::highlight(tess, &self.spans, selection))
-            }
-            Mode::Analytical => {
-                self.analytical.as_ref().map(|(_, model)| SceneMesh::analytical_highlight(model, selection))
-            }
-            Mode::Rebar => Some(SceneMesh::rebar_highlight(session.geom_for(view_id), selection)),
+            _ if lit.is_empty() => None,
+            Mode::Model => self.tessellation.as_ref().map(|(_, tess)| SceneMesh::highlight(tess, &self.spans, &lit)),
+            Mode::Analytical => self.analytical.as_ref().map(|(_, model)| SceneMesh::analytical_highlight(model, &lit)),
+            Mode::Rebar => Some(SceneMesh::rebar_highlight(session.geom_for(view_id), &lit)),
         };
         sink.set_highlight(highlight.as_ref());
-        self.highlight = Some((base, sel));
+        self.highlight = Some((base, lit_hash));
+    }
+
+    /// Close the cuts of `section_box` (the view's, `None` while it is
+    /// dragged or off, or outside the model mode) with caps in the colors of
+    /// the elements cut, built again only when the model or the box changes.
+    fn update_caps(
+        &mut self,
+        session: &cc_engine::Session,
+        view_id: ViewId,
+        section_box: Option<cc_core::section_box::SectionBox>,
+        sink: &mut dyn SceneSink,
+    ) {
+        let key = (session.doc.revision(), session.temporary_revision(), section_box);
+        if self.caps == Some(key) {
+            return;
+        }
+        self.caps = Some(key);
+        let (project, geom) = (&session.doc.project, session.geom_for(view_id));
+        let (Some(b), Some(view)) = (section_box, project.view(view_id)) else {
+            sink.set_caps(None);
+            return;
+        };
+        let solids = cc_geom::section_box::cap_solids(geom, &b, CAP_INSET);
+        if solids.is_empty() {
+            sink.set_caps(None);
+            return;
+        }
+        let caps = cc_geom::ModelGeometry { solids, ..Default::default() };
+        let tess = cc_render::Tessellation::new(&caps);
+        let mut resolver = cc_views::graphics::Resolver::new(project, geom, view, session.temporary(view_id));
+        let style = &mut |e| resolver.style(e).map(|g| solid_style(&g));
+        let mesh =
+            SceneMesh::build_textured(&tess, &BTreeSet::new(), style, view.detail, view.style(), &self.textures.1);
+        sink.set_caps(Some(&mesh));
     }
 
     /// Build and upload the base mesh with `selected` built in (none but a scattered selection).
@@ -362,8 +467,9 @@ impl Scene {
         let revision = session.doc.revision();
         let project = &session.doc.project;
         let geom = session.geom_for(view_id);
-        if self.tessellation.as_ref().is_none_or(|(r, _)| *r != revision) {
-            self.tessellation = Some((revision, cc_render::Tessellation::new(geom)));
+        let built = (revision, session.links_revision());
+        if self.tessellation.as_ref().is_none_or(|(r, _)| *r != built) {
+            self.tessellation = Some((built, cc_render::Tessellation::new(geom)));
         }
         let Some((_, tess)) = &self.tessellation else { return };
         let mut mesh = match mode {
@@ -396,25 +502,145 @@ impl Scene {
     }
 }
 
+/// The element `ray` meets first among those view `view_id` shows (the
+/// graded earth inside a building pad picks the pad), with its distance.
+fn pick_element(session: &cc_engine::Session, view_id: ViewId, ray: cc_geom::Ray) -> Option<(cc_core::ElementId, f64)> {
+    let (project, geom) = (&session.doc.project, session.geom_for(view_id));
+    let picked = match project.view(view_id) {
+        Some(view) => {
+            let mut resolver = cc_views::graphics::Resolver::new(project, geom, view, session.temporary(view_id));
+            let mut shown = |e| resolver.style(e).is_some();
+            match view.kind.section_box().filter(|b| b.active && b.is_valid()) {
+                Some(b) => cc_geom::section_box::pick(geom, ray, b, &mut shown),
+                None => geom.pick_where(ray, &mut shown),
+            }
+        }
+        None => geom.pick(ray, &[]),
+    };
+    picked.map(|(id, t)| {
+        let hit = ray.origin + ray.dir * t;
+        (cc_geom::pad::pad_at(project, id, hit.truncate()).unwrap_or(id), t)
+    })
+}
+
 /// Zoom the camera to frame the whole model.
 pub fn fit_camera(camera: &mut CameraState, geom: &cc_geom::ModelGeometry, aspect: f32) {
     let Some((lo, hi)) = geom.bounds() else { return };
     camera.target = (lo + hi) * 0.5;
     let radius = ((hi - lo).length() * 0.5).max(1.0);
-    // The narrower of the vertical (45°) and horizontal fields of view limits the fit.
+    // The narrower of the vertical (45°) and horizontal fields of view limits the fit:
+    // the model's sphere inside the cone, or (orthographic) inside the height seen.
     let half_v = HALF_FOV_DEG.to_radians();
     let half_h = (half_v.tan() * aspect as f64).atan();
-    camera.distance = radius / half_v.min(half_h).sin() * 1.05;
+    let half = half_v.min(half_h);
+    camera.distance = if camera.is_orthographic() { radius / half.tan() } else { radius / half.sin() } * 1.05;
+}
+
+/// The live camera of 3D view `view` (what its viewport shows), else the
+/// one saved in the view.
+fn live_camera(state: &AppState, view: ViewId) -> Option<CameraState> {
+    match state.view3d.get(&view) {
+        Some(v3) => Some(v3.camera),
+        None => match state.project().view(view).map(|v| &v.kind) {
+            Some(ViewKind::ThreeD { camera, .. }) => Some(*camera),
+            _ => None,
+        },
+    }
+}
+
+/// Switch 3D view `view` to `projection` (`view_set`, one undo step). The
+/// live camera is kept first, so only the projection changes; the height
+/// seen at the target stays (see [`CameraState::view_height`]).
+pub fn set_projection(state: &mut AppState, view: ViewId, projection: cc_core::CameraProjection) {
+    let Some(live) = live_camera(state, view) else { return };
+    state.session.set_view_camera(view, live);
+    if let Some(v3) = state.view3d.get_mut(&view) {
+        v3.camera_dirty = false;
+    }
+    crate::engine_edit::view(state, view, None, |v| {
+        if let ViewKind::ThreeD { camera, .. } = &mut v.kind {
+            camera.projection = projection;
+        }
+    });
+}
+
+/// Switch 3D view `view` between perspective and orthographic projection.
+pub fn toggle_projection(state: &mut AppState, view: ViewId) {
+    if let Some(live) = live_camera(state, view) {
+        set_projection(state, view, live.projection.toggled());
+    }
+}
+
+/// Turn the section box of 3D view `view` on (fitting one around the
+/// model when it has none) or off, keeping the box (`section_box_set`).
+pub fn set_section_box(state: &mut AppState, view: ViewId, on: bool) {
+    let has = state.project().view(view).and_then(|v| v.kind.section_box()).is_some();
+    if !on && !has {
+        return;
+    }
+    let command = cc_engine::commands::section_box::SectionBoxSet {
+        view: cc_engine::Ref::Id(view.0),
+        active: has.then_some(on),
+        ..Default::default()
+    };
+    crate::actions::run_command(state, command);
+}
+
+/// The Section Box command of 3D view `view`: a box around the selection
+/// when there is one, else the box turned on or off.
+pub fn section_box_command(state: &mut AppState, view: ViewId) {
+    if state.selection.is_empty() {
+        let on = state.project().view(view).and_then(|v| v.kind.section_box()).is_some_and(|b| b.active);
+        set_section_box(state, view, !on);
+        return;
+    }
+    let command = cc_engine::commands::section_box::SectionBoxSet {
+        view: cc_engine::Ref::Id(view.0),
+        elements: Some(state.selection.iter().map(|e| e.0).collect()),
+        ..Default::default()
+    };
+    crate::actions::run_command(state, command);
+}
+
+/// Save `home` as the camera the home of 3D view `view` goes back to, or
+/// (`None`) go back to the default view (`view_set`, one undo step).
+pub fn set_home(state: &mut AppState, view: ViewId, home: Option<CameraState>) {
+    crate::engine_edit::view(state, view, None, |v| {
+        if let ViewKind::ThreeD { home: h, .. } = &mut v.kind {
+            *h = home;
+        }
+    });
+}
+
+/// The arrow keys held down, as (right, forward, Shift, seconds since the
+/// last frame); none while a text field or a modal window has the keyboard,
+/// or with Ctrl or Alt down.
+fn arrow_keys(ui: &Ui) -> Option<(f64, f64, bool, f64)> {
+    if ui.ctx().memory(|m| m.focused().is_some() || m.top_modal_layer().is_some()) {
+        return None;
+    }
+    ui.input(|i| {
+        use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp};
+        let axis = |plus, minus| f64::from(i8::from(i.key_down(plus)) - i8::from(i.key_down(minus)));
+        let (right, forward) = (axis(ArrowRight, ArrowLeft), axis(ArrowUp, ArrowDown));
+        let free = !(i.modifiers.command || i.modifiers.ctrl || i.modifiers.alt);
+        (free && (right != 0.0 || forward != 0.0)).then(|| (right, forward, i.modifiers.shift, f64::from(i.stable_dt)))
+    })
 }
 
 pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Option<&egui_wgpu::RenderState>) {
-    let Some(ViewKind::ThreeD { camera, analytical, rebar }) = state.project().view(view_id).map(|v| v.kind.clone())
+    let Some(ViewKind::ThreeD { camera, home, analytical, rebar, section_box }) =
+        state.project().view(view_id).map(|v| v.kind.clone())
     else {
         return;
     };
     let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
     let rect = resp.rect;
     let aspect = rect.width() / rect.height().max(1.0);
+    // The crop region: its view, whether it is picked, and the Select tool to pick it.
+    let crop_view = state.project().view(view_id).cloned();
+    let crop_picked = state.crop_selection == Some(view_id) && state.selection.is_empty();
+    let select_tool = state.tool == crate::tools::Tool::Select;
     let Some(rs) = render_state else {
         painter.text(
             rect.center(),
@@ -428,15 +654,29 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
 
     // The geometry of the view's phase.
     state.session.view_geometry(view_id);
+    // A handle of the wall opening selected alone (or its hole) takes a drag before the view's navigation.
+    let held = match state.view3d.get(&view_id) {
+        Some(v) => {
+            crate::opening_handles::grab_3d(ui, &resp, state, view_id, crate::modify3d::Frame::new(rect, v.camera))
+        }
+        None => false,
+    };
     let geom = state.session.geom_for(view_id);
     let v3 = state.view3d.entry(view_id).or_insert_with(|| {
         let mut v = View3DState::new(camera);
-        if geom.bounds().is_some() && camera == CameraState::default() {
+        if geom.bounds().is_some() && camera.is_unmoved() {
             fit_camera(&mut v.camera, geom, aspect);
             v.auto_fit = Some((v.camera, aspect));
         }
         v
     });
+    // The projection is the view's (an edit, undone as one); the rest is the live camera.
+    if v3.camera.projection != camera.projection {
+        v3.camera.projection = camera.projection;
+        if let Some((fitted, _)) = &mut v3.auto_fit {
+            fitted.projection = camera.projection;
+        }
+    }
     if v3.fit_requested {
         fit_camera(&mut v3.camera, geom, aspect);
         v3.auto_fit = Some((v3.camera, aspect));
@@ -456,6 +696,25 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
         ui.ctx().request_repaint();
     }
     let zooming = v3.region(ui, &resp, &painter, rect);
+    // A crop grip being dragged takes the pointer as the zoom window does.
+    let crop_in = match &crop_view {
+        Some(v) => crate::crop3d::input(ui, &resp, v, &v3.camera, rect, crop_picked, select_tool),
+        None => crate::crop3d::Input::default(),
+    };
+    // A section box grip being dragged takes the pointer too.
+    let section_box = section_box.filter(|b| b.active && b.is_valid());
+    let box_in = match &section_box {
+        Some(b) => crate::section_box_ui::input(
+            ui,
+            &resp,
+            view_id,
+            b,
+            &crate::modify3d::Frame::new(rect, v3.camera),
+            select_tool,
+        ),
+        None => crate::section_box_ui::Input::default(),
+    };
+    let zooming = zooming || crop_in.taking || box_in.taking;
     if resp.dragged() {
         v3.anim = None;
     }
@@ -463,6 +722,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
     let shift = ui.input(|i| i.modifiers.shift);
     if resp.drag_started_by(PointerButton::Primary)
         && !zooming
+        && !held
         && state.tool == crate::tools::Tool::Select
         && state.prefs.select_drag_3d != shift
     {
@@ -470,6 +730,11 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
     }
     if resp.drag_started() && !zooming && v3.select_start.is_none() {
         v3.remember();
+        // With a selection, the orbit turns about it instead of the view's target (#541).
+        v3.orbit_pivot = selection_center(geom, &state.selection);
+    }
+    if !resp.dragged() {
+        v3.orbit_pivot = None;
     }
     // Wheel or pinch zoom, two-finger (trackpad) pan (see `gestures`).
     let gesture = if resp.hovered() { Some(crate::gestures::read(ui)) } else { None };
@@ -486,11 +751,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
     }
     let cam = &mut v3.camera;
     let d = resp.drag_delta();
-    if zooming || v3.select_start.is_some() {
-        // The zoom window and the selection box are not an orbit.
+    if zooming || held || v3.select_start.is_some() {
+        // The zoom window, the selection box and a handle's drag are not an orbit.
     } else if resp.dragged_by(PointerButton::Primary) || (shift && resp.dragged_by(PointerButton::Middle)) {
-        cam.yaw_deg += d.x as f64 * 0.4;
-        cam.pitch_deg = (cam.pitch_deg + d.y as f64 * 0.4).clamp(-89.0, 89.0);
+        orbit(cam, v3.orbit_pivot, d.x as f64 * 0.4, d.y as f64 * 0.4);
         v3.camera_dirty = true;
     } else if resp.dragged_by(PointerButton::Middle)
         || resp.dragged_by(PointerButton::Secondary)
@@ -512,39 +776,44 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
         fit_camera(cam, geom, aspect);
         v3.camera_dirty = true;
     }
+    // The arrow keys walk the camera of the active view: up forward, down
+    // back, left and right sideways (not while a field or a dialog has the keys).
+    let walk = arrow_keys(ui).filter(|_| state.active_view == Some(view_id));
+    if let Some((right, forward, fast, dt)) = walk {
+        if !v3.walking {
+            v3.remember();
+        }
+        v3.walk(right, forward, fast, dt);
+        ui.ctx().request_repaint();
+    }
+    v3.walking = walk.is_some();
 
     // Picking (the Demolish tool takes the clicked element instead, once the view state is released).
     let mut demolish_pick = None;
-    let mut opening_pick = None;
+    let mut interact_pick = None;
     let mut attach_pick = None;
     let mut paint_pick = None;
     let mut form_pick = None;
-    // The modify tools that work in 3D take the clicks themselves (see `modify3d`).
-    let modifying = crate::modify3d::works_in_3d(&state.tool);
-    if resp.clicked()
+    let mut menu_pick = None;
+    // The modify tools that work in 3D take the clicks themselves (see
+    // `modify3d`), as do the tools that place there (see `place3d`).
+    let modifying = crate::modify3d::works_in_3d(&state.tool) || crate::place3d::works_in_3d(&state.tool);
+    // A right click (not a drag, which pans) with the Select tool opens the selection's menu.
+    let menu_click = resp.secondary_clicked() && state.tool == crate::tools::Tool::Select;
+    if (resp.clicked() || menu_click)
         && !zooming
+        && !crop_in.took_click
         && !modifying
+        && !held
         && let Some(pos) = resp.interact_pointer_pos()
     {
         let nx = (pos.x - rect.left()) / rect.width() * 2.0 - 1.0;
         let ny = 1.0 - (pos.y - rect.top()) / rect.height() * 2.0;
         let ray = pick_ray(&v3.camera, aspect, nx, ny);
         let ctrl = ui.input(|i| i.modifiers.command);
-        let (project, temporary) = (&state.session.doc.project, state.session.temporary(view_id));
-        let picked = match project.view(view_id) {
-            Some(view) => {
-                let mut resolver = cc_views::graphics::Resolver::new(project, geom, view, temporary);
-                geom.pick_where(ray, &mut |e| resolver.style(e).is_some())
-            }
-            None => geom.pick(ray, &[]),
-        };
-        // The graded earth inside a building pad picks the pad.
-        let picked = picked.map(|(id, t)| {
-            let hit = ray.origin + ray.dir * t;
-            (cc_geom::pad::pad_at(project, id, hit.truncate()).unwrap_or(id), t)
-        });
+        let picked = pick_element(&state.session, view_id, ray);
         let demolishing = state.tool == crate::tools::Tool::Demolish;
-        let placing = matches!(state.tool, crate::tools::Tool::Hosted { .. });
+        let interacting = state.tool == crate::tools::Tool::Interact;
         let attaching = state.tool == crate::tools::Tool::AttachTop;
         let form_picking = matches!(state.tool, crate::tools::Tool::Pick { .. });
         let painting = match state.tool {
@@ -552,15 +821,12 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
             _ => None,
         };
         match picked {
+            _ if menu_click => menu_pick = Some(picked.map(|(id, _)| id)),
             _ if painting.is_some() => paint_pick = painting.map(|remove| (remove, picked.map(|(id, _)| id), ray)),
             _ if demolishing => demolish_pick = Some(picked.map(|(id, _)| id)),
+            _ if interacting => interact_pick = Some(picked.map(|(id, _)| id)),
             _ if attaching => attach_pick = Some(picked.map(|(id, _)| id)),
             _ if form_picking => form_pick = Some(picked.map(|(id, _)| id)),
-            Some((id, t)) if placing && project.element(id).is_some_and(|e| e.as_wall().is_some()) => {
-                let hit = ray.origin + ray.dir * t;
-                opening_pick = Some((id, glam::DVec2::new(hit.x, hit.y)));
-            }
-            _ if placing => state.message = crate::t!("hint-hosted"),
             Some((id, _)) if ctrl => {
                 if !state.selection.remove(&id) {
                     state.selection.insert(id);
@@ -572,8 +838,40 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
         }
     }
 
+    // Pre-selection, as in plans: with the Select tool the element under the
+    // pointer is highlighted and named in the status bar (not while a button
+    // is down, so orbiting, panning and box selection show none).
+    let pointer = resp.hover_pos().filter(|_| {
+        select_tool
+            && !zooming
+            && !crop_in.taking
+            && !box_in.taking
+            && v3.select_start.is_none()
+            && !ui.input(|i| i.pointer.any_down())
+    });
+    let revision = (state.session.doc.revision(), state.session.temporary_revision());
+    let hovered = match pointer {
+        None => None,
+        Some(pos) => match v3.hover {
+            Some(h) if h.pos == pos && h.camera == v3.camera && h.revision == revision => h.id,
+            _ => {
+                let nx = (pos.x - rect.left()) / rect.width() * 2.0 - 1.0;
+                let ny = 1.0 - (pos.y - rect.top()) / rect.height() * 2.0;
+                pick_element(&state.session, view_id, pick_ray(&v3.camera, aspect, nx, ny)).map(|(id, _)| id)
+            }
+        },
+    };
+    v3.hover = pointer.map(|pos| Hover { pos, camera: v3.camera, revision, id: hovered });
+    if let Some(id) = hovered
+        && let Some(text) =
+            crate::preselect::label(&state.session.doc.project, &crate::preselect::Candidate::One(id), None)
+    {
+        state.hint.set(text);
+    }
+
     // Rebuild the base mesh when the model or the temporary visibility
-    // changed; a new selection only replaces the highlight drawn over it.
+    // changed; a new selection or element under the pointer only replaces
+    // the highlight drawn over it.
     let renderer = v3.renderer.get_or_insert_with(|| Renderer3D::new(&rs.device));
     let mode = match (analytical, rebar) {
         (true, _) => Mode::Analytical,
@@ -581,7 +879,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
         (false, false) => Mode::Model,
     };
     let mut gpu = Gpu { renderer: &mut *renderer, device: &rs.device, queue: &rs.queue };
-    v3.scene.update(&mut state.session, view_id, mode, &state.selection, &mut gpu);
+    v3.scene.update(&mut state.session, view_id, mode, &state.selection, hovered, &mut gpu);
+    // Caps close the cuts of the box once it stays put.
+    let caps_box = section_box.filter(|_| mode == Mode::Model && box_in.preview.is_none());
+    v3.scene.update_caps(&state.session, view_id, caps_box, &mut gpu);
     // The view's sun (else the camera's light), as the live camera sees it.
     let light = match state.session.doc.project.view(view_id) {
         Some(view) => {
@@ -594,6 +895,8 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
     renderer.set_light(light);
     let shading = state.session.doc.project.view(view_id).map(|v| v.shading).unwrap_or_default();
     renderer.set_shading(shading);
+    // The box as dragged, else the view's: the cut follows the drag.
+    renderer.set_section_box(box_in.preview.or(section_box));
     let ppp = ui.ctx().pixels_per_point();
     let size = [(rect.width() * ppp).round() as u32, (rect.height() * ppp).round() as u32];
     v3.pixel_size = Some(size);
@@ -620,6 +923,13 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
     }
     // The sun path over the image, under the selection box, the cube and the tools.
     v3.sun.paint(&painter, &crate::modify3d::Frame::new(rect, v3.camera));
+    if let Some(v) = &crop_view {
+        crate::crop3d::paint(&painter, v, &v3.camera, rect, crop_picked, &crop_in);
+    }
+    if let Some(b) = &section_box {
+        let frame = crate::modify3d::Frame::new(rect, v3.camera);
+        crate::section_box_ui::paint(&painter, view_id, b, &frame, select_tool, &box_in);
+    }
     if let Some(start) = v3.select_start {
         let cur = resp.interact_pointer_pos().or(resp.hover_pos()).unwrap_or(start);
         crate::tools::select_box(&painter, start, cur);
@@ -637,7 +947,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
                 Some(view) => {
                     let mut resolver = cc_views::graphics::Resolver::new(project, geom, view, temporary);
                     let mut shown = |e| resolver.style(e).is_some();
-                    cc_render::elements_in_rect(&geom.solids, &v3.camera, aspect, a, b, window, &mut shown)
+                    // Only what the section box leaves is taken.
+                    let solids = cc_geom::section_box::shown(geom, view.kind.section_box());
+                    cc_render::elements_in_rect(&solids.solids, &v3.camera, aspect, a, b, window, &mut shown)
                 }
                 None => cc_render::elements_in_rect(&geom.solids, &v3.camera, aspect, a, b, window, &mut |_| true),
             };
@@ -648,7 +960,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
         }
     }
     let north = state.session.doc.project.info.site.as_ref().map_or(glam::DVec2::Y, |s| s.north());
-    let cube = crate::view_cube::show(ui, rect, &v3.camera, north);
+    let cube = crate::view_cube::show(ui, rect, &v3.camera, north, home.is_some());
     if cube.look_from.is_some() || cube.home {
         v3.remember();
     }
@@ -658,15 +970,26 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
         ui.ctx().request_repaint();
     }
     if cube.home {
-        let home = CameraState::default();
-        fit_camera(&mut v3.camera, state.session.geom_for(view_id), aspect);
-        v3.turn_to(home.yaw_deg, home.pitch_deg, now);
+        // The saved home, else the default angles framing the model.
+        let to = match home {
+            Some(saved) => {
+                v3.camera.target = saved.target;
+                v3.camera.distance = saved.distance;
+                saved
+            }
+            None => {
+                fit_camera(&mut v3.camera, state.session.geom_for(view_id), aspect);
+                CameraState::default()
+            }
+        };
+        v3.turn_to(to.yaw_deg, to.pitch_deg, now);
         ui.ctx().request_repaint();
     }
     if let Some(d) = cube.orbit {
         v3.anim = None;
-        v3.camera.yaw_deg += d.x as f64 * 0.4;
-        v3.camera.pitch_deg = (v3.camera.pitch_deg + d.y as f64 * 0.4).clamp(-89.0, 89.0);
+        // The cube turns the view about the selection too.
+        let pivot = selection_center(state.session.geom_for(view_id), &state.selection);
+        orbit(&mut v3.camera, pivot, d.x as f64 * 0.4, d.y as f64 * 0.4);
         v3.camera_dirty = true;
     }
     if cube.turn != 0.0 {
@@ -678,14 +1001,20 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
     let nav = v3.nav();
     let camera_now = v3.camera;
     if modifying && !zooming {
-        crate::modify3d::handle(ui, &resp, &painter, state, view_id, crate::modify3d::Frame::new(rect, camera_now));
+        let frame = crate::modify3d::Frame::new(rect, camera_now);
+        crate::modify3d::handle(ui, &resp, &painter, state, view_id, frame);
+        crate::place3d::handle(ui, &resp, &painter, state, view_id, frame);
     }
-    if let Some((wall, point)) = opening_pick {
-        let tool = state.tool.clone();
-        crate::tools::place_opening_3d(state, &tool, wall, point);
+    if !zooming {
+        let frame = crate::modify3d::Frame::new(rect, camera_now);
+        crate::opening_handles::paint_3d(ui, &resp, &painter, state, view_id, frame);
     }
     if let Some(picked) = attach_pick {
         crate::modify::attach_pick(state, picked);
+    }
+    if let Some(picked) = menu_pick {
+        let hit: Vec<_> = picked.into_iter().collect();
+        crate::context_menu::picked(state, view_id, &hit);
     }
     if let Some(picked) = form_pick {
         crate::plugin_form::picked_element(state, picked);
@@ -697,29 +1026,193 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
         let ids = crate::phases_dialog::demolishable(state, view_id, picked);
         crate::phases_dialog::demolish(state, view_id, &ids);
     }
+    // The Interact tool runs the clicked component's action.
+    if let Some(picked) = interact_pick {
+        crate::interact::click(state, picked);
+    }
+    if let Some(projection) = cube.projection {
+        set_projection(state, view_id, projection);
+    }
+    match cube.save_home {
+        Some(true) => set_home(state, view_id, Some(camera_now)),
+        Some(false) => set_home(state, view_id, None),
+        None => {}
+    }
+    crate::context_menu::show(&resp, state, view_id);
+    crate::context_menu::tool(&resp, state, view_id);
     crate::canvas::temporary_frame(ui, state, rect, view_id);
-    if let Some(cmd) = crate::canvas::view_toolbar(ui, state.zoom_default, rect, view_id, None, nav) {
+    if let Some(cmd) = crate::canvas::view_toolbar(ui, state, rect, view_id, nav) {
         crate::canvas::zoom(state, view_id, cmd, 1.0);
         ui.ctx().request_repaint();
+    }
+    // The crop picked, let go of or resized.
+    match crop_in.pick {
+        Some(true) => {
+            state.crop_selection = Some(view_id);
+            state.selection.clear();
+        }
+        Some(false) => state.crop_selection = None,
+        None => {}
+    }
+    if let Some((side, offset)) = box_in.set {
+        crate::actions::run_command(
+            state,
+            cc_engine::commands::section_box::SectionBoxSet {
+                view: cc_engine::Ref::Id(view_id.0),
+                side: Some(crate::section_box_ui::side_name(side).into()),
+                offset: Some(offset),
+                ..Default::default()
+            },
+        );
+    }
+    if let Some(crop) = crop_in.set {
+        crate::engine_edit::view(state, view_id, None, |v| v.crop = Some(crop));
+    }
+    if let Some((edge, mm)) = crop_in.offset {
+        crate::crop_ui::set(state, view_id, None, |s| *s.offsets.side_mut(edge) = mm);
     }
     let Some(v3) = state.view3d.get_mut(&view_id) else { return };
 
     // Persist the camera into the view when the interaction ends (not undoable).
     let interacting = resp.dragged()
+        || v3.walking
         || v3.anim.is_some()
         || ui.input(|i| i.smooth_scroll_delta != egui::Vec2::ZERO || i.zoom_delta() != 1.0)
         || cube.orbit.is_some()
         || cube.turn != 0.0;
+    // Its drawing (on sheets) is redrawn in the background once the camera
+    // has rested a moment, not after each drag or scroll step.
     if v3.camera_dirty && !interacting {
         v3.camera_dirty = false;
         let camera = v3.camera;
-        state.session.set_view_camera(view_id, camera);
+        state.session.set_view_camera_later(view_id, camera);
+    } else if interacting {
+        state.session.hold_redraw(view_id);
     }
+}
+
+/// The middle of the box around the solids of `selection` (`None` when
+/// nothing selected has a body).
+fn selection_center(geom: &cc_geom::ModelGeometry, selection: &BTreeSet<cc_core::ElementId>) -> Option<DVec3> {
+    let (lo, hi) = selection
+        .iter()
+        .flat_map(|id| geom.solids_of(*id))
+        .filter_map(|s| s.bounds())
+        .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))?;
+    let center = (lo + hi) * 0.5;
+    center.is_finite().then_some(center)
+}
+
+/// The camera's right, up and forward unit vectors.
+fn camera_frame(cam: &CameraState) -> (DVec3, DVec3, DVec3) {
+    let fwd = cam.forward();
+    let right = fwd.cross(DVec3::Z).normalize_or_zero();
+    (right, right.cross(fwd), fwd)
+}
+
+/// Turn `cam` by `yaw` and `pitch` degrees (the pitch kept short of
+/// straight up or down). About its target, the camera's angles change and
+/// nothing else; about a `pivot`, the target moves with the turn so that
+/// the pivot keeps its distance from the eye and its place on the screen:
+/// the view goes around the pivot, not around the middle of the model.
+fn orbit(cam: &mut CameraState, pivot: Option<DVec3>, yaw: f64, pitch: f64) {
+    // Where the target is from the pivot, in the camera's own frame.
+    let offset = pivot.map(|p| {
+        let (right, up, fwd) = camera_frame(cam);
+        let v = cam.target - p;
+        (p, v.dot(right), v.dot(up), v.dot(fwd))
+    });
+    cam.yaw_deg += yaw;
+    cam.pitch_deg = (cam.pitch_deg + pitch).clamp(-89.0, 89.0);
+    if let Some((p, x, y, z)) = offset {
+        let (right, up, fwd) = camera_frame(cam);
+        let target = p + right * x + up * y + fwd * z;
+        if target.is_finite() {
+            cam.target = target;
+        }
+    }
+}
+
+/// A 3D view of the model to show something in: the active view when it is
+/// one (not the analytical model or the reinforcement), else the first such
+/// view, else a new one. The view is opened.
+pub fn model_view(state: &mut AppState) -> Option<ViewId> {
+    let plain = |state: &AppState, id: ViewId| {
+        matches!(
+            state.project().view(id).map(|v| &v.kind),
+            Some(ViewKind::ThreeD { analytical: false, rebar: false, .. })
+        )
+    };
+    let found = state.active_view.filter(|v| plain(state, *v)).or_else(|| {
+        let p = state.project();
+        p.views.keys().copied().find(|id| plain(state, *id))
+    });
+    match found {
+        Some(id) => {
+            state.open_view(id);
+            Some(id)
+        }
+        None => crate::actions::new_3d(state),
+    }
+}
+
+/// Turn 3D view `view`'s camera to `target` from `distance` (meters),
+/// looking along `direction` when given (else keeping its angles). The
+/// camera before is kept for "previous".
+pub fn look_at(state: &mut AppState, view: ViewId, target: DVec3, distance: f64, direction: Option<DVec3>) {
+    let Some(ViewKind::ThreeD { camera, .. }) = state.project().view(view).map(|v| v.kind.clone()) else { return };
+    if !target.is_finite() {
+        return;
+    }
+    let v3 = state.view3d.entry(view).or_insert_with(|| View3DState::new(camera));
+    v3.remember();
+    v3.anim = None;
+    v3.auto_fit = None;
+    v3.fit_requested = false;
+    if let Some(d) = direction.filter(|d| d.is_finite()).and_then(DVec3::try_normalize) {
+        v3.camera.yaw_deg = d.x.atan2(d.y).to_degrees();
+        v3.camera.pitch_deg = (-d.z).clamp(-1.0, 1.0).asin().to_degrees();
+    }
+    v3.camera.target = target;
+    v3.camera.distance = if distance.is_finite() { distance.clamp(0.5, 5000.0) } else { 10.0 };
+    v3.camera_dirty = true;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #541: orbiting about a pivot keeps the pivot where it is seen
+    /// (same distance from the eye, same place across and up the view),
+    /// while the plain orbit keeps the target.
+    #[test]
+    fn orbiting_about_a_pivot_keeps_it_in_place_on_the_screen() {
+        let seen = |cam: &CameraState, p: DVec3| {
+            let (right, up, fwd) = camera_frame(cam);
+            let v = p - cam.eye();
+            DVec3::new(v.dot(right), v.dot(up), v.dot(fwd))
+        };
+        let start = CameraState::default();
+        let pivot = DVec3::new(12.0, -3.0, 4.0);
+        let mut cam = start;
+        let before = seen(&cam, pivot);
+        for (yaw, pitch) in [(25.0, 10.0), (-70.0, 35.0), (140.0, -80.0), (3.0, 200.0)] {
+            orbit(&mut cam, Some(pivot), yaw, pitch);
+            assert!((seen(&cam, pivot) - before).length() < 1e-9, "{:?}", seen(&cam, pivot));
+            assert!((-89.0..=89.0).contains(&cam.pitch_deg));
+        }
+        assert!((cam.distance - start.distance).abs() < 1e-12);
+        assert!(cam.target.distance(start.target) > 1.0, "the target went around the pivot");
+        // Without a pivot only the angles change.
+        let mut plain = start;
+        orbit(&mut plain, None, 25.0, 10.0);
+        assert_eq!((plain.target, plain.distance), (start.target, start.distance));
+        assert_eq!((plain.yaw_deg, plain.pitch_deg), (start.yaw_deg + 25.0, start.pitch_deg + 10.0));
+        // A pivot at the target is the plain orbit.
+        let mut same = start;
+        orbit(&mut same, Some(start.target), 25.0, 10.0);
+        assert!(same.target.distance(start.target) < 1e-9);
+    }
 
     /// Counts what the scene sends to the renderer.
     #[derive(Default)]
@@ -727,6 +1220,8 @@ mod tests {
         uploads: usize,
         /// Vertices and edge vertices of each highlight set (`None`: cleared).
         highlights: Vec<Option<(usize, usize)>>,
+        /// Face indices of each caps mesh set (`None`: cleared).
+        caps: Vec<Option<usize>>,
     }
 
     impl SceneSink for Recorder {
@@ -737,6 +1232,29 @@ mod tests {
         fn set_highlight(&mut self, h: Option<&cc_render::Highlight>) {
             self.highlights.push(h.map(|h| (h.mesh.vertices.len(), h.mesh.edges.len())));
         }
+        fn set_caps(&mut self, caps: Option<&SceneMesh>) {
+            self.caps.push(caps.map(|m| m.indices.len()));
+        }
+    }
+
+    #[test]
+    fn the_section_box_is_capped_once_it_stays_put() {
+        let project = cc_core::from_ron(include_str!("../../../examples/casa_simples.ccad")).unwrap();
+        let mut session = cc_engine::Session::new(cc_core::Document::new(project));
+        let view = session.doc.project.views_of(cc_core::ViewCategory::ThreeD).next().unwrap().id;
+        session.view_geometry(view);
+        // A box through the middle of the house cuts its walls.
+        let b = cc_core::section_box::SectionBox::from_corners(
+            glam::DVec3::new(-5.0, -5.0, -1.0),
+            glam::DVec3::new(4.0, 20.0, 20.0),
+        );
+        let (mut scene, mut gpu) = (Scene::default(), Recorder::default());
+        scene.update_caps(&session, view, Some(b), &mut gpu);
+        scene.update_caps(&session, view, Some(b), &mut gpu);
+        scene.update_caps(&session, view, None, &mut gpu);
+        assert_eq!(gpu.caps.len(), 2, "the same box again builds nothing");
+        assert!(gpu.caps[0].is_some_and(|n| n > 0), "{:?}", gpu.caps);
+        assert_eq!(gpu.caps[1], None);
     }
 
     #[test]
@@ -748,7 +1266,7 @@ mod tests {
             session.doc.project.elements.values().filter(|e| e.as_wall().is_some()).map(|e| e.id).collect();
         let (mut scene, mut gpu) = (Scene::default(), Recorder::default());
         let mut update = |scene: &mut Scene, session: &mut cc_engine::Session, sel: &[cc_core::ElementId]| {
-            scene.update(session, view, Mode::Model, &sel.iter().copied().collect(), &mut gpu);
+            scene.update(session, view, Mode::Model, &sel.iter().copied().collect(), None, &mut gpu);
         };
         update(&mut scene, &mut session, &[]);
         assert_eq!(scene.builds, 1);
@@ -774,6 +1292,38 @@ mod tests {
     }
 
     #[test]
+    fn the_element_under_the_pointer_is_highlighted_without_a_rebuild() {
+        let project = cc_core::from_ron(include_str!("../../../examples/casa_simples.ccad")).unwrap();
+        let mut session = cc_engine::Session::new(cc_core::Document::new(project));
+        let view = session.doc.project.views_of(cc_core::ViewCategory::ThreeD).next().unwrap().id;
+        let walls: Vec<cc_core::ElementId> =
+            session.doc.project.elements.values().filter(|e| e.as_wall().is_some()).map(|e| e.id).collect();
+        let (mut scene, mut gpu) = (Scene::default(), Recorder::default());
+        let mut update = |scene: &mut Scene, sel: &[cc_core::ElementId], hover: Option<cc_core::ElementId>| {
+            scene.update(&mut session, view, Mode::Model, &sel.iter().copied().collect(), hover, &mut gpu);
+        };
+        update(&mut scene, &[], None);
+        // Hovering a wall highlights it; the same wall again changes nothing.
+        update(&mut scene, &[], Some(walls[0]));
+        update(&mut scene, &[], Some(walls[0]));
+        // Hovering the selected wall adds nothing to the selection's highlight.
+        update(&mut scene, &walls[..1], None);
+        update(&mut scene, &walls[..1], Some(walls[0]));
+        // Another wall is drawn with the selection; leaving the view takes it away.
+        update(&mut scene, &walls[..1], Some(walls[1]));
+        update(&mut scene, &walls[..1], None);
+        assert_eq!(scene.builds, 1, "hovering never rebuilds the scene");
+        drop(update);
+        let h = &gpu.highlights;
+        assert_eq!(h.len(), 5, "{h:?}");
+        let one = h[1].unwrap();
+        assert!(h[0].is_none() && one.0 > 0 && one.1 > 0);
+        assert_eq!(h[2], Some(one), "the selected wall alone, as when hovered");
+        assert!(h[3].is_some_and(|(v, _)| v > one.0), "the selected wall and the hovered one");
+        assert_eq!(h[4], Some(one));
+    }
+
+    #[test]
     fn zoom_commands_move_the_camera_and_walk_back() {
         let mut v = View3DState::new(CameraState::default());
         let start = v.camera;
@@ -795,5 +1345,38 @@ mod tests {
         v.apply(ZoomCommand::SheetSize);
         assert!((v.camera.distance - start.distance * 2.0).abs() < 1e-9);
         assert!(!v.nav().sheet_size);
+    }
+
+    /// The arrow keys walk level the way the camera faces and step sideways;
+    /// an orthographic camera zooms instead of going forward.
+    #[test]
+    fn arrow_keys_walk_the_camera() {
+        let mut v =
+            View3DState::new(CameraState { yaw_deg: 0.0, pitch_deg: 30.0, distance: 10.0, ..Default::default() });
+        let start = v.camera;
+        v.walk(0.0, 1.0, false, 0.1);
+        let moved = v.camera.target - start.target;
+        assert!(moved.x.abs() < 1e-9 && moved.z.abs() < 1e-9, "level, along +Y at yaw 0");
+        assert!((moved.y - 10.0 * WALK_RATE * 0.1).abs() < 1e-9);
+        assert_eq!((v.camera.distance, v.camera.yaw_deg, v.camera.pitch_deg), (10.0, 0.0, 30.0));
+        v.walk(0.0, -1.0, false, 0.1);
+        assert!(v.camera.target.distance(start.target) < 1e-9, "back again");
+        v.walk(1.0, 0.0, true, 0.1);
+        let moved = v.camera.target - start.target;
+        assert!((moved.x - 10.0 * WALK_RATE * WALK_FAST * 0.1).abs() < 1e-9 && moved.y.abs() < 1e-9, "right is +X");
+        // Looking straight down it still walks up the screen.
+        let mut top = View3DState::new(CameraState { yaw_deg: 90.0, pitch_deg: 89.0, ..Default::default() });
+        let from = top.camera.target;
+        top.walk(0.0, 1.0, false, 0.1);
+        assert!((top.camera.target - from).x > 0.1);
+        // Orthographic: forward zooms in, sideways still moves.
+        let mut ortho =
+            View3DState::new(CameraState { projection: cc_core::CameraProjection::Orthographic, ..Default::default() });
+        let from = ortho.camera;
+        ortho.walk(0.0, 1.0, false, 0.1);
+        assert!(ortho.camera.distance < from.distance && ortho.camera.target == from.target);
+        ortho.walk(-1.0, 0.0, false, 0.1);
+        assert!(ortho.camera.target != from.target);
+        assert!(v.camera_dirty && top.camera_dirty && ortho.camera_dirty);
     }
 }

@@ -7,7 +7,7 @@
 //! run through the same engine commands as in plans, so elements keep their
 //! levels: a level 2 column can be moved or aligned onto a ground-floor one.
 
-use crate::paint::PREVIEW;
+use crate::paint::{PREVIEW, PlanScreen};
 use crate::state::AppState;
 use crate::t;
 use crate::tools::Tool;
@@ -125,6 +125,73 @@ impl Frame {
         let (pa, pb) = (to_screen(ca)?, to_screen(cb)?);
         (pa.x.is_finite() && pa.y.is_finite() && pb.x.is_finite() && pb.y.is_finite()).then_some((pa, pb))
     }
+
+    /// Screen points per meter at world point `p` (across the line of sight),
+    /// to turn distances on screen into meters there.
+    pub fn ppm_at(&self, p: DVec3) -> f64 {
+        let right = self.camera.forward().cross(DVec3::Z).normalize_or(DVec3::X);
+        match (self.screen(p), self.screen(p + right)) {
+            (Some(a), Some(b)) if a.distance(b) > 1e-6 => a.distance(b) as f64,
+            _ => 1.0,
+        }
+    }
+}
+
+/// A horizontal plane of a 3D view seen as a plan, at height `z`, so that
+/// the previews of the plan tools draw on it (see [`PlanScreen`]); distances
+/// on screen are measured as they show near the pointer.
+#[derive(Debug, Clone, Copy)]
+pub struct PlaneXf {
+    pub frame: Frame,
+    pub z: f64,
+    /// Screen points per meter near the pointer.
+    pub ppm: f64,
+}
+
+impl PlaneXf {
+    /// The plane at height `z`, scaled as it shows at `at`.
+    pub fn new(frame: Frame, z: f64, at: DVec3) -> Self {
+        Self { frame, z, ppm: frame.ppm_at(at) }
+    }
+}
+
+impl PlanScreen for PlaneXf {
+    fn screen(&self, p: DVec2) -> Option<Pos2> {
+        self.frame.screen(p.extend(self.z))
+    }
+    fn ppm(&self) -> f64 {
+        self.ppm
+    }
+    fn line(&self, a: DVec2, b: DVec2) -> Option<(Pos2, Pos2)> {
+        self.frame.segment(a.extend(self.z), b.extend(self.z))
+    }
+}
+
+/// The part of the screen segment `a`–`b` inside `rect` (`None` when it
+/// misses it), so that a long dashed line is dashed only where it shows.
+pub fn clip_to(rect: Rect, a: Pos2, b: Pos2) -> Option<(Pos2, Pos2)> {
+    let d = b - a;
+    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    let sides =
+        [(-d.x, a.x - rect.left()), (d.x, rect.right() - a.x), (-d.y, a.y - rect.top()), (d.y, rect.bottom() - a.y)];
+    for (p, q) in sides {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+            continue;
+        }
+        let r = q / p;
+        if p < 0.0 {
+            t0 = t0.max(r);
+        } else {
+            t1 = t1.min(r);
+        }
+        if t0 > t1 {
+            return None;
+        }
+    }
+    Some((a + d * t0, a + d * t1))
 }
 
 /// Where `ray` meets the horizontal plane at height `z` (in front of its origin).
@@ -144,7 +211,9 @@ pub fn nearest_on_screen(
     cursor: Pos2,
     radius: f32,
 ) -> Option<DVec3> {
-    let eye = frame.camera.eye();
+    let (eye, forward) = (frame.camera.eye(), frame.camera.forward());
+    // An orthographic camera sees from afar: depth along its direction.
+    let depth_of = |p: DVec3| if frame.camera.is_orthographic() { (p - eye).dot(forward) } else { p.distance(eye) };
     let mut best: Option<(f32, f64, DVec3)> = None;
     for p in points {
         let Some(s) = frame.screen(p) else { continue };
@@ -152,7 +221,7 @@ pub fn nearest_on_screen(
         if d > radius {
             continue;
         }
-        let depth = p.distance(eye);
+        let depth = depth_of(p);
         let better = best.is_none_or(|(bd, bdepth, _)| d < bd - 1.0 || (d <= bd + 1.0 && depth < bdepth));
         if better {
             best = Some((d, depth, p));
@@ -200,15 +269,19 @@ pub fn ortho(a: DVec2, p: DVec2) -> DVec2 {
     if v.x.abs() >= v.y.abs() { DVec2::new(p.x, a.y) } else { DVec2::new(a.x, p.y) }
 }
 
-/// The element under `pos` among those the view shows.
-fn pick_element(state: &AppState, view_id: ViewId, ray: Ray) -> Option<(ElementId, DVec3)> {
+/// The element under `ray` among those the view shows, and the point hit.
+pub(crate) fn pick_element(state: &AppState, view_id: ViewId, ray: Ray) -> Option<(ElementId, DVec3)> {
     let geom = state.session.geom_for(view_id);
     let project = &state.session.doc.project;
     let hit = match project.view(view_id) {
         Some(view) => {
             let temporary = state.session.temporary(view_id);
             let mut resolver = cc_views::graphics::Resolver::new(project, geom, view, temporary);
-            geom.pick_where(ray, &mut |e| resolver.style(e).is_some())
+            let mut shown = |e| resolver.style(e).is_some();
+            match view.kind.section_box().filter(|b| b.active && b.is_valid()) {
+                Some(b) => cc_geom::section_box::pick(geom, ray, b, &mut shown),
+                None => geom.pick_where(ray, &mut shown),
+            }
         }
         None => geom.pick(ray, &[]),
     };
@@ -504,8 +577,29 @@ fn mirror(ctx: &Ctx, state: &mut AppState, draw: bool, targets: &BTreeSet<Elemen
     }
 }
 
-fn align_line(state: &AppState, _view_id: ViewId, id: ElementId, at: DVec2) -> Option<(DVec2, DVec2)> {
-    crate::modify::align_edge(state, id, at)
+/// Align's reference line `a`–`b` (in plan) picked at height `z`, as plans
+/// show it (dashed across the view in Align's reference color, solid on
+/// the line itself), with the upright lines through its ends: elements are
+/// aligned in plan, onto the vertical plane through the line, so the guide
+/// shows where that plane passes on the faces of walls (the edge of a
+/// window lined up with another's, issue #544).
+fn align_reference(ctx: &Ctx, a: DVec2, b: DVec2, z: f64) {
+    let color = crate::modify::ALIGN_REFERENCE;
+    let reach = ctx.frame.camera.distance.max(1.0) * 4.0;
+    let along = (b - a).normalize_or_zero() * reach;
+    let dashed = |p: DVec3, q: DVec3| {
+        let shown = ctx.frame.segment(p, q).and_then(|(sp, sq)| clip_to(ctx.frame.rect, sp, sq));
+        if let Some((sp, sq)) = shown {
+            ctx.painter.extend(egui::Shape::dashed_line(&[sp, sq], Stroke::new(1.5, color), 8.0, 5.0));
+        }
+    };
+    dashed((a - along).extend(z), (b + along).extend(z));
+    for p in [a, b] {
+        dashed(p.extend(z - reach), p.extend(z + reach));
+    }
+    if let Some((sa, sb)) = ctx.frame.segment(a.extend(z), b.extend(z)) {
+        ctx.painter.line_segment([sa, sb], Stroke::new(3.0, color));
+    }
 }
 
 /// The mass face under `cursor`: the mass, the face, the point hit and the
@@ -612,18 +706,26 @@ fn push_pull(ctx: &Ctx, state: &mut AppState) {
 /// element to move; it moves in plan onto the reference, whatever its level.
 fn align(ctx: &Ctx, state: &mut AppState) {
     let Some(cursor) = ctx.resp.hover_pos() else { return };
-    let hit =
-        pick_element(state, ctx.view_id, ctx.frame.ray(cursor)).filter(|(id, _)| crate::modify::alignable(state, *id));
     let first = state.interaction.targets.first().copied();
     let first_pick = state.interaction.points.first().copied();
+    // Once the reference is picked, only what can go onto its line.
+    let onto = first.zip(first_pick).and_then(|(r, rp)| crate::modify::align_line(state, r, rp, None)).map(|l| l.path);
+    let taken = |id: ElementId, at: DVec2| {
+        crate::modify::align_line(state, id, at, onto.as_ref().filter(|_| Some(id) != first))
+    };
+    let hit =
+        pick_element(state, ctx.view_id, ctx.frame.ray(cursor)).filter(|(id, h)| taken(*id, h.truncate()).is_some());
+    let line = |id: ElementId, at: DVec2| match taken(id, at)?.path {
+        cc_core::wall_ops::Path::Line(a, b) => Some((a, b)),
+        _ => None,
+    };
     if let (Some(r), Some(rp)) = (first, first_pick)
-        && let Some((a, b)) = align_line(state, ctx.view_id, r, rp)
+        && let Some((a, b)) = line(r, rp)
     {
-        let z = plane_z(state);
-        ctx.dashed(a.extend(z), b.extend(z));
+        align_reference(ctx, a, b, plane_z(state));
     }
     if let Some((id, h)) = hit
-        && let Some((a, b)) = align_line(state, ctx.view_id, id, h.truncate())
+        && let Some((a, b)) = line(id, h.truncate())
     {
         ctx.line(a.extend(h.z), b.extend(h.z), 2.5);
     }
@@ -640,7 +742,7 @@ fn align(ctx: &Ctx, state: &mut AppState) {
                 state.message = t!("msg-pinned-skipped", "count" => 1);
                 return;
             }
-            crate::actions::run_command(state, crate::modify::align_command(id, h.truncate(), r, rp));
+            crate::actions::run_command(state, crate::modify::align_command(id, h.truncate(), r, rp, None));
             state.interaction.targets.clear();
             state.interaction.points.clear();
             state.interaction.plane_z = None;
@@ -729,6 +831,28 @@ mod tests {
         assert!(f.screen(behind).is_none());
     }
 
+    /// An orthographic frame: rays cast back through screen positions find
+    /// the points again, and what is behind the orbit eye still shows.
+    #[test]
+    fn orthographic_screen_projection_inverts_the_pick_ray() {
+        let rect = Rect::from_min_size(egui::pos2(100.0, 50.0), egui::vec2(800.0, 600.0));
+        let camera = CameraState { projection: cc_core::CameraProjection::Orthographic, ..CameraState::default() };
+        let f = Frame::new(rect, camera);
+        let c = f.screen(f.camera.target).unwrap();
+        assert!(c.distance(f.rect.center()) < 0.5, "{c:?}");
+        for p in [DVec3::new(3.0, -2.0, 0.0), DVec3::new(-4.0, 5.0, 3.0), DVec3::new(0.5, 0.5, 6.0)] {
+            let s = f.screen(p).unwrap();
+            let hit = ray_plane_z(f.ray(s), p.z).unwrap();
+            assert!(hit.distance(p) < 1e-2, "{p} came back as {hit}");
+        }
+        let eye = f.camera.eye();
+        let behind = eye + (eye - f.camera.target) * 0.2;
+        assert!(f.screen(behind).is_some_and(|s| s.distance(f.rect.center()) < 0.5));
+        // Two points on one line of sight: the one nearer the viewer wins.
+        let (a, near) = (f.camera.target, f.camera.target - f.camera.forward() * 3.0);
+        assert_eq!(nearest_on_screen(&f, [a, near], c, SNAP_PX), Some(near));
+    }
+
     #[test]
     fn snapping_takes_the_nearest_point_on_screen() {
         let f = frame();
@@ -744,6 +868,21 @@ mod tests {
         let eye = f.camera.eye();
         let near = eye + (a - eye) * 0.5;
         assert_eq!(nearest_on_screen(&f, [a, near], sa, SNAP_PX), Some(near));
+    }
+
+    /// Screen segments are cut to the view, and those that miss it dropped.
+    #[test]
+    fn segments_are_clipped_to_the_view() {
+        let r = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 50.0));
+        let (a, b) = clip_to(r, egui::pos2(-100.0, 25.0), egui::pos2(300.0, 25.0)).unwrap();
+        assert!(a.distance(egui::pos2(0.0, 25.0)) < 1e-3 && b.distance(egui::pos2(100.0, 25.0)) < 1e-3, "{a:?} {b:?}");
+        let inside = (egui::pos2(10.0, 10.0), egui::pos2(20.0, 30.0));
+        assert_eq!(clip_to(r, inside.0, inside.1), Some(inside));
+        assert_eq!(clip_to(r, egui::pos2(-10.0, -10.0), egui::pos2(-5.0, 60.0)), None);
+        // A diagonal past a corner.
+        assert_eq!(clip_to(r, egui::pos2(90.0, -20.0), egui::pos2(130.0, 20.0)), None);
+        let (a, b) = clip_to(r, egui::pos2(50.0, -1e4), egui::pos2(50.0, 1e4)).unwrap();
+        assert!((a.y - 0.0).abs() < 1e-3 && (b.y - 50.0).abs() < 1e-3);
     }
 
     #[test]

@@ -5,18 +5,24 @@
 
 mod actions;
 mod app;
+mod area_ui;
+mod backstage;
 mod bracing_ui;
 mod browser;
 mod browser_org_dialog;
 mod cad_ui;
 mod callout_ui;
 mod canvas;
+mod clash_ui;
 mod clipboard;
 mod commands;
 mod component_env;
 mod component_sketch;
 mod connection_ui;
+mod context_menu;
 mod crafthouse;
+mod crop3d;
+mod crop_ui;
 mod curtain_ui;
 mod design_options_ui;
 mod detail_component_ui;
@@ -25,38 +31,58 @@ mod dialog;
 mod dialogs;
 mod dim_edit;
 mod dim_type_ui;
+mod drawing_fonts;
 mod engine_edit;
 mod fill_patterns_dialog;
+mod finish_manager;
+mod finish_palette;
+mod finish_picker;
 mod gestures;
+mod global_params_ui;
+mod gltf_export_ui;
 mod gpu;
 mod graph_ui;
 mod graphics_dialog;
 mod grid_frame_ui;
+mod grid_head_ui;
+mod group_ui;
 mod home;
 mod i18n;
 mod icons;
+mod interact;
+mod interior_ui;
 mod jobs;
+mod key_sequence;
 mod level_head_ui;
 mod level_mark_ui;
 mod library;
 mod line_styles_dialog;
+mod links_ui;
+mod live_link;
 mod lps_cabling_ui;
 mod macro_ui;
 mod material_browser;
+mod material_library_dialog;
 mod mcp_bridge;
+mod measurements_dialog;
 mod member_host_ui;
 mod modify;
 mod modify3d;
 mod new_component_dialog;
 mod new_project_dialog;
+mod nudge;
 mod obj_ui;
+mod opening_handles;
 mod opening_place;
 mod paint;
 mod paint_cache;
 mod paint_ui;
 mod palette;
+mod parameters_dialog;
 mod phases_dialog;
 mod pipe_catalog_dialog;
+mod place3d;
+mod plugin_catalog;
 mod plugin_console;
 mod plugin_dev;
 mod plugin_form;
@@ -66,13 +92,21 @@ mod preferences;
 mod preselect;
 mod profile_sketch;
 mod profiles_dialog;
+mod project_template_ui;
 mod properties;
+mod property_line_ui;
 mod recovery;
 mod region_ui;
 mod render_ui;
+mod revisions_ui;
 mod ribbon;
+mod room_colors_ui;
+mod run_section_ui;
+mod scale_picker;
 mod schedule_ui;
+mod section_box_ui;
 mod section_mark;
+mod settings;
 mod sheet;
 mod sheet_props;
 mod side_panels;
@@ -92,8 +126,10 @@ mod tag_type_ui;
 mod text_tool;
 mod theme;
 mod thumbnails;
+mod title_bar;
 mod title_block_env;
 mod tools;
+mod trench_ui;
 mod truss_ui;
 mod type_dialog;
 #[cfg(test)]
@@ -103,10 +139,22 @@ mod update;
 mod update_install;
 mod view3d;
 mod view_cube;
+mod wall_draw_ui;
 mod wall_framing_ui;
 mod wall_profile_ui;
+mod zones_ui;
 
 fn main() -> eframe::Result<()> {
+    // The Revit converter that `rvt_import` starts; read before `std::env::args`, which takes UTF-8 only.
+    #[cfg(feature = "rvt")]
+    {
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        if let Some((first, rest)) = args.split_first()
+            && first == cc_engine::rvt::SUBCOMMAND
+        {
+            std::process::exit(i32::from(cc_engine::rvt::child_main(rest)));
+        }
+    }
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if let Some(args) = mcp_bridge::mcp_args(&raw) {
         std::process::exit(mcp_bridge::run(args));
@@ -116,12 +164,20 @@ fn main() -> eframe::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,wgpu_hal::gles=error")).init();
     // Panics are logged to the crash log (release builds on Windows have no console).
     recovery::install_panic_hook();
+    // Decoded Draco meshes are kept between imports (checked by SHA-256 before use).
+    cc_engine::draco::set_cache_dir(recovery::data_dir().map(|d| d.join("draco-cache")));
     let args = parse_args(raw.into_iter());
     let viewport = egui::ViewportBuilder::default()
         .with_inner_size([1440.0, 900.0])
         .with_min_inner_size([900.0, 600.0])
         .with_title("ConstructCraft")
         .with_icon(app_icon());
+    // The app draws its own title bar (`title_bar.rs`): the window has no
+    // system one; on macOS the system buttons stay, over the app's row.
+    #[cfg(not(target_os = "macos"))]
+    let viewport = viewport.with_decorations(false);
+    #[cfg(target_os = "macos")]
+    let viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
     // The Wayland app id / X11 class names the desktop file (packaging/linux),
     // so desktops show its icon. eframe keeps its settings under the same
     // (lowercased) folder name on Linux, so nothing moves.
@@ -170,7 +226,7 @@ fn app_icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(theme::APP_ICON_PNG).unwrap_or_default()
 }
 
-/// `constructcraft [project.ccad] [--view NAME]... [--graph FILE.ccgraph] [--lang en|pt-BR|es|fr|de|it|lo|pl|uk-UA|zh-TW|zh-CN|ja]`
+/// `constructcraft [project.ccad] [--view NAME]... [--graph FILE.ccgraph] [--lang en|pt-BR|es|fr|de|it|lo|pl|uk-UA|ru|zh-TW|zh-CN|ja]`
 ///
 /// Named views replace the default layout (the first floor plan beside the
 /// 3D view): the first on the left, the second on the right, others as tabs.

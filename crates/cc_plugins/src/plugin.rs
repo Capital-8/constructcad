@@ -10,6 +10,8 @@
 //! authors = ["…"]
 //! license = "MIT"
 //! homepage = "https://…"
+//! usage = "…"              # optional: how to use it, shown in the Plugins
+//!                          # window (at most 4000 characters, may be "%key%")
 //! main = "main.lua"        # the default
 //! permissions = ["files"]  # optional: run commands that read or write files;
 //!                          # "tools" (api 2): run the external programs below
@@ -113,14 +115,16 @@
 //! a plugin loaded from its own folder (not a folder of plugins) starts
 //! with the defaults.
 
-use crate::api::{API_VERSION, Api, CommandRun, FileRun, ProcessRun, engine_error, finished_table};
+use crate::api::{API_VERSION, Api, CommandRun, FileRun, HttpRun, ProcessRun, engine_error, finished_table};
 use crate::contributions::{
-    Button, ButtonSize, ButtonSpec, FileAction, FileActionSpec, MAX_BUTTONS, MAX_FILE_ACTIONS, MAX_ICON, MAX_SETTINGS,
-    Setting, SettingSpec, When, check_param_hints, current_values, path_params, resolve_schema, settings_json,
+    Button, ButtonSize, ButtonSpec, Catalog, CatalogSpec, FileAction, FileActionSpec, MAX_BUTTONS, MAX_CATALOGS,
+    MAX_FILE_ACTIONS, MAX_ICON, MAX_SETTINGS, Setting, SettingSpec, When, check_param_hints, current_values,
+    path_params, resolve_schema, settings_json,
 };
 use crate::convert::{from_lua, to_lua};
 use crate::locales::Locales;
 use crate::process::{Finished, Running};
+use crate::python::{engine_call, engine_error_of, interpreter};
 use crate::sandbox::{Limits, Sandbox};
 use crate::tools::{MAX_TOOLS, Tool, ToolSpec};
 use cc_engine::extension::SEPARATOR;
@@ -128,6 +132,7 @@ use cc_engine::{
     CommandInfo, CommandKind, EngineError, ErrorCode, Event, EventKind, Extension, FileAccess, Grants, JobInfo,
     Outcome, PluginScope, ScopeEdits, Session,
 };
+use cc_script::python::{Failure, Job, Python};
 use mlua::{Function, Lua, MultiValue, Table, ThreadStatus, Value as LuaValue};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value, json};
@@ -147,6 +152,8 @@ const MAX_COMMANDS: usize = 256;
 const MAX_PLUGINS: usize = 256;
 /// Longest full command name (a model tool name).
 const MAX_NAME: usize = 64;
+/// Longest `usage` text of a manifest, in characters.
+pub const MAX_USAGE: usize = 4000;
 /// Most event handlers one plugin registers (`ccad.on`).
 pub const MAX_HANDLERS: usize = 32;
 /// Lua instructions one event handler call may take (and [`EVENT_TIME`]).
@@ -174,6 +181,10 @@ pub struct Manifest {
     pub license: String,
     #[serde(default)]
     pub homepage: String,
+    /// How to use the plugin, for people (any api; may be `%key%`): shown in
+    /// the app's Plugins window above the places its commands are found.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub usage: String,
     #[serde(default = "main_lua")]
     pub main: String,
     #[serde(default)]
@@ -199,6 +210,12 @@ pub struct Manifest {
     /// External programs it may run (api 2, with the `tools` permission).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolSpec>,
+    /// HTTPS hosts the plugin may contact (api 3, with the `network` permission).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_hosts: Vec<String>,
+    /// Component Library catalog sources (api 3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub catalogs: Vec<CatalogSpec>,
 }
 
 /// The `[settings.*]` tables in the order the manifest writes them.
@@ -229,13 +246,19 @@ pub struct Permissions {
     pub files: bool,
     /// Run the external programs of its `[[tools]]` (`ccad.process.run`).
     pub tools: bool,
+    /// Make HTTPS requests to `allowed_hosts` (`ccad.http`).
+    pub network: bool,
 }
 
 impl Permissions {
-    pub const NONE: Permissions = Permissions { files: false, tools: false };
+    pub const NONE: Permissions = Permissions { files: false, tools: false, network: false };
 
     fn and(self, other: Permissions) -> Permissions {
-        Permissions { files: self.files && other.files, tools: self.tools && other.tools }
+        Permissions {
+            files: self.files && other.files,
+            tools: self.tools && other.tools,
+            network: self.network && other.network,
+        }
     }
 }
 
@@ -289,18 +312,33 @@ impl Manifest {
         if self.version.trim().is_empty() || self.version.len() > 32 {
             return Err("version: 1 to 32 characters".into());
         }
+        if self.usage.chars().count() > MAX_USAGE {
+            return Err(format!("usage: at most {MAX_USAGE} characters"));
+        }
         if self.api == 0 || self.api > API_VERSION {
             return Err(format!("api {}: this version of ConstructCraft provides plugin API {API_VERSION}", self.api));
         }
-        if module_path(&self.main).is_none() {
-            return Err(format!("main \"{}\": a .lua file inside the plugin's folder", self.main));
+        if main_path(&self.main).is_none() {
+            return Err(format!("main \"{}\": a .lua or .py file inside the plugin's folder", self.main));
+        }
+        if self.is_python() {
+            let lua_only = [
+                (self.requested().tools || !self.tools.is_empty(), "external programs (tools)"),
+                (self.requested().network || !self.allowed_hosts.is_empty(), "the network"),
+                (!self.catalogs.is_empty(), "catalogs"),
+            ];
+            if let Some((_, what)) = lua_only.iter().find(|(used, _)| *used) {
+                return Err(format!("{what}: only Lua plugins can use them for now (main = \"{}\")", self.main));
+            }
         }
         for p in &self.permissions {
             match p.as_str() {
                 "files" => {}
                 "tools" if self.api >= 2 => {}
                 "tools" => return Err("the tools permission needs api = 2".into()),
-                _ => return Err(format!("unknown permission \"{p}\" (known: files, tools)")),
+                "network" if self.api >= 3 => {}
+                "network" => return Err("the network permission needs api = 3".into()),
+                _ => return Err(format!("unknown permission \"{p}\" (known: files, tools, network)")),
             }
         }
         if self.api < 2 && !self.buttons.is_empty() {
@@ -347,6 +385,38 @@ impl Manifest {
                 return Err(format!("tools[{}]: the id \"{}\" is used twice", i + 1, t.id));
             }
         }
+        if !self.allowed_hosts.is_empty() {
+            if self.api < 3 {
+                return Err("allowed_hosts needs api = 3".into());
+            }
+            if !self.requested().network {
+                return Err("allowed_hosts needs the \"network\" permission (permissions = [\"network\"])".into());
+            }
+            if self.allowed_hosts.len() > crate::http::MAX_HOSTS {
+                return Err(format!("at most {} allowed_hosts", crate::http::MAX_HOSTS));
+            }
+            for (i, h) in self.allowed_hosts.iter().enumerate() {
+                if !crate::http::valid_host(h) {
+                    return Err(format!("allowed_hosts[{}]: invalid host \"{h}\"", i + 1));
+                }
+            }
+        } else if self.requested().network {
+            return Err("the \"network\" permission requires at least one host in allowed_hosts".into());
+        }
+        if !self.catalogs.is_empty() {
+            if self.api < 3 {
+                return Err("catalogs need api = 3".into());
+            }
+            if self.catalogs.len() > MAX_CATALOGS {
+                return Err(format!("at most {MAX_CATALOGS} catalogs"));
+            }
+            for (i, c) in self.catalogs.iter().enumerate() {
+                c.check().map_err(|e| format!("catalogs[{}]: {e}", i + 1))?;
+                if self.catalogs.iter().take(i).any(|o| o.id == c.id) {
+                    return Err(format!("catalogs[{}]: the id \"{}\" is used twice", i + 1, c.id));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -355,11 +425,17 @@ impl Manifest {
         Manifest::parse(&read_inside(dir, Path::new(MANIFEST), MAX_MANIFEST)?)
     }
 
+    /// Whether its code is Python (its main file is a `.py` file).
+    pub fn is_python(&self) -> bool {
+        self.main.ends_with(".py")
+    }
+
     /// The permissions it asks for.
     pub fn requested(&self) -> Permissions {
         Permissions {
             files: self.permissions.iter().any(|p| p == "files"),
             tools: self.permissions.iter().any(|p| p == "tools"),
+            network: self.permissions.iter().any(|p| p == "network"),
         }
     }
 
@@ -410,6 +486,11 @@ fn module_path(rel: &str) -> Option<PathBuf> {
     plain_path(rel, "lua")
 }
 
+/// A plugin's main file: a plain path ending in `.lua` or `.py`.
+fn main_path(rel: &str) -> Option<PathBuf> {
+    plain_path(rel, "lua").or_else(|| plain_path(rel, "py"))
+}
+
 /// A relative path made of plain names (letters, digits, `_`, `-`) joined
 /// by `/`, ending in `.<ext>`.
 pub(crate) fn plain_path(rel: &str, ext: &str) -> Option<PathBuf> {
@@ -458,13 +539,37 @@ struct PluginCommand {
     /// The catalog entry; `description` and the schema's text as written.
     info: CommandInfo,
     required: Vec<String>,
-    func: Function,
+    func: Callable,
+}
+
+/// A plugin's function: a Lua function, or the handle of a Python function
+/// in its interpreter.
+#[derive(Clone)]
+enum Callable {
+    Lua(Function),
+    Python(u64),
+}
+
+/// The interpreter a plugin's code runs in.
+enum Runtime {
+    Lua {
+        sandbox: Sandbox,
+        api: Api,
+        /// The metatable of `ccad.settings`, whose `__index` holds the values.
+        settings_meta: Table,
+    },
+    Python {
+        python: Python,
+        limits: Limits,
+        /// What it printed, until a host takes it.
+        printed: Vec<String>,
+    },
 }
 
 /// A function a plugin gave `ccad.on`.
 struct Handler {
     event: EventKind,
-    func: Function,
+    func: Callable,
     /// Its failures in a row.
     failures: u32,
     /// Turned off after [`MAX_FAILURES`] failures in a row.
@@ -525,16 +630,28 @@ enum Stepped {
     Yielded(LuaValue),
 }
 
+/// A catalog provider registered by `ccad.catalog { … }` (api 3).
+struct CatalogHandler {
+    id: String,
+    load: Function,
+    search: Function,
+    thumbnail: Option<Function>,
+    prepare: Function,
+}
+
 /// A loaded plugin.
 pub struct Plugin {
     pub manifest: Manifest,
     pub dir: PathBuf,
     granted: Permissions,
-    sandbox: Sandbox,
-    api: Api,
+    runtime: Runtime,
     commands: Vec<PluginCommand>,
     /// Its event handlers, in registration order.
     handlers: Vec<Handler>,
+    /// Its catalog providers (api 3).
+    catalogs: Vec<CatalogHandler>,
+    /// Its isolated cache folder for `ccad.http.download` / `ccad.http.cached`.
+    cache_root: PathBuf,
     /// Its translations (`None` under api 1: text is shown as written).
     locales: Option<Locales>,
     buttons: Vec<ButtonDef>,
@@ -544,8 +661,6 @@ pub struct Plugin {
     importers: Vec<FileActionDef>,
     /// The current value of each setting.
     values: Map<String, Value>,
-    /// The metatable of `ccad.settings`, whose `__index` holds the values.
-    settings_meta: Table,
     /// What it printed while loading, until a host takes it.
     printed: Vec<String>,
     /// The path the user chose for each of its tools (by tool id).
@@ -609,36 +724,48 @@ impl Plugin {
         let fail = |message: String| PluginError { dir: dir.to_path_buf(), message };
         let manifest =
             Manifest::parse(&read_inside(dir, Path::new(MANIFEST), MAX_MANIFEST).map_err(fail)?).map_err(fail)?;
-        let main = module_path(&manifest.main).ok_or_else(|| fail("bad main".into()))?;
+        let main = main_path(&manifest.main).ok_or_else(|| fail("bad main".into()))?;
         let source = read_inside(dir, &main, MAX_SOURCE).map_err(fail)?;
         let locales = if manifest.api >= 2 { Some(Locales::load(dir).map_err(fail)?) } else { None };
         let buttons = buttons(dir, &manifest).map_err(fail)?;
         let settings = manifest.setting_list().map_err(fail)?;
         let values = current_values(&settings, stored);
-        let sandbox = Sandbox::new(limits).map_err(|e| fail(engine_error(&e).message))?;
-        let (api, commands, handlers, settings_meta) =
-            setup(&sandbox, dir, &manifest, &source, &values).map_err(|e| fail(engine_error(&e).message))?;
+        let (runtime, commands, handlers, catalogs, printed) = if manifest.is_python() {
+            let (python, commands, handlers, printed) =
+                setup_python(dir, &manifest, &source, &values, limits).map_err(|e| fail(e.message))?;
+            (Runtime::Python { python, limits, printed: Vec::new() }, commands, handlers, Vec::new(), printed)
+        } else {
+            let sandbox = Sandbox::new(limits).map_err(|e| fail(engine_error(&e).message))?;
+            let (api, commands, handlers, catalogs, settings_meta) =
+                setup(&sandbox, dir, &manifest, &source, &values).map_err(|e| fail(engine_error(&e).message))?;
+            let printed = sandbox.take_output();
+            (Runtime::Lua { sandbox, api, settings_meta }, commands, handlers, catalogs, printed)
+        };
+        let main = &manifest.main;
         if let Some(b) = buttons.iter().find(|b| !commands.iter().any(|c| c.short == b.command)) {
-            return Err(fail(format!("a button runs the command \"{}\", which main.lua does not register", b.command)));
+            return Err(fail(format!("a button runs the command \"{}\", which {main} does not register", b.command)));
+        }
+        if let Some(c) = manifest.catalogs.iter().find(|c| !catalogs.iter().any(|h| h.id == c.id)) {
+            return Err(fail(format!("catalog \"{}\" declared in {MANIFEST} is not registered by {main}", c.id)));
         }
         let exporters = file_actions(&manifest.exporters, &commands, "exporters", "save_path").map_err(fail)?;
         let importers = file_actions(&manifest.importers, &commands, "importers", "open_path").map_err(fail)?;
-        let printed = sandbox.take_output();
+        let cache_root = dir.join(".cache");
         Ok(Plugin {
             manifest,
             dir: dir.to_path_buf(),
             granted: Permissions::NONE,
-            sandbox,
-            api,
+            runtime,
             commands,
             handlers,
+            catalogs,
+            cache_root,
             locales,
             buttons,
             settings,
             exporters,
             importers,
             values,
-            settings_meta,
             printed,
             tool_paths: BTreeMap::new(),
             suspended: None,
@@ -671,6 +798,12 @@ impl Plugin {
     /// Its description, in the current language.
     pub fn display_description(&self) -> String {
         self.resolve(&self.manifest.description)
+    }
+
+    /// How to use it (the manifest's `usage`), in the current language;
+    /// empty when it gives none.
+    pub fn display_usage(&self) -> String {
+        self.resolve(&self.manifest.usage)
     }
 
     /// Its commands' catalog entries (full names), text in the current
@@ -821,10 +954,14 @@ impl Plugin {
         if let Some(missing) = command.required.iter().find(|k| args.get(k.as_str()).is_none()) {
             return fail(EngineError::invalid(format!("{name}: missing field `{missing}`")));
         }
-        let grants = match grants(&name, &command.info.input_schema, &args) {
+        let mut grants = match grants(&name, &command.info.input_schema, &args) {
             Ok(g) => g,
             Err(e) => return fail(e),
         };
+        if self.granted.network && !self.cache_root.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(&self.cache_root);
+            let _ = grants.grant_read_dir(&self.cache_root);
+        }
         let scope = PluginScope {
             plugin: self.manifest.id.clone(),
             edits: if kind == CommandKind::Query { ScopeEdits::None } else { ScopeEdits::All },
@@ -833,10 +970,24 @@ impl Plugin {
         let func = command.func.clone();
         // A command left waiting by a session that went is stopped.
         self.cancel();
-        if let Err(e) = fill_settings(&self.sandbox.lua, &self.settings_meta, &self.values) {
+        let info = self.info_json();
+        let func = match (func, &mut self.runtime) {
+            (Callable::Lua(f), Runtime::Lua { .. }) => f,
+            (Callable::Python(handle), Runtime::Python { python, limits, printed }) => {
+                let finished = session.with_plugin_scope(scope, |session| {
+                    let host = &mut |op: &str, value: Value| python_host(Some(&mut *session), op, value, &info, None);
+                    python.run(Job::Call { handle, arg: args }, limits.time, host)
+                });
+                printed.extend(finished.output);
+                return Some(Outcome::Done(finished.result.map_err(engine_error_of)));
+            }
+            _ => return fail(EngineError::new(ErrorCode::Internal, format!("{name}: a function of another language"))),
+        };
+        let Runtime::Lua { sandbox, settings_meta, .. } = &self.runtime else { return None };
+        if let Err(e) = fill_settings(&sandbox.lua, settings_meta, &self.values) {
             return fail(engine_error(&e));
         }
-        let thread = match self.sandbox.lua.create_thread(func) {
+        let thread = match sandbox.lua.create_thread(func) {
             Ok(t) => t,
             Err(e) => return fail(engine_error(&e)),
         };
@@ -847,15 +998,136 @@ impl Plugin {
             thread: Some(thread.clone()),
             request: None,
         };
-        let run = CommandRun { files: RefCell::new(FileRun::new(grants)), process: RefCell::new(process) };
-        self.sandbox.reset_budget();
+        let run = CommandRun {
+            files: RefCell::new(FileRun::new(grants)),
+            process: RefCell::new(process),
+            http: self.http_run(),
+        };
+        sandbox.reset_budget();
         Some(self.step(session, Coroutine { name, scope, thread, run }, Resume::Start(args)))
+    }
+
+    /// What Python code sees of it: `ccad.plugin` and `ccad.settings`, and
+    /// where its modules are.
+    fn info_json(&self) -> PluginInfo {
+        PluginInfo {
+            plugin: json!({ "id": self.manifest.id, "name": self.manifest.name, "version": self.manifest.version }),
+            settings: Value::Object(self.values.clone()),
+            dir: self.dir.clone(),
+        }
+    }
+
+    /// Take what it printed.
+    fn take_output(&mut self) -> Vec<String> {
+        match &mut self.runtime {
+            Runtime::Lua { sandbox, .. } => sandbox.take_output(),
+            Runtime::Python { printed, .. } => std::mem::take(printed),
+        }
+    }
+
+    /// Override the folder where `ccad.http.download` caches files for this plugin.
+    pub fn set_cache_root(&mut self, root: PathBuf) {
+        self.cache_root = root;
+    }
+
+    /// The `HttpRun` context for this plugin's current network permission and cache folder.
+    pub fn http_run(&self) -> HttpRun {
+        HttpRun {
+            allowed: self.granted.network,
+            allowed_hosts: self.manifest.allowed_hosts.clone(),
+            cache_root: self.cache_root.clone(),
+        }
+    }
+
+    /// The catalog sources declared by this plugin (text resolved in the current language).
+    pub fn catalogs(&self) -> Vec<Catalog> {
+        self.manifest
+            .catalogs
+            .iter()
+            .map(|c| Catalog {
+                plugin_id: self.manifest.id.clone(),
+                plugin_name: self.display_name(),
+                id: c.id.clone(),
+                label: self.resolve(&c.label),
+                description: self.resolve(&c.description),
+            })
+            .collect()
+    }
+
+    /// Call a catalog provider's `load()` callback.
+    pub fn catalog_load(&mut self, catalog_id: &str) -> cc_engine::Result<Value> {
+        let func = self
+            .catalogs
+            .iter()
+            .find(|c| c.id == catalog_id)
+            .map(|c| c.load.clone())
+            .ok_or_else(|| EngineError::not_found(format!("catalog \"{catalog_id}\" not found")))?;
+        self.call_catalog_http(&func, None)
+    }
+
+    /// Call a catalog provider's `search(query)` callback.
+    pub fn catalog_search(&mut self, catalog_id: &str, query: Value) -> cc_engine::Result<Value> {
+        let func = self
+            .catalogs
+            .iter()
+            .find(|c| c.id == catalog_id)
+            .map(|c| c.search.clone())
+            .ok_or_else(|| EngineError::not_found(format!("catalog \"{catalog_id}\" not found")))?;
+        self.call_catalog_http(&func, Some(query))
+    }
+
+    /// Call a catalog provider's optional `thumbnail(item_id)` callback.
+    pub fn catalog_thumbnail(&mut self, catalog_id: &str, item_id: &str) -> cc_engine::Result<Option<PathBuf>> {
+        let Some(func) = self.catalogs.iter().find(|c| c.id == catalog_id).and_then(|c| c.thumbnail.clone()) else {
+            return Ok(None);
+        };
+        let out = self.call_catalog_http(&func, Some(Value::String(item_id.to_string())))?;
+        Ok(out.as_str().filter(|s| !s.is_empty()).map(PathBuf::from))
+    }
+
+    /// The folder where `ccad.http.download` caches files for this plugin.
+    pub fn cache_root(&self) -> &Path {
+        &self.cache_root
+    }
+
+    /// Call a catalog provider's `prepare(item_id)` callback (downloads and
+    /// verifies the asset into the plugin's cache and returns the load
+    /// descriptor `{ command, args }`).
+    pub fn catalog_prepare(&mut self, catalog_id: &str, item_id: &str) -> cc_engine::Result<Value> {
+        let func = self
+            .catalogs
+            .iter()
+            .find(|c| c.id == catalog_id)
+            .map(|c| c.prepare.clone())
+            .ok_or_else(|| EngineError::not_found(format!("catalog \"{catalog_id}\" not found")))?;
+        self.call_catalog_http(&func, Some(Value::String(item_id.to_string())))
+    }
+
+    fn call_catalog_http(&mut self, func: &Function, arg: Option<Value>) -> cc_engine::Result<Value> {
+        let Runtime::Lua { sandbox, api, settings_meta } = &self.runtime else {
+            return Err(EngineError::new(ErrorCode::Internal, "catalogs are Lua plugins' only"));
+        };
+        fill_settings(&sandbox.lua, settings_meta, &self.values).map_err(|e| engine_error(&e))?;
+        let http = self.http_run();
+        sandbox.reset_budget();
+        let lua = &sandbox.lua;
+        api.with_http(lua, &http, |lua| {
+            let v: LuaValue = match arg {
+                Some(a) => func.call(to_lua(lua, &a)?)?,
+                None => func.call(())?,
+            };
+            from_lua(lua, &v).map_err(mlua::Error::runtime)
+        })
+        .map_err(|e| engine_error(&e))
     }
 
     /// Resume the coroutine of `co` with `input`, in its scope, until it
     /// returns, fails or waits again.
     fn step(&mut self, session: &mut Session, co: Coroutine, input: Resume) -> Outcome {
-        let (lua, api, thread, name) = (&self.sandbox.lua, &self.api, &co.thread, &co.name);
+        let Runtime::Lua { sandbox, api, .. } = &self.runtime else {
+            return Outcome::Done(Err(EngineError::new(ErrorCode::Internal, "a Lua command in a Python plugin")));
+        };
+        let (lua, thread, name) = (&sandbox.lua, &co.thread, &co.name);
         let stepped = session.with_plugin_scope(co.scope.clone(), |session| {
             api.with_session(lua, session, Some(&co.run), |lua| {
                 let values: MultiValue = match input {
@@ -910,7 +1182,9 @@ impl Plugin {
             self.suspended = Some(suspended);
             return Outcome::Pending;
         };
-        self.sandbox.extend_time(suspended.since.elapsed());
+        if let Runtime::Lua { sandbox, .. } = &self.runtime {
+            sandbox.extend_time(suspended.since.elapsed());
+        }
         let finished = finished.map_err(|m| format!("ccad.process.run: {}: {m}", suspended.tool));
         self.step(session, suspended.co, Resume::Finished(finished))
     }
@@ -945,32 +1219,49 @@ impl Plugin {
     fn handle(&mut self, session: &mut Session, event: &Event) -> Vec<String> {
         let kind = event.kind();
         let mut lines = Vec::new();
-        if let Err(e) = fill_settings(&self.sandbox.lua, &self.settings_meta, &self.values) {
+        if let Runtime::Lua { sandbox, settings_meta, .. } = &self.runtime
+            && let Err(e) = fill_settings(&sandbox.lua, settings_meta, &self.values)
+        {
             lines.push(format!("{}: {}", kind.name(), engine_error(&e).message));
             return lines;
         }
         let payload = event.payload();
         let name = self.display_name();
-        let (sandbox, api, handlers) = (&self.sandbox, &self.api, &mut self.handlers);
+        let info = self.info_json();
+        let (runtime, handlers) = (&mut self.runtime, &mut self.handlers);
         session.with_event_scope(event, &self.manifest.id, &name, |session| {
             for (n, handler) in handlers.iter_mut().filter(|h| h.event == kind).enumerate() {
                 if handler.off {
                     continue;
                 }
-                sandbox.reset_budget_within(EVENT_INSTRUCTIONS, EVENT_TIME);
                 let depth = session.doc.undo_depth();
-                let func = handler.func.clone();
-                let result =
-                    api.with_session(&sandbox.lua, session, None, |lua| func.call::<()>(to_lua(lua, &payload)?));
-                lines.extend(sandbox.take_output());
-                let Err(e) = result else {
+                // Each handler's result: its error's message, if it failed.
+                let result: Result<(), String> = match (&handler.func, &mut *runtime) {
+                    (Callable::Lua(func), Runtime::Lua { sandbox, api, .. }) => {
+                        sandbox.reset_budget_within(EVENT_INSTRUCTIONS, EVENT_TIME);
+                        let result = api
+                            .with_session(&sandbox.lua, session, None, |lua| func.call::<()>(to_lua(lua, &payload)?));
+                        lines.extend(sandbox.take_output());
+                        result.map_err(|e| engine_error(&e).message)
+                    }
+                    (Callable::Python(handle), Runtime::Python { python, limits, .. }) => {
+                        let host =
+                            &mut |op: &str, value: Value| python_host(Some(&mut *session), op, value, &info, None);
+                        let job = Job::Call { handle: *handle, arg: payload.clone() };
+                        let finished = python.run(job, EVENT_TIME.min(limits.time), host);
+                        lines.extend(finished.output);
+                        finished.result.map(|_| ()).map_err(|f| f.message)
+                    }
+                    _ => Err("a function of another language".into()),
+                };
+                let Err(message) = result else {
                     handler.failures = 0;
                     continue;
                 };
                 // What a failed handler changed goes, and cannot be redone.
                 session.doc.discard_since(depth);
                 let which = format!("{} handler {}", kind.name(), n + 1);
-                lines.push(format!("{which}: {}", engine_error(&e).message));
+                lines.push(format!("{which}: {message}"));
                 handler.failures = handler.failures.saturating_add(1);
                 if handler.failures >= MAX_FAILURES {
                     handler.off = true;
@@ -1106,7 +1397,7 @@ fn on_fn(lua: &Lua, sink: Rc<RefCell<Vec<Handler>>>) -> mlua::Result<Function> {
         if list.len() >= MAX_HANDLERS {
             return Err(mlua::Error::runtime(format!("ccad.on: a plugin registers at most {MAX_HANDLERS} handlers")));
         }
-        list.push(Handler { event, func, failures: 0, off: false });
+        list.push(Handler { event, func: Callable::Lua(func), failures: 0, off: false });
         Ok(())
     })
 }
@@ -1114,13 +1405,15 @@ fn on_fn(lua: &Lua, sink: Rc<RefCell<Vec<Handler>>>) -> mlua::Result<Function> {
 /// Install the API, `require`, `ccad.settings`, `ccad.data`, `ccad.command`
 /// and `ccad.on`, and run the main file. Returns the API, the commands, the
 /// event handlers and the metatable of `ccad.settings`.
+type SetupOutput = (Api, Vec<PluginCommand>, Vec<Handler>, Vec<CatalogHandler>, Table);
+
 fn setup(
     sandbox: &Sandbox,
     dir: &Path,
     manifest: &Manifest,
     source: &str,
     values: &Map<String, Value>,
-) -> mlua::Result<(Api, Vec<PluginCommand>, Vec<Handler>, Table)> {
+) -> mlua::Result<SetupOutput> {
     let lua = &sandbox.lua;
     let api = Api::install_for_plugin(lua)?;
     let plugin = lua.create_table()?;
@@ -1158,12 +1451,42 @@ fn setup(
     api.ccad.raw_set("command", command)?;
     let handlers: Rc<RefCell<Vec<Handler>>> = Rc::default();
     api.ccad.raw_set("on", on_fn(lua, handlers.clone())?)?;
+    let catalogs: Rc<RefCell<Vec<CatalogHandler>>> = Rc::default();
+    let cat_sink = catalogs.clone();
+    let declared_catalogs: Vec<String> = manifest.catalogs.iter().map(|c| c.id.clone()).collect();
+    let catalog_fn = lua.create_function(move |_, spec: Table| {
+        if version < 3 {
+            return Err(mlua::Error::runtime("ccad.catalog needs api = 3"));
+        }
+        let cid: String =
+            spec.get::<Option<String>>("id")?.ok_or_else(|| mlua::Error::runtime("ccad.catalog: needs an id"))?;
+        if !declared_catalogs.iter().any(|d| d == &cid) {
+            return Err(mlua::Error::runtime(format!("ccad.catalog: \"{cid}\" is not declared in {MANIFEST}")));
+        }
+        let load: Function = spec
+            .get::<Option<Function>>("load")?
+            .ok_or_else(|| mlua::Error::runtime(format!("ccad.catalog({cid}): needs a load function")))?;
+        let search: Function = spec
+            .get::<Option<Function>>("search")?
+            .ok_or_else(|| mlua::Error::runtime(format!("ccad.catalog({cid}): needs a search function")))?;
+        let thumbnail: Option<Function> = spec.get("thumbnail")?;
+        let prepare: Function = spec
+            .get::<Option<Function>>("prepare")?
+            .ok_or_else(|| mlua::Error::runtime(format!("ccad.catalog({cid}): needs a prepare function")))?;
+        let mut list = cat_sink.borrow_mut();
+        if list.iter().any(|c| c.id == cid) {
+            return Err(mlua::Error::runtime(format!("ccad.catalog: \"{cid}\" is registered twice")));
+        }
+        list.push(CatalogHandler { id: cid, load, search, thumbnail, prepare });
+        Ok(())
+    })?;
+    api.ccad.raw_set("catalog", catalog_fn)?;
 
     sandbox.reset_budget();
     let chunk_name = format!("@{}/{}", manifest.id, manifest.main);
     lua.load(source).set_name(chunk_name).set_mode(mlua::ChunkMode::Text).exec()?;
 
-    // Commands are registered while the plugin loads only.
+    // Commands, events and catalogs are registered while the plugin loads only.
     let late = lua.create_function(|_, _: mlua::MultiValue| -> mlua::Result<()> {
         Err(mlua::Error::runtime("ccad.command can only be called while the plugin loads"))
     })?;
@@ -1172,16 +1495,58 @@ fn setup(
         Err(mlua::Error::runtime("ccad.on can only be called while the plugin loads"))
     })?;
     api.ccad.raw_set("on", late_on)?;
+    let late_cat = lua.create_function(|_, _: mlua::MultiValue| -> mlua::Result<()> {
+        Err(mlua::Error::runtime("ccad.catalog can only be called while the plugin loads"))
+    })?;
+    api.ccad.raw_set("catalog", late_cat)?;
     let commands = std::mem::take(&mut *registered.borrow_mut());
     let handlers = std::mem::take(&mut *handlers.borrow_mut());
-    Ok((api, commands, handlers, meta))
+    let catalogs = std::mem::take(&mut *catalogs.borrow_mut());
+    Ok((api, commands, handlers, catalogs, meta))
 }
 
 /// Read one `ccad.command { … }` table of a plugin written for `version` of
 /// the plugin API.
 fn register(lua: &Lua, id: &str, version: u32, requested: Permissions, spec: &Table) -> mlua::Result<PluginCommand> {
-    let err = |m: String| mlua::Error::runtime(format!("ccad.command: {m}"));
-    let short: String = spec.get::<Option<String>>("name")?.ok_or_else(|| err("needs a name".into()))?;
+    let name: Option<String> = spec.get("name")?;
+    let title: Option<String> = spec.get("title")?;
+    let description: Option<String> = spec.get("description")?;
+    let kind: Option<String> = spec.get("kind")?;
+    let func: Option<Function> = spec.get("run")?;
+    let params: LuaValue = spec.get("params")?;
+    let params = |short: &str| match &params {
+        LuaValue::Nil => Ok(None),
+        v => from_lua(lua, v).map(Some).map_err(|e| format!("{short}: params: {e}")),
+    };
+    let entry = CommandSpec { name, title, description, kind, has_run: func.is_some() };
+    let (short, title, info, required) =
+        command_entry(id, version, requested, entry, params).map_err(mlua::Error::runtime)?;
+    let func = func.ok_or_else(|| mlua::Error::runtime("ccad.command: needs a run function"))?;
+    Ok(PluginCommand { short, title, info, required, func: Callable::Lua(func) })
+}
+
+/// The text fields of a command a plugin registers.
+struct CommandSpec {
+    name: Option<String>,
+    title: Option<String>,
+    description: Option<String>,
+    kind: Option<String>,
+    has_run: bool,
+}
+
+/// A command a plugin of `id`, written for `version` of the plugin API,
+/// registers: its short name, title, catalog entry and required
+/// parameters. `params` gives its parameters' schema (read once the name,
+/// the kind and the function are checked).
+fn command_entry(
+    id: &str,
+    version: u32,
+    requested: Permissions,
+    spec: CommandSpec,
+    params: impl FnOnce(&str) -> Result<Option<Value>, String>,
+) -> Result<(String, Option<String>, CommandInfo, Vec<String>), String> {
+    let err = |m: String| format!("ccad.command: {m}");
+    let short = spec.name.ok_or_else(|| err("needs a name".into()))?;
     let full = format!("{id}{SEPARATOR}{short}");
     if !valid_command_name(&short) || full.len() > MAX_NAME {
         return Err(err(format!(
@@ -1189,9 +1554,7 @@ fn register(lua: &Lua, id: &str, version: u32, requested: Permissions, spec: &Ta
              ({MAX_NAME} characters at most with the plugin's id)"
         )));
     }
-    let title: Option<String> = spec.get("title")?;
-    let description: String = spec.get::<Option<String>>("description")?.unwrap_or_default();
-    let kind = match spec.get::<Option<String>>("kind")?.as_deref() {
+    let kind = match spec.kind.as_deref() {
         None | Some("edit") => CommandKind::Edit,
         Some("query") => CommandKind::Query,
         Some("file") if requested.files => CommandKind::File,
@@ -1200,12 +1563,10 @@ fn register(lua: &Lua, id: &str, version: u32, requested: Permissions, spec: &Ta
         }
         Some(other) => return Err(err(format!("{short}: kind \"{other}\" (query, edit or file)"))),
     };
-    let func: Function =
-        spec.get::<Option<Function>>("run")?.ok_or_else(|| err(format!("{short}: needs a run function")))?;
-    let mut schema = match spec.get::<LuaValue>("params")? {
-        LuaValue::Nil => json!({ "type": "object", "properties": {} }),
-        v => from_lua(lua, &v).map_err(|e| err(format!("{short}: params: {e}")))?,
-    };
+    if !spec.has_run {
+        return Err(err(format!("{short}: needs a run function")));
+    }
+    let mut schema = params(&short).map_err(err)?.unwrap_or_else(|| json!({ "type": "object", "properties": {} }));
     let Some(obj) = schema.as_object_mut() else {
         return Err(err(format!("{short}: params must be a JSON Schema object")));
     };
@@ -1223,11 +1584,149 @@ fn register(lua: &Lua, id: &str, version: u32, requested: Permissions, spec: &Ta
         name: full,
         kind,
         group: format!("Plugin: {id}"),
-        description,
+        description: spec.description.unwrap_or_default(),
         input_schema: schema,
         reads_files: false,
     };
-    Ok(PluginCommand { short, title, info, required, func })
+    Ok((short, spec.title, info, required))
+}
+
+/// What Python code sees of a plugin (see [`python_host`]).
+struct PluginInfo {
+    /// `ccad.plugin`: `{id, name, version}`.
+    plugin: Value,
+    /// `ccad.settings`.
+    settings: Value,
+    /// Its folder, where its modules are.
+    dir: PathBuf,
+}
+
+/// What a Python plugin registers while its main file runs.
+#[derive(Default)]
+struct Registrations {
+    id: String,
+    version: u32,
+    requested: Permissions,
+    commands: Vec<PluginCommand>,
+    handlers: Vec<Handler>,
+}
+
+impl Registrations {
+    fn command(&mut self, value: &Value) -> Result<(), String> {
+        let text = |key: &str| -> Result<Option<String>, String> {
+            match value.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(s)) => Ok(Some(s.clone())),
+                Some(_) => Err(format!("ccad.command: {key} must be a string")),
+            }
+        };
+        let handle = value.get("handle").and_then(Value::as_u64);
+        let spec = CommandSpec {
+            name: text("name")?,
+            title: text("title")?,
+            description: text("description")?,
+            kind: text("kind")?,
+            has_run: handle.is_some(),
+        };
+        let params = |_: &str| Ok(value.get("params").filter(|p| !p.is_null()).cloned());
+        let (short, title, info, required) = command_entry(&self.id, self.version, self.requested, spec, params)?;
+        let func = Callable::Python(handle.unwrap_or_default());
+        if self.commands.len() >= MAX_COMMANDS {
+            return Err(format!("a plugin registers at most {MAX_COMMANDS} commands"));
+        }
+        if self.commands.iter().any(|o| o.short == short) {
+            return Err(format!("command \"{short}\" is registered twice"));
+        }
+        self.commands.push(PluginCommand { short, title, info, required, func });
+        Ok(())
+    }
+
+    fn on(&mut self, value: &Value) -> Result<(), String> {
+        let names = || EventKind::ALL.map(EventKind::name).join(", ");
+        let Some(name) = value.get("event").and_then(Value::as_str) else {
+            return Err(format!("ccad.on: the event is a name (events: {})", names()));
+        };
+        let event = EventKind::from_name(name)
+            .ok_or_else(|| format!("ccad.on: unknown event \"{name}\" (events: {})", names()))?;
+        let handle = value.get("handle").and_then(Value::as_u64).ok_or("ccad.on: the handler is not a function")?;
+        if self.handlers.len() >= MAX_HANDLERS {
+            return Err(format!("ccad.on: a plugin registers at most {MAX_HANDLERS} handlers"));
+        }
+        self.handlers.push(Handler { event, func: Callable::Python(handle), failures: 0, off: false });
+        Ok(())
+    }
+}
+
+/// The host's functions for a Python plugin's code (see
+/// [`cc_script::python::Host`]): the engine while a command or a handler
+/// runs (`session`), registrations while it loads (`loading`).
+fn python_host(
+    session: Option<&mut Session>,
+    op: &str,
+    value: Value,
+    info: &PluginInfo,
+    loading: Option<&mut Registrations>,
+) -> Result<Value, Failure> {
+    if let Some(result) = engine_call(session, op, &value) {
+        return result;
+    }
+    match op {
+        "plugin" => Ok(info.plugin.clone()),
+        "settings" => Ok(info.settings.clone()),
+        "command" | "on" => {
+            let Some(loading) = loading else {
+                return Err(Failure::new(format!("ccad.{op} can only be called while the plugin loads")));
+            };
+            if op == "command" { loading.command(&value) } else { loading.on(&value) }
+                .map(|()| Value::Null)
+                .map_err(Failure::new)
+        }
+        "module" => {
+            let name = value.as_str().unwrap_or_default();
+            let Some(rel) = plain_path(&format!("{name}.py"), "py") else { return Ok(Value::Null) };
+            if !info.dir.join(&rel).is_file() {
+                return Ok(Value::Null);
+            }
+            let source = read_inside(&info.dir, &rel, MAX_SOURCE).map_err(Failure::new)?;
+            let id = info.plugin.get("id").and_then(Value::as_str).unwrap_or_default();
+            Ok(json!({ "source": source, "filename": format!("{id}/{name}.py") }))
+        }
+        _ => Err(Failure::new(format!("ccad: unknown function \"{op}\""))),
+    }
+}
+
+/// Start a Python plugin's interpreter and run its main file: returns the
+/// interpreter, the commands and handlers it registered, and what it printed.
+type PythonSetup = (Python, Vec<PluginCommand>, Vec<Handler>, Vec<String>);
+
+fn setup_python(
+    dir: &Path,
+    manifest: &Manifest,
+    source: &str,
+    values: &Map<String, Value>,
+    limits: Limits,
+) -> Result<PythonSetup, EngineError> {
+    let mut python = interpreter()?;
+    let info = PluginInfo {
+        plugin: json!({ "id": manifest.id, "name": manifest.name, "version": manifest.version }),
+        settings: Value::Object(values.clone()),
+        dir: dir.to_path_buf(),
+    };
+    let mut loading = Registrations {
+        id: manifest.id.clone(),
+        version: manifest.api,
+        requested: manifest.requested(),
+        ..Registrations::default()
+    };
+    let job = Job::Exec {
+        source: source.to_string(),
+        filename: format!("{}/{}", manifest.id, manifest.main),
+        args: Value::Null,
+    };
+    let host = &mut |op: &str, value: Value| python_host(None, op, value, &info, Some(&mut loading));
+    let finished = python.run(job, limits.time, host);
+    finished.result.map_err(engine_error_of)?;
+    Ok((python, loading.commands, loading.handlers, finished.output))
 }
 
 /// `require(name)`: the module `a.b` is `a/b.lua` in the plugin's folder,
@@ -1442,6 +1941,7 @@ impl PluginHost {
                         "version": p.manifest.version,
                         "api": p.manifest.api,
                         "description": p.display_description(),
+                        "usage": p.display_usage(),
                         "dir": p.dir,
                         "requested": p.manifest.requested(),
                         "granted": p.granted,
@@ -1450,6 +1950,8 @@ impl PluginHost {
                         "settings": settings,
                         "exporters": p.exporters(),
                         "importers": p.importers(),
+                        "catalogs": p.catalogs(),
+                        "allowed_hosts": p.manifest.allowed_hosts,
                         "tools": p.tools().iter().map(|t| json!({
                             "id": t.id,
                             "name": t.name,
@@ -1463,13 +1965,25 @@ impl PluginHost {
                 .collect(),
         )
     }
+
+    /// All catalog sources registered by loaded plugins, in load then manifest order.
+    pub fn catalogs(&self) -> Vec<Catalog> {
+        self.plugins.iter().flat_map(Plugin::catalogs).collect()
+    }
+
+    /// Set the base cache directory for all loaded plugins (`<base>/<plugin_id>`).
+    pub fn set_cache_dir(&mut self, base: &Path) {
+        for p in &mut self.plugins {
+            p.set_cache_root(base.join(&p.manifest.id));
+        }
+    }
 }
 
 impl PluginHost {
     /// Move what the plugin `id` printed to the messages.
     fn collect_output(&mut self, id: &str) {
-        let Some(plugin) = self.plugins.iter().find(|p| p.manifest.id == id) else { return };
-        let lines = plugin.sandbox.take_output();
+        let Some(plugin) = self.plugins.iter_mut().find(|p| p.manifest.id == id) else { return };
+        let lines = plugin.take_output();
         self.messages.extend(lines.into_iter().map(|line| format!("[{id}] {line}")));
     }
 }

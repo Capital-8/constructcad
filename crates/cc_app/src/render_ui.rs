@@ -289,7 +289,7 @@ pub fn open_for(state: &mut AppState, view: ViewId) {
     };
     let (camera, fitted, view_size) = match state.view3d.get(&view) {
         Some(v3) => (v3.camera, v3.auto_fitted(), v3.pixel_size.map(clamp_size)),
-        None => (*camera, *camera == CameraState::default(), None),
+        None => (*camera, camera.is_unmoved(), None),
     };
     let resume = Resume { view, camera, fitted, view_size, merge: new_merge_key(view) };
     state.dialogs.render = Some(RenderWindow::new(resume));
@@ -896,7 +896,8 @@ impl RenderWindow {
         let job = Job {
             geom: state.session.view_geometry(view_id).clone(),
             project: state.project().clone(),
-            temporary: state.session.temporary(view_id).cloned(),
+            // A render shows the view as it is, not what Reveal Hidden shows of it.
+            temporary: state.session.temporary(view_id).filter(|t| !t.reveal_hidden).cloned(),
             camera: self.resume.camera,
             fitted: self.resume.fitted,
             settings: settings.clone(),

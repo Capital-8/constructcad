@@ -302,7 +302,7 @@ pub fn paint_context(painter: &Painter, rect: egui::Rect, xf: &Xf, c: &Context) 
     }
 }
 
-/// Where the sketch makes no profile for the wall (past its ends, or a
+/// Where the sketch makes no profile for the wall (too far past its ends, or a
 /// vertical line crossing it more than twice), marked as the sketch marks
 /// where it does not close; the sketch's own marks are left to it.
 pub fn paint_error(painter: &Painter, xf: &Xf, s: &Session, c: &Context) {

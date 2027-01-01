@@ -26,7 +26,9 @@ fn add(e: &mut EditCtx, category: Category, kind: ElementKind) -> ElementId {
         phase_demolished: None,
         design_option: None,
         paints: Vec::new(),
+        side_finishes: Default::default(),
         plugin_data: Default::default(),
+        params: Default::default(),
     })
 }
 
@@ -145,6 +147,32 @@ fn profiled_walls_round_trip() {
         assert!((va - vb).abs() < 1e-6, "{va} vs {vb}");
     }
     assert_eq!(gb.walls.values().map(|w| w.openings.len()).sum::<usize>(), 2);
+}
+
+/// Issue #545: a profile running on past both ends of its wall is swept past
+/// them and comes back the same.
+#[test]
+fn a_profile_past_the_ends_round_trips() {
+    let mut doc = Document::new(Project::from_template());
+    doc.edit("past", |e| {
+        let past = WallProfile::from_outline(vec![v(-1.0, 0.0), v(6.0, 0.0), v(7.2, 3.5), v(-1.0, 3.0)], 6.0).unwrap();
+        add(e, Category::Wall, wall(v(0.0, 0.0), v(6.0, 0.0), past));
+    });
+    let original = doc.project;
+    crate::round_trip::check(&original);
+    let (imported, _) = crate::round_trip::round_trip(&original);
+    let (a, b) = (profiles(&original), profiles(&imported));
+    assert!(a.len() == 1 && b.len() == 1, "{} and {}", a.len(), b.len());
+    assert_eq!(a[0].1.outline.len(), b[0].1.outline.len());
+    for (p, q) in a[0].1.outline.iter().zip(&b[0].1.outline) {
+        assert!(p.distance(*q) < 1e-9, "{p} vs {q}");
+    }
+    let (ga, gb) = (cc_geom::ModelGeometry::build(&original), cc_geom::ModelGeometry::build(&imported));
+    let volume = |g: &cc_geom::ModelGeometry, p: &Project| p.walls().map(|(e, _)| g.volume(e.id)).sum::<f64>();
+    let (va, vb) = (volume(&ga, &original), volume(&gb, &imported));
+    assert!(va > 0.0 && (va - vb).abs() < 1e-6, "{va} vs {vb}");
+    let (lo, hi) = gb.bounds().unwrap();
+    assert!((lo.x + 1.0).abs() < 1e-6 && (hi.x - 7.2).abs() < 1e-6, "{lo} {hi}");
 }
 
 #[test]

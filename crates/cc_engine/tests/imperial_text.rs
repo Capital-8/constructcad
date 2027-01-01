@@ -209,10 +209,15 @@ fn shown(s: &mut Session, said: Vec<(String, String)>) -> Vec<(String, String)> 
     for category in Category::SCHEDULABLE {
         let def = ScheduleDef { fields: ScheduleField::available(category), ..Default::default() };
         let table = cc_views::schedule(&project, &geometry, category, &def);
-        let csv = cc_views::to_csv(&table, cc_engine::i18n::tr, |c| match c {
-            cc_views::Cell::Text(t) => t.clone(),
-            cc_views::Cell::Key(k) => cc_engine::i18n::tr(k),
-        });
+        let csv = cc_views::to_csv(
+            &table,
+            cc_engine::i18n::tr,
+            |c| match c {
+                cc_views::Cell::Text(t) => t.clone(),
+                cc_views::Cell::Key(k) => cc_engine::i18n::tr(k),
+            },
+            |n| cc_engine::i18n::table_note_text(n, &project.units, cc_views::format::current().1),
+        );
         for line in csv.lines() {
             out.push((format!("schedule {category:?}"), line.to_string()));
         }

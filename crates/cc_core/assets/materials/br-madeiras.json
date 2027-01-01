@@ -1,0 +1,270 @@
+{
+  "format": 1,
+  "code": "BR-MADEIRAS",
+  "name": "Madeiras brasileiras (NBR 15220-2)",
+  "region": "brazil",
+  "standard": "ABNT NBR 15220-2",
+  "sources": [
+    "ABNT NBR 15220-2:2005, Tabela B.3: madeiras de densidade aparente elevada 800 a 1 000 kg/m³ λ = 0,29; 600 a 750 kg/m³ λ = 0,23; 450 a 600 kg/m³ λ = 0,15; 300 a 450 kg/m³ λ = 0,12 W/(m·K); c = 1 340 J/(kg·K)",
+    "Densidades das espécies: valores aparentes típicos a 12 % de umidade, variáveis de lote a lote; a condutividade é a da faixa da NBR 15220-2. Não são classes de resistência para cálculo estrutural (NBR 7190)"
+  ],
+  "materials": [
+    {
+      "name": "Ipê",
+      "names": {
+        "lo": "ໄມ້ Ipê",
+        "ru": "Ипе",
+        "zh-TW": "Ipê 木",
+        "zh-CN": "Ipê 木",
+        "ja": "Ipê 材"
+      },
+      "class": "Wood",
+      "color": [
+        110,
+        72,
+        44
+      ],
+      "description": "Madeira dura para decks, pisos e estruturas externas; densidade aparente típica a 12 % de umidade",
+      "density": 1050.0,
+      "thermal_conductivity": 0.29,
+      "specific_heat": 1340.0
+    },
+    {
+      "name": "Cumaru",
+      "names": {
+        "lo": "ໄມ້ Cumaru",
+        "ru": "Кумару",
+        "zh-TW": "Cumaru 木",
+        "zh-CN": "Cumaru 木",
+        "ja": "Cumaru 材"
+      },
+      "class": "Wood",
+      "color": [
+        140,
+        98,
+        58
+      ],
+      "description": "Madeira dura para decks e pisos; densidade aparente típica a 12 % de umidade",
+      "density": 1050.0,
+      "thermal_conductivity": 0.29,
+      "specific_heat": 1340.0
+    },
+    {
+      "name": "Jatobá",
+      "names": {
+        "lo": "ໄມ້ Jatobá",
+        "ru": "Ятоба",
+        "zh-TW": "Jatobá 木",
+        "zh-CN": "Jatobá 木",
+        "ja": "Jatobá 材"
+      },
+      "class": "Wood",
+      "color": [
+        150,
+        74,
+        48
+      ],
+      "description": "Madeira dura para pisos, escadas e estruturas; densidade aparente típica a 12 % de umidade",
+      "density": 950.0,
+      "thermal_conductivity": 0.29,
+      "specific_heat": 1340.0
+    },
+    {
+      "name": "Itaúba",
+      "names": {
+        "lo": "ໄມ້ Itaúba",
+        "ru": "Итауба",
+        "zh-TW": "Itaúba 木",
+        "zh-CN": "Itaúba 木",
+        "ja": "Itaúba 材"
+      },
+      "class": "Wood",
+      "color": [
+        128,
+        104,
+        66
+      ],
+      "description": "Madeira dura para estruturas e embarcações; densidade aparente típica a 12 % de umidade",
+      "density": 950.0,
+      "thermal_conductivity": 0.29,
+      "specific_heat": 1340.0
+    },
+    {
+      "name": "Garapeira",
+      "names": {
+        "lo": "ໄມ້ Garapeira",
+        "ru": "Гарапейра",
+        "zh-TW": "Garapeira 木",
+        "zh-CN": "Garapeira 木",
+        "ja": "Garapeira 材"
+      },
+      "class": "Wood",
+      "color": [
+        176,
+        140,
+        78
+      ],
+      "description": "Madeira dura para pisos e estruturas; densidade aparente típica a 12 % de umidade",
+      "density": 850.0,
+      "thermal_conductivity": 0.29,
+      "specific_heat": 1340.0
+    },
+    {
+      "name": "Peroba-rosa",
+      "names": {
+        "lo": "ໄມ້ Peroba-rosa",
+        "ru": "Пероба-роза",
+        "zh-TW": "Peroba-rosa 木",
+        "zh-CN": "Peroba-rosa 木",
+        "ja": "Peroba-rosa 材"
+      },
+      "class": "Wood",
+      "color": [
+        176,
+        118,
+        92
+      ],
+      "description": "Madeira dura para esquadrias, pisos e estruturas; densidade aparente típica a 12 % de umidade",
+      "density": 800.0,
+      "thermal_conductivity": 0.29,
+      "specific_heat": 1340.0
+    },
+    {
+      "name": "Eucalipto citriodora",
+      "names": {
+        "en": "Eucalyptus citriodora",
+        "fr": "Eucalyptus citriodora",
+        "de": "Eukalyptus citriodora",
+        "lo": "ໄມ້ຢູຄາລິບ citriodora",
+        "pl": "Eukaliptus citriodora",
+        "uk-UA": "Евкаліпт citriodora",
+        "ru": "Эвкалипт лимонный (citriodora)",
+        "zh-TW": "檸檬桉木",
+        "zh-CN": "柠檬桉木",
+        "ja": "レモンユーカリ材"
+      },
+      "class": "Wood",
+      "color": [
+        176,
+        138,
+        98
+      ],
+      "description": "Madeira de reflorestamento para estruturas e postes; densidade aparente típica a 12 % de umidade",
+      "density": 1000.0,
+      "thermal_conductivity": 0.29,
+      "specific_heat": 1340.0
+    },
+    {
+      "name": "Eucalipto grandis",
+      "names": {
+        "en": "Eucalyptus grandis",
+        "fr": "Eucalyptus grandis",
+        "de": "Eukalyptus grandis",
+        "lo": "ໄມ້ຢູຄາລິບ grandis",
+        "pl": "Eukaliptus grandis",
+        "uk-UA": "Евкаліпт grandis",
+        "ru": "Эвкалипт grandis",
+        "zh-TW": "巨桉木",
+        "zh-CN": "巨桉木",
+        "ja": "グランディスユーカリ材"
+      },
+      "class": "Wood",
+      "color": [
+        196,
+        154,
+        112
+      ],
+      "description": "Madeira de reflorestamento para estruturas e móveis; densidade aparente típica a 12 % de umidade",
+      "density": 650.0,
+      "thermal_conductivity": 0.23,
+      "specific_heat": 1340.0
+    },
+    {
+      "name": "Cambará",
+      "names": {
+        "lo": "ໄມ້ Cambará",
+        "ru": "Камбара",
+        "zh-TW": "Cambará 木",
+        "zh-CN": "Cambará 木",
+        "ja": "Cambará 材"
+      },
+      "class": "Wood",
+      "color": [
+        184,
+        126,
+        88
+      ],
+      "description": "Madeira para esquadrias, forros e estruturas leves; densidade aparente típica a 12 % de umidade",
+      "density": 650.0,
+      "thermal_conductivity": 0.23,
+      "specific_heat": 1340.0
+    },
+    {
+      "name": "Freijó",
+      "names": {
+        "lo": "ໄມ້ Freijó",
+        "ru": "Фрейжо",
+        "zh-TW": "Freijó 木",
+        "zh-CN": "Freijó 木",
+        "ja": "Freijó 材"
+      },
+      "class": "Wood",
+      "color": [
+        176,
+        150,
+        100
+      ],
+      "description": "Madeira para móveis, esquadrias e lambris; densidade aparente típica a 12 % de umidade",
+      "density": 600.0,
+      "thermal_conductivity": 0.23,
+      "specific_heat": 1340.0
+    },
+    {
+      "name": "Cedro-rosa",
+      "names": {
+        "lo": "ໄມ້ Cedro-rosa",
+        "ru": "Седру-роза",
+        "zh-TW": "Cedro-rosa 木",
+        "zh-CN": "Cedro-rosa 木",
+        "ja": "Cedro-rosa 材"
+      },
+      "class": "Wood",
+      "color": [
+        178,
+        100,
+        72
+      ],
+      "description": "Madeira leve para esquadrias, forros e móveis; densidade aparente típica a 12 % de umidade",
+      "density": 550.0,
+      "thermal_conductivity": 0.15,
+      "specific_heat": 1340.0
+    },
+    {
+      "name": "Pinus",
+      "names": {
+        "en": "Pine",
+        "es": "Pino",
+        "fr": "Pin",
+        "de": "Kiefer",
+        "it": "Pino",
+        "lo": "ໄມ້ແປກ",
+        "pl": "Sosna",
+        "uk-UA": "Сосна",
+        "ru": "Сосна",
+        "zh-TW": "松木",
+        "zh-CN": "松木",
+        "ja": "パイン材"
+      },
+      "class": "Wood",
+      "color": [
+        222,
+        190,
+        140
+      ],
+      "description": "Madeira de reflorestamento para formas, forros e estruturas leves; densidade aparente típica a 12 % de umidade",
+      "density": 500.0,
+      "thermal_conductivity": 0.15,
+      "specific_heat": 1340.0
+    }
+  ]
+}

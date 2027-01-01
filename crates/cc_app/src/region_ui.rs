@@ -16,13 +16,17 @@ use cc_core::region::Region;
 use cc_core::{Category, ElementId, ElementKind, ElementType, ElementTypeId, TypeData};
 use cc_engine::Ref;
 use cc_engine::commands::region::{FilledRegionCreate, MaskingRegionCreate};
+use cc_engine::commands::revisions::RevisionCloudCreate;
 use cc_engine::commands::sketch::CurveArg;
 use cc_views::format;
 use egui::Ui;
 
 /// Whether a sketch of `category` takes loops inside its outline as openings.
 pub fn takes_openings(category: Category) -> bool {
-    matches!(category, Category::Floor | Category::Roof | Category::FilledRegion | Category::MaskingRegion)
+    matches!(
+        category,
+        Category::Floor | Category::Roof | Category::FilledRegion | Category::MaskingRegion | Category::RevisionCloud
+    )
 }
 
 /// Start sketching a region of `category` in the active view. A project
@@ -47,7 +51,9 @@ pub fn create(
     let view = Ref::Id(view.0);
     // The tool's type, if the project has it (none yet: the command makes one).
     let has_type = state.project().element_type(type_id).is_some_and(|t| t.category() == category);
-    let out = if category == Category::MaskingRegion {
+    let out = if category == Category::RevisionCloud {
+        crate::actions::run_command(state, RevisionCloudCreate { view, curves, revision: None })
+    } else if category == Category::MaskingRegion {
         crate::actions::run_command(state, MaskingRegionCreate { view, curves, boundary: None })
     } else {
         let type_ref = has_type.then_some(Ref::Id(type_id.0));

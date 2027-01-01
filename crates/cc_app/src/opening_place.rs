@@ -1,9 +1,11 @@
-//! Placing a door or window on a wall in a plan: where its center goes
-//! along the wall, from the cursor, a snap of its center or one of its
-//! edges to an imported drawing or the underlay (issue #251), or a
-//! distance typed from either end of the wall (issue #250), and the
-//! temporary dimensions from its center to both ends.
+//! Placing a door or window on a wall in a plan or a 3D view (see
+//! `crate::place3d`): where its center goes along the wall, from the
+//! cursor, a snap of its center or one of its edges to an imported drawing
+//! or the underlay (issue #251), or a distance typed from either end of the
+//! wall (issue #250), and the temporary dimensions from its edges to both
+//! ends (issue #713).
 
+use crate::paint::PlanScreen;
 use crate::tools::{TEMP_DIM, TypedInput, dim_text};
 use cc_core::cad::CadSnap;
 use cc_geom::WallGeom;
@@ -49,10 +51,23 @@ pub fn center_range(g: &WallGeom, width: f64) -> Option<(f64, f64)> {
     (lo <= hi).then_some((lo, hi))
 }
 
+/// Where the face of `g` on side `side` (1 left, -1 right) starts and ends
+/// along the wall, after its joins: at a corner the inner face starts past
+/// the centerline's end and the outer one before it (issue #733).
+pub fn face_ends(g: &WallGeom, side: f64) -> (f64, f64) {
+    if side < 0.0 { (g.start_ext.1, g.end_ext.1) } else { (g.start_ext.0, g.end_ext.0) }
+}
+
+/// The side of the wall the cursor at wall-local `v` is on: 1 left, -1 right.
+pub fn side_of(v: f64) -> f64 {
+    if v < 0.0 { -1.0 } else { 1.0 }
+}
+
 /// The center of an opening `width` wide on `g` for the cursor at wall-local
-/// `(u, v)`: a typed distance first (the first field from the wall's start,
-/// the second, after Tab, from its end; the active one wins when both are
-/// typed), else a snap of its center or an edge to `features` within `r`,
+/// `(u, v)`: a typed distance first (the first field from the start of the
+/// face the cursor is beside to the opening's near edge, the second, after
+/// Tab, from its other edge to the end of that face; the active one wins when
+/// both are typed), else a snap of its center or an edge to `features` within `r`,
 /// else the cursor; always kept inside the wall. `None` when the wall is too short.
 pub fn place(
     g: &WallGeom,
@@ -63,7 +78,7 @@ pub fn place(
     typed: &TypedInput,
 ) -> Option<Placement> {
     let (lo, hi) = center_range(g, width)?;
-    if let Some(offset) = typed_offset(g, typed) {
+    if let Some(offset) = typed_offset(g, width, side_of(v), typed) {
         let outside = !(lo - 1e-9..=hi + 1e-9).contains(&offset);
         return Some(Placement { offset: offset.clamp(lo, hi), snapped: None, outside });
     }
@@ -75,10 +90,13 @@ pub fn place(
     Some(Placement { offset, snapped, outside: false })
 }
 
-/// The center a typed distance asks for, along the wall from its start.
-fn typed_offset(g: &WallGeom, typed: &TypedInput) -> Option<f64> {
-    let from_start = typed.length_value();
-    let from_end = typed.second_length().map(|d| g.length - d);
+/// The center, along the wall from its start, of an opening `width` wide
+/// whose edge is at the typed distance from an end of the wall's face on
+/// side `side`.
+fn typed_offset(g: &WallGeom, width: f64, side: f64, typed: &TypedInput) -> Option<f64> {
+    let (start, end) = face_ends(g, side);
+    let from_start = typed.length_value().map(|d| start + d + width * 0.5);
+    let from_end = typed.second_length().map(|d| end - d - width * 0.5);
     if typed.angle_active { from_end.or(from_start) } else { from_start.or(from_end) }
 }
 
@@ -126,41 +144,53 @@ fn crossing(g: &WallGeom, a: DVec2, b: DVec2, r: f64) -> Option<f64> {
     (v.abs() <= g.half + r && (0.0..=g.length).contains(&u)).then_some(u)
 }
 
-/// Draw the temporary dimensions from the opening's center at `offset` to
-/// both ends of the wall, beside its face on side `side` (1 left, -1
-/// right), with the typed values in place of the measures being typed.
+/// Draw the temporary dimensions from the edges of the opening, from `u0` to
+/// `u1` along the wall, to the ends of its face on side `side` (1 left, -1
+/// right), beside that face, with the typed values in place of the measures being typed.
 pub fn paint_dimensions(
     painter: &Painter,
-    xf: &crate::paint::Xf,
+    xf: &impl PlanScreen,
     g: &WallGeom,
-    offset: f64,
+    (u0, u1): (f64, f64),
     side: f64,
     typed: &TypedInput,
 ) {
-    let v = side * (g.half + 22.0 / xf.scale);
+    let scale = xf.ppm().max(1e-9);
+    let v = side * (g.half + 22.0 / scale);
     let thin = Stroke::new(1.0, TEMP_DIM);
+    let segment = |a: DVec2, b: DVec2, stroke: Stroke| {
+        if let Some((sa, sb)) = xf.line(a, b) {
+            painter.line_segment([sa, sb], stroke);
+        }
+    };
     // Witness lines from the face out past the dimension line.
-    for u in [0.0, offset, g.length] {
-        let from = g.world(u, side * (g.half + 3.0 / xf.scale));
-        let to = g.world(u, v + side * 5.0 / xf.scale);
-        painter.line_segment([xf.to_screen(from), xf.to_screen(to)], thin);
+    let (start, end) = face_ends(g, side);
+    for u in [start, u0, u1, end] {
+        let from = g.world(u, side * (g.half + 3.0 / scale));
+        let to = g.world(u, v + side * 5.0 / scale);
+        segment(from, to, thin);
     }
-    let fields =
-        [(0.0, offset, &typed.length, !typed.angle_active), (offset, g.length, &typed.angle, typed.angle_active)];
+    let fields = [(start, u0, &typed.length, !typed.angle_active), (u1, end, &typed.angle, typed.angle_active)];
     for (u0, u1, text, active) in fields {
         if u1 - u0 < 1e-6 {
             continue;
         }
-        let pts: Vec<egui::Pos2> = g.path(u0, u1, v).into_iter().map(|p| xf.to_screen(p)).collect();
-        painter.add(egui::Shape::line(pts, thin));
+        for w in g.path(u0, u1, v).windows(2) {
+            segment(w[0], w[1], thin);
+        }
         for u in [u0, u1] {
-            let tick = (g.tangent(u) + g.normal_at(u)).normalize_or_zero() * (5.0 / xf.scale);
+            let tick = (g.tangent(u) + g.normal_at(u)).normalize_or_zero() * (5.0 / scale);
             let q = g.world(u, v);
-            painter.line_segment([xf.to_screen(q - tick), xf.to_screen(q + tick)], Stroke::new(1.5, TEMP_DIM));
+            segment(q - tick, q + tick, Stroke::new(1.5, TEMP_DIM));
         }
         let mid = (u0 + u1) * 0.5;
-        let screen_dir = xf.to_screen(g.tangent(mid)) - xf.to_screen(DVec2::ZERO);
-        let pos = xf.to_screen(g.world(mid, v + side * 10.0 / xf.scale));
+        let at = g.world(mid, v);
+        let (Some(s0), Some(s1), Some(pos)) =
+            (xf.screen(at), xf.screen(at + g.tangent(mid)), xf.screen(g.world(mid, v + side * 10.0 / scale)))
+        else {
+            continue;
+        };
+        let screen_dir = s1 - s0;
         dim_text(painter, pos, value_text(u1 - u0, text), screen_dir.y.atan2(screen_dir.x), active);
     }
 }
@@ -172,7 +202,7 @@ fn value_text(measure: f64, typed: &str) -> String {
         (true, _) => format::length(measure),
         // Feet and inches carry their own marks.
         (false, true) => format!("{typed} \u{23ce}"),
-        (false, false) => format!("{typed} {} \u{23ce}", unit.symbol()),
+        (false, false) => format!("{typed} {} \u{23ce}", format::unit_symbol(unit.symbol())),
     }
 }
 
@@ -209,16 +239,44 @@ mod tests {
         let g = wall();
         let none = CadSnap::default();
         let p = place(&g, 1.0, (4.0, 0.0), &none, 0.05, &typed("1,5", "", false)).unwrap();
-        assert!((p.offset - 1.5).abs() < 1e-9 && !p.outside);
-        // From the end after Tab.
+        // The edge toward the start is 1.5 m from it, so the center is at 2 m.
+        assert!((p.offset - 2.0).abs() < 1e-9 && !p.outside);
+        // From the end to the other edge after Tab.
         let p = place(&g, 1.0, (1.0, 0.0), &none, 0.05, &typed("1,5", "2", true)).unwrap();
-        assert!((p.offset - 4.0).abs() < 1e-9);
+        assert!((p.offset - 3.5).abs() < 1e-9);
         // The other field when the active one is empty.
         let p = place(&g, 1.0, (1.0, 0.0), &none, 0.05, &typed("", "2", false)).unwrap();
-        assert!((p.offset - 4.0).abs() < 1e-9);
+        assert!((p.offset - 3.5).abs() < 1e-9);
         // Past the end of the wall.
-        let p = place(&g, 1.0, (1.0, 0.0), &none, 0.05, &typed("5,8", "", false)).unwrap();
+        let p = place(&g, 1.0, (1.0, 0.0), &none, 0.05, &typed("5,2", "", false)).unwrap();
         assert!(p.outside);
+    }
+
+    /// Issue #733: at a corner the typed distance runs from the face the
+    /// cursor is beside, not from the end of the centerline, which lies half
+    /// the other wall's thickness off both faces.
+    #[test]
+    fn typed_distances_at_a_corner_measure_from_the_face() {
+        let mut s = cc_engine::Session::default();
+        let along =
+            cc_engine::commands::create::WallCreate { start: [0.0, 0.0], end: [6.0, 0.0], ..Default::default() };
+        let up = cc_engine::commands::create::WallCreate { start: [0.0, 0.0], end: [0.0, 4.0], ..Default::default() };
+        s.run(along).unwrap();
+        s.run(up).unwrap();
+        let geom = s.geometry();
+        let g = geom.walls.values().find(|w| w.dir.x.abs() > 0.5).unwrap();
+        let other = geom.walls.values().find(|w| w.dir.y.abs() > 0.5).unwrap();
+        assert!(g.start_joined && other.half > 0.01, "{g:?}");
+        let none = CadSnap::default();
+        // Inside the corner (+y, the left face) the face starts at the other wall's inner face.
+        let p = place(g, 1.0, (4.0, 0.1), &none, 0.05, &typed("3", "", false)).unwrap();
+        assert!((p.offset - 0.5 - (other.half + 3.0)).abs() < 1e-9, "{p:?}");
+        // Outside it, at the other wall's outer face.
+        let p = place(g, 1.0, (4.0, -0.1), &none, 0.05, &typed("3", "", false)).unwrap();
+        assert!((p.offset - 0.5 - (3.0 - other.half)).abs() < 1e-9, "{p:?}");
+        // The free end has no join: the far field still measures to it.
+        let p = place(g, 1.0, (1.0, 0.1), &none, 0.05, &typed("", "2", true)).unwrap();
+        assert!((p.offset - 3.5).abs() < 1e-9, "{p:?}");
     }
 
     #[test]
@@ -239,7 +297,7 @@ mod tests {
         assert!(p.snapped.is_none());
         // A typed distance wins over snaps.
         let p = place(&g, 1.0, (2.03, 0.05), &f, 0.05, &typed("3", "", false)).unwrap();
-        assert!((p.offset - 3.0).abs() < 1e-9 && p.snapped.is_none());
+        assert!((p.offset - 3.5).abs() < 1e-9 && p.snapped.is_none());
     }
 
     #[test]

@@ -151,7 +151,8 @@ pub enum FramingSystem {
     None,
     /// Timber purlins carrying rafters, the rafters carrying battens.
     Timber,
-    /// Timber trusses carrying the purlins, rafters and battens of `Timber`.
+    /// Timber trusses carrying the purlins, rafters and battens of `Timber`
+    /// (those the framing has).
     TimberTrusses,
     /// Steel purlins carrying sheets or panels directly.
     Steel,
@@ -226,6 +227,31 @@ pub struct RoofFraming {
     pub truss: MemberSize,
     #[serde(default = "default_truss_spacing")]
     pub truss_spacing: f64,
+    /// Trusses bear on the roof's outline, where its walls or beams are: the
+    /// tie ends there, the top chords run on to the eaves, and the last
+    /// trusses stand over the gable walls. Otherwise they reach the roof's edges.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub truss_on_walls: bool,
+    /// Which members timber framing has (#809): without purlins or rafters,
+    /// what lies on them rests straight on what is under.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub purlins: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub rafters: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub battens: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 /// Trusses of 6 x 16 cm members.
@@ -259,6 +285,10 @@ impl RoofFraming {
             batten: MemberSize::new(0.015, 0.05),
             truss: default_truss(),
             truss_spacing: default_truss_spacing(),
+            truss_on_walls: false,
+            purlins: true,
+            rafters: true,
+            battens: true,
         }
     }
 

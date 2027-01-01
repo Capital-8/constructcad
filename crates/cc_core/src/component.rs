@@ -20,6 +20,7 @@
 //! other pieces; see [`crate::component_script`].
 
 use crate::MepData;
+use crate::component_array::{PieceArray, Placement};
 use crate::expr::{self, ExprError};
 pub use crate::profile::{ProfilePoint, SketchPlane};
 use glam::{DVec2, DVec3};
@@ -44,6 +45,10 @@ pub enum ComponentKind {
     /// Niches: with a [`HostOpening`] that has a `depth`, their types are of
     /// the niche category and recess one face of their wall (see [`crate::openings`]).
     Niche,
+    /// Wall openings: with a [`HostOpening`], their types are of the wall
+    /// opening category and open their wall through with nothing in the
+    /// hole (see [`crate::openings::wall_opening_def`]).
+    WallOpening,
     /// A sheet layout (border, title block): 2D pieces in paper millimeters, see [`crate::title_block`].
     TitleBlock,
     /// A detail component: 2D pieces in meters placed in one view, see [`crate::detail_component`].
@@ -51,7 +56,7 @@ pub enum ComponentKind {
 }
 
 impl ComponentKind {
-    pub const ALL: [ComponentKind; 11] = [
+    pub const ALL: [ComponentKind; 12] = [
         ComponentKind::Furniture,
         ComponentKind::Casework,
         ComponentKind::Plumbing,
@@ -61,6 +66,7 @@ impl ComponentKind {
         ComponentKind::Door,
         ComponentKind::Window,
         ComponentKind::Niche,
+        ComponentKind::WallOpening,
         ComponentKind::TitleBlock,
         ComponentKind::Detail,
     ];
@@ -76,6 +82,7 @@ impl ComponentKind {
             ComponentKind::Door => "comp-kind-door",
             ComponentKind::Window => "comp-kind-window",
             ComponentKind::Niche => "comp-kind-niche",
+            ComponentKind::WallOpening => "comp-kind-wall-opening",
             ComponentKind::TitleBlock => "comp-kind-title-block",
             ComponentKind::Detail => "comp-kind-detail",
         }
@@ -178,6 +185,20 @@ pub struct ComponentParam {
     /// Declared by a script piece: kept in step with it, not renamed by hand.
     #[serde(default, skip_serializing_if = "is_false")]
     pub from_script: bool,
+    /// The heading the parameter is listed under among a placed
+    /// component's options (empty: with the ungrouped ones).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    /// Left out of a placed component's options: a value the component
+    /// computes with, set in its editor or by its actions.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    /// The least and the most a numeric parameter takes (in its unit); with
+    /// both, the options show a slider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
 }
 
 impl ComponentParam {
@@ -189,6 +210,23 @@ impl ComponentParam {
     /// The label shown: the label, or the name.
     pub fn display(&self) -> &str {
         if self.label.is_empty() { &self.name } else { &self.label }
+    }
+
+    /// The range a numeric value must lie in, when the parameter has one
+    /// (`min` and `max` that are numbers, in order).
+    pub fn range(&self) -> (Option<f64>, Option<f64>) {
+        let ok = |v: Option<f64>| v.filter(|v| v.is_finite());
+        match (ok(self.min), ok(self.max)) {
+            (Some(lo), Some(hi)) if lo > hi => (None, None),
+            range => range,
+        }
+    }
+
+    /// `value` brought into the parameter's range.
+    pub fn clamped(&self, value: f64) -> f64 {
+        let (lo, hi) = self.range();
+        let value = lo.map_or(value, |lo| value.max(lo));
+        hi.map_or(value, |hi| value.min(hi))
     }
 
     /// Whether `text` is a value this parameter can take (a choice's key).
@@ -230,6 +268,8 @@ pub enum ComponentShape {
     /// [`crate::component_script`]); they take this piece's material and
     /// flags where they set none.
     Script { source: String },
+    /// Another component set in this one (see [`crate::component_nested`]).
+    Nested(Box<crate::component_nested::NestedComponent>),
 }
 
 impl ComponentShape {
@@ -275,6 +315,7 @@ impl ComponentShape {
                 out.push(("depth", depth));
                 out
             }
+            ComponentShape::Nested(n) => n.expressions(),
             ComponentShape::Mesh { .. } | ComponentShape::Script { .. } => Vec::new(),
         }
     }
@@ -312,6 +353,7 @@ impl ComponentShape {
                 out.extend([offset, depth]);
                 out
             }
+            ComponentShape::Nested(n) => n.expressions_mut(),
             ComponentShape::Mesh { .. } | ComponentShape::Script { .. } => Vec::new(),
         }
     }
@@ -356,6 +398,121 @@ pub struct ComponentItem {
     /// The detail levels of the views that show the piece (all by default).
     #[serde(default, skip_serializing_if = "DetailLevels::is_all")]
     pub detail: DetailLevels,
+    /// A condition (an expression over the parameters): the piece is part
+    /// of the component only while it is not zero. Empty: always. This is
+    /// how a component shows one state or another (a leaf open or closed).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub visible: String,
+    /// The piece repeated along a line or about an axis (see [`crate::component_array`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub array: Option<Box<PieceArray>>,
+}
+
+impl ComponentItem {
+    /// Whether the piece is part of the component with the values `lookup`
+    /// gives (see [`Self::visible`]).
+    pub fn shown(&self, lookup: &dyn Fn(&str) -> Option<f64>) -> Result<bool, PartError> {
+        if self.visible.trim().is_empty() {
+            return Ok(true);
+        }
+        match expr::eval(&self.visible, lookup) {
+            Ok(v) => Ok(v != 0.0 && !v.is_nan()),
+            Err(error) => Err(PartError::Expr { field: "visible", error }),
+        }
+    }
+}
+
+/// Most actions a component has, values an action cycles through, and
+/// characters of an action's name or label.
+pub const MAX_ACTIONS: usize = 32;
+pub const MAX_ACTION_VALUES: usize = 64;
+pub const MAX_ACTION_TEXT: usize = 64;
+
+/// What a click on a placed component does (the Interact tool): it gives
+/// one of the component's instance parameters its next value, so the
+/// component changes state without its properties being edited: a door
+/// swings open and shut, a drawer slides out, a blind steps through its
+/// angles. A boolean parameter flips, a choice takes its next choice, and a
+/// numeric one the next of `values` (back to the first after the last).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ComponentAction {
+    /// Name, unique in the component.
+    pub name: String,
+    /// Shown instead of the name when set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// The instance parameter the action changes.
+    pub param: String,
+    /// The values a numeric parameter steps through, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<f64>,
+}
+
+/// The value an action gives its parameter.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ActionValue {
+    Number(f64),
+    Text(String),
+}
+
+impl ComponentAction {
+    /// The label shown: the label, or the name.
+    pub fn display(&self) -> &str {
+        if self.label.is_empty() { &self.name } else { &self.label }
+    }
+
+    /// Why the action cannot work on `def`, if it cannot.
+    pub fn problem(&self, def: &ComponentDef) -> Option<String> {
+        let Some(param) = def.param(&self.param) else {
+            return Some(format!("action '{}': no parameter '{}'", self.name, self.param));
+        };
+        if !param.instance {
+            return Some(format!("action '{}': '{}' is not an instance parameter", self.name, self.param));
+        }
+        if self.values.len() > MAX_ACTION_VALUES || self.values.iter().any(|v| !v.is_finite()) {
+            return Some(format!("action '{}': its values must be numbers, {MAX_ACTION_VALUES} at most", self.name));
+        }
+        match param.kind {
+            ParamKind::Boolean => None,
+            ParamKind::Choice if param.choices.len() >= 2 => None,
+            ParamKind::Choice => Some(format!("action '{}': '{}' has fewer than two choices", self.name, self.param)),
+            ParamKind::Length | ParamKind::Angle | ParamKind::Number if self.values.len() >= 2 => None,
+            ParamKind::Length | ParamKind::Angle | ParamKind::Number => {
+                Some(format!("action '{}': give two or more values for '{}' to step through", self.name, self.param))
+            }
+            ParamKind::Text | ParamKind::Material => {
+                Some(format!("action '{}': a text or material parameter has no next value", self.name))
+            }
+        }
+    }
+
+    /// The parameter's value after the action, from its value now (`number`
+    /// for numeric and boolean parameters, `text` a choice's key). `None`
+    /// when the action cannot work (see [`Self::problem`]).
+    pub fn next(&self, def: &ComponentDef, number: f64, text: &str) -> Option<ActionValue> {
+        let param = def.param(&self.param)?;
+        match param.kind {
+            ParamKind::Boolean => Some(ActionValue::Number(if number != 0.0 { 0.0 } else { 1.0 })),
+            ParamKind::Choice => {
+                let at = param.choices.iter().position(|c| c.key == text);
+                let next = at.map_or(0, |i| (i + 1) % param.choices.len().max(1));
+                param.choices.get(next).map(|c| ActionValue::Text(c.key.clone()))
+            }
+            ParamKind::Length | ParamKind::Angle | ParamKind::Number => {
+                // From the value it is at (the nearest of them) to the one after it.
+                let nearest = self
+                    .values
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, v)| v.is_finite())
+                    .min_by(|a, b| (a.1 - number).abs().total_cmp(&(b.1 - number).abs()))?
+                    .0;
+                let next = self.values.get((nearest + 1) % self.values.len())?;
+                next.is_finite().then(|| ActionValue::Number(param.clamped(*next)))
+            }
+            ParamKind::Text | ParamKind::Material => None,
+        }
+    }
 }
 
 /// The detail levels of the views a piece shows in.
@@ -515,6 +672,10 @@ pub struct HostOpening {
     /// symbol (a door's swing, a window's sash lines).
     #[serde(default, skip_serializing_if = "is_false")]
     pub own_symbol: bool,
+    /// With `own_symbol`: plans also draw the arc each leaf of the
+    /// `door_operation` (or panel of a window's `operation`) swings.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub own_swing: bool,
     /// How a window's panels open (doors ignore it): the plan symbol and
     /// the IFC panel properties.
     #[serde(default, skip_serializing_if = "WindowOperation::is_fixed")]
@@ -815,6 +976,9 @@ pub struct ComponentDef {
     /// Planes kept halfway between two others (EQ).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub equals: Vec<crate::component_ref::RefEqual>,
+    /// What clicks on a placed component do (see [`ComponentAction`]); the first is the default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<ComponentAction>,
     /// Points elements move with grips, declared by script pieces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hotspots: Vec<crate::component_script::Hotspot>,
@@ -822,6 +986,9 @@ pub struct ComponentDef {
     /// detail component (see [`crate::detail_component`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sheet: Vec<crate::title_block::SheetItem>,
+    /// What it is made to be placed on (see [`crate::component_host`]).
+    #[serde(default, skip_serializing_if = "crate::ComponentHosting::is_free")]
+    pub host: crate::ComponentHosting,
 }
 
 /// An IFC entity class with its predefined and object types.
@@ -877,6 +1044,8 @@ pub enum PartError {
     Degenerate,
     /// A script piece failed (its last pieces that worked may still be shown).
     Script(String),
+    /// More pieces, or components inside components, than a component may have.
+    TooMany,
 }
 
 impl std::fmt::Display for PartError {
@@ -885,6 +1054,12 @@ impl std::fmt::Display for PartError {
             PartError::Expr { field, error } => write!(f, "{field}: {error}"),
             PartError::Degenerate => write!(f, "zero or negative size"),
             PartError::Script(message) => write!(f, "script: {message}"),
+            PartError::TooMany => write!(
+                f,
+                "too many pieces (at most {} in all, and {} levels of components inside components)",
+                crate::component_nested::MAX_PARTS,
+                crate::component_nested::MAX_NESTING
+            ),
         }
     }
 }
@@ -942,6 +1117,7 @@ impl ComponentDef {
     /// Whether any piece is a script.
     pub fn has_script(&self) -> bool {
         self.items.iter().any(|i| matches!(i.shape, ComponentShape::Script { .. }))
+            || self.nested().any(|n| n.def.has_script())
     }
 
     /// Width and height of the opening a door or window cuts (`None` for
@@ -1003,6 +1179,7 @@ impl ComponentDef {
             (ComponentKind::Door, Some(_)) => crate::Category::Door,
             (ComponentKind::Window, Some(_)) => crate::Category::Window,
             (ComponentKind::Niche, Some(_)) => crate::Category::Niche,
+            (ComponentKind::WallOpening, Some(_)) => crate::Category::WallOpening,
             _ => crate::Category::Component,
         }
     }
@@ -1033,13 +1210,48 @@ impl ComponentDef {
         let mut errors = Vec::new();
         let mut input = None;
         for (i, item) in self.items.iter().enumerate() {
+            // A piece whose condition does not hold is not part of the component.
+            match item.shown(&lookup) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    errors.push((i, e));
+                    continue;
+                }
+            }
+            // Where its copies stand: itself alone without an array.
+            let copies = match item.array.as_ref().map(|a| a.placements(&lookup)).transpose() {
+                Ok(at) => at.unwrap_or_else(|| vec![Placement::HERE]),
+                Err(e) => {
+                    errors.push((i, e));
+                    continue;
+                }
+            };
+            if parts.len() > crate::component_nested::MAX_PARTS {
+                errors.push((i, PartError::TooMany));
+                break;
+            }
+            if let ComponentShape::Nested(nested) = &item.shape {
+                match nested.parts((i, item), &lookup, ctx) {
+                    Ok((inner, error)) => {
+                        errors.extend(error.map(|e| (i, e)));
+                        if parts.len() + inner.len().saturating_mul(copies.len()) > crate::component_nested::MAX_PARTS {
+                            errors.push((i, PartError::TooMany));
+                            continue;
+                        }
+                        inner.into_iter().for_each(|p| repeat(&mut parts, p, &copies));
+                    }
+                    Err(e) => errors.push((i, e)),
+                }
+                continue;
+            }
             if let ComponentShape::Script { source } = &item.shape {
                 let input = input.get_or_insert_with(|| crate::component_script::ScriptInput {
                     numbers: scope.values.clone(),
                     texts: self.texts(ctx.texts),
                     hotspots: self.hotspot_positions(ctx.hotspots),
                 });
-                let owner = crate::component_script::ScriptOwner { piece: i, ..ctx.owner };
+                let owner = crate::component_script::ScriptOwner { piece: ctx.piece(i), ..ctx.owner };
                 let result = ctx.scripts.eval(source, input, owner);
                 if let Some(error) = result.error {
                     errors.push((i, PartError::Script(error)));
@@ -1047,14 +1259,14 @@ impl ComponentDef {
                 for sub in result.items.iter().flat_map(|items| items.iter()) {
                     let sub = merged_item(item, sub);
                     match resolve_item(&sub, &|_: &str| None) {
-                        Ok(r) => parts.push(part(i, &sub, r)),
+                        Ok(r) => repeat(&mut parts, part(i, &sub, r), &copies),
                         Err(e) => errors.push((i, e)),
                     }
                 }
                 continue;
             }
             match resolve_item(item, &lookup) {
-                Ok(r) => parts.push(part(i, item, r)),
+                Ok(r) => repeat(&mut parts, part(i, item, r), &copies),
                 Err(e) => errors.push((i, e)),
             }
         }
@@ -1114,6 +1326,15 @@ impl ComponentDef {
             for e in item.shape.expressions_mut() {
                 *e = replace_name(e, old, new);
             }
+            item.visible = replace_name(&item.visible, old, new);
+            if let Some(array) = &mut item.array {
+                array.rename(old, new);
+            }
+        }
+        for action in &mut self.actions {
+            if action.param == old {
+                action.param = new.to_string();
+            }
         }
         if let Some(o) = &mut self.opening {
             for e in o.expressions_mut() {
@@ -1149,6 +1370,16 @@ pub struct ResolveCtx<'a> {
     pub scripts: &'a dyn crate::component_script::ScriptEval,
     /// Whose pieces these are (for the last script result that worked).
     pub owner: crate::component_script::ScriptOwner,
+    /// How many components hold the one resolved (0: it is placed itself).
+    pub depth: usize,
+}
+
+impl ResolveCtx<'_> {
+    /// The number piece `index` goes by in the scripts' owner: its index,
+    /// after that of the piece holding this component when one does.
+    pub(crate) fn piece(&self, index: usize) -> usize {
+        self.owner.piece.saturating_mul(1024).saturating_add(index)
+    }
 }
 
 static EMPTY_NUMBERS: BTreeMap<String, f64> = BTreeMap::new();
@@ -1164,6 +1395,7 @@ impl Default for ResolveCtx<'_> {
             extra: &[],
             scripts: &crate::component_script::NoScripts,
             owner: Default::default(),
+            depth: 0,
         }
     }
 }
@@ -1177,6 +1409,7 @@ fn resolve_item(item: &ComponentItem, lookup: &dyn Fn(&str) -> Option<f64>) -> R
         | ComponentShape::Sweep { .. }
         | ComponentShape::Blend { .. } => resolve_profile(&item.shape, lookup),
         ComponentShape::Script { .. } => Err(PartError::Script("a script cannot return a script piece".into())),
+        ComponentShape::Nested(_) => Err(PartError::Degenerate),
         shape => resolve_shape(shape, lookup).map(|(footprint, z0, z1)| (footprint, z0, z1, Vec::new())),
     }
 }
@@ -1197,6 +1430,15 @@ fn part(item_index: usize, item: &ComponentItem, (footprint, z0, z1, faces): Res
     }
 }
 
+/// Adds `piece` to `parts` at each of `copies`.
+fn repeat(parts: &mut Vec<ComponentPart>, piece: ComponentPart, copies: &[Placement]) {
+    if copies == [Placement::HERE] {
+        parts.push(piece);
+        return;
+    }
+    parts.extend(copies.iter().map(|at| at.part(&piece)));
+}
+
 /// A piece a script returned, with the script piece's material and flags
 /// where it sets none.
 fn merged_item(script: &ComponentItem, sub: &ComponentItem) -> ComponentItem {
@@ -1208,6 +1450,8 @@ fn merged_item(script: &ComponentItem, sub: &ComponentItem) -> ComponentItem {
         void: sub.void || script.void,
         plan_only: sub.plan_only || script.plan_only,
         detail: if sub.detail.is_all() { script.detail } else { sub.detail },
+        visible: String::new(),
+        array: None,
     }
 }
 
@@ -1382,7 +1626,8 @@ fn resolve_shape(
         | ComponentShape::Revolution { .. }
         | ComponentShape::Sweep { .. }
         | ComponentShape::Blend { .. }
-        | ComponentShape::Script { .. } => Err(PartError::Degenerate),
+        | ComponentShape::Script { .. }
+        | ComponentShape::Nested(_) => Err(PartError::Degenerate),
     }
 }
 
@@ -1418,6 +1663,8 @@ pub fn library(n: &dyn Fn(&str) -> String) -> Vec<(String, String, ComponentDef)
             void: false,
             plan_only: false,
             detail: Default::default(),
+            visible: String::new(),
+            array: None,
         }
     };
     let s = |v: &str| v.to_string();
@@ -1639,6 +1886,8 @@ pub fn library(n: &dyn Fn(&str) -> String) -> Vec<(String, String, ComponentDef)
                 void: false,
                 plan_only: false,
                 detail: Default::default(),
+                visible: String::new(),
+                array: None,
             },
             bx(
                 &n("tpl-part-tank"),
@@ -1701,6 +1950,8 @@ pub fn library(n: &dyn Fn(&str) -> String) -> Vec<(String, String, ComponentDef)
                 void: false,
                 plan_only: false,
                 detail: Default::default(),
+                visible: String::new(),
+                array: None,
             },
         ],
         ..Default::default()
@@ -1759,6 +2010,8 @@ pub fn mep_library(n: &dyn Fn(&str) -> String) -> Vec<(String, String, Component
         void: false,
         plan_only: false,
         detail: Default::default(),
+        visible: String::new(),
+        array: None,
     };
     // A box W x D x H with its back on the X axis, standing out towards -Y.
     let wall_box = |z: &str| ComponentShape::Box {
@@ -1915,6 +2168,8 @@ pub fn device_library(device: crate::DeviceKind, n: &dyn Fn(&str) -> String) -> 
         void: false,
         plan_only: false,
         detail: Default::default(),
+        visible: String::new(),
+        array: None,
     };
     let cylinder = |z: String, radius: &str, height: String| ComponentShape::Cylinder {
         x: "0".into(),
@@ -2077,6 +2332,8 @@ mod tests {
             void: false,
             plan_only: false,
             detail: Default::default(),
+            visible: String::new(),
+            array: None,
         };
         let def = ComponentDef { items: vec![item.clone()], ..Default::default() };
         let (parts, errors) = def.resolve(&BTreeMap::new());

@@ -1,6 +1,7 @@
 use crate::drawing_index::DrawingIndex;
-use cc_core::ElementId;
+use cc_core::{ElementId, TextFont};
 use glam::DVec2;
+use std::sync::Arc;
 
 /// Graphic weight of a line, resolved to pen widths by the renderer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -126,6 +127,9 @@ pub enum Prim {
         element: Option<ElementId>,
         /// A cut region (plans, sections), not a surface seen beyond the cut.
         cut: bool,
+        /// The function of the cut wall layer it fills: its subcategory in
+        /// the view's graphics (`None`: no layer).
+        layer: Option<cc_core::LayerFunction>,
     },
     /// Text placed by `anchor` at `pos`, rotated by `angle` radians
     /// (counter-clockwise); `size` is paper height in millimeters.
@@ -140,6 +144,8 @@ pub enum Prim {
         /// The text's own color (`None`: the annotation ink, or what the
         /// view's graphics give its element).
         color: Option<[u8; 3]>,
+        /// The font its type chose (`None`: the default one).
+        font: Option<Arc<TextFont>>,
     },
     /// A picture filling the parallelogram from `origin` (its bottom-left
     /// corner) along `u` (its width) and `v` (its height).
@@ -162,10 +168,14 @@ impl Prim {
             Prim::Line { a, b, style, element, pen } => {
                 Prim::Line { a: f(*a), b: f(*b), style: *style, element: *element, pen: *pen }
             }
-            Prim::Fill { pts, color, element, cut } => {
-                Prim::Fill { pts: pts.iter().map(|p| f(*p)).collect(), color: *color, element: *element, cut: *cut }
-            }
-            Prim::Text { pos, text, size, anchor, angle, element, color } => Prim::Text {
+            Prim::Fill { pts, color, element, cut, layer } => Prim::Fill {
+                pts: pts.iter().map(|p| f(*p)).collect(),
+                color: *color,
+                element: *element,
+                cut: *cut,
+                layer: *layer,
+            },
+            Prim::Text { pos, text, size, anchor, angle, element, color, font } => Prim::Text {
                 pos: f(*pos),
                 text: text.clone(),
                 size: *size,
@@ -173,6 +183,7 @@ impl Prim {
                 angle: *angle,
                 element: *element,
                 color: *color,
+                font: font.clone(),
             },
             Prim::Image { origin, u, v, image, element, faded } => {
                 let o = f(*origin);
@@ -217,8 +228,17 @@ pub struct Drawing2D {
     /// Elements drawn as background (imported CAD drawings): picked only
     /// where nothing else is.
     pub background: std::collections::BTreeSet<ElementId>,
+    /// Datum elements (grids, levels): their lines are picked after any
+    /// model line within reach, however near (see [`Self::hits_at`]).
+    pub datum: std::collections::BTreeSet<ElementId>,
+    /// Elements whose outline often lies on another's (floors, ceilings,
+    /// roofs, foundations, terrain, pads): among lines as near, picked last.
+    pub yielding: std::collections::BTreeSet<ElementId>,
     /// Tags that can be dragged: where each is and how far it was moved.
     pub tags: Vec<TagHandle>,
+    /// Labels of fittings in services plans that can be dragged, by key
+    /// ([`cc_core::tag::fitting_key`]).
+    pub fitting_tags: Vec<FittingTagHandle>,
     /// How many of the first `prims` are the plans of other levels drawn
     /// under a plan ([`cc_core::Underlay`]): halftone, with no element, not
     /// picked or snapped to.
@@ -233,14 +253,52 @@ pub struct Drawing2D {
     pub callouts: Vec<crate::callout::CalloutHandle>,
     /// The markers of elevations in a plan: picked and moved there.
     pub marks: Vec<MarkHandle>,
+    /// The room colors legend of a plan, its corners (lowest and highest):
+    /// picked and moved there.
+    pub room_legend: Option<(DVec2, DVec2)>,
+    /// The legend of an area plan, its corners like `room_legend`'s: picked,
+    /// moved and hidden there.
+    pub area_legend: Option<(DVec2, DVec2)>,
     /// The bubbles of grids: picked and moved in the view.
     pub bubbles: Vec<BubbleHandle>,
+    /// The arrows of interior elevation markers in a plan: a double click
+    /// opens the arrow's view.
+    pub interior_arrows: Vec<InteriorArrow>,
     /// The levels of an elevation or a section: picked, and their heads
     /// moved, in the view.
     pub levels: Vec<LevelHandle>,
+    /// The crop region the view was cut to (its own, or an interior
+    /// elevation's automatic one): shown and resized in the view.
+    pub crop: Option<cc_core::CropBox>,
+    /// Areas with nothing drawn in them that pick an element: the holes of
+    /// wall openings, which have no lines of their own where a plan cuts
+    /// through them or in elevations (issue #627). Picked after the lines,
+    /// before the fills.
+    pub pick_areas: Vec<(Vec<DVec2>, ElementId)>,
+    /// Some of the sun's shadows the view should draw were left out: a
+    /// limit of the work they take was passed ([`crate::shadow`], issue
+    /// #731). The view says so.
+    pub shadows_left_out: bool,
     /// Lookups over `prims`, built the first time they are needed (see
     /// [`DrawingIndex`]); a copy of the drawing starts without them.
     pub index: DrawingIndex,
+}
+
+/// An arrow of an interior elevation marker, as drawn: picked within
+/// `radius` of `center`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InteriorArrow {
+    pub view: cc_core::ViewId,
+    pub center: DVec2,
+    pub radius: f64,
+}
+
+/// The label of a fitting, as drawn: its key in the view's
+/// `fitting_placements` and its box (`tag.element` is the fitting's first run).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FittingTagHandle {
+    pub key: String,
+    pub tag: TagHandle,
 }
 
 /// A section's mark in a plan, as drawn (meters on the plan).
@@ -357,6 +415,8 @@ pub struct LevelHeadHandle {
     pub half: DVec2,
     /// How far the head is moved up from the line, meters in the view.
     pub elbow: f64,
+    /// Where its elbow's kink reaches the head's height, when it has one.
+    pub kink: Option<DVec2>,
 }
 
 impl LevelHeadHandle {
@@ -382,10 +442,17 @@ impl Drawing2D {
     /// The lines of the view itself that tools snap to by their ends: its
     /// linework without the pattern lines of hatches, which are not geometry.
     pub fn snap_lines(&self) -> Vec<(DVec2, DVec2)> {
+        self.snap_lines_where(&|_, _| true)
+    }
+
+    /// [`Self::snap_lines`] of the lines `keep` accepts, by their style and element.
+    pub fn snap_lines_where(&self, keep: &dyn Fn(LineStyle, Option<ElementId>) -> bool) -> Vec<(DVec2, DVec2)> {
         self.own_prims()
             .iter()
             .filter_map(|p| match p {
-                Prim::Line { a, b, style, .. } if *style != LineStyle::Hatch => Some((*a, *b)),
+                Prim::Line { a, b, style, element, .. } if *style != LineStyle::Hatch && keep(*style, *element) => {
+                    Some((*a, *b))
+                }
                 _ => None,
             })
             .collect()
@@ -412,9 +479,19 @@ impl Drawing2D {
         self.callouts.iter().rev().find(|c| c.hits(p, tol))
     }
 
+    /// The view of the interior elevation arrow at `p` (within `tol`), if any.
+    pub fn interior_arrow_at(&self, p: DVec2, tol: f64) -> Option<cc_core::ViewId> {
+        self.interior_arrows.iter().rev().find(|a| a.center.distance(p) <= a.radius + tol).map(|a| a.view)
+    }
+
     /// The tag at `p` (the last drawn on top), if any.
     pub fn tag_at(&self, p: DVec2) -> Option<TagHandle> {
         self.tags.iter().rev().find(|t| t.contains(p)).copied()
+    }
+
+    /// The fitting label at `p` (the last drawn on top), if any.
+    pub fn fitting_tag_at(&self, p: DVec2) -> Option<FittingTagHandle> {
+        self.fitting_tags.iter().rev().find(|t| t.tag.contains(p)).cloned()
     }
 
     /// The elevation marker at `p` (the last drawn on top), if any.
@@ -480,14 +557,14 @@ impl Drawing2D {
 
     pub fn fill(&mut self, pts: Vec<DVec2>, color: [u8; 4], element: Option<ElementId>) {
         if pts.len() >= 3 {
-            self.prims.push(Prim::Fill { pts, color, element, cut: false });
+            self.prims.push(Prim::Fill { pts, color, element, cut: false, layer: None });
         }
     }
 
     /// A fill of a cut region.
     pub fn cut_fill(&mut self, pts: Vec<DVec2>, color: [u8; 4], element: Option<ElementId>) {
         if pts.len() >= 3 {
-            self.prims.push(Prim::Fill { pts, color, element, cut: true });
+            self.prims.push(Prim::Fill { pts, color, element, cut: true, layer: None });
         }
     }
 
@@ -496,7 +573,7 @@ impl Drawing2D {
     }
 
     pub fn text_at(&mut self, pos: DVec2, text: impl Into<String>, size: f64, anchor: Anchor, angle: f64) {
-        self.prims.push(Prim::Text { pos, text: text.into(), size, anchor, angle, element: None, color: None });
+        self.tag_text(pos, text, size, anchor, angle, None);
     }
 
     /// Text that annotates `element` (a tag, a dimension value…).
@@ -509,20 +586,22 @@ impl Drawing2D {
         angle: f64,
         element: Option<ElementId>,
     ) {
-        self.prims.push(Prim::Text { pos, text: text.into(), size, anchor, angle, element, color: None });
+        self.styled_text(pos, text, size, (anchor, angle), element, (None, &TextFont::default()));
     }
 
-    /// [`Self::tag_text`] in its own `color` (`None`: the annotation ink).
-    pub fn colored_text(
+    /// [`Self::tag_text`] in its own `color` (`None`: the annotation ink)
+    /// and font.
+    pub fn styled_text(
         &mut self,
         pos: DVec2,
         text: impl Into<String>,
         size: f64,
         (anchor, angle): (Anchor, f64),
         element: Option<ElementId>,
-        color: Option<[u8; 3]>,
+        (color, font): (Option<[u8; 3]>, &TextFont),
     ) {
-        self.prims.push(Prim::Text { pos, text: text.into(), size, anchor, angle, element, color });
+        let font = (!font.is_default()).then(|| Arc::new(font.clone()));
+        self.prims.push(Prim::Text { pos, text: text.into(), size, anchor, angle, element, color, font });
     }
 
     /// Circular arc approximated with line segments.
@@ -593,8 +672,8 @@ impl Drawing2D {
     }
 
     /// The extents to fit the view to: [`bounds`](Self::bounds), or only the
-    /// elements' geometry, elevation markers and the overlay with
-    /// `fit_elements` (all of it when there is no element geometry).
+    /// elements' geometry and the overlay with `fit_elements` (all of it
+    /// when there is none).
     pub fn fit_bounds(&self) -> Option<(DVec2, DVec2)> {
         if !self.fit_elements {
             return self.bounds();
@@ -608,12 +687,7 @@ impl Drawing2D {
             Prim::Image { origin, u, v, .. } => Prim::image_corners(*origin, *u, *v).to_vec(),
         });
         match it.next() {
-            Some(first) => {
-                let bounds = it.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)));
-                Some(self.marks.iter().fold(bounds, |(lo, hi), mark| {
-                    (lo.min(mark.center - mark.half * 2.0), hi.max(mark.center + mark.half * 2.0))
-                }))
-            }
+            Some(first) => Some(it.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p)))),
             None => self.bounds(),
         }
     }
@@ -626,7 +700,9 @@ impl Drawing2D {
     }
 
     /// Every element under `p` within `tol`, in pick order and without
-    /// repeats: the lines by distance (the nearest first), then the fills and
+    /// repeats: the lines of the model before those of [`Self::datum`]
+    /// elements, each by distance (the nearest first; among lines within a
+    /// quarter of `tol` of each other, [`Self::yielding`] ones last), then the fills and
     /// pictures topmost first, then background elements (imported drawings)
     /// the same way. The first is what [`Self::hit_test`] picks; Tab steps
     /// through the others. At most [`MAX_HITS`].
@@ -649,6 +725,24 @@ impl Drawing2D {
                 }
             }
         }
+        out
+    }
+
+    /// The elements whose lines reach around `p` on all sides (within `tol`),
+    /// though none may pass near it: what `p` may be in the middle of.
+    /// Background elements are left out.
+    pub fn around(&self, p: DVec2, tol: f64) -> Vec<ElementId> {
+        let mut boxes: std::collections::HashMap<ElementId, (DVec2, DVec2)> = Default::default();
+        for prim in &self.prims {
+            let Prim::Line { a, b, element: Some(id), .. } = prim else { continue };
+            let (lo, hi) = (a.min(*b), a.max(*b));
+            boxes.entry(*id).and_modify(|x| *x = (x.0.min(lo), x.1.max(hi))).or_insert((lo, hi));
+        }
+        let t = DVec2::splat(tol);
+        let within = |(lo, hi): &(DVec2, DVec2)| p.cmpge(*lo - t).all() && p.cmple(*hi + t).all();
+        let mut out: Vec<ElementId> =
+            boxes.iter().filter(|(id, b)| within(b) && !self.background.contains(id)).map(|(id, _)| *id).collect();
+        out.sort_unstable();
         out
     }
 
@@ -682,11 +776,22 @@ impl Drawing2D {
     /// background elements (imported drawings), pattern lines, faded
     /// linework and annotations are left out.
     pub fn lines_near(&self, p: DVec2, tol: f64) -> Vec<(DVec2, DVec2, ElementId)> {
+        self.lines_near_where(p, tol, &|_, _| true)
+    }
+
+    /// [`Self::lines_near`] of the lines `keep` accepts, by their style and element.
+    pub fn lines_near_where(
+        &self,
+        p: DVec2,
+        tol: f64,
+        keep: &dyn Fn(LineStyle, ElementId) -> bool,
+    ) -> Vec<(DVec2, DVec2, ElementId)> {
         let near = |i: usize, prim: &Prim| match prim {
             Prim::Line { a, b, style, element: Some(id), .. }
                 if i >= self.underlay
                     && !matches!(style, LineStyle::Hatch | LineStyle::Faint | LineStyle::Annotation)
                     && !self.background.contains(id)
+                    && keep(*style, *id)
                     && cc_geom::polygon::closest_on_segment(*a, *b, p).0.distance(p) <= tol =>
             {
                 Some((*a, *b, *id))
@@ -779,11 +884,26 @@ impl Drawing2D {
                 }
             }
         }
+        // Model lines before datum ones; then by distance in steps of a quarter of
+        // `tol`, an outline lying on another's (a floor's under a wall's) after it.
         // A stable sort: among lines as near, the first drawn comes first.
-        lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let step = (tol * 0.25).max(f64::EPSILON);
+        let key = |(d, id): &(f64, ElementId)| {
+            let near = if d.is_finite() { (d / step).floor() as i64 } else { i64::MAX };
+            (self.datum.contains(id), near, self.yielding.contains(id))
+        };
+        lines.sort_by(|a, b| key(a).cmp(&key(b)).then(a.0.total_cmp(&b.0)));
         for (_, id) in lines {
             if add(id, out) {
                 return;
+            }
+        }
+        // The holes of wall openings, over what is seen through them.
+        if !background {
+            for (pts, id) in &self.pick_areas {
+                if cc_geom::polygon::contains(pts, p) && add(*id, out) {
+                    return;
+                }
             }
         }
         for prim in prims.rev() {
@@ -848,6 +968,14 @@ impl Drawing2D {
             s.0 |= reaches;
             s.1 &= within;
         }
+        for (pts, id) in &self.pick_areas {
+            let edges = pts.iter().zip(pts.iter().cycle().skip(1));
+            let crosses = edges.take(pts.len()).any(|(a, b)| segment_meets_rect(*a, *b, lo, hi));
+            let reaches = crosses || (pts.len() >= 3 && contains(pts, center)) || pts.iter().any(inside);
+            let s = state.entry(*id).or_insert((false, true));
+            s.0 |= reaches;
+            s.1 &= !pts.is_empty() && pts.iter().all(inside);
+        }
         state
             .into_iter()
             .filter(|(id, (any, all))| if fully { *all } else { *any && !self.background.contains(id) })
@@ -880,6 +1008,7 @@ mod tests {
             angle: 0.0,
             element: Some(ElementId(4)),
             color: None,
+            font: None,
         });
         d.line(v(-50.0, -50.0), v(100.0, 50.0), LineStyle::Thin, Some(ElementId(5)));
         d.background.insert(ElementId(5));
@@ -979,6 +1108,30 @@ mod tests {
     }
 
     /// The list is bounded.
+    /// A wall's face on a grid line and on a floor's edge: the wall is
+    /// picked first even nearer the grid, and before the floor where their
+    /// lines meet; the grid is still picked where no model line is near.
+    #[test]
+    fn model_lines_come_before_datum_and_outlines_yield() {
+        let (wall, grid, floor) = (ElementId(1), ElementId(2), ElementId(3));
+        let mut d = Drawing2D::default();
+        // The floor's edge is drawn first, on the wall's face.
+        d.line(v(0.0, 0.0), v(10.0, 0.0), LineStyle::Thin, Some(floor));
+        d.line(v(0.0, 0.0), v(10.0, 0.0), LineStyle::Cut, Some(wall));
+        d.line(v(0.0, 0.1), v(10.0, 0.1), LineStyle::Thin, Some(grid));
+        d.datum.insert(grid);
+        d.yielding.insert(floor);
+        let tol = 0.25;
+        assert_eq!(d.hits_at(v(5.0, 0.09), tol), vec![wall, floor, grid], "on the grid, near the wall");
+        assert_eq!(d.hits_at_all(v(5.0, 0.0), tol), vec![wall, floor, grid]);
+        assert_eq!(d.hit_test(v(5.0, 0.3), tol), Some(grid), "only the grid within reach");
+        // Without the ranks, the nearest line and the first drawn win as before.
+        d.datum.clear();
+        d.yielding.clear();
+        assert_eq!(d.hit_test(v(5.0, 0.09), tol), Some(grid));
+        assert_eq!(d.hit_test(v(5.0, 0.0), tol), Some(floor));
+    }
+
     #[test]
     fn hits_are_bounded() {
         let mut d = Drawing2D::default();

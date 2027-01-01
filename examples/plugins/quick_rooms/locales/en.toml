@@ -1,5 +1,6 @@
 name = "Quick rooms"
 description = "Rectangular rooms in one step, and wall totals by type."
+usage = "Rectangular room (Plugins tab) draws four walls, the floor and the room of a rectangle you type, with an optional door. Wall totals lists the count and length of the walls of each type. The default height and door are in the Settings below."
 panel = "Quick rooms"
 
 [button]

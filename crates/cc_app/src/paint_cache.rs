@@ -14,7 +14,7 @@
 //! layouts), since their glyphs live in a font atlas that may be rebuilt.
 
 use crate::paint::{
-    Budget, Drawn, Gate, PaintOptions, Xf, frame_left, frame_use, paint_text, prim_shapes, text_culled,
+    Budget, DashRun, Drawn, Gate, PaintOptions, Xf, frame_left, frame_use, paint_text, prim_shapes, text_culled,
 };
 use cc_core::{ElementId, ViewId};
 use cc_views::{Drawing2D, Prim};
@@ -99,6 +99,7 @@ impl PaintCache {
             let shift = shift(&e.reference, &xf);
             std::ptr::addr_eq(e.owner.as_ptr(), Rc::as_ptr(owner))
                 && e.reference.scale == xf.scale
+                && e.reference.turn == xf.turn
                 && e.px_per_mm == px_per_mm
                 && e.pixels_per_point == pixels_per_point
                 && e.vertices <= left
@@ -137,11 +138,12 @@ impl PaintCache {
                     painter.add(Shape::Mesh(mesh.clone()));
                 }
                 Piece::Text(i) => {
-                    if let Some(Prim::Text { pos, text, size, anchor, angle, color, .. }) = d.prims.get(*i) {
+                    if let Some(Prim::Text { pos, text, size, anchor, angle, color, font, .. }) = d.prims.get(*i) {
                         let px = (size * opts.px_per_mm) as f32;
                         let at = painted.to_screen(*pos);
                         if !text_culled(text, px, at, clip) {
-                            paint_text(painter, at, text, px, (*anchor, *angle as f32), *color);
+                            let place = (*anchor, (*angle + xf.angle()) as f32);
+                            paint_text(painter, at, text, px, place, (*color, font.as_deref()));
                         }
                     }
                 }
@@ -247,13 +249,15 @@ fn chunk(
             pieces.push(Piece::Mesh(Arc::new(std::mem::take(mesh))));
         }
     };
+    let mut run = DashRun::before(d, range.start);
     for i in range {
         let Some(prim) = d.prims.get(i) else { break };
+        let along = run.next(prim);
         let mut gate = match &mut gates {
             Gates::Budget(budget) => Gate::Budget(budget),
             Gates::Decided(flags) => Gate::Decided(flags.get(i).copied().unwrap_or(false)),
         };
-        let result = prim_shapes(ctx, d, prim, xf, opts, area, &mut gate, &mut shapes);
+        let result = prim_shapes(ctx, d, (prim, along), xf, opts, area, &mut gate, &mut shapes);
         drawn.push((i, !matches!(result, Drawn::Nothing)));
         match result {
             Drawn::Nothing => {}
@@ -371,7 +375,7 @@ mod tests {
         let mut cache = PaintCache::default();
         let none = BTreeSet::new();
         let selected = BTreeSet::from([ElementId(3), ElementId(900)]);
-        let xf = Xf { screen: Pos2::new(300.0, 700.0), origin: DVec2::ZERO, scale: 40.0 };
+        let xf = Xf { screen: Pos2::new(300.0, 700.0), origin: DVec2::ZERO, scale: 40.0, turn: glam::DVec2::X };
         let fresh = |xf: Xf, highlight: &BTreeSet<ElementId>| {
             frame(&ctx, |p| {
                 paint_drawing(p, &d, &xf, &PaintOptions { highlight, px_per_mm: 4.0, mono: None, only: None })
@@ -418,7 +422,12 @@ mod tests {
         let d = Rc::new(d);
         let mut cache = PaintCache::default();
         let none = BTreeSet::new();
-        let at = |x: f64| Xf { screen: Pos2::new(600.0, 450.0), origin: DVec2::new(x, 0.0), scale: 100.0 };
+        let at = |x: f64| Xf {
+            screen: Pos2::new(600.0, 450.0),
+            origin: DVec2::new(x, 0.0),
+            scale: 100.0,
+            turn: glam::DVec2::X,
+        };
         for x in [0.0, 5.0, 1000.0, 1005.0] {
             frame(&ctx, |p| {
                 cache.paint(p, ViewId(1), &d, &d, at(x), &none, 1.0);

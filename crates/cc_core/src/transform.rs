@@ -82,6 +82,9 @@ impl Element {
             sketch.transform(t);
         }
         self.paints.iter_mut().for_each(|paint| paint.transform(t));
+        if t.mirror {
+            crate::member_finish::mirror(&mut self.side_finishes, &self.kind);
+        }
         match &mut self.kind {
             ElementKind::Wall(w) => {
                 p(&mut w.start);
@@ -105,7 +108,7 @@ impl Element {
                     }
                 }
             }
-            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => {
+            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
                 if t.mirror {
                     h.flip_hand = !h.flip_hand;
                 }
@@ -121,6 +124,16 @@ impl Element {
                 }
             }
             ElementKind::Room(r) => p(&mut r.position),
+            ElementKind::RoomSeparator(l) => {
+                p(&mut l.start);
+                p(&mut l.end);
+            }
+            ElementKind::AreaBoundary(l) => {
+                p(&mut l.start);
+                p(&mut l.end);
+            }
+            ElementKind::Area(a) => p(&mut a.position),
+            ElementKind::PropertyLine(l) => l.transform(t),
             ElementKind::ShapedRebar(r) => r.points_mut().for_each(|q| {
                 let plan = t.apply(q.truncate());
                 (q.x, q.y) = (plan.x, plan.y);
@@ -206,7 +219,9 @@ impl Element {
             ElementKind::CadImport(c) => c.transform(t),
             ElementKind::DetailLine(l) => l.curve.transform(t),
             ElementKind::DetailComponent(c) => c.transform(t),
-            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => r.points_mut().for_each(p),
+            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => {
+                r.points_mut().for_each(p)
+            }
             ElementKind::Mass(m) => {
                 m.outline.iter_mut().chain(m.top.iter_mut().flatten()).for_each(p);
             }
@@ -235,12 +250,18 @@ impl Element {
                 }
             }
             ElementKind::Shaft(s) => s.outline.iter_mut().for_each(p),
+            ElementKind::InteriorMarker(m) => {
+                p(&mut m.position);
+                m.rotation_deg = t.apply_angle_deg(m.rotation_deg);
+            }
             ElementKind::SteelBuilding(b) => b.transform(t),
             ElementKind::Truss(tr) => tr.transform(t),
             ElementKind::Bracing(b) => b.transform(t),
             // Placed by its wall.
             ElementKind::WallFraming(_) => {}
             ElementKind::Pad(pad) => pad.outline.iter_mut().for_each(p),
+            // One with pipes follows them.
+            ElementKind::Trench(trench) => trench.path.iter_mut().for_each(p),
             ElementKind::Topography(topo) => {
                 topo.boundary.iter_mut().for_each(p);
                 for q in &mut topo.points {
@@ -266,10 +287,8 @@ impl Element {
                     h.side = h.side.flipped();
                 }
             }
-            ElementKind::Component(c) => {
-                p(&mut c.position);
-                c.rotation_deg = t.apply_angle_deg(c.rotation_deg);
-            }
+            // A mirror flips the component: its image is turned the other way and mirrored.
+            ElementKind::Component(c) => c.transform(t),
         }
     }
 }
@@ -298,6 +317,32 @@ impl crate::EditCtx<'_> {
             .iter()
             .filter_map(|id| project.element(*id).and_then(|e| e.as_wall()).map(|w| (*id, w.length(), w.direction())))
             .collect();
+        // The runs of the pipes, as they are before the transform.
+        let runs: Vec<(ElementId, crate::MepSegment)> = set
+            .iter()
+            .filter_map(|id| match project.element(*id).map(|e| &e.kind) {
+                Some(ElementKind::Pipe(run)) => Some((*id, run.clone())),
+                _ => None,
+            })
+            .collect();
+        // Hosted elements mirrored or turned without their wall: where their
+        // center's image falls along the wall, and the wall's direction there
+        // before and after.
+        let turned: Vec<(ElementId, f64, DVec2, DVec2)> = if t.mirror || t.angle.abs() > 1e-12 {
+            hosted
+                .iter()
+                .filter(|(_, with_wall)| !with_wall)
+                .filter_map(|(id, _)| {
+                    let h = project.element(*id)?.as_hosted()?;
+                    let w = project.element(h.host)?.as_wall()?;
+                    let (along, _) = w.project(t.apply(w.point_at(h.offset)));
+                    let along = along.clamp(0.0, w.length());
+                    along.is_finite().then(|| (*id, along, w.tangent_at(h.offset), w.tangent_at(along)))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut changed = Vec::new();
         let mut mirrored = std::collections::BTreeSet::new();
         for id in ids {
@@ -332,7 +377,15 @@ impl crate::EditCtx<'_> {
                 }
                 mirrored.insert(id);
             } else if let (Some(dir), Some(h)) = (host_dir, el.as_hosted_mut()) {
-                h.offset += t.translation.dot(dir);
+                if let Some((along, from, to)) = turned.iter().find(|(i, ..)| *i == id).map(|(_, a, f, t)| (*a, *f, *t))
+                {
+                    // Mirrored or turned alone: it lands where its center's image
+                    // falls on its wall, opening to the image of its side.
+                    h.offset = along;
+                    h.reorient(from, t, to);
+                } else {
+                    h.offset += t.translation.dot(dir);
+                }
             }
             changed.push(id);
         }
@@ -350,6 +403,43 @@ impl crate::EditCtx<'_> {
                 el.transform(t);
                 mirrored.insert(id);
                 changed.push(id);
+            }
+        }
+        // Valves transformed without their pipe slide along it, to the image of
+        // their point projected onto the run.
+        let slid: Vec<(ElementId, f64)> = set
+            .iter()
+            .filter_map(|id| match self.project().element(*id).map(|e| &e.kind) {
+                Some(ElementKind::Valve(v)) if !set.contains(&v.host) => {
+                    let (_, run) = self.project().valve_host(v)?;
+                    Some((*id, v.at_after(run, t)))
+                }
+                _ => None,
+            })
+            .collect();
+        for (id, at) in slid {
+            let Some(ElementKind::Valve(v)) = self.element_mut(id).map(|e| &mut e.kind) else { continue };
+            if (v.at - at).abs() > 1e-12 {
+                v.at = at;
+                if !changed.contains(&id) {
+                    changed.push(id);
+                }
+            }
+        }
+        // The stems of the valves on transformed pipes keep pointing at the same thing.
+        if t.mirror || t.angle.abs() > 1e-12 {
+            let turned: Vec<(ElementId, f64)> = runs
+                .iter()
+                .flat_map(|(pipe, run)| {
+                    self.project().valves_of(*pipe).map(|(e, v)| (e.id, v.rotation_after(run, t))).collect::<Vec<_>>()
+                })
+                .collect();
+            for (id, deg) in turned {
+                let Some(ElementKind::Valve(v)) = self.element_mut(id).map(|e| &mut e.kind) else { continue };
+                if (v.rotation_deg - deg).abs() > 1e-12 {
+                    v.rotation_deg = deg;
+                    changed.push(id);
+                }
             }
         }
         if t.mirror {
@@ -426,6 +516,17 @@ impl crate::Project {
                 .filter(|e| matches!(&e.kind, ElementKind::Valve(v) if set.contains(&v.host)))
                 .cloned(),
         );
+        // Copied pipes take along the trenches that hold no others.
+        out.extend(
+            self.elements
+                .values()
+                .filter(|e| !set.contains(&e.id))
+                .filter(|e| {
+                    matches!(&e.kind, ElementKind::Trench(t)
+                        if !t.pipes.is_empty() && t.pipes.iter().all(|p| set.contains(p)))
+                })
+                .cloned(),
+        );
         // A copied pile cap takes its piles along.
         out.extend(
             self.elements
@@ -475,7 +576,7 @@ impl crate::Project {
     fn accepts(&self, e: &Element, set: &[Element]) -> bool {
         let type_ok = self.element_type(e.type_id).is_some_and(|t| t.category() == e.category());
         let other_ok = match &e.kind {
-            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => set
+            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => set
                 .iter()
                 .find(|w| w.id == h.host)
                 .or_else(|| self.element(h.host))
@@ -492,7 +593,9 @@ impl crate::Project {
             ElementKind::DetailComponent(c) => self.view(c.view).is_some(),
             ElementKind::CadImport(c) => self.view(c.view).is_some(),
             ElementKind::DetailLine(l) => self.view(l.view).is_some(),
-            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => self.view(r.view).is_some(),
+            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => {
+                self.view(r.view).is_some()
+            }
             ElementKind::Pad(p) => set
                 .iter()
                 .find(|t| t.id == p.host)
@@ -503,6 +606,8 @@ impl crate::Project {
                 .find(|t| t.id == v.host)
                 .or_else(|| self.element(v.host))
                 .is_some_and(|t| matches!(t.kind, ElementKind::Pipe(_))),
+            // Only with a pipe of its own: the pipes it came from are in a trench already.
+            ElementKind::Trench(t) => t.pipes.is_empty() || set.iter().any(|x| t.pipes.contains(&x.id)),
             // Only with its wall: the wall it came from has a framing already.
             ElementKind::WallFraming(f) => set.iter().any(|w| w.id == f.wall && w.as_wall().is_some()),
             _ => true,
@@ -537,6 +642,7 @@ impl crate::EditCtx<'_> {
     ) -> Vec<ElementId> {
         let accepted: Vec<&Element> = set.iter().filter(|e| self.project().accepts(e, set)).collect();
         let mut created = Vec::new();
+        let mut custom_surfaces = std::collections::BTreeSet::new();
         for t in transforms {
             // This transform's copies (arrays pass several).
             let first = created.len();
@@ -553,6 +659,16 @@ impl crate::EditCtx<'_> {
                     c.level = level;
                 }
                 self.detach_missing_top(&mut c);
+                if let ElementKind::Room(room) = &mut c.kind {
+                    let p = self.project();
+                    // Pasted rooms refer to finishes and schemes of the
+                    // project they came from: keep only valid target entries.
+                    room.finishes.repair(&p.finish_types, &p.finish_schemes);
+                    custom_surfaces.extend(room.finishes.surfaces.keys().filter(|s| !s.is_builtin()).cloned());
+                    if let Some(scheme) = room.finishes.scheme.and_then(|id| p.finish_scheme_by_id(id)) {
+                        custom_surfaces.extend(scheme.surfaces.keys().filter(|s| !s.is_builtin()).cloned());
+                    }
+                }
                 remap.insert(el.id, c.id);
                 created.push(self.add_element(c));
             }
@@ -577,13 +693,55 @@ impl crate::EditCtx<'_> {
                     p.cap = remap.get(&r.cap).map(|n| crate::pile::PileCapRef { cap: *n, ..r });
                 }
             }
-            // Copied valves sit on the copies of their pipes, else on the pipe they came from.
+            // Copied valves sit on the copies of their pipes, else on the pipe they came from
+            // (slid along it to the image of their point projected onto the run);
+            // on a copy, their stems point at the image of what they pointed at.
             for id in &created[first..] {
-                let Some(ElementKind::Valve(v)) = self.element_mut(*id).map(|e| &mut e.kind) else { continue };
-                if let Some(n) = remap.get(&v.host) {
-                    v.host = *n;
+                let Some(ElementKind::Valve(v)) = self.project().element(*id).map(|e| &e.kind) else { continue };
+                let Some(n) = remap.get(&v.host).copied() else {
+                    let host = set.iter().find(|e| e.id == v.host).or_else(|| self.project().element(v.host));
+                    let Some(ElementKind::Pipe(run)) = host.map(|e| &e.kind) else { continue };
+                    let at = v.at_after(run, t);
+                    if let Some(ElementKind::Valve(v)) = self.element_mut(*id).map(|e| &mut e.kind) {
+                        v.at = at;
+                    }
+                    continue;
+                };
+                let run = set.iter().find(|e| e.id == v.host).and_then(|e| match &e.kind {
+                    ElementKind::Pipe(run) => Some(run),
+                    _ => None,
+                });
+                let deg = run.map_or(v.rotation_deg, |run| v.rotation_after(run, t));
+                if let Some(ElementKind::Valve(v)) = self.element_mut(*id).map(|e| &mut e.kind) {
+                    (v.host, v.rotation_deg) = (n, deg);
                 }
             }
+            // Copied components hold on to the copies of their walls and ceilings,
+            // else to the one they came from, on its level.
+            for id in &created[first..] {
+                let Some(e) = self.project().element(*id) else { continue };
+                let ElementKind::Component(c) = &e.kind else { continue };
+                let Some(host) = c.host else { continue };
+                let host = match remap.get(&host.element()) {
+                    Some(n) => Some(host.on(*n)),
+                    None => self.project().element(host.element()).filter(|w| w.level == e.level).map(|_| host),
+                };
+                if let Some(ElementKind::Component(c)) = self.element_mut(*id).map(|e| &mut e.kind) {
+                    c.host = host;
+                }
+            }
+            // Copied trenches hold the copies of their pipes (one whose pipes
+            // were not accepted has none, and goes).
+            for id in &created[first..] {
+                let Some(ElementKind::Trench(t)) = self.element_mut(*id).map(|e| &mut e.kind) else { continue };
+                if !t.pipes.is_empty() {
+                    t.pipes = t.pipes.iter().filter_map(|p| remap.get(p).copied()).collect();
+                    if t.pipes.is_empty() {
+                        self.remove_element(*id);
+                    }
+                }
+            }
+            created.retain(|id| self.project().element(*id).is_some());
             // Copied framings frame the copies of their walls.
             for id in &created[first..] {
                 let Some(ElementKind::WallFraming(f)) = self.element_mut(*id).map(|e| &mut e.kind) else { continue };
@@ -633,16 +791,30 @@ impl crate::EditCtx<'_> {
                         let landing = from.and_then(|w| w.as_wall()).map(|w| t.apply(w.point_at(h.offset)));
                         let target = level.unwrap_or(el.level);
                         let found = landing.and_then(|p| self.project().wall_at(target, p, h.host));
+                        let from_dir = from.and_then(|w| w.as_wall()).map_or(dir, |w| w.tangent_at(h.offset));
+                        let tangent = |p: &crate::Project, wall: ElementId, offset: f64| {
+                            p.element(wall).and_then(|w| w.as_wall()).map(|w| w.tangent_at(offset))
+                        };
                         match found {
                             Some((wall, offset)) => {
                                 c.level = target;
+                                let to = tangent(self.project(), wall, offset);
                                 if let Some(ch) = c.as_hosted_mut() {
                                     (ch.host, ch.offset) = (wall, offset);
+                                    // It opens to the image of its side, hinged at the image of its jamb.
+                                    if let Some(to) = to {
+                                        ch.reorient(from_dir, t, to);
+                                    }
                                 }
                             }
                             None if target == el.level && self.project().element(h.host).is_some() => {
+                                let offset = h.offset + t.translation.dot(dir);
+                                let to = tangent(self.project(), h.host, offset);
                                 if let Some(ch) = c.as_hosted_mut() {
-                                    ch.offset += t.translation.dot(dir);
+                                    ch.offset = offset;
+                                    if let Some(to) = to {
+                                        ch.reorient(from_dir, t, to);
+                                    }
                                 }
                             }
                             None => continue,
@@ -670,6 +842,9 @@ impl crate::EditCtx<'_> {
             if t.mirror {
                 self.mirror_dimension_refs(&remap.values().copied().collect());
             }
+        }
+        if !custom_surfaces.is_subset(&self.project().finish_surfaces) {
+            self.finish_surfaces_mut().extend(custom_surfaces);
         }
         created
     }

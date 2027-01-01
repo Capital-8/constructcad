@@ -228,3 +228,74 @@ fn imperial_on_demand_annotation_types_hold_no_millimeters() {
     let TypeData::LevelMark { text_size, .. } = ty.data else { panic!("a level mark type") };
     assert_eq!(text_size, 2.5);
 }
+
+/// Issue #633: a project's setup is saved as a template, and new projects
+/// start from it without touching the file.
+#[test]
+fn projects_start_from_a_saved_template() {
+    let mut s = Session::default();
+    run(&mut s, "project_info_set", json!({ "name": "Casa Silva", "client": "Silva", "author": "Ana" }));
+    run(&mut s, "wall_create", json!({ "start": [0, 0], "end": [5, 0] }));
+    run(&mut s, "level_create", json!({ "name": "Cobertura", "elevation": 6.0 }));
+    let (uid, depth) = (s.project().info.uid, s.doc.undo_depth());
+    let dir = scratch("office");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("office.cctpl");
+    let out = run(&mut s, "project_template_save", json!({ "path": dir.join("office") }));
+    assert_eq!((&out["path"], &out["elements"]), (&json!(file), &json!(0)), "the extension is added");
+    // The open project is not touched.
+    assert_eq!((s.project().info.uid, s.doc.undo_depth(), s.project().elements.len()), (uid, depth, 1));
+    assert!(s.doc.is_dirty() && s.doc.path.is_none());
+    let saved = s.project().clone();
+
+    let before = std::fs::read(&file).unwrap();
+    let out = run(&mut s, "project_new", json!({ "file": file }));
+    assert_eq!((&out["path"], &out["unsaved_changes"], &out["repairs"]), (&json!(null), &json!(false), &json!(0)));
+    let p = s.project();
+    assert_ne!(p.info.uid, uid, "another project");
+    assert_eq!((p.info.client.as_str(), p.info.author.as_str()), ("", "Ana"));
+    assert!(!p.info.name.is_empty() && p.info.name != "Casa Silva", "{}", p.info.name);
+    assert!(p.elements.is_empty());
+    assert_eq!((&p.units, p.levels.len(), &p.types), (&saved.units, saved.levels.len(), &saved.types));
+    assert_eq!(p.views.len(), saved.views.len());
+    // It has no file to save over: the template stays.
+    assert!(s.execute("project_save", json!({})).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert_eq!(cc_engine::commands::project_template::templates_in(&dir), [file]);
+}
+
+#[test]
+fn a_template_may_keep_its_elements() {
+    let mut s = Session::default();
+    let wall = run(&mut s, "wall_create", json!({ "start": [0, 0], "end": [5, 0] }))["id"].as_u64().unwrap();
+    let uid = |s: &Session| s.project().elements[&cc_core::ElementId(wall)].uid;
+    let before = uid(&s);
+    let file = scratch("with-elements.ccad");
+    run(&mut s, "project_save", json!({ "path": file }));
+    // Never over the open project.
+    assert!(s.execute("project_template_save", json!({ "path": file })).is_err());
+    let template = scratch("kept.cctpl");
+    let out = run(&mut s, "project_template_save", json!({ "path": template, "elements": true }));
+    assert_eq!(out["elements"], json!(1));
+    run(&mut s, "project_new", json!({ "file": template }));
+    assert_ne!(uid(&s), before, "its elements are its own");
+    let args = json!({ "file": template, "template": "metric" });
+    assert!(s.execute("project_new", args).is_err(), "one or the other");
+    assert!(s.execute("project_new", json!({ "file": scratch("none.cctpl") })).is_err());
+}
+
+/// Issue #680: files from before conduits were told apart keep the
+/// template's flexible ones flexible.
+#[test]
+fn old_template_conduits_load_flexible() {
+    let s = Session::default();
+    let text = cc_core::to_ron(s.project()).unwrap();
+    let version = format!("format_version: {}", cc_core::FORMAT_VERSION);
+    let old = text.replacen(&version, "format_version: 42", 1).replace("flexible: true", "flexible: false");
+    let count = |text: &str| {
+        let (p, _) = cc_core::from_ron_with_repairs_localized(text, &cc_engine::i18n::try_tr).unwrap();
+        p.types.values().filter(|t| matches!(t.data, TypeData::Conduit { flexible: true, .. })).count()
+    };
+    assert_eq!((count(&text), count(&old)), (3, 3));
+    assert_eq!(count(&old.replacen("format_version: 42", &version, 1)), 0, "newer files say it themselves");
+}

@@ -6,7 +6,7 @@ Components (furniture, fixtures, casework, doors, windows…) are parametric def
 
 ## The environment
 
-*Edit Component* (*Architecture → Model*, or *Edit Component…* in a component type's properties) opens a workspace of its own. The project's views give way to the component's **Plan**, **Front**, **Side** and **3D** views. The ribbon shows the **Create** tab, and the left panel shows the component's types, its parameters and the properties of what is selected. *Finish* keeps the changes; *Cancel Editing* undoes everything done since the environment opened. *New Component* (*Architecture → Model*) asks for a name and the kind of the component (furniture, casework, plumbing fixture, lighting, electrical, generic, door or window) and shows the parameters that kind starts with: width, depth and height for most, a diameter for lighting, the opening's width, height and sill for doors and windows; a generic component starts with none, and its parameters are yours to add. *Create* makes the component and opens it here; *Cancel Editing* removes it again, and *Finish* picks the tool that places it. See [interface.md](interface.md#component-modeling-environment) for the tools, clicks and keys.
+*Edit Component* (*Modify | Components* with a component selected, the right-click menu, or *Edit Component…* in a component type's properties) opens a workspace of its own. The project's views give way to the component's **Plan**, **Front**, **Side** and **3D** views. The ribbon shows the **Create** tab, and the left panel shows the component's types, its parameters and the properties of what is selected. *Finish* keeps the changes; *Cancel Editing* undoes everything done since the environment opened. *New Component* (*Architecture → Model*) asks for a name and the kind of the component (furniture, casework, plumbing fixture, lighting, electrical, generic, door or window) and shows the parameters that kind starts with: width, depth and height for most, a diameter for lighting, the opening's width, height and sill for doors and windows; a generic component starts with none, and its parameters are yours to add. *Create* makes the component and opens it here; *Cancel Editing* removes it again, and *Finish* picks the tool that places it. See [interface.md](interface.md#component-modeling-environment) for the tools, clicks and keys.
 
 ## How the model works
 
@@ -54,7 +54,5 @@ All of these take `type`, any type of the component (by id or name). A change go
 
 ## Not yet
 
-- **Nested components:** a piece that is another component, with its parameters mapped. This needs pieces to resolve against the project's other definitions.
-- **Visibility by view or detail level:** pieces shown only in some views or at some levels of detail. The views have no detail level yet.
 - **Constraints inside a sketch** (parallel, tangent, equal segments): points are expressions locked to planes, not solved.
 - **Dragging faces and planes in the views:** edits are made with the tools and in the properties for now.

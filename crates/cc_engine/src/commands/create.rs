@@ -8,8 +8,8 @@ use crate::registry::{Command, CommandKind};
 use crate::session::Session;
 use crate::t;
 use cc_core::{
-    Beam, BeamLateral, BeamVertical, Category, Ceiling, Column, Component, ElementId, ElementKind, Floor, Grid, Hosted,
-    LevelId, LocationLine, Project, Railing, Roof, RoofShape, Room, Wall, WallTop,
+    BaseSupport, Beam, BeamLateral, BeamVertical, Category, Ceiling, Column, Component, ElementId, ElementKind, Floor,
+    Grid, Hosted, LevelId, LocationLine, Project, Railing, Roof, RoofShape, Room, Wall, WallTop,
 };
 use cc_geom::polygon;
 use glam::DVec2;
@@ -112,6 +112,15 @@ pub struct WallCreate {
     /// elevation frame, `[u, z]` meters along `start`→`end` and above its base. Straight walls only.
     #[serde(default)]
     pub profile: Option<Vec<super::sketch::CurveArg>>,
+    /// How the body stands: `Vertical` (default) or `Slanted`, leaning by `slant_angle` about its
+    /// base (straight walls that are not curtain walls, with no profile).
+    #[serde(default)]
+    pub cross_section: Option<String>,
+    /// Slanted walls: the lean from the vertical in degrees, at most 75 either way: positive
+    /// toward the exterior (left) face, negative toward the interior face. Given alone, it makes
+    /// the wall slanted. The layers keep their thicknesses measured horizontally.
+    #[serde(default)]
+    pub slant_angle: Option<f64>,
 }
 
 impl Command for WallCreate {
@@ -152,6 +161,13 @@ impl Command for WallCreate {
             spline,
             ..Default::default()
         };
+        if let Some(angle) = self.slant_angle {
+            wall.slant_angle = finite(angle, "slant_angle")?;
+            wall.cross_section = cc_core::wall_slant::CrossSection::Slanted;
+        }
+        if let Some(name) = &self.cross_section {
+            wall.cross_section = super::wall_slant::cross_section_arg(name)?;
+        }
         check_arc(p, type_id, &wall)?;
         super::wall_spline::check_wall(p, None, type_id, &wall)?;
         if let Some(curves) = &self.profile {
@@ -166,6 +182,7 @@ impl Command for WallCreate {
                 .map_err(super::wall_profile::profile_error)?;
             wall.profile = Some(profile);
         }
+        super::wall_slant::check_wall(p, None, type_id, &wall)?;
         create(s, t!("tx-create-wall"), level, Category::Wall, self.type_ref.as_ref(), ElementKind::Wall(wall))
     }
 }
@@ -769,6 +786,9 @@ pub struct RoomCreate {
     /// Upper limit above the level (default: the level's height).
     #[serde(default)]
     pub height: Option<f64>,
+    /// The zone it belongs to: id, name or number (default: none).
+    #[serde(default)]
+    pub zone: Option<Ref>,
 }
 
 impl Command for RoomCreate {
@@ -790,8 +810,62 @@ impl Command for RoomCreate {
             }))
         });
         let height = positive(self.height.unwrap_or_else(|| p.level_height(level, p.defaults().story)), "height")?;
-        let room = Room { position, number, name: self.name.unwrap_or_else(|| t!("room-default-name")), height };
+        let name = self.name.unwrap_or_else(|| t!("room-default-name"));
+        let zone = self.zone.as_ref().map(|z| super::zones::zone(p, z)).transpose()?;
+        let room = Room { position, number, name, height, finishes: Default::default(), zone };
         create(s, t!("tx-create-room"), level, Category::Room, None, ElementKind::Room(room))
+    }
+}
+
+/// Draw a room separation line from `start` to `end` on a level: a line
+/// with no body that bounds rooms exactly like a room-bounding wall, so
+/// spaces open to each other (a hall open to a corridor, a kitchen open to
+/// the living room) are rooms of their own, each with its name, number and
+/// area. Rooms on either side stop at it and follow it when it is moved,
+/// trimmed or deleted. Plans of its level draw it as a thin line of the
+/// category `roomseparator`, which view graphics hide; 3D views, sections
+/// and exports of solids do not show it. A project without a room
+/// separation line type gets one.
+#[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RoomSeparatorCreate {
+    /// Start point.
+    pub start: Point,
+    /// End point.
+    pub end: Point,
+    /// Level id or name (default: the lowest level).
+    #[serde(default)]
+    pub level: Option<Ref>,
+}
+
+impl Command for RoomSeparatorCreate {
+    const NAME: &'static str = "room_separator_create";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let line = cc_core::RoomSeparator { start: point(self.start)?, end: point(self.end)? };
+        if !line.is_valid() {
+            return Err(EngineError::invalid("the line has no length"));
+        }
+        let p = s.project();
+        let level = refs::level_or_first(p, self.level.as_ref())?;
+        let existing = p.default_type(Category::RoomSeparator);
+        let id = edit(s, t!("tx-create-room-separator"), |e| {
+            let type_id = match existing {
+                Some(t) => t,
+                None => {
+                    let id = cc_core::ElementTypeId(e.alloc_id());
+                    e.add_type(cc_core::ElementType {
+                        id,
+                        name: t!("tpl-type-room-separator"),
+                        data: cc_core::TypeData::RoomSeparator {},
+                        info: Default::default(),
+                        uid: Default::default(),
+                    })
+                }
+            };
+            Ok(add_element(e, level, type_id, ElementKind::RoomSeparator(line)))
+        })?;
+        Ok(created(s, id))
     }
 }
 
@@ -845,6 +919,135 @@ impl Command for GridCreate {
     }
 }
 
+/// How far off a line a wall or grid end may lie and still be on it, meters.
+const ON_LINE: f64 = 0.01;
+
+/// Grids on the location lines of walls: each straight wall gets a grid
+/// along its location line, past each end by `extension`, named by the
+/// next name of its series (see `grid_create`). Walls on the same line share
+/// one grid that spans them all; a line that already has a grid gets none.
+/// Arc and spline walls get no grid (listed in `skipped`); it fails when no
+/// wall given is straight. Returns the new grid `ids` and the `skipped` walls
+/// with the reason (`curved` or `has_grid`).
+#[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct GridFromWalls {
+    /// Wall ids.
+    pub walls: Vec<u64>,
+    /// How far each grid runs past the ends of its walls, meters (default 1).
+    #[serde(default)]
+    pub extension: Option<f64>,
+    /// Level id or name (default: the lowest level).
+    #[serde(default)]
+    pub level: Option<Ref>,
+}
+
+/// Walls on one line: a point on it, its unit direction and the walls'
+/// range along it.
+struct WallLine {
+    origin: DVec2,
+    dir: DVec2,
+    range: (f64, f64),
+    walls: Vec<ElementId>,
+}
+
+impl WallLine {
+    fn new(id: ElementId, start: DVec2, end: DVec2) -> Option<Self> {
+        let mut dir = (end - start).try_normalize()?;
+        // Grids along x run left to right and the others bottom to top, as drawn.
+        if dir.x < -1e-9 || (dir.x.abs() <= 1e-9 && dir.y < 0.0) {
+            dir = -dir;
+        }
+        let mut line = Self { origin: start, dir, range: (0.0, 0.0), walls: vec![id] };
+        line.range = line.span(start, end);
+        Some(line)
+    }
+
+    /// Distance of `p` from the line.
+    fn off(&self, p: DVec2) -> f64 {
+        self.dir.perp_dot(p - self.origin).abs()
+    }
+
+    fn on(&self, a: DVec2, b: DVec2) -> bool {
+        self.off(a) <= ON_LINE && self.off(b) <= ON_LINE
+    }
+
+    /// The range of `a`..`b` along the line.
+    fn span(&self, a: DVec2, b: DVec2) -> (f64, f64) {
+        let (ta, tb) = (self.dir.dot(a - self.origin), self.dir.dot(b - self.origin));
+        (ta.min(tb), ta.max(tb))
+    }
+}
+
+impl Command for GridFromWalls {
+    const NAME: &'static str = "grid_from_walls";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let p = s.project();
+        let extension = match self.extension {
+            Some(v) if !v.is_finite() || v < 0.0 => {
+                return Err(EngineError::invalid("extension must be zero or more"));
+            }
+            Some(v) => v,
+            None => 1.0,
+        };
+        let level = refs::level_or_first(p, self.level.as_ref())?;
+        let type_id = refs::type_of(p, Category::Grid, None)?;
+        let mut lines: Vec<WallLine> = Vec::new();
+        let mut skipped = Vec::new();
+        for id in refs::elements(p, &self.walls)? {
+            let wall = p
+                .element(id)
+                .and_then(|e| e.as_wall())
+                .ok_or_else(|| EngineError::invalid(format!("element {} is not a wall", id.0)))?;
+            if wall.is_curved() {
+                skipped.push(serde_json::json!({ "id": id.0, "reason": "curved" }));
+                continue;
+            }
+            let (a, b) = (wall.start, wall.end);
+            match lines.iter_mut().find(|l| l.on(a, b)) {
+                Some(line) => {
+                    let (t0, t1) = line.span(a, b);
+                    line.range = (line.range.0.min(t0), line.range.1.max(t1));
+                    line.walls.push(id);
+                }
+                None => lines.extend(WallLine::new(id, a, b)),
+            }
+        }
+        if lines.is_empty() {
+            return Err(EngineError::invalid("no straight wall given: arc and spline walls get no grid"));
+        }
+        // A line that already has a grid on it gets no other.
+        lines.retain(|line| {
+            let taken = grids(p).any(|(_, g)| line.on(g.start, g.end));
+            if taken {
+                skipped.extend(line.walls.iter().map(|id| serde_json::json!({ "id": id.0, "reason": "has_grid" })));
+            }
+            !taken
+        });
+        let ids = if lines.is_empty() {
+            Vec::new()
+        } else {
+            edit(s, t!("tx-grids-from-walls"), |e| {
+                let mut ids = Vec::new();
+                for line in &lines {
+                    let start = line.origin + line.dir * (line.range.0 - extension);
+                    let end = line.origin + line.dir * (line.range.1 + extension);
+                    if start.distance(end) < 1e-3 {
+                        continue;
+                    }
+                    // Each name follows the grids made before it, these too.
+                    let name = cc_core::grid::next_name(grids(e.project()), start, end);
+                    let kind = ElementKind::Grid(Grid { start, end, name, ends: None });
+                    ids.push(add_element(e, level, type_id, kind));
+                }
+                Ok(ids)
+            })?
+        };
+        Ok(serde_json::json!({ "ids": super::ids_json(&ids), "skipped": skipped }))
+    }
+}
+
 /// Place a column; its top goes to the level above (or `height` when there is none).
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
@@ -872,6 +1075,9 @@ pub struct ColumnCreate {
     /// Load-bearing (default true); an architectural column is cut by the walls it is joined with.
     #[serde(default)]
     pub structural: Option<bool>,
+    /// The support at its base in the analytical model: `fixed` (default) or `pinned`.
+    #[serde(default)]
+    pub base_support: Option<String>,
 }
 
 impl Command for ColumnCreate {
@@ -880,6 +1086,11 @@ impl Command for ColumnCreate {
     fn run(self, s: &mut Session) -> Result<Value> {
         let p = s.project();
         let level = refs::level_or_first(p, self.level.as_ref())?;
+        let base_support = match self.base_support.as_deref() {
+            None => BaseSupport::default(),
+            Some(code) => BaseSupport::from_code(code)
+                .ok_or_else(|| EngineError::invalid(format!("base_support must be fixed or pinned, not {code}")))?,
+        };
         let column = Column {
             position: point(self.position)?,
             rotation_deg: finite(self.rotation.unwrap_or(0.0), "rotation")?,
@@ -887,6 +1098,7 @@ impl Command for ColumnCreate {
             height: positive(self.height.unwrap_or_else(|| p.level_height(level, p.defaults().story)), "height")?,
             top: top(p, self.top_level.as_ref(), self.top_offset)?.unwrap_or_else(|| default_top(p, level)),
             structural: self.structural.unwrap_or(true),
+            base_support,
         };
         create(s, t!("tx-create-column"), level, Category::Column, self.type_ref.as_ref(), ElementKind::Column(column))
     }
@@ -1016,6 +1228,9 @@ impl Command for RailingCreate {
 /// level; in imperial projects outlets 1'-6", switches 4'-0", boards and
 /// racks 4'-6", wall lights 7'-0") and may be put on a circuit or system of their kind; lightning
 /// protection devices join the first lightning protection system by default.
+/// On a wall, it is set with its back against the face at the point, and
+/// `rotation` turns it from facing the room; under a ceiling, with its top
+/// against it. It then follows that wall or ceiling.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentPlace {
@@ -1036,6 +1251,10 @@ pub struct ComponentPlace {
     /// Circuit or system id, name or code to connect it to.
     #[serde(default)]
     pub system: Option<Ref>,
+    /// The wall or ceiling (element id) it holds on to. A component made for
+    /// walls or ceilings (`component_hosting_set`) finds the one at the point.
+    #[serde(default)]
+    pub host: Option<u64>,
 }
 
 impl Command for ComponentPlace {
@@ -1082,10 +1301,21 @@ impl Command for ComponentPlace {
             };
             super::mep::check_fits(p, super::mep::mep_classes(mep), id)?;
         }
+        let position = point(self.position)?;
+        let rotation = finite(self.rotation.unwrap_or(0.0), "rotation")?;
+        let host = self.host.map(|id| refs::element(p, id)).transpose()?;
+        let hosted = match p.element_type(type_id).map(|t| &t.data) {
+            Some(cc_core::TypeData::Component { def, .. }) if host.is_some() || !def.host.is_free() => {
+                Some(super::component_host::hosted_place(p, def, level, position, rotation, host)?)
+            }
+            _ => None,
+        };
+        let height = hosted.and_then(|h| h.base_offset).unwrap_or(height);
         let component = Component {
-            position: point(self.position)?,
-            rotation_deg: finite(self.rotation.unwrap_or(0.0), "rotation")?,
+            position: hosted.map_or(position, |h| h.position),
+            rotation_deg: hosted.map_or(rotation, |h| h.rotation_deg),
             base_offset: finite(self.base_offset.unwrap_or(height), "base_offset")?,
+            host: hosted.map(|h| h.host),
             overrides: Default::default(),
             properties: Vec::new(),
             system,

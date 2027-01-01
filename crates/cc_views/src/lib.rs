@@ -5,8 +5,10 @@
 //! computes tables.
 
 mod annotate;
+pub mod area_legend;
 pub mod bar_tags;
 pub mod bending;
+pub mod breaks;
 pub mod cad;
 pub mod callout;
 pub mod component_view;
@@ -18,45 +20,80 @@ mod drawing;
 mod drawing_index;
 pub mod dxf;
 pub mod export;
+mod fine_openings;
 pub mod fonts;
 pub mod format;
 pub mod graphics;
 pub mod hatch;
+pub mod interior;
 mod joins;
 mod legend;
 pub mod level_heads;
 pub mod level_marks;
 pub mod linework;
+mod links;
 mod mep;
-pub use mep::discipline_of;
+pub use mep::{discipline_of, fitting_lines, plan_fittings};
 pub mod notes;
 mod plan;
 mod projected;
+pub mod property_line;
 pub mod raster;
+pub mod rebar_view;
 pub mod region;
+pub mod room_colors;
 mod schedule;
 mod shadow;
+pub mod shaping;
 mod sheet;
 pub mod sheet_fields;
 pub mod sun_path;
 pub mod tag;
+pub mod text_fonts;
 mod topography;
+mod trench;
+pub mod view_tags;
 
 pub use annotate::{
     DimensionLayout, HIGHLIGHT_ONLY, dimension_layout, dimension_type, draw_dimension, draw_marks, grid_style,
 };
-pub use component_view::{ComponentView, ComponentViewKind, ViewConnector, component_view};
+pub use component_view::{ComponentView, ComponentViewKind, ViewConnector, ViewDimension, component_view};
 pub use drawing::{
-    Anchor, BubbleHandle, Drawing2D, LevelHandle, LevelHeadHandle, LineStyle, MAX_HITS, MarkHandle, Pen, Prim,
-    ResolvedPen, SectionHandle, TagHandle, halftone,
+    Anchor, BubbleHandle, Drawing2D, FittingTagHandle, InteriorArrow, LevelHandle, LevelHeadHandle, LineStyle,
+    MAX_HITS, MarkHandle, Pen, Prim, ResolvedPen, SectionHandle, TagHandle, halftone,
 };
 pub use drawing_index::DrawingIndex;
 pub use legend::legend;
-pub use plan::{is_structural, plan, plan_of, section_pieces};
-pub use projected::{Frame, Look, axonometric, elevation, section, view_frame};
-pub use schedule::{Cell, Row, Table, field_value, schedule, schedule_where, to_csv, totaled_by_default};
+pub use plan::{is_structural, plan, plan_of, section_far_line, section_pieces};
+pub use projected::{Frame, Look, axonometric, elevation, section, view_frame, with_stop};
+pub use schedule::{
+    Cell, Row, SPLIT_GAP, Split as ScheduleSplit, Table, TableNote, csv_line, field_value, schedule, schedule_where,
+    to_csv, totaled_by_default,
+};
 pub use shadow::{Catch as ShadowCatch, Indoors, Shadows, Skip as ShadowSkip, Storey};
-pub use sheet::{MARGIN, PlacedViewport, Sheet, SheetEnv, compose as compose_sheet, title_block_drawing};
+/// A schedule view's table drawn for a sheet (the elements its phase and
+/// design options show), split into columns side by side as `split` says
+/// (columns side by side, each with the title and headers); none for other views.
+pub fn schedule_on_sheet(
+    project: &Project,
+    geom: &ModelGeometry,
+    view: &View,
+    split: schedule::Split,
+    label: &dyn Fn(&str) -> String,
+    note: &dyn Fn(&TableNote) -> String,
+) -> Option<Drawing2D> {
+    let ViewKind::Schedule { category, def } = &view.kind else { return None };
+    let phase = graphics::PhaseView::of(project, view);
+    let options = project.shown_options(Some(view));
+    let table = schedule::schedule_where(project, geom, *category, def, &mut |e| {
+        project.option_shows(e, &options) && phase.as_ref().is_none_or(|ph| ph.shows(project, e))
+    });
+    Some(schedule::drawing_split(&table, &view.name, view.scale, label, note, split))
+}
+
+pub use sheet::{
+    MARGIN, PlacedCrop, PlacedTitle, PlacedViewport, Sheet, SheetEnv, compose as compose_sheet, title_block_drawing,
+};
 pub use sun_path::{SunDiagram, SunLabel, SunLabelKind, SunLine, SunLineKind, SunText, diagram as sun_diagram};
 
 use cc_core::{Project, View, ViewKind};
@@ -65,7 +102,7 @@ use cc_geom::ModelGeometry;
 /// Drawing for any graphical view (`None` for schedules and sheets), with
 /// the headings of diagrams left as their translation keys.
 pub fn generate(project: &Project, geom: &ModelGeometry, view: &View) -> Option<Drawing2D> {
-    generate_labeled(project, geom, view, &|key| key.to_string())
+    generate_labeled(project, geom, view, &|key| key.to_string(), &|note| note.key().to_string())
 }
 
 /// Drawing for any graphical view, with the view's graphics applied;
@@ -75,8 +112,32 @@ pub fn generate_labeled(
     geom: &ModelGeometry,
     view: &View,
     label: &dyn Fn(&str) -> String,
+    note: &dyn Fn(&TableNote) -> String,
 ) -> Option<Drawing2D> {
-    generate_temporary(project, geom, view, label, None)
+    generate_temporary(project, geom, view, label, note, None)
+}
+
+/// Reveal Hidden's color on what the view's graphics leave as it is: the
+/// text of the elements hidden in `view` and the marks hidden in it.
+fn reveal(d: &mut Drawing2D, view: &View, marks: &std::collections::BTreeSet<cc_core::ViewId>) {
+    let ink = cc_core::REVEALED;
+    for prim in &mut d.prims {
+        let Some(id) = prim.element() else { continue };
+        let mark = marks.contains(&cc_core::ViewId(id.0));
+        if !mark && !view.graphics.hidden.contains(&id) {
+            continue;
+        }
+        match prim {
+            Prim::Text { color, .. } => *color = Some(ink),
+            Prim::Line { pen, .. } if mark => {
+                *pen = Some(Pen { color: Some(ink), ..pen.unwrap_or_default() });
+            }
+            Prim::Fill { color, .. } if mark && color[3] > 1 && color[..3] != [255, 255, 255] => {
+                *color = [ink[0], ink[1], ink[2], color[3]];
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Drawing for any graphical view with its graphics and, when given, the
@@ -86,17 +147,36 @@ pub fn generate_temporary(
     geom: &ModelGeometry,
     view: &View,
     label: &dyn Fn(&str) -> String,
+    note: &dyn Fn(&TableNote) -> String,
     temporary: Option<&cc_core::TemporaryVisibility>,
 ) -> Option<Drawing2D> {
+    // Reveal Hidden draws the marks hidden in the view too, in its color.
+    let revealed = temporary.is_some_and(|t| t.reveal_hidden) && !view.graphics.hidden_marks.is_empty();
+    let shown = revealed.then(|| {
+        let mut v = view.clone();
+        v.graphics.hidden_marks.clear();
+        v
+    });
+    let hidden_marks = if revealed { view.graphics.hidden_marks.clone() } else { Default::default() };
+    let view = shown.as_ref().unwrap_or(view);
     let mut resolver = graphics::Resolver::new(project, geom, view, temporary);
     // What the view's graphics keep out of its sun's shadows.
     let skip = Look::casts_shadows(view).then(|| shadow_skip(geom, &mut resolver));
     // What is indoors of a floor plan's or a section's faces catches none of them.
     let indoors = skip
         .as_ref()
-        .filter(|_| matches!(view.kind, ViewKind::FloorPlan { .. } | ViewKind::Section { .. }))
+        .filter(|_| {
+            matches!(
+                view.kind,
+                ViewKind::FloorPlan { .. } | ViewKind::Section { .. } | ViewKind::InteriorElevation { .. }
+            )
+        })
         .map(|skip| Indoors::of(project, geom, Some(skip), view.detail));
     let look = Look::of(project, geom, view, skip.as_ref(), indoors.as_ref());
+    // The crop of the drawing: the view's own, or an interior elevation's space.
+    let mut crop = view.drawn_crop();
+    // The space an interior elevation is fitted to, whose floor and ceiling it draws.
+    let mut space = None;
     let mut d = match &view.kind {
         ViewKind::FloorPlan { level, cut_height, .. } | ViewKind::CeilingPlan { level, cut_height, .. } => {
             let ceiling = matches!(view.kind, ViewKind::CeilingPlan { .. });
@@ -107,29 +187,67 @@ pub fn generate_temporary(
                 _ => (false, false, None),
             };
             let drawn = (view.detail, view.style());
-            let marks = (view.scale, &view.mark_offsets);
-            let mut d = plan::plan_drawing(project, geom, *level, *cut_height, (ceiling, structural), marks, drawn);
+            let marks = (view.scale, &view.mark_offsets, &view.graphics);
+            let roof = view.kind.is_roof_plan();
+            let mut d = if roof {
+                plan::roof_drawing(project, geom, *level, view.kind.view_depth(), look)
+            } else {
+                plan::plan_drawing(project, geom, *level, *cut_height, (ceiling, structural), marks, drawn)
+            };
             joins::merge(project, &mut d);
             let style = view.style();
-            if !style.fills() {
+            // Where fills under the linework go: over the colored styles' underlay.
+            let mut under_count = 0;
+            if roof {
+                // Drawn whole, as an elevation is: faces, colors and patterns in their order.
+            } else if !style.fills() {
                 plan::strip_fills(&mut d);
             } else if style.colored() {
                 let cut_z = project.level_elevation(*level) + cut_height;
-                let under = plan::style_underlay(geom, cut_z, ceiling, look, &project.fill_patterns);
+                let (under, left_out) = plan::style_underlay(geom, cut_z, ceiling, look, &project.fill_patterns);
+                under_count = under.len();
+                d.prims.splice(0..0, under);
+                d.shadows_left_out |= left_out;
+            } else if !structural {
+                let cut_z = project.level_elevation(*level) + cut_height;
+                let under = plan::surface_patterns(project, geom, (*level, cut_z), ceiling, look);
+                under_count = under.len();
                 d.prims.splice(0..0, under);
             }
+            // What the view depth shows under the floor, before the plan's own lines.
+            if let Some(depth) = view.kind.view_depth().filter(|_| !roof && !structural && services.is_none()) {
+                let cut_z = project.level_elevation(*level) + cut_height;
+                let mut under = plan::beyond_floor(project, geom, (*level, cut_z), depth, look);
+                // (Not what the plan outlines already, such as a footing; areas to pick are no outline.)
+                let outlined = |p: &&Prim| matches!(p, Prim::Line { style, .. } if *style != LineStyle::Hatch);
+                let drawn: std::collections::BTreeSet<_> =
+                    d.prims.iter().filter(outlined).filter_map(Prim::element).collect();
+                under.retain(|p| p.element().is_none_or(|id| !drawn.contains(&id)));
+                d.prims.splice(under_count..under_count, under);
+            }
+            // Rooms colored by a value, under the model's linework.
+            if !ceiling && !roof && style.fills() {
+                let fills = room_colors::fills(project, geom, view);
+                d.prims.splice(under_count..under_count, fills);
+            }
+            // The bars over the cut concrete, under the plan's marks and tags.
+            rebar_view::draw_all(&mut d, project, geom, view);
             if let Some(discipline) = services {
                 // The architecture stays in the background of a services plan.
                 fade(&mut d);
-                mep::services(&mut d, project, geom, *level, *cut_height, discipline, view.scale);
+                mep::services(&mut d, project, geom, *level, *cut_height, discipline, view, label);
             }
             // Regions over the model, under the plan's marks, tags and grids.
             region::regions(&mut d, project, view.id, view.scale);
             detail_component::components(&mut d, project, view.id, view.scale);
             if !ceiling {
-                plan::section_marks(&mut d, project, view.scale);
+                plan::section_marks(&mut d, project, view.scale, &view.graphics);
             }
-            annotate::plan_annotations(&mut d, project, geom, *level, ceiling, structural, view, label);
+            // (A roof plan names no rooms: they are under it.)
+            annotate::plan_annotations(&mut d, project, geom, *level, ceiling, structural || roof, view, label);
+            if !ceiling && !roof {
+                room_colors::legend(&mut d, project, geom, view, label);
+            }
             if tags {
                 let ctx = tag::TagCtx {
                     project,
@@ -139,45 +257,78 @@ pub fn generate_temporary(
                     types: &view.tag_types,
                     label,
                 };
-                annotate::structure_tags_in(&mut d, &ctx, *level);
+                let cut_z = project.level_elevation(*level) + cut_height;
+                annotate::structure_tags_in(&mut d, &ctx, *level, cut_z, structural);
             }
             d
         }
         ViewKind::Elevation { direction } => {
-            let mut d = elevation(project, geom, *direction, look);
+            // Depth Limit: measured from the elevation's marker in plan.
+            let far = view.crop_settings.far_clip.and_then(|offset| {
+                let marker = plan::elevation_marker(project, geom, view)?;
+                Some(projected::elevation_depth(*direction, marker) + offset)
+            });
+            let mut d = elevation(project, geom, *direction, far, look);
+            rebar_view::draw_all(&mut d, project, geom, view);
             if let Some(frame) = projected::view_frame(view) {
                 level_heads::draw(&mut d, project, view, &frame);
-                annotate::projected_grids(&mut d, project, &frame, view.scale, &view.tags);
+                annotate::projected_grids(&mut d, project, &frame, view);
             }
             d
         }
+        // While no walls close a space around the marker, or its wall is not
+        // one of them, the view says so instead.
+        ViewKind::InteriorElevation { .. } => match interior::try_resolve(project, geom, view) {
+            Ok(r) => {
+                crop = r.crop;
+                space = r.space;
+                let mut d = projected::section_in(project, geom, &r.frame, view.scale, look);
+                joins::merge(project, &mut d);
+                rebar_view::draw_all(&mut d, project, geom, view);
+                level_heads::draw(&mut d, project, view, &r.frame);
+                annotate::projected_grids(&mut d, project, &r.frame, view);
+                d
+            }
+            Err(why) => {
+                let mut d = Drawing2D::default();
+                d.text_at(glam::DVec2::ZERO, label(why.key()), 3.5, Anchor::LeftBottom, 0.0);
+                d
+            }
+        },
         ViewKind::Section { start, end, depth, .. } => {
             let mut d = section(project, geom, (*start, *end), *depth, view.scale, look);
             joins::merge(project, &mut d);
+            rebar_view::draw_all(&mut d, project, geom, view);
             if let Some(frame) = projected::view_frame(view) {
                 level_heads::draw(&mut d, project, view, &frame);
-                annotate::projected_grids(&mut d, project, &frame, view.scale, &view.tags);
+                annotate::projected_grids(&mut d, project, &frame, view);
             }
             d
         }
-        ViewKind::ThreeD { camera, analytical: true, .. } => projected::analytical(project, geom, camera),
-        ViewKind::ThreeD { camera, rebar: true, .. } => projected::rebar(geom, camera),
-        ViewKind::ThreeD { camera, .. } => axonometric(project, geom, camera, look),
+        // Analytical and reinforcement views are drawn orthographic, whatever
+        // their projection: their conventions (a bar seen end-on is a dot) need it.
+        ViewKind::ThreeD { camera, analytical: true, .. } => {
+            projected::analytical(project, geom, &camera.orthographic())
+        }
+        // The reinforcement over the model drawn faint, as the 3D view shows it.
+        ViewKind::ThreeD { camera, rebar: true, section_box, .. } => {
+            let camera = &camera.orthographic();
+            let model = cc_geom::section_box::shown(geom, section_box.as_ref());
+            over_faint_model(axonometric(project, &model, camera, look), projected::rebar(&model, camera, view.scale))
+        }
+        ViewKind::ThreeD { camera, section_box, .. } => {
+            axonometric(project, &cc_geom::section_box::shown(geom, section_box.as_ref()), camera, look)
+        }
         ViewKind::Legend { types } => legend(project, types, view.scale),
         // No model geometry: only what the view owns, added below.
         ViewKind::Drafting { .. } => Drawing2D::default(),
         ViewKind::Diagram { panel } => diagram::panel_diagram(project, geom, *panel, view.scale, label),
         // A schedule draws as a table, for sheets: the elements its phase shows.
-        ViewKind::Schedule { category, def } => {
-            let phase = graphics::PhaseView::of(project, view);
-            let options = project.shown_options(Some(view));
-            let table = schedule::schedule_where(project, geom, *category, def, &mut |e| {
-                project.option_shows(e, &options) && phase.as_ref().is_none_or(|ph| ph.shows(project, e))
-            });
-            schedule::drawing(&table, &view.name, view.scale, label)
-        }
+        ViewKind::Schedule { .. } => schedule_on_sheet(project, geom, view, schedule::Split::default(), label, note)?,
         ViewKind::Sheet { .. } => return None,
     };
+    // Linked models in plans, with the model (before the annotations); the other views painted them with it.
+    links::plans(&mut d, project, geom, view);
     // Imported CAD drawings, under everything (not in 3D views or diagrams).
     if hosts_cad(&view.kind) {
         cad::underlays(&mut d, project, view.id, view.scale);
@@ -189,19 +340,154 @@ pub fn generate_temporary(
         // Detail lines, on top of the model and the regions.
         detail::lines(&mut d, project, view.id);
     }
+    // The doors, windows and walls an elevation or a section tags, over the model and its regions.
+    if cc_core::tag::is_projected(&view.kind)
+        && let Some(frame) = projected::view_frame(view)
+    {
+        let ctx =
+            tag::TagCtx { project, geom, scale: view.scale, placements: &view.tags, types: &view.tag_types, label };
+        let area = crop.filter(|r| r.is_valid() && view.crop_settings.active);
+        let area = area.map(|r| view_tags::Rect { lo: r.min, hi: r.max });
+        view_tags::projected(&mut d, &ctx, view, &frame, area, &mut resolver);
+    }
     annotate::dimensions(&mut d, project, view.id, view.scale);
     notes::notes(&mut d, project, view.id, view.scale);
-    level_marks::level_marks(&mut d, project, view);
+    level_marks::level_marks(&mut d, project, geom, view);
     bar_tags::bar_tags(&mut d, project, geom, view);
     callout::marks(&mut d, project, view);
     graphics::apply(&mut d, &mut resolver, view.scale);
-    underlay(&mut d, project, geom, view);
-    if let Some(rect) = view.crop.filter(|r| r.is_valid() && view.kind.croppable()) {
-        callout::crop(&mut d, project, view.id, rect);
+    links::settle(&mut d, project, geom);
+    if temporary.is_some_and(|t| t.reveal_hidden) {
+        reveal(&mut d, view, &hidden_marks);
     }
+    underlay(&mut d, project, geom, view);
+    if let Some(rect) = crop.filter(|r| r.is_valid() && view.kind.croppable()) {
+        let settings = &view.crop_settings;
+        let annotation = callout::Clip::annotation(settings, rect, view.scale);
+        let clip = callout::Clip::new(rect, settings.region(rect));
+        // Clip to Crop off keeps the crop (it may still show) but clips nothing.
+        if settings.active {
+            callout::crop(&mut d, project, view.id, &clip, annotation.as_ref());
+        }
+        // The boundary goes on paper only when asked: on screen the
+        // application draws it over the view (see `Show Crop Outline`).
+        if settings.visible && settings.printed {
+            callout::boundary(&mut d, &clip.outline(), annotation.as_ref());
+        }
+        d.crop = Some(rect);
+    }
+    // The floor and the ceiling of an interior elevation's space, as cut
+    // lines over what the crop left (the crop's own bottom and top, or
+    // inside it when the crop takes in the surroundings).
+    if let Some(rect) = space.filter(|r| r.is_valid()) {
+        let [a, b, c, e] = rect.corners();
+        d.line(a, b, LineStyle::Cut, None);
+        d.line(e, c, LineStyle::Cut, None);
+    }
+    hole_picks(&mut d, project, geom, view, &mut resolver);
+    annotate::text_only_picks(&mut d, project, view.id, view.scale);
     // The sun path last, over everything: neither cropped nor overridden.
     sun_path::draw(&mut d, project, geom, view, label);
+    pick_ranks(&mut d, project);
     Some(d)
+}
+
+/// The holes of the wall openings the view shows, as areas that pick them
+/// ([`Drawing2D::pick_areas`]): in a floor plan those its cut passes
+/// through (the gap between the cut wall's ends), in elevations and
+/// sections both faces of each; only in walls the drawing shows, and not
+/// where the view's graphics hide wall openings.
+fn hole_picks(
+    d: &mut Drawing2D,
+    project: &Project,
+    geom: &ModelGeometry,
+    view: &View,
+    resolver: &mut graphics::Resolver,
+) {
+    let plan_cut = match view.kind {
+        ViewKind::FloorPlan { level, cut_height, .. } => Some(project.level_elevation(level) + cut_height),
+        ViewKind::Elevation { .. } | ViewKind::Section { .. } | ViewKind::InteriorElevation { .. } => None,
+        _ => return,
+    };
+    let projection = view.projection();
+    if plan_cut.is_none() && projection.is_none() {
+        return;
+    }
+    let holes: Vec<(&cc_geom::WallGeom, &cc_geom::Opening)> =
+        geom.walls.values().flat_map(|g| g.openings.iter().filter(|o| o.plain).map(move |o| (g, o))).collect();
+    if holes.is_empty() {
+        return;
+    }
+    let walls: std::collections::BTreeSet<_> = holes.iter().map(|(g, _)| g.element).collect();
+    let drawn: std::collections::BTreeSet<_> =
+        d.prims_of(&walls).into_iter().filter_map(|i| d.prims.get(i).and_then(Prim::element)).collect();
+    for (g, o) in holes {
+        if !drawn.contains(&g.element) || resolver.style(o.element).is_none() {
+            continue;
+        }
+        match (plan_cut, projection) {
+            (Some(cut_z), _) => {
+                if !(o.z0..o.z1).contains(&cut_z) {
+                    continue;
+                }
+                let lean = g.lean_at(cut_z);
+                let mut area: Vec<_> = g.path(o.u0, o.u1, g.half).into_iter().map(|p| p + lean).collect();
+                area.extend(g.path(o.u0, o.u1, -g.half).into_iter().rev().map(|p| p + lean));
+                d.pick_areas.push((area, o.element));
+            }
+            (None, Some(projection)) => {
+                for v in [g.half, -g.half] {
+                    let face = g.hole_face(o, v).map(|p| projection.project(p.truncate(), p.z));
+                    d.pick_areas.push((face.to_vec(), o.element));
+                }
+            }
+            (None, None) => {}
+        }
+    }
+}
+
+/// How `view` is turned on screen, on sheets and in exports (see
+/// [`cc_core::CropSettings::frame`]): its crop's turn, as a unit vector
+/// (cos, sin); `DVec2::X` for a view without a crop, and for 3D views
+/// (which turn with their camera).
+pub fn view_turn(view: &View) -> glam::DVec2 {
+    if view.kind.holds_callouts() && view.crop.is_some_and(|r| r.is_valid()) {
+        view.crop_settings.turn()
+    } else {
+        glam::DVec2::X
+    }
+}
+
+/// The primitives of `d` turned by `turn` (a unit vector) about the origin,
+/// texts with them: a turned view as it goes on paper.
+pub fn turned(d: &Drawing2D, turn: glam::DVec2) -> Drawing2D {
+    let angle = turn.to_angle();
+    let mut out = d.clone();
+    for prim in &mut out.prims {
+        *prim = prim.mapped(|p| turn.rotate(p));
+        if let Prim::Text { angle: a, .. } = prim {
+            *a += angle;
+        }
+    }
+    out
+}
+
+/// Mark the drawing's datum elements and the ones whose outline yields to
+/// another's, for picking (see [`Drawing2D::hits_at`]).
+fn pick_ranks(d: &mut Drawing2D, project: &Project) {
+    use cc_core::Category as C;
+    let ids: std::collections::BTreeSet<_> = d.prims.iter().filter_map(Prim::element).collect();
+    for id in ids {
+        match project.element(id).map(|e| e.category()) {
+            Some(C::Grid | C::Level) => {
+                d.datum.insert(id);
+            }
+            Some(C::Floor | C::Ceiling | C::Roof | C::Foundation | C::Topography | C::Pad | C::Trench) => {
+                d.yielding.insert(id);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The elements of `geom` that the view's graphics keep out of its sun's
@@ -268,7 +554,7 @@ fn underlay_prim(prim: Prim) -> Option<Prim> {
             for c in color.iter_mut().take(3) {
                 *c = (f64::from(*c) + (255.0 - f64::from(*c)) * 0.75).round() as u8;
             }
-            Some(Prim::Fill { pts, color, element: None, cut: false })
+            Some(Prim::Fill { pts, color, element: None, cut: false, layer: None })
         }
         _ => None,
     }
@@ -282,6 +568,7 @@ pub fn hosts_cad(kind: &ViewKind) -> bool {
         ViewKind::FloorPlan { .. }
             | ViewKind::CeilingPlan { .. }
             | ViewKind::Elevation { .. }
+            | ViewKind::InteriorElevation { .. }
             | ViewKind::Section { .. }
             | ViewKind::Legend { .. }
             | ViewKind::Drafting { .. }
@@ -307,6 +594,13 @@ fn fade(d: &mut Drawing2D) {
             _ => {}
         }
     }
+}
+
+/// `over` drawn on top of `model` faded ([`fade`]).
+fn over_faint_model(mut model: Drawing2D, over: Drawing2D) -> Drawing2D {
+    fade(&mut model);
+    model.prims.extend(over.prims);
+    model
 }
 
 #[cfg(test)]
@@ -614,18 +908,80 @@ mod tests {
         assert_eq!(table.rows[0].cells[3], Cell::Text(format::area(area)));
     }
 
-    /// Zoom to fit includes elevation markers without including section clip lines.
+    /// The pens of the section lines a drawing has (dash-dot by default).
+    fn section_line_pens(d: &Drawing2D) -> Vec<Pen> {
+        d.prims
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Line { style: LineStyle::Center, element: None, pen: Some(pen), .. } => Some(*pen),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// #599: a section mark draws its line in its type's pattern, the plan's
+    /// Section Marks overrides make it faint, and the far clip line is left
+    /// to the app (shown while the section is selected).
+    #[test]
+    fn section_marks_take_their_pattern_and_overrides_without_the_far_line() {
+        use cc_core::view_mark::{MarkKind, MarkStyle};
+        let (mut project, geom) = sample();
+        let section = project.views.values().find(|v| matches!(v.kind, ViewKind::Section { .. })).unwrap().id;
+        let ty = cc_core::ElementTypeId(project.alloc_id());
+        let style = MarkStyle { line_pattern: cc_core::LinePattern::Dash, ..MarkStyle::default() };
+        let data = cc_core::TypeData::ViewMark { kind: MarkKind::Section, style };
+        project.types.insert(
+            ty,
+            cc_core::ElementType {
+                id: ty,
+                name: "S".into(),
+                data,
+                info: Default::default(),
+                uid: cc_core::Uid::generate(),
+            },
+        );
+        project.views.get_mut(&section).unwrap().mark_type = Some(ty);
+        let level = project.levels[0].id;
+        let plan = project.views_of(ViewCategory::FloorPlan).find(|v| v.level() == Some(level)).unwrap().id;
+        let d = generate(&project, &geom, project.view(plan).unwrap()).unwrap();
+        let pens = section_line_pens(&d);
+        assert!(!pens.is_empty());
+        assert!(pens.iter().all(|p| p.pattern == Some(cc_core::LinePattern::Dash) && !p.halftone), "{pens:?}");
+
+        // No far clip line: nothing drawn along the line pushed out by the depth.
+        let ViewKind::Section { start, end, depth, .. } = project.view(section).unwrap().kind else { panic!() };
+        let (fa, fb) = section_far_line(start, end, depth).unwrap();
+        let on_far = |q: DVec2| cc_geom::polygon::closest_on_segment(fa, fb, q).0.distance(q) < 1e-6;
+        assert!(
+            !d.prims.iter().any(|p| matches!(p, Prim::Line { a, b, element: None, .. } if on_far(*a) && on_far(*b))),
+            "the far clip line is not drawn"
+        );
+
+        // Halftone for the category: the line and the heads go faint.
+        let overrides = cc_core::GraphicOverride { halftone: Some(true), ..Default::default() };
+        let g = cc_core::CategoryGraphics { overrides, ..Default::default() };
+        project.views.get_mut(&plan).unwrap().graphics.set_category(Category::SectionMark, g);
+        let d = generate(&project, &geom, project.view(plan).unwrap()).unwrap();
+        let pens = section_line_pens(&d);
+        assert!(!pens.is_empty() && pens.iter().all(|p| p.halftone), "{pens:?}");
+        assert!(
+            d.prims
+                .iter()
+                .any(|p| matches!(p, Prim::Text { color: Some(c), element: None, .. } if *c == halftone([0, 0, 0])))
+        );
+    }
+
+    /// Zoom to fit a plan frames the model, not the elevation markers around it.
     #[test]
     fn plans_fit_to_the_model() {
         let (project, geom) = sample();
         let plan = project.views.values().find(|v| matches!(v.kind, ViewKind::FloorPlan { .. })).unwrap();
         let d = generate(&project, &geom, plan).unwrap();
+        let (lo, hi) = d.bounds().unwrap();
         let (flo, fhi) = d.fit_bounds().unwrap();
         let (mlo, mhi) = geom.bounds().unwrap();
-        // The fitted box includes the elevation markers and the model.
-        for mark in &d.marks {
-            assert!((mark.center - flo).min_element() > 0.0 && (fhi - mark.center).min_element() > 0.0);
-        }
+        // The markers stand outside on every side; the fitted box holds the model.
+        assert!((flo - lo).min_element() > 0.5 && (hi - fhi).min_element() > 0.5, "{lo} {hi} / {flo} {fhi}");
         assert!(flo.x <= mlo.x && flo.y <= mlo.y && fhi.x >= mhi.x && fhi.y >= mhi.y);
         // Other views fit to everything drawn.
         let elevation = project.views.values().find(|v| matches!(v.kind, ViewKind::Elevation { .. })).unwrap();
@@ -644,8 +1000,8 @@ mod tests {
             format_date: |y, m, d| format!("{y}-{m}-{d}"),
             as_indicated: String::new(),
         };
-        let composed = compose_sheet(&project, &sheet, &env, |id| {
-            project.view(id).and_then(|v| generate(&project, &geom, v)).map(std::rc::Rc::new)
+        let composed = compose_sheet(&project, &sheet, &env, |vp| {
+            project.view(vp.view).and_then(|v| generate(&project, &geom, v)).map(std::rc::Rc::new)
         })
         .unwrap();
         assert_eq!(composed.paper, DVec2::new(420.0, 297.0));
@@ -710,7 +1066,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             },
         );
         assert_eq!(project.repair(), 0);
@@ -752,7 +1110,7 @@ mod tests {
         // One line per member (tagged with its element), one marker per node.
         let members = d.prims.iter().filter(|p| matches!(p, crate::Prim::Line { element: Some(_), .. })).count();
         assert_eq!(members, model.members.len());
-        assert!(model.nodes.iter().any(|n| n.support));
+        assert!(model.nodes.iter().any(|n| n.support.is_some()));
         // The physical model is not drawn.
         assert!(!d.prims.iter().any(|p| matches!(p, crate::Prim::Fill { .. })));
     }

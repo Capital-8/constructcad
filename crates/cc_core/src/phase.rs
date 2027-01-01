@@ -254,8 +254,15 @@ impl Category {
                 | Category::BarTag
                 | Category::Tag
                 | Category::ViewMark
+                | Category::SectionMark
+                | Category::ElevationMark
+                | Category::CalloutMark
                 | Category::DetailComponent
                 | Category::Grid
+                | Category::RoomSeparator
+                | Category::AreaBoundary
+                | Category::Area
+                | Category::PropertyLine
                 | Category::Level
                 | Category::CadImport
                 | Category::TitleBlock
@@ -268,9 +275,12 @@ impl Category {
 /// wall of a wall framing, the member of a connection, the cap of a pile.
 pub fn phase_host(e: &Element) -> Option<ElementId> {
     match &e.kind {
-        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => Some(h.host),
+        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
+            Some(h.host)
+        }
         ElementKind::Rebar(r) => Some(r.host),
         ElementKind::Pad(p) => Some(p.host),
+        ElementKind::Trench(t) => t.pipes.first().copied(),
         ElementKind::Valve(v) => Some(v.host),
         ElementKind::Railing(r) => r.stair.map(|h| h.host),
         ElementKind::WallFraming(f) => Some(f.wall),
@@ -469,7 +479,9 @@ mod tests {
             phase_demolished: demolished,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
+            params: Default::default(),
         };
         e.uid = crate::Uid::generate();
         p.elements.insert(id, e);

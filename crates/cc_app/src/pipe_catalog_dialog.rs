@@ -22,6 +22,8 @@ use crate::theme::{self, PALETTE};
 use cc_core::pipe_catalog::Region;
 use cc_core::{ElementId, ElementTypeId, PipeSeriesId, Project, TypeData};
 use cc_engine::Ref;
+use cc_engine::commands::pipe_takeoff::PipeSeriesSet;
+use cc_engine::commands::pipe_transition::{PipeTransitionDelete, PipeTransitionSet};
 use cc_engine::commands::pipes as cmd;
 use egui::{Context, RichText, Stroke, Ui};
 use serde_json::Value;
@@ -63,6 +65,8 @@ pub struct PipeCatalogDialog {
     /// The size labels checked for *Create types*.
     pub(crate) picked: BTreeSet<String>,
     error: Option<String>,
+    /// The transition being added: the other series' code and the adapter's name.
+    pub(crate) transition: (String, String),
     cache: Cache,
     edits: Edits,
 }
@@ -84,6 +88,7 @@ pub fn open_on(state: &mut AppState, select: Option<Selection>) {
         use_: None,
         picked: BTreeSet::new(),
         error: None,
+        transition: Default::default(),
         cache: Cache::default(),
         edits,
     });
@@ -329,7 +334,123 @@ fn dim(v: &Value) -> String {
 }
 
 fn unit() -> &'static str {
-    if cc_views::format::imperial() { "in" } else { "mm" }
+    cc_views::format::unit_symbol(if cc_views::format::imperial() { "in" } else { "mm" })
+}
+
+/// A field for a stock length (the file form, millimeters), in the project's
+/// units: the meters typed (0 when emptied), once Enter is pressed or the
+/// field loses the focus.
+fn stock_field(ui: &mut Ui, salt: &str, value: &Value, hint: &str) -> Option<f64> {
+    let shown = value.as_f64().map_or_else(String::new, |mm| cc_views::format::length(mm / 1000.0));
+    let mut text = shown.clone();
+    let r = table::live_text(ui, ("pipe-stock", salt), &mut text, |ui, t| {
+        ui.add(egui::TextEdit::singleline(t).desired_width(70.0).hint_text(hint))
+    });
+    r.widget_info(|| {
+        let mut info = egui::WidgetInfo::text_edit(true, &shown, &text, hint);
+        info.label = Some(format!("{} {salt}", t!("takeoff-stock")).trim_end().to_string());
+        info
+    });
+    if !r.lost_focus() || text.trim() == shown {
+        return None;
+    }
+    if text.trim().is_empty() { Some(0.0) } else { cc_views::format::parse_length(&text) }
+}
+
+/// What the pipes of a project series are bought in: the stock length and
+/// the waste (issue #696).
+fn stock(ui: &mut Ui, state: &mut AppState, d: &mut PipeCatalogDialog, id: PipeSeriesId, detail: &Value) {
+    let mut set =
+        PipeSeriesSet { series: Ref::Id(id.0), stock_length: None, sizes: Default::default(), waste_percent: None };
+    ui.horizontal(|ui| {
+        ui.label(t!("takeoff-stock")).on_hover_text(t!("takeoff-stock-hint"));
+        set.stock_length = stock_field(ui, "", &detail["stock"], "—");
+        ui.add_space(12.0);
+        ui.label(t!("takeoff-waste"));
+        let mut waste = detail["waste"].as_f64().unwrap_or(0.0);
+        let drag = egui::DragValue::new(&mut waste).range(0.0..=100.0).speed(0.5).suffix(" %");
+        if ui.add(drag.update_while_editing(false)).changed() {
+            set.waste_percent = Some(waste);
+        }
+    });
+    if set.waste_percent.is_some() {
+        // A drag is one undo step.
+        let key = crate::properties::key((id, "pipe-waste"));
+        if let Err(e) = state.session.run_merged(key, set) {
+            d.error = Some(e.message);
+        }
+    } else if set.stock_length.is_some() {
+        run(state, &mut d.error, set);
+    }
+}
+
+/// The adapters from series `id` to other ones (`pipe_transition_set`,
+/// `pipe_transition_delete`).
+fn transitions(ui: &mut Ui, state: &mut AppState, d: &mut PipeCatalogDialog, id: PipeSeriesId) {
+    let Some(series) = state.project().pipe_series_by_id(id) else { return };
+    let own = series.code.clone();
+    let listed: Vec<(String, String)> = series.transitions.iter().map(|x| (x.to.clone(), x.name.clone())).collect();
+    let rows = || d.cache.project.iter().chain(&d.cache.built_in);
+    let name_of = |code: &str| rows().find(|r| r.code == code).map_or_else(|| code.to_string(), |r| r.name.clone());
+    let mut options: Vec<(String, String)> = Vec::new();
+    for r in rows() {
+        let used = r.code == own || listed.iter().any(|(to, _)| *to == r.code);
+        if !used && !options.iter().any(|(code, _)| *code == r.code) {
+            options.push((r.code.clone(), r.name.clone()));
+        }
+    }
+    let names: Vec<String> = listed.iter().map(|(to, _)| name_of(to)).collect();
+    if !options.iter().any(|(code, _)| *code == d.transition.0) {
+        d.transition.0.clear();
+    }
+    let chosen = options.iter().find(|(code, _)| *code == d.transition.0).map_or("—", |(_, name)| name.as_str());
+    let (mut remove, mut add) = (None, false);
+    let title = format!("{} ({})", t!("pipe-transitions"), listed.len());
+    table::section_closed(ui, "pipe-catalog-transitions", title, |ui| {
+        ui.add(egui::Label::new(theme::muted(t!("pipe-transitions-hint"))).wrap());
+        for ((to, adapter), name) in listed.iter().zip(&names) {
+            ui.horizontal(|ui| {
+                let label = format!("{} {name}", t!("action-remove"));
+                let r = ui.button("×").on_hover_text(&label);
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+                if r.clicked() {
+                    remove = Some(to.clone());
+                }
+                let text = if adapter.is_empty() { name.clone() } else { format!("{name} · {adapter}") };
+                ui.add(egui::Label::new(text).truncate());
+            });
+        }
+        egui::Grid::new("pipe-transition-new").num_columns(2).spacing([14.0, 4.0]).show(ui, |ui| {
+            ui.label(t!("pipe-transition-to"));
+            egui::ComboBox::from_id_salt("pipe-transition-to").width(300.0).truncate().selected_text(chosen).show_ui(
+                ui,
+                |ui| {
+                    for (code, name) in &options {
+                        ui.selectable_value(&mut d.transition.0, code.clone(), name);
+                    }
+                },
+            );
+            ui.end_row();
+            let label = ui.label(t!("pipe-transition-name"));
+            ui.add(egui::TextEdit::singleline(&mut d.transition.1).desired_width(300.0)).labelled_by(label.id);
+            ui.end_row();
+        });
+        table::button_row(ui, |ui| {
+            let button = egui::Button::new(t!("pipe-transition-add"));
+            add = ui.add_enabled(!d.transition.0.is_empty(), button).clicked();
+        });
+    });
+    let series = Ref::Id(id.0);
+    if let Some(to) = remove {
+        run(state, &mut d.error, PipeTransitionDelete { series, to: Ref::Name(to) });
+    } else if add {
+        let (to, name) = d.transition.clone();
+        let name = Some(name.trim().to_string()).filter(|n| !n.is_empty());
+        let command = PipeTransitionSet { series, to: Ref::Name(to), name, length: None, sizes: Vec::new() };
+        if run(state, &mut d.error, command).is_some() {
+            d.transition = Default::default();
+        }
+    }
 }
 
 /// The pipe types of the project that are sizes of series `id`: size label → type id.
@@ -369,9 +490,19 @@ fn details(ui: &mut Ui, state: &mut AppState, d: &mut PipeCatalogDialog) {
         Selection::BuiltIn(_) => Vec::new(),
     };
     let pipes: Vec<Value> = detail["pipes"].as_array().cloned().unwrap_or_default();
+    let project_series = match &selection {
+        Selection::Project(id) => Some(*id),
+        Selection::BuiltIn(_) => None,
+    };
+    if let Some(id) = project_series {
+        stock(ui, state, d, id, &detail);
+        ui.add_space(4.0);
+    }
+    let series_stock = detail["stock"].as_f64().map_or("—".to_string(), |mm| cc_views::format::length(mm / 1000.0));
+    let mut own_stock = None;
     table::section(ui, "pipe-catalog-sizes", t!("pipe-catalog-sizes"), |ui| {
         egui::ScrollArea::vertical().id_salt("pipe-catalog-sizes-rows").max_height(220.0).show(ui, |ui| {
-            egui::Grid::new("pipe-catalog-sizes-grid").num_columns(6).striped(true).spacing([14.0, 3.0]).show(
+            egui::Grid::new("pipe-catalog-sizes-grid").num_columns(7).striped(true).spacing([14.0, 3.0]).show(
                 ui,
                 |ui| {
                     let u = unit();
@@ -382,6 +513,7 @@ fn details(ui: &mut Ui, state: &mut AppState, d: &mut PipeCatalogDialog) {
                         format!("e ({u})"),
                         format!("di ({u})"),
                         t!("pipe-catalog-type"),
+                        if project_series.is_some() { t!("takeoff-stock") } else { String::new() },
                     ] {
                         ui.label(theme::muted(h));
                     }
@@ -403,6 +535,11 @@ fn details(ui: &mut Ui, state: &mut AppState, d: &mut PipeCatalogDialog) {
                         ui.label(dim(&p["e"]));
                         ui.label(dim(&p["di"]));
                         ui.label(if has_type { "✔" } else { "" });
+                        if project_series.is_some()
+                            && let Some(v) = stock_field(ui, &size, &p["stock"], &series_stock)
+                        {
+                            own_stock = Some((size.clone(), v));
+                        }
                         ui.end_row();
                     }
                 },
@@ -422,6 +559,12 @@ fn details(ui: &mut Ui, state: &mut AppState, d: &mut PipeCatalogDialog) {
             }
         });
     });
+    if let (Some(id), Some(own)) = (project_series, own_stock) {
+        let sizes = [own].into();
+        let series = Ref::Id(id.0);
+        let command = PipeSeriesSet { series, stock_length: None, sizes, waste_percent: None };
+        run(state, &mut d.error, command);
+    }
     if let Some(e) = &d.error {
         ui.label(RichText::new(e).color(PALETTE.danger));
     }
@@ -469,6 +612,88 @@ fn details(ui: &mut Ui, state: &mut AppState, d: &mut PipeCatalogDialog) {
             );
         });
     });
+    if let Some(id) = project_series {
+        supports(ui, state, d, id);
+        transitions(ui, state, d, id);
+    }
+}
+
+/// How far apart the supports of each size of series `id` stand
+/// (`pipe_series_supports_set`): its table, or for the sizes without a row
+/// the indicative distances, in gray, which editing turns into one.
+fn supports(ui: &mut Ui, state: &mut AppState, d: &mut PipeCatalogDialog, id: PipeSeriesId) {
+    use cc_core::pipe_support::{COLD, HOT, MAX_SPACING, MIN_SPACING, default_spacing};
+    use cc_engine::commands::pipe_supports::{PipeSeriesSupportsSet, SupportSpacing};
+    let Some(series) = state.project().pipe_series_by_id(id) else { return };
+    let mut rows: Vec<SupportSpacing> = Vec::new();
+    // Each row with whether the series has it.
+    let mut own: Vec<bool> = Vec::new();
+    for size in &series.pipes {
+        let first = rows.len();
+        for r in series.supports.iter().filter(|r| r.size == size.size) {
+            let (horizontal, vertical, temperature) = (r.horizontal, r.vertical, r.temperature);
+            rows.push(SupportSpacing { size: size.size.clone(), horizontal, vertical, temperature });
+            own.push(true);
+        }
+        if rows.len() == first {
+            let hot = series.material == cc_core::PipeMaterial::Cpvc;
+            let drain = series.use_ == cc_core::PipeUse::Drain;
+            let s = default_spacing(series.material, drain, size.de, if hot { HOT } else { COLD });
+            let (horizontal, vertical) = (s.horizontal, s.vertical);
+            rows.push(SupportSpacing { size: size.size.clone(), horizontal, vertical, temperature: None });
+            own.push(false);
+        }
+    }
+    let (mut changed, mut reset, mut done) = (None, false, false);
+    table::section_closed(ui, "pipe-catalog-supports", t!("pipe-supports-title"), |ui| {
+        ui.add(egui::Label::new(theme::muted(t!("pipe-supports-hint"))).wrap());
+        egui::Grid::new("pipe-supports-grid").num_columns(4).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+            for h in [t!("col-pipe-size"), t!("pipe-supports-horizontal"), t!("pipe-supports-vertical")] {
+                ui.label(theme::muted(h));
+            }
+            ui.end_row();
+            for (i, r) in rows.iter_mut().enumerate() {
+                let up_to = r.temperature.map_or_else(String::new, |t| format!(" ≤ {t} °C"));
+                ui.label(format!("{}{up_to}", r.size));
+                let given = own.get(i).copied().unwrap_or(false);
+                ui.scope(|ui| {
+                    if !given {
+                        ui.visuals_mut().override_text_color = Some(theme::PALETTE.text_muted);
+                    }
+                    let mut field = |ui: &mut Ui, v: &mut f64| {
+                        let drag = crate::properties::length_drag(v).speed(0.01).range(MIN_SPACING..=MAX_SPACING);
+                        let response = ui.add(drag.update_while_editing(false));
+                        if response.changed() {
+                            changed = Some(i);
+                        }
+                        done |= response.drag_stopped() || response.lost_focus();
+                    };
+                    field(ui, &mut r.horizontal);
+                    field(ui, &mut r.vertical);
+                });
+                ui.end_row();
+            }
+        });
+        table::button_row(ui, |ui| {
+            let button = egui::Button::new(t!("pipe-supports-reset"));
+            reset = ui.add_enabled(own.contains(&true), button).clicked();
+        });
+    });
+    let series = Ref::Id(id.0);
+    if reset {
+        run(state, &mut d.error, PipeSeriesSupportsSet { series, rows: Vec::new() });
+    } else if let Some(i) = changed {
+        let mut keep = own.into_iter().enumerate().map(|(k, given)| given || k == i);
+        rows.retain(|_| keep.next().unwrap_or(false));
+        // A drag is one undo step.
+        let key = crate::properties::key((id, "pipe-supports", i));
+        if let Err(e) = state.session.run_merged(key, PipeSeriesSupportsSet { series, rows }) {
+            d.error = Some(e.message);
+        }
+    }
+    if done {
+        state.session.doc.break_merge();
+    }
 }
 
 /// Load the selected built-in series (and make types of `sizes`), or make
@@ -536,7 +761,7 @@ pub fn grouped_types(project: &Project, types: Vec<TypeItem>) -> Vec<TypeGroup> 
 /// catalog ones by name, and the first one the series does not sell with
 /// the reason (None when the pipe meets no catalog fitting).
 pub fn fittings_message(state: &mut AppState, id: ElementId) -> Option<(String, bool)> {
-    use cc_geom::fitting_catalog::{MatchStatus, fitting_name, kind_key};
+    use cc_geom::fitting_catalog::MatchStatus;
     let fittings: Vec<cc_geom::mep_net::Fitting> =
         state.session.geometry().mep.fittings.iter().filter(|f| f.branch_runs.contains(&id)).cloned().collect();
     let project = state.project();
@@ -552,8 +777,8 @@ pub fn fittings_message(state: &mut AppState, id: ElementId) -> Option<(String, 
             MatchStatus::Missing(_) => {}
             _ => {
                 for piece in &m.pieces {
-                    if let Some(row) = series.fittings.get(piece.row) {
-                        names.push(fitting_name(&tr(kind_key(row.kind)), row, series));
+                    if let Some(info) = piece.part.info(series, tr) {
+                        names.push(info.name);
                     }
                 }
             }

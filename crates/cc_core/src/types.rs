@@ -11,6 +11,16 @@ pub enum Category {
     Ceiling,
     Roof,
     Room,
+    /// Room separation lines: lines in plan that bound rooms like a wall,
+    /// with no body (see [`crate::RoomSeparator`]).
+    RoomSeparator,
+    /// Area boundary lines: lines in plan that bound the areas of their
+    /// scheme (see [`crate::area`]).
+    AreaBoundary,
+    /// Areas of an area scheme (see [`crate::area`]).
+    Area,
+    /// Property lines: the boundaries of lots on the site (see [`crate::property_line`]).
+    PropertyLine,
     Grid,
     /// Levels as drawn in elevations and sections: a line across the view
     /// with a head (name and elevation) at its ends (see [`crate::level_head`]).
@@ -37,6 +47,8 @@ pub enum Category {
     Sweep,
     /// Shaft openings through floors, ceilings and roofs.
     Shaft,
+    /// Markers of interior elevations in plans.
+    InteriorMarker,
     /// Parametric steel buildings: hosts of portal frames, purlins and girts.
     SteelBuilding,
     /// Parametric trusses: hosts of chords, diagonals and posts.
@@ -49,6 +61,8 @@ pub enum Category {
     Topography,
     /// Building pads graded into terrain.
     Pad,
+    /// Trenches dug for buried pipes.
+    Trench,
     /// Title blocks: sheet layouts (components drawn on sheets).
     TitleBlock,
     /// Detail lines: 2D lines of one view.
@@ -57,6 +71,8 @@ pub enum Category {
     FilledRegion,
     /// Masking regions: 2D areas of one view hiding the model under them.
     MaskingRegion,
+    /// Revision clouds: scalloped outlines of one view marking a revision's changes.
+    RevisionCloud,
     /// Level marks: the elevation of a point in a plan, elevation or section.
     LevelMark,
     /// Bar tags: the bars of a reinforcement set written in a view.
@@ -75,20 +91,32 @@ pub enum Category {
     Connection,
     /// Niches: recesses in one face of a wall, hosted like doors and windows.
     Niche,
+    /// Wall openings: plain holes through a wall (passages with no door or
+    /// frame), hosted like doors and windows.
+    WallOpening,
     /// Tag types: what plans write by doors, windows, rooms, columns, beams
     /// and footings (see [`crate::tag`]); their tags are drawn with their element.
     Tag,
     /// View mark types: how plans mark sections and elevations (see
     /// [`crate::view_mark`]).
     ViewMark,
+    /// The marks of sections in plans, as a view-graphics category: hiding
+    /// it hides them (they are drawn by their views, not by elements).
+    SectionMark,
+    /// The markers of elevations in plans, as a view-graphics category.
+    ElevationMark,
+    /// The callouts of detail and drafting views in their parent views, as
+    /// a view-graphics category.
+    CalloutMark,
 }
 
 impl Category {
-    pub const ALL: [Category; 43] = [
+    pub const ALL: [Category; 54] = [
         Category::Wall,
         Category::Door,
         Category::Window,
         Category::Niche,
+        Category::WallOpening,
         Category::Floor,
         Category::Ceiling,
         Category::Roof,
@@ -109,6 +137,10 @@ impl Category {
         Category::Sweep,
         Category::Component,
         Category::Room,
+        Category::RoomSeparator,
+        Category::AreaBoundary,
+        Category::Area,
+        Category::PropertyLine,
         Category::Grid,
         Category::Level,
         Category::Dimension,
@@ -116,18 +148,24 @@ impl Category {
         Category::DetailLine,
         Category::FilledRegion,
         Category::MaskingRegion,
+        Category::RevisionCloud,
         Category::DetailComponent,
         Category::LevelMark,
         Category::BarTag,
+        Category::SectionMark,
+        Category::ElevationMark,
+        Category::CalloutMark,
         Category::CadImport,
         Category::Mass,
         Category::Shaft,
+        Category::InteriorMarker,
         Category::SteelBuilding,
         Category::Truss,
         Category::Bracing,
         Category::WallFraming,
         Category::Topography,
         Category::Pad,
+        Category::Trench,
     ];
 
     /// Every category by name: [`Category::ALL`] (the ones views draw and
@@ -147,11 +185,12 @@ impl Category {
     };
 
     /// Categories with physical elements (shown in legends and 3D).
-    pub const MODEL: [Category; 24] = [
+    pub const MODEL: [Category; 25] = [
         Category::Wall,
         Category::Door,
         Category::Window,
         Category::Niche,
+        Category::WallOpening,
         Category::Floor,
         Category::Ceiling,
         Category::Roof,
@@ -175,11 +214,12 @@ impl Category {
     ];
 
     /// Categories that can be listed in a schedule.
-    pub const SCHEDULABLE: [Category; 27] = [
+    pub const SCHEDULABLE: [Category; 31] = [
         Category::Wall,
         Category::Door,
         Category::Window,
         Category::Niche,
+        Category::WallOpening,
         Category::Floor,
         Category::Ceiling,
         Category::Roof,
@@ -200,13 +240,22 @@ impl Category {
         Category::Sweep,
         Category::Component,
         Category::Room,
+        Category::Area,
         Category::Mass,
         Category::Topography,
         Category::Pad,
+        Category::Trench,
+        Category::PropertyLine,
     ];
 
     pub fn is_model(self) -> bool {
         Category::MODEL.contains(&self)
+    }
+
+    /// Whether the category is that of the marks views draw of other views
+    /// (sections, elevations and callouts), which no element belongs to.
+    pub fn is_view_mark(self) -> bool {
+        matches!(self, Category::SectionMark | Category::ElevationMark | Category::CalloutMark)
     }
 
     /// Translation key for the category name.
@@ -216,10 +265,15 @@ impl Category {
             Category::Door => "category-door",
             Category::Window => "category-window",
             Category::Niche => "category-niche",
+            Category::WallOpening => "category-wall-opening",
             Category::Floor => "category-floor",
             Category::Ceiling => "category-ceiling",
             Category::Roof => "category-roof",
             Category::Room => "category-room",
+            Category::RoomSeparator => "category-room-separator",
+            Category::AreaBoundary => "category-area-boundary",
+            Category::Area => "category-area",
+            Category::PropertyLine => "category-property-line",
             Category::Grid => "category-grid",
             Category::Level => "category-level",
             Category::Dimension => "category-dimension",
@@ -230,6 +284,9 @@ impl Category {
             Category::TitleBlock => "category-title-block",
             Category::Tag => "category-tag",
             Category::ViewMark => "category-view-mark",
+            Category::SectionMark => "category-section-mark",
+            Category::ElevationMark => "category-elevation-mark",
+            Category::CalloutMark => "category-callout-mark",
             Category::Column => "category-column",
             Category::Beam => "category-beam",
             Category::Stair => "category-stair",
@@ -237,6 +294,7 @@ impl Category {
             Category::Railing => "category-railing",
             Category::Sweep => "category-sweep",
             Category::Shaft => "category-shaft",
+            Category::InteriorMarker => "category-interior-marker",
             Category::SteelBuilding => "category-steel-building",
             Category::Truss => "category-truss",
             Category::Bracing => "category-bracing",
@@ -244,6 +302,7 @@ impl Category {
             Category::WallFraming => "category-wall-framing",
             Category::Topography => "category-topography",
             Category::Pad => "category-pad",
+            Category::Trench => "category-trench",
             Category::Component => "category-component",
             Category::Foundation => "category-foundation",
             Category::Rebar => "category-rebar",
@@ -257,6 +316,7 @@ impl Category {
             Category::DetailLine => "category-detail-line",
             Category::FilledRegion => "category-filled-region",
             Category::MaskingRegion => "category-masking-region",
+            Category::RevisionCloud => "category-revision-cloud",
             Category::DetailComponent => "category-detail-component",
         }
     }
@@ -350,7 +410,7 @@ impl WallFunction {
     }
 }
 
-/// Descriptive data shared by all instances of a type.
+/// Descriptive data, and graphics, shared by all instances of a type.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TypeInfo {
@@ -367,6 +427,15 @@ pub struct TypeInfo {
     pub comments: String,
     /// Unit cost in the project currency.
     pub cost: Option<f64>,
+    /// How the cut of a layered type (walls, floors, ceilings, roofs) is
+    /// filled at the coarse detail level, where its layers are not drawn: a
+    /// pattern and its color. Empty: the neutral poche. See
+    /// [`ElementType::coarse_fill`].
+    #[serde(skip_serializing_if = "crate::PatternFill::is_empty")]
+    pub coarse_fill: crate::PatternFill,
+    /// Values of the project's type parameters (see [`crate::parameter`]).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub params: crate::parameter::ParamValues,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -414,6 +483,14 @@ pub enum TypeData {
     },
     /// Rooms have no type parameters yet; the type groups them in schedules.
     Room {},
+    /// Room separation lines have no type parameters.
+    RoomSeparator {},
+    /// Area boundary lines have no type parameters.
+    AreaBoundary {},
+    /// Areas have no type parameters; the type groups them in schedules.
+    Area {},
+    /// Property lines have no type parameters.
+    PropertyLine {},
     /// Grid line with a bubble of `bubble` paper millimeters, drawn as `style` says.
     Grid {
         bubble: f64,
@@ -426,11 +503,16 @@ pub enum TypeData {
         #[serde(default)]
         style: crate::dim_style::DimensionStyle,
     },
-    /// Text notes of `size` paper millimeters; new leaders get `symbol`.
+    /// Text notes of `size` paper millimeters, written in `color` (`[r, g, b]`;
+    /// `None`: the annotation ink); new leaders get `symbol`.
     Text {
         size: f64,
         #[serde(default)]
         symbol: crate::LeaderSymbol,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<[u8; 3]>,
+        #[serde(default, skip_serializing_if = "crate::TextFont::is_default")]
+        font: crate::TextFont,
     },
     /// Level marks with text of `text_size` paper millimeters, writing
     /// `datum` plus each level, followed by `finished_suffix` (the finished
@@ -438,6 +520,8 @@ pub enum TypeData {
     /// Bar tags with text of `text_size` paper millimeters.
     BarTag {
         text_size: f64,
+        #[serde(default, skip_serializing_if = "crate::TextFont::is_default")]
+        font: crate::TextFont,
     },
     /// Tags of `target` elements in plans, drawn as `style` says.
     Tag {
@@ -451,6 +535,11 @@ pub enum TypeData {
         #[serde(default)]
         style: crate::view_mark::MarkStyle,
     },
+    /// The heads of levels in elevations and sections, drawn as `style` says.
+    LevelHead {
+        #[serde(default)]
+        style: crate::level_head::LevelHeadStyle,
+    },
     LevelMark {
         text_size: f64,
         #[serde(default)]
@@ -459,6 +548,15 @@ pub enum TypeData {
         finished_suffix: String,
         #[serde(default)]
         raw_suffix: String,
+        #[serde(default, skip_serializing_if = "crate::TextFont::is_default")]
+        font: crate::TextFont,
+        /// How spot slopes are written.
+        #[serde(default, skip_serializing_if = "crate::level_mark::SlopeFormat::is_default")]
+        slope_format: crate::level_mark::SlopeFormat,
+        /// The east and north coordinates spot coordinates give the project
+        /// origin (a survey grid's), meters.
+        #[serde(default, skip_serializing_if = "crate::level_mark::is_zero")]
+        origin: [f64; 2],
     },
     Column {
         section: ColumnSection,
@@ -526,6 +624,9 @@ pub enum TypeData {
     Conduit {
         diameter: f64,
         material: String,
+        /// Flexible conduit: its wall is corrugated in 3D (a rigid one's is smooth).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flexible: bool,
     },
     /// Cable trays of outside `width` x `height`, built as `style` says.
     CableTray {
@@ -612,6 +713,8 @@ pub enum TypeData {
     },
     /// Masking regions have no type parameters (they are opaque white).
     MaskingRegion {},
+    /// Revision clouds have no type parameters (drawn in the annotation pen).
+    RevisionCloud {},
     /// Conceptual masses, shown in `material`.
     Mass {
         material: String,
@@ -628,6 +731,8 @@ pub enum TypeData {
     },
     /// Shaft openings (no properties of their own).
     Shaft {},
+    /// Interior elevation markers (no properties of their own).
+    InteriorMarker {},
     /// Steel buildings (no properties of their own; types name them).
     SteelBuilding {},
     /// Trusses (no properties of their own; types name them).
@@ -655,6 +760,8 @@ pub enum TypeData {
         #[serde(default = "crate::types::default_fill_slope")]
         fill_slope: f64,
     },
+    /// Trenches: their width, layers, depth and sides.
+    Trench(crate::trench::TrenchSpec),
 }
 
 pub(crate) fn default_cut_slope() -> f64 {
@@ -733,6 +840,10 @@ impl TypeData {
                 )
                 .collect(),
             TypeData::Room {}
+            | TypeData::RoomSeparator {}
+            | TypeData::AreaBoundary {}
+            | TypeData::Area {}
+            | TypeData::PropertyLine {}
             | TypeData::Grid { .. }
             | TypeData::Dimension { .. }
             | TypeData::Text { .. }
@@ -740,17 +851,21 @@ impl TypeData {
             | TypeData::BarTag { .. }
             | TypeData::Tag { .. }
             | TypeData::ViewMark { .. }
+            | TypeData::LevelHead { .. }
             | TypeData::CadImport {}
             | TypeData::DetailLine {}
             | TypeData::FilledRegion { .. }
             | TypeData::MaskingRegion {}
+            | TypeData::RevisionCloud {}
             | TypeData::Shaft {}
+            | TypeData::InteriorMarker {}
             | TypeData::SteelBuilding {}
             | TypeData::Truss {}
             | TypeData::Bracing {}
             | TypeData::Connection {}
             | TypeData::WallFraming {}
             | TypeData::Pad { .. } => Vec::new(),
+            TypeData::Trench(t) => vec![&t.bedding_material, &t.surround_material, &t.backfill_material],
         }
     }
 
@@ -811,10 +926,14 @@ impl TypeData {
             | TypeData::Topography { material, .. }
             | TypeData::Sweep { material, .. } => fix(material),
             TypeData::Component { def, .. } => {
-                def.items.iter_mut().for_each(|i| fix(&mut i.material));
+                def.each_item_mut(&mut |i| fix(&mut i.material));
                 def.params.iter_mut().filter(|p| p.kind == crate::ParamKind::Material).for_each(|p| fix(&mut p.text));
             }
             TypeData::Room {}
+            | TypeData::RoomSeparator {}
+            | TypeData::AreaBoundary {}
+            | TypeData::Area {}
+            | TypeData::PropertyLine {}
             | TypeData::Grid { .. }
             | TypeData::Dimension { .. }
             | TypeData::Text { .. }
@@ -822,17 +941,23 @@ impl TypeData {
             | TypeData::BarTag { .. }
             | TypeData::Tag { .. }
             | TypeData::ViewMark { .. }
+            | TypeData::LevelHead { .. }
             | TypeData::CadImport {}
             | TypeData::DetailLine {}
             | TypeData::FilledRegion { .. }
             | TypeData::MaskingRegion {}
+            | TypeData::RevisionCloud {}
             | TypeData::Shaft {}
+            | TypeData::InteriorMarker {}
             | TypeData::SteelBuilding {}
             | TypeData::Truss {}
             | TypeData::Bracing {}
             | TypeData::Connection {}
             | TypeData::WallFraming {}
             | TypeData::Pad { .. } => {}
+            TypeData::Trench(t) => {
+                [&mut t.bedding_material, &mut t.surround_material, &mut t.backfill_material].into_iter().for_each(fix);
+            }
         }
     }
 }
@@ -1044,6 +1169,10 @@ impl ElementType {
             TypeData::Ceiling { .. } => Category::Ceiling,
             TypeData::Roof { .. } => Category::Roof,
             TypeData::Room {} => Category::Room,
+            TypeData::RoomSeparator {} => Category::RoomSeparator,
+            TypeData::AreaBoundary {} => Category::AreaBoundary,
+            TypeData::Area {} => Category::Area,
+            TypeData::PropertyLine {} => Category::PropertyLine,
             TypeData::Grid { .. } => Category::Grid,
             TypeData::Dimension { .. } => Category::Dimension,
             TypeData::Text { .. } => Category::Text,
@@ -1051,6 +1180,7 @@ impl ElementType {
             TypeData::BarTag { .. } => Category::BarTag,
             TypeData::Tag { .. } => Category::Tag,
             TypeData::ViewMark { .. } => Category::ViewMark,
+            TypeData::LevelHead { .. } => Category::Level,
             TypeData::Pile { .. } => Category::Pile,
             TypeData::Column { .. } => Category::Column,
             TypeData::Beam { .. } => Category::Beam,
@@ -1069,9 +1199,11 @@ impl ElementType {
             TypeData::DetailLine {} => Category::DetailLine,
             TypeData::FilledRegion { .. } => Category::FilledRegion,
             TypeData::MaskingRegion {} => Category::MaskingRegion,
+            TypeData::RevisionCloud {} => Category::RevisionCloud,
             TypeData::Mass { .. } => Category::Mass,
             TypeData::Sweep { .. } => Category::Sweep,
             TypeData::Shaft {} => Category::Shaft,
+            TypeData::InteriorMarker {} => Category::InteriorMarker,
             TypeData::SteelBuilding {} => Category::SteelBuilding,
             TypeData::Truss {} => Category::Truss,
             TypeData::Bracing {} => Category::Bracing,
@@ -1079,7 +1211,26 @@ impl ElementType {
             TypeData::WallFraming {} => Category::WallFraming,
             TypeData::Topography { .. } => Category::Topography,
             TypeData::Pad { .. } => Category::Pad,
+            TypeData::Trench(_) => Category::Trench,
         }
+    }
+
+    /// Whether the type's cut takes a coarse fill ([`TypeInfo::coarse_fill`]):
+    /// walls (not curtain walls), floors, ceilings and roofs.
+    pub fn takes_coarse_fill(&self) -> bool {
+        matches!(
+            self.data,
+            TypeData::Wall { curtain: None, .. }
+                | TypeData::Floor { .. }
+                | TypeData::Ceiling { .. }
+                | TypeData::Roof { .. }
+        )
+    }
+
+    /// The fill of the type's cut at the coarse detail level, when it has
+    /// one (and takes one): `None` draws the neutral poche.
+    pub fn coarse_fill(&self) -> Option<crate::PatternFill> {
+        Some(self.info.coarse_fill).filter(|f| self.takes_coarse_fill() && !f.is_empty())
     }
 
     /// The layers of a layered type (none for curtain walls).
@@ -1240,6 +1391,10 @@ impl ElementType {
                 layers.first().map_or("", |l| l.material.as_str())
             }
             TypeData::Room {}
+            | TypeData::RoomSeparator {}
+            | TypeData::AreaBoundary {}
+            | TypeData::Area {}
+            | TypeData::PropertyLine {}
             | TypeData::Grid { .. }
             | TypeData::Dimension { .. }
             | TypeData::Text { .. }
@@ -1247,17 +1402,21 @@ impl ElementType {
             | TypeData::BarTag { .. }
             | TypeData::Tag { .. }
             | TypeData::ViewMark { .. }
+            | TypeData::LevelHead { .. }
             | TypeData::CadImport {}
             | TypeData::DetailLine {}
             | TypeData::FilledRegion { .. }
             | TypeData::MaskingRegion {}
+            | TypeData::RevisionCloud {}
             | TypeData::Shaft {}
+            | TypeData::InteriorMarker {}
             | TypeData::SteelBuilding {}
             | TypeData::Truss {}
             | TypeData::Bracing {}
             | TypeData::Connection {}
             | TypeData::WallFraming {}
             | TypeData::Pad { .. } => "",
+            TypeData::Trench(t) => &t.backfill_material,
             TypeData::Column { material, .. }
             | TypeData::Beam { material, .. }
             | TypeData::Foundation { material, .. }

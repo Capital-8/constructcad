@@ -42,6 +42,9 @@ pub struct Region {
     /// The style of the boundary lines; `None` draws no boundary.
     #[serde(default)]
     pub boundary: Option<LineStyleRef>,
+    /// The revision a revision cloud marks (other regions have none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<crate::RevisionId>,
 }
 
 impl Region {
@@ -100,6 +103,7 @@ mod tests {
             openings: vec![square(1.0, DVec2::ONE)],
             sketch: None,
             boundary: None,
+            revision: None,
         };
         assert!(r.is_valid());
         assert!((r.area() - 15.0).abs() < 1e-9);

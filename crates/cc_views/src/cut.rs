@@ -52,6 +52,53 @@ pub(crate) fn cut_fill_with_holes(
     id: Option<ElementId>,
 ) {
     let fill = project.material(material).map(|m| m.graphics.cut).filter(|f| !f.is_empty());
+    fill_with_holes(d, project, fill, outer, holes, spacing, id);
+}
+
+/// Say which wall layer the fills and pattern lines drawn since `from` belong
+/// to, by its function, for the view's wall subcategories.
+pub(crate) fn tag_layer(d: &mut Drawing2D, from: usize, function: Option<cc_core::LayerFunction>) {
+    for prim in d.prims.iter_mut().skip(from) {
+        match prim {
+            crate::Prim::Fill { layer, .. } => *layer = function,
+            crate::Prim::Line { pen, .. } => *pen = crate::plan::layer_pen(function),
+            _ => {}
+        }
+    }
+}
+
+/// The coarse fill of `element`'s type (see [`cc_core::TypeInfo::coarse_fill`]).
+pub(crate) fn coarse_fill_of(project: &Project, element: ElementId) -> Option<PatternFill> {
+    let e = project.element(element)?;
+    project.element_type(e.type_id)?.coarse_fill()
+}
+
+/// Fill the cut `poly` of `element` at the coarse level, where its layers
+/// are not drawn: with its type's coarse fill, else the neutral poche. The
+/// fill is tagged with `id` (another than `element` in linked models).
+pub(crate) fn coarse_cut_fill(
+    d: &mut Drawing2D,
+    project: &Project,
+    element: ElementId,
+    poly: Vec<DVec2>,
+    spacing: f64,
+    id: ElementId,
+) {
+    let fill = coarse_fill_of(project, element);
+    fill_with_holes(d, project, fill, &poly, &[], spacing, Some(id));
+}
+
+/// Fill a region with `fill` (`None`: the neutral poche), the pattern lines
+/// clipped out of `holes`.
+fn fill_with_holes(
+    d: &mut Drawing2D,
+    project: &Project,
+    fill: Option<PatternFill>,
+    outer: &[DVec2],
+    holes: &[Vec<DVec2>],
+    spacing: f64,
+    id: Option<ElementId>,
+) {
     let base = base_color(fill);
     if holes.is_empty() {
         d.cut_fill(outer.to_vec(), base, id);

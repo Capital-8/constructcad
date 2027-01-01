@@ -2,6 +2,7 @@
 //! schedule definition, with filtering, sorting and totals.
 
 use crate::format;
+use cc_core::finish::{FinishDef, FinishUnit, SurfaceKind};
 use cc_core::{Category, Element, ElementKind, Project, ScheduleDef, ScheduleField, TypeData};
 use cc_geom::{ModelGeometry, polygon};
 use std::cmp::Ordering;
@@ -23,6 +24,23 @@ impl Cell {
     }
 }
 
+/// A structured note printed under a schedule table, rendered in the active
+/// language and project units when drawn or exported.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TableNote {
+    /// The room-finish measurement convention.
+    FinishMeasurement(cc_core::finish::FinishMeasurement),
+}
+
+impl TableNote {
+    /// The translation key describing this note for unlabeled drawings.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::FinishMeasurement(_) => "schedule-finish-note",
+        }
+    }
+}
+
 /// A computed schedule. Headers are translation keys.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Table {
@@ -33,6 +51,8 @@ pub struct Table {
     pub totals: Vec<String>,
     /// A table under this one (a bending schedule's summary per diameter).
     pub summary: Option<Box<Table>>,
+    /// A note printed under the table (e.g. the finish quantity basis).
+    pub note: Option<TableNote>,
     /// The title of a table drawn under another (a translation key).
     pub caption: Option<&'static str>,
     /// A column's own heading, where the schedule gives one instead of the
@@ -42,6 +62,12 @@ pub struct Table {
     pub align: Vec<cc_core::ColumnAlign>,
     /// How the table looks on paper.
     pub appearance: cc_core::ScheduleAppearance,
+    /// Height of every row with a sketch on paper, millimeters (none: each
+    /// as its sketch needs, [`crate::bending::sketch_row_height`]).
+    pub sketch_row: Option<f64>,
+    /// The field each shown column holds (aligned with `headers`; empty when
+    /// the table is not a field schedule, as a bending summary).
+    pub fields: Vec<cc_core::ScheduleField>,
 }
 
 impl Table {
@@ -130,7 +156,7 @@ impl Value {
             Value::Volume(v) => Cell::Text(format::volume(*v)),
             Value::Weight(v) => Cell::Text(format::quantity(format::Quantity::Mass, *v, 2)),
             Value::LinearMass(v) => Cell::Text(format::quantity(format::Quantity::LinearMass, *v, 2)),
-            Value::Power(v) => Cell::Text(format!("{} VA", format::number(*v, 0))),
+            Value::Power(v) => Cell::Text(format!("{} {}", format::number(*v, 0), format::unit_symbol("VA"))),
             Value::Number(v) => Cell::Text(format::number(*v, 1)),
             Value::Missing => Cell::Text(String::new()),
         }
@@ -151,6 +177,22 @@ impl Value {
             | Value::Measured(_, v) => Some(*v),
             _ => None,
         }
+    }
+}
+
+/// A project parameter's value in a schedule, written as its kind says.
+fn parameter_value(kind: cc_core::parameter::ParamType, v: &cc_core::parameter::ParamValue) -> Value {
+    use cc_core::parameter::{ParamType as T, ParamValue as V};
+    match (kind, v) {
+        (_, V::Text(s)) if s.is_empty() => Value::Missing,
+        (_, V::Text(s)) => Value::Text(s.clone()),
+        (_, V::Integer(i)) => Value::Measured(i.to_string(), *i as f64),
+        (_, V::Bool(b)) => Value::Key(if *b { "value-yes" } else { "value-no" }),
+        (T::Length, V::Number(x)) => Value::Length(*x),
+        (T::Area, V::Number(x)) => Value::Area(*x),
+        (T::Volume, V::Number(x)) => Value::Volume(*x),
+        (T::Angle, V::Number(x)) => Value::Measured(format!("{}°", format::number(*x, 2)), *x),
+        (_, V::Number(x)) => Value::Number(*x),
     }
 }
 
@@ -227,9 +269,17 @@ fn summable(field: ScheduleField) -> bool {
             | ScheduleField::Volume
             | ScheduleField::CutVolume
             | ScheduleField::FillVolume
+            | ScheduleField::BeddingVolume
+            | ScheduleField::SurroundVolume
             | ScheduleField::Cost
             | ScheduleField::PileCount
             | ScheduleField::Count
+            | ScheduleField::FloorFinishArea
+            | ScheduleField::WallFinishArea
+            | ScheduleField::CeilingFinishArea
+            | ScheduleField::BaseFinishLength
+            | ScheduleField::SideFinishArea
+            | ScheduleField::SideFinishVolume
     )
 }
 
@@ -267,7 +317,8 @@ fn wall_area(project: &Project, e: &Element, w: &cc_core::Wall, cache: &mut Memo
         Some((area, _)) => *area,
         None => project.wall_length(e, w) * project.wall_height(e, w),
     };
-    (gross - openings).max(0.0)
+    // A slanted wall's face is longer up its slope.
+    (gross - openings).max(0.0) * w.slant_area_factor()
 }
 
 /// A section as text: its size, with the profile's letter (I, U, L), a box
@@ -393,6 +444,10 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
     let text = |s: &str| if s.is_empty() { Value::Missing } else { Value::Text(s.to_string()) };
     let room_boundary = geom.rooms.get(&e.id);
     match field {
+        F::Parameter(id) => match (project.parameter(id), project.param_value(e, id)) {
+            (Some(p), Some(v)) => parameter_value(p.kind, v),
+            _ => Value::Missing,
+        },
         F::Mark => text(&e.mark),
         F::Count => Value::Count(1),
         F::Type => text(project.type_name(e.type_id)),
@@ -405,6 +460,7 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
             e.phase_demolished.and_then(|d| project.phase(d)).map_or(Value::Missing, |ph| text(&ph.name))
         }
         F::PhaseCreated => Value::Missing,
+        F::RoomZone => project.room_zone(e.id).map_or(Value::Missing, |z| text(&z.name)),
         F::TypeMark => info.map_or(Value::Missing, |i| text(&i.type_mark)),
         F::Description => info.map_or(Value::Missing, |i| text(&i.description)),
         F::Manufacturer => info.map_or(Value::Missing, |i| text(&i.manufacturer)),
@@ -424,6 +480,7 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
             ElementKind::Railing(r) => Value::Length(cc_geom::railing_length(project, e, r)),
             ElementKind::Pipe(s) | ElementKind::Conduit(s) | ElementKind::CableTray(s) => Value::Length(s.length()),
             ElementKind::LightningConductor(c) => Value::Length(c.run.length()),
+            ElementKind::Trench(_) => geom.trenches.get(&e.id).map_or(Value::Missing, |g| Value::Length(g.length)),
             ElementKind::Sweep(sw) => Value::Length(sw.length()),
             ElementKind::Pile(p) => Value::Length(p.length()),
             _ => Value::Missing,
@@ -440,9 +497,10 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
                 let (base, top) = project.shaft_span(e, s);
                 Value::Length(top - base)
             }
-            (ElementKind::Door(_) | ElementKind::Window(_) | ElementKind::Niche(_), _) => {
-                ty.and_then(|t| t.opening_size()).map_or(Value::Missing, |(_, h)| Value::Length(h))
-            }
+            (
+                ElementKind::Door(_) | ElementKind::Window(_) | ElementKind::Niche(_) | ElementKind::WallOpening(_),
+                _,
+            ) => ty.and_then(|t| t.opening_size()).map_or(Value::Missing, |(_, h)| Value::Length(h)),
             (_, Some(TypeData::Railing { height, .. })) => Value::Length(*height),
             (_, Some(TypeData::CableTray { height, .. })) => Value::Size(*height),
             (ElementKind::Component(_), _) => {
@@ -451,13 +509,21 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
             _ => Value::Missing,
         },
         F::Width => match ty.map(|t| &t.data) {
-            _ if matches!(e.kind, ElementKind::Door(_) | ElementKind::Window(_) | ElementKind::Niche(_)) => {
+            _ if matches!(
+                e.kind,
+                ElementKind::Door(_) | ElementKind::Window(_) | ElementKind::Niche(_) | ElementKind::WallOpening(_)
+            ) =>
+            {
                 ty.and_then(|t| t.opening_size()).map_or(Value::Missing, |(w, _)| Value::Length(w))
             }
             Some(TypeData::Stair { width, .. } | TypeData::Ramp { width, .. }) => Value::Length(*width),
             Some(TypeData::CableTray { width, .. }) => Value::Size(*width),
+            Some(TypeData::Trench(_)) => geom.trenches.get(&e.id).map_or(Value::Missing, |g| Value::Length(g.width)),
             _ => cached_extents(project, e, cache).map_or(Value::Missing, |s| Value::Length(s.0)),
         },
+        F::Depth if matches!(e.kind, ElementKind::Trench(_)) => {
+            geom.trenches.get(&e.id).map_or(Value::Missing, |g| Value::Length(g.depth))
+        }
         F::Depth => cached_extents(project, e, cache).map_or(Value::Missing, |s| Value::Length(s.1)),
         F::ComponentName => match ty.map(|t| &t.data) {
             Some(TypeData::Component { component, .. }) => text(component),
@@ -477,6 +543,7 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
         F::Area => match &e.kind {
             ElementKind::Wall(w) => Value::Area(wall_area(project, e, w, cache)),
             ElementKind::Room(_) => room_boundary.map_or(Value::Missing, |b| Value::Area(polygon::area(b))),
+            ElementKind::Area(_) => geom.areas.get(&e.id).map_or(Value::Missing, |b| Value::Area(polygon::area(b))),
             ElementKind::Foundation(_) => geom.foundations.get(&e.id).map_or(Value::Missing, |g| Value::Area(g.area())),
             // A joined roof counts the part it keeps (within its walls and its partners').
             ElementKind::Roof(r) => {
@@ -486,10 +553,16 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
             ElementKind::Shaft(s) => Value::Area(polygon::area(&s.outline)),
             ElementKind::Pad(p) => Value::Area(polygon::area(&p.outline)),
             ElementKind::Topography(_) => geom.topographies.get(&e.id).map_or(Value::Missing, |g| Value::Area(g.area)),
+            // Only a closed property line has an area.
+            ElementKind::PropertyLine(l) => l.area().map_or(Value::Missing, Value::Area),
             _ => e.sketch().map_or(Value::Missing, |s| Value::Area(polygon::area(s))),
         },
         F::Perimeter => match &e.kind {
             ElementKind::Room(_) => room_boundary.map_or(Value::Missing, |b| Value::Length(polygon::perimeter(b))),
+            ElementKind::Area(_) => {
+                geom.areas.get(&e.id).map_or(Value::Missing, |b| Value::Length(polygon::perimeter(b)))
+            }
+            ElementKind::PropertyLine(l) => Value::Length(l.perimeter()),
             _ => e.sketch().map_or(Value::Missing, |s| Value::Length(polygon::perimeter(s))),
         },
         F::Volume => match &e.kind {
@@ -580,7 +653,11 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
             }),
             None => Value::Missing,
         },
-        F::Material => ty.map_or(Value::Missing, |t| text(t.main_material())),
+        // A mass may have a material of its own.
+        F::Material => match &e.kind {
+            ElementKind::Mass(cc_core::mass::Mass { material: Some(m), .. }) => text(m),
+            _ => ty.map_or(Value::Missing, |t| text(t.main_material())),
+        },
         F::Diameter => {
             match valve_pipe(project, e).map_or(ty, |pipe| project.element_type(pipe.type_id)).map(|t| &t.data) {
                 Some(TypeData::Rebar { diameter, .. } | TypeData::LightningConductor { diameter, .. }) => {
@@ -654,6 +731,17 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
             .get(&e.id)
             .filter(|g| !g.members.is_empty())
             .map_or(Value::Missing, |g| Value::Volume(g.volume())),
+        F::SideFinishes => {
+            let mut names: Vec<&str> = Vec::new();
+            for def in e.side_finishes.values().filter_map(|id| project.finish_by_id(*id)) {
+                if !names.contains(&def.name.as_str()) {
+                    names.push(&def.name);
+                }
+            }
+            if names.is_empty() { Value::Missing } else { Value::Text(names.join(", ")) }
+        }
+        F::SideFinishArea => geom.member_finishes.get(&e.id).map_or(Value::Missing, |g| Value::Area(g.area())),
+        F::SideFinishVolume => geom.member_finishes.get(&e.id).map_or(Value::Missing, |g| Value::Volume(g.volume())),
         F::PanelCount | F::GlazedArea | F::MullionLength => {
             match geom.walls.get(&e.id).and_then(|g| g.curtain.as_ref()) {
                 Some(c) if field == F::PanelCount => Value::Count(c.layout.panel_count()),
@@ -666,10 +754,15 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
             ElementKind::Pad(p) => Value::Length(p.elevation),
             _ => Value::Missing,
         },
+        F::BeddingVolume => geom.trenches.get(&e.id).map_or(Value::Missing, |g| Value::Volume(g.volumes.bedding)),
+        F::SurroundVolume => geom.trenches.get(&e.id).map_or(Value::Missing, |g| Value::Volume(g.volumes.surround)),
         F::CutVolume | F::FillVolume => {
             let pick = |g: &cc_geom::pad::PadGeom| if field == F::CutVolume { g.cut } else { g.fill };
             match &e.kind {
                 ElementKind::Pad(_) => geom.pads.get(&e.id).map_or(Value::Missing, |g| Value::Volume(pick(g))),
+                ElementKind::Trench(_) => geom.trenches.get(&e.id).map_or(Value::Missing, |g| {
+                    Value::Volume(if field == F::CutVolume { g.volumes.excavation } else { g.volumes.backfill })
+                }),
                 ElementKind::Topography(_) => {
                     let mut pads = project.pads_of(e.id).filter_map(|(p, _)| geom.pads.get(&p.id)).peekable();
                     if pads.peek().is_some() { Value::Volume(pads.map(pick).sum()) } else { Value::Missing }
@@ -684,19 +777,33 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
         F::PlateMass => geom.connections.get(&e.id).map_or(Value::Missing, |g| Value::Weight(g.plate_mass())),
         F::BoltCount => geom.connections.get(&e.id).map_or(Value::Missing, |g| Value::Count(g.bolt_count())),
         F::BoltDiameter => geom.connections.get(&e.id).map_or(Value::Missing, |g| {
-            let text = if format::imperial() {
-                format!("Ø {}", format::inch_size(g.bolt_diameter))
-            } else {
-                format!("Ø {} mm", format::number(g.bolt_diameter * 1000.0, 0))
-            };
+            let text = format!("Ø {}", format::size(g.bolt_diameter, format::MetricSize::Mm(0)));
             Value::Measured(text, g.bolt_diameter)
         }),
+        F::Misclosure => match &e.kind {
+            ElementKind::PropertyLine(l) => Value::Length(l.closure(0.0).distance),
+            _ => Value::Missing,
+        },
+        F::FloorFinishName
+        | F::WallFinishName
+        | F::CeilingFinishName
+        | F::BaseFinishName
+        | F::FloorFinishArea
+        | F::WallFinishArea
+        | F::CeilingFinishArea
+        | F::BaseFinishLength => finish_value(project, geom, e, field),
         F::Number => match &e.kind {
             ElementKind::Room(r) => text(&r.number),
+            ElementKind::Area(a) => text(&a.number),
             _ => Value::Missing,
         },
         F::Name => match &e.kind {
             ElementKind::Room(r) => text(&r.name),
+            ElementKind::Area(a) => text(&a.name),
+            _ => Value::Missing,
+        },
+        F::AreaScheme => match &e.kind {
+            ElementKind::Area(a) => project.area_scheme(a.scheme).map_or(Value::Missing, |s| text(&s.name)),
             _ => Value::Missing,
         },
         F::Risers | F::RiserHeight | F::Run => match &e.kind {
@@ -711,6 +818,70 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
             }
             _ => Value::Missing,
         },
+    }
+}
+
+/// Whether a schedule field shows room finishes (and so its table states the
+/// measurement convention).
+fn is_finish_field(field: ScheduleField) -> bool {
+    use ScheduleField as F;
+    matches!(
+        field,
+        F::FloorFinishName
+            | F::WallFinishName
+            | F::CeilingFinishName
+            | F::BaseFinishName
+            | F::FloorFinishArea
+            | F::WallFinishArea
+            | F::CeilingFinishArea
+            | F::BaseFinishLength
+    )
+}
+
+/// The finish definition resolved on `surface` of room element `e`.
+fn resolved_finish<'a>(project: &'a Project, e: &Element, surface: &SurfaceKind) -> Option<&'a FinishDef> {
+    let ElementKind::Room(room) = &e.kind else { return None };
+    let (id, _) = room.finishes.resolved(project, surface)?;
+    project.finish_by_id(id)
+}
+
+/// Finish name and measured quantity cells of a room.
+fn finish_value(project: &Project, geom: &ModelGeometry, e: &Element, field: ScheduleField) -> Value {
+    use ScheduleField as F;
+    let floor = SurfaceKind::floor();
+    let wall = SurfaceKind::wall();
+    let ceiling = SurfaceKind::ceiling();
+    let base = SurfaceKind::base();
+    let (surface, kind) = match field {
+        F::FloorFinishName | F::FloorFinishArea => (&floor, 0u8),
+        F::WallFinishName | F::WallFinishArea => (&wall, 1),
+        F::CeilingFinishName | F::CeilingFinishArea => (&ceiling, 2),
+        F::BaseFinishName | F::BaseFinishLength => (&base, 3),
+        _ => return Value::Missing,
+    };
+    let Some(def) = resolved_finish(project, e, surface) else { return Value::Missing };
+    match field {
+        F::FloorFinishName | F::WallFinishName | F::CeilingFinishName | F::BaseFinishName => {
+            if def.name.is_empty() {
+                Value::Missing
+            } else {
+                Value::Text(def.name.clone())
+            }
+        }
+        _ => {
+            let ElementKind::Room(room) = &e.kind else { return Value::Missing };
+            let Some(q) = cc_geom::finish::room_finish_quantities(project, geom, e, room) else {
+                return Value::Missing;
+            };
+            let (expected_unit, value) = match (kind, field) {
+                (0, F::FloorFinishArea) => (FinishUnit::SquareMetre, Value::Area(q.floor)),
+                (1, F::WallFinishArea) => (FinishUnit::SquareMetre, Value::Area(q.wall)),
+                (2, F::CeilingFinishArea) => (FinishUnit::SquareMetre, Value::Area(q.ceiling)),
+                (3, F::BaseFinishLength) => (FinishUnit::Metre, Value::Length(q.base_length)),
+                _ => return Value::Missing,
+            };
+            if def.unit != expected_unit { Value::Missing } else { value }
+        }
     }
 }
 
@@ -851,7 +1022,20 @@ pub fn schedule_where(
         (Some(field), Some(format)) => format.total.unwrap_or_else(|| summable(*field)),
         _ => false,
     };
-    let total_text = |i: usize, sum: f64| fields.get(i).map_or_else(String::new, |f| format_total(*f, sum));
+    let total_text = |i: usize, sum: f64| {
+        fields.get(i).map_or_else(String::new, |f| match f.parameter().and_then(|id| project.parameter(id)) {
+            // A project parameter's total is written as its values are.
+            Some(p) => {
+                use cc_core::parameter::{ParamType, ParamValue};
+                let v = match p.kind {
+                    ParamType::Integer => ParamValue::Integer(sum.round() as i64),
+                    _ => ParamValue::Number(sum),
+                };
+                parameter_value(p.kind, &v).cell().raw().to_string()
+            }
+            None => format_total(*f, sum),
+        })
+    };
 
     // The rows: one per element, or one per run of elements alike in every sorting level.
     let mut items: Vec<Item> = Vec::new();
@@ -984,18 +1168,28 @@ pub fn schedule_where(
     };
 
     let system = project.measurement_system();
+    let note = (category == Category::Room && fields.iter().any(|f| is_finish_field(*f)))
+        .then(|| TableNote::FinishMeasurement(project.finish_measurement.clone()));
     Table {
         headers: shown.iter().filter_map(|&i| fields.get(i)).map(|f| f.key_in(system)).collect(),
         rows: out,
         totals,
         summary: None,
+        note,
         caption: None,
         titles: shown
             .iter()
-            .map(|&i| formats.get(i).and_then(|f| f.heading.clone()).filter(|h| !h.trim().is_empty()))
+            .map(|&i| {
+                let own = formats.get(i).and_then(|f| f.heading.clone()).filter(|h| !h.trim().is_empty());
+                // A project parameter's column is headed by its name.
+                let param = || fields.get(i)?.parameter().and_then(|id| project.parameter(id)).map(|p| p.name.clone());
+                own.or_else(param)
+            })
             .collect(),
         align: shown.iter().map(|&i| formats.get(i).map(|f| f.align).unwrap_or_default()).collect(),
-        appearance: def.appearance,
+        appearance: def.appearance.clone(),
+        sketch_row: None,
+        fields: shown.iter().filter_map(|&i| fields.get(i)).copied().collect(),
     }
 }
 
@@ -1037,21 +1231,28 @@ impl Default for Group {
 /// A total of `field` as the totals row writes it.
 fn format_total(field: ScheduleField, sum: f64) -> String {
     match field {
-        ScheduleField::Length | ScheduleField::CutLength => format::meters(sum),
+        ScheduleField::Length | ScheduleField::CutLength | ScheduleField::BaseFinishLength => format::meters(sum),
         ScheduleField::BarCount | ScheduleField::Count => format::number(sum, 0),
         ScheduleField::Weight => format::quantity(format::Quantity::Mass, sum, 2),
-        ScheduleField::Volume | ScheduleField::CutVolume | ScheduleField::FillVolume => format::volume(sum),
-        ScheduleField::Area => format::area(sum),
+        ScheduleField::Volume
+        | ScheduleField::CutVolume
+        | ScheduleField::FillVolume
+        | ScheduleField::BeddingVolume
+        | ScheduleField::SurroundVolume
+        | ScheduleField::SideFinishVolume => format::volume(sum),
+        ScheduleField::Area
+        | ScheduleField::FloorFinishArea
+        | ScheduleField::WallFinishArea
+        | ScheduleField::CeilingFinishArea
+        | ScheduleField::SideFinishArea => format::area(sum),
         ScheduleField::Cost => format::money(sum),
         _ => format::number(sum, 2),
     }
 }
 
-/// The table as CSV: `;`-separated when the decimal separator is a comma, so
-/// spreadsheets in those locales open it directly. `header` and `cell`
-/// translate keys.
-pub fn to_csv(table: &Table, header: impl Fn(&str) -> String, cell: impl Fn(&Cell) -> String) -> String {
-    let header = |key: &str| header(key);
+/// One line of a CSV file, ended: the cells quoted where they need it, with
+/// `;` between them when the decimal separator is a comma.
+pub fn csv_line(cells: &[String]) -> String {
     let sep = if format::number(0.5, 1).contains(',') { ';' } else { ',' };
     let quote = |s: &str| {
         if formula_like(s) {
@@ -1063,11 +1264,22 @@ pub fn to_csv(table: &Table, header: impl Fn(&str) -> String, cell: impl Fn(&Cel
             s.to_string()
         }
     };
+    let cells: Vec<String> = cells.iter().map(|c| quote(c)).collect();
+    format!("{}\r\n", cells.join(&sep.to_string()))
+}
+
+/// The table as CSV: `;`-separated when the decimal separator is a comma, so
+/// spreadsheets in those locales open it directly. `header` and `cell`
+/// translate keys.
+pub fn to_csv(
+    table: &Table,
+    header: impl Fn(&str) -> String,
+    cell: impl Fn(&Cell) -> String,
+    note: impl Fn(&TableNote) -> String,
+) -> String {
+    let header = |key: &str| header(key);
     let mut out = String::new();
-    let mut line = |cells: Vec<String>| {
-        out.push_str(&cells.iter().map(|c| quote(c)).collect::<Vec<_>>().join(&sep.to_string()));
-        out.push_str("\r\n");
-    };
+    let mut line = |cells: Vec<String>| out.push_str(&csv_line(&cells));
     let mut tables = vec![table];
     tables.extend(table.summary.as_deref());
     for (i, t) in tables.into_iter().enumerate() {
@@ -1084,6 +1296,12 @@ pub fn to_csv(table: &Table, header: impl Fn(&str) -> String, cell: impl Fn(&Cel
         }
         if !t.totals.is_empty() {
             line(t.totals.clone());
+        }
+    }
+    if let Some(n) = &table.note {
+        let text = note(n);
+        if !text.trim().is_empty() {
+            line(vec![text]);
         }
     }
     out
@@ -1137,6 +1355,28 @@ pub const MAX_DRAWN_ROWS: usize = 2000;
 /// Space between a table and the one under it, millimeters.
 const TABLE_GAP: f64 = 6.0;
 
+/// Space between the columns of a schedule split on a sheet, millimeters.
+pub const SPLIT_GAP: f64 = 6.0;
+
+/// How a schedule placed on a sheet splits into columns side by side
+/// (`cc_core::Viewport::max_height`, `columns`): none of either draws it
+/// whole.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Split {
+    /// Tallest column, paper millimeters (the title and headers included).
+    pub max_height: Option<f64>,
+    /// The rows balanced over this many columns (more when a column would
+    /// be taller than `max_height`).
+    pub columns: Option<u32>,
+}
+
+impl Split {
+    /// Whether it splits nothing.
+    pub fn is_none(&self) -> bool {
+        self.max_height.is_none_or(|h| !h.is_finite()) && self.columns.is_none_or(|c| c <= 1)
+    }
+}
+
 /// A schedule as a drawing, for sheets: a title row, the headers, one row
 /// per element and the totals, ruled like a table, then any table under it
 /// (a bending schedule's summary) with its caption. Sizes are paper
@@ -1144,13 +1384,58 @@ const TABLE_GAP: f64 = 6.0;
 /// places it at its printed size; numbers are right-aligned, and `label`
 /// translates the headers and the key cells. Group headings run across
 /// their row; rows with a bar's sketch are as tall as it needs.
-pub fn drawing(table: &Table, title: &str, scale: u32, label: &dyn Fn(&str) -> String) -> crate::Drawing2D {
+///
+/// Split into columns side by side as `split` says (whole by default): the rows
+/// that do not fit a column continue at the top of the next one to the
+/// right, [`SPLIT_GAP`] apart, each column with the title and the headers;
+/// the totals and the table under it (the bending summary) end the last
+/// column. A group heading stays with the row after it, and a column holds
+/// at least one row however low it may be.
+pub fn drawing_split(
+    table: &Table,
+    title: &str,
+    scale: u32,
+    label: &dyn Fn(&str) -> String,
+    note: &dyn Fn(&TableNote) -> String,
+    split: Split,
+) -> crate::Drawing2D {
     let mut d = crate::Drawing2D::default();
     let k = scale.max(1) as f64 / 1000.0;
-    let bottom = draw_table(&mut d, table, title, 0.0, k, label);
-    if let Some(under) = &table.summary {
+    let main = Layout::of(table, title, label);
+    let under = table.summary.as_ref().map(|under| {
         let caption = under.caption.map(label).unwrap_or_default();
-        draw_table(&mut d, under, &caption, bottom - TABLE_GAP, k, label);
+        Layout::of(under, &caption, label)
+    });
+    // What ends the last column: the totals, then the table under it.
+    let tail = main.totals_height() + under.as_ref().map_or(0.0, |u| TABLE_GAP + u.height(0..u.rows.len(), true));
+    let chunks = main.chunks(split, tail);
+    let mut x = 0.0;
+    let last = chunks.len().saturating_sub(1);
+    for (i, range) in chunks.into_iter().enumerate() {
+        let mut bottom = main.draw(&mut d, table, range, i == last, glam::DVec2::new(x, 0.0), k);
+        if i == last
+            && let (Some(u), Some(under_table)) = (&under, &table.summary)
+        {
+            bottom = u.draw(&mut d, under_table, 0..u.rows.len(), true, glam::DVec2::new(x, bottom - TABLE_GAP), k);
+        }
+        if i == last
+            && let Some(n) = &table.note
+        {
+            let text = note(n);
+            if !text.trim().is_empty() {
+                let size = main.look.text_size;
+                let baseline = bottom - TABLE_GAP - size;
+                d.styled_text(
+                    glam::DVec2::new(x, baseline) * k,
+                    text,
+                    size,
+                    (crate::Anchor::LeftBottom, 0.0),
+                    None,
+                    (None, &main.look.font),
+                );
+            }
+        }
+        x += main.width() + SPLIT_GAP;
     }
     d
 }
@@ -1158,166 +1443,280 @@ pub fn drawing(table: &Table, title: &str, scale: u32, label: &dyn Fn(&str) -> S
 /// A drawn row: its texts, whether it is a heading, its sketch.
 type DrawnRow<'a> = (Vec<String>, bool, Option<&'a (usize, crate::bending::BarSketch)>);
 
-/// Draw `table` with its title row from height `top` (paper millimeters)
-/// down, as its appearance says; returns where it ends.
-fn draw_table(
-    d: &mut crate::Drawing2D,
-    table: &Table,
-    title: &str,
-    top: f64,
-    k: f64,
-    label: &dyn Fn(&str) -> String,
-) -> f64 {
-    use crate::{Anchor, LineStyle};
-    use cc_core::ColumnAlign;
-    let look = {
-        let mut a = table.appearance;
-        a.repair();
-        a
-    };
-    let (text_size, header_size, title_size) = (look.text_size, look.header_size, look.title_size);
-    // Rows grow with their text.
-    let row_for = |size: f64| ROW.max(size * 2.0);
-    let at = |x: f64, y: f64| glam::DVec2::new(x, y) * k;
-    let headers: Vec<String> = table.header_texts(label);
-    let cell_text = |c: &Cell| match c {
-        Cell::Text(t) => t.clone(),
-        Cell::Key(key) => label(key),
-    };
-    let mut rows: Vec<DrawnRow> = table
-        .rows
-        .iter()
-        .take(MAX_DRAWN_ROWS)
-        .map(|r| (r.cells.iter().map(&cell_text).collect(), r.heading, r.sketch.as_ref()))
-        .collect();
-    if table.rows.len() > MAX_DRAWN_ROWS {
-        let more = (table.rows.len() - MAX_DRAWN_ROWS).to_string();
-        rows.push((vec![format!("… +{more}")], false, None));
-    }
-    let totals = (!table.totals.is_empty()).then(|| table.totals.clone());
-    let columns = headers.len().max(1);
-    let sketched: Vec<usize> = rows.iter().filter_map(|(_, _, s)| s.map(|s| s.0)).collect();
-    // Each column as wide as its longest text (an estimate from the
-    // character count; texts are proportional), within the limits; a
-    // column of sketches as wide as they need. Headings run across.
-    let widths: Vec<f64> = (0..columns)
-        .map(|c| {
-            let texts = rows.iter().filter(|(_, heading, sketch)| !heading && sketch.is_none_or(|s| s.0 != c));
-            let longest = texts
-                .map(|(r, ..)| r.get(c))
-                .chain(totals.iter().map(|t| t.get(c)))
-                .flatten()
-                .map(|t| t.chars().count())
-                .max()
-                .unwrap_or(0);
-            let header = if look.show_headers { headers.get(c).map_or(0, |h| h.chars().count()) } else { 0 };
-            let needed = (longest as f64 * text_size).max(header as f64 * header_size) * 0.6 + 2.0 * PAD;
-            let width = needed.clamp(MIN_COLUMN, MAX_COLUMN.max(MIN_COLUMN * text_size / TEXT));
-            if sketched.contains(&c) { width.max(crate::bending::SKETCH_WIDTH) } else { width }
-        })
-        .collect();
-    let width: f64 = widths.iter().sum();
-    // Row heights: the title, the headers, the rows, the totals.
-    let lead = usize::from(look.show_title) + usize::from(look.show_headers);
-    let mut heights = Vec::new();
-    if look.show_title {
-        heights.push(row_for(title_size));
-    }
-    if look.show_headers {
-        heights.push(row_for(header_size));
-    }
-    let body_row = row_for(text_size);
-    heights.extend(
-        rows.iter().map(|(_, _, s)| if s.is_some() { crate::bending::SKETCH_ROW.max(body_row) } else { body_row }),
-    );
-    if totals.is_some() {
-        heights.push(body_row);
-    }
-    let mut ys = vec![top];
-    for h in &heights {
-        ys.push(ys.last().copied().unwrap_or(top) - h);
-    }
-    let bottom = ys.last().copied().unwrap_or(top);
-    let lines = heights.len();
+/// A table laid out on paper: its texts, its columns' widths and its rows'
+/// heights (millimeters), ready to be drawn whole or in pieces.
+struct Layout<'a> {
+    look: cc_core::ScheduleAppearance,
+    title: String,
+    headers: Vec<String>,
+    rows: Vec<DrawnRow<'a>>,
+    totals: Option<Vec<String>>,
+    widths: Vec<f64>,
+    /// Height of the title row and of the headers' row (zero when not shown).
+    title_h: f64,
+    header_h: f64,
+    /// Height of each of `rows`, and of the totals row.
+    row_h: Vec<f64>,
+    body_row: f64,
+}
 
-    // The title, centered in its row.
-    if look.show_title
-        && let (Some(&y0), Some(&y1)) = (ys.first(), ys.get(1))
-    {
-        d.text_at(at(width / 2.0, (y0 + y1) / 2.0 - title_size / 2.0), title, title_size, Anchor::CenterBottom, 0.0);
-    }
-    // Rules: the frame, and the lines under the title, the headers and above
-    // the totals stronger than those between rows.
-    for (r, y) in ys.iter().enumerate() {
-        let edge = r == 0 || r == lines;
-        let strong = edge || r <= lead || (totals.is_some() && r == lines - 1);
-        let drawn = if edge { look.outline } else { look.grid_lines || strong };
-        if drawn {
-            let style = if strong { LineStyle::Projection } else { LineStyle::Thin };
-            d.line(at(0.0, *y), at(width, *y), style, None);
+impl<'a> Layout<'a> {
+    fn of(table: &'a Table, title: &str, label: &dyn Fn(&str) -> String) -> Self {
+        let look = {
+            let mut a = table.appearance.clone();
+            a.repair();
+            a
+        };
+        let (text_size, header_size, title_size) = (look.text_size, look.header_size, look.title_size);
+        // Rows grow with their text.
+        let row_for = |size: f64| ROW.max(size * 2.0);
+        let headers: Vec<String> = table.header_texts(label);
+        let cell_text = |c: &Cell| match c {
+            Cell::Text(t) => t.clone(),
+            Cell::Key(key) => label(key),
+        };
+        let mut rows: Vec<DrawnRow> = table
+            .rows
+            .iter()
+            .take(MAX_DRAWN_ROWS)
+            .map(|r| (r.cells.iter().map(&cell_text).collect(), r.heading, r.sketch.as_ref()))
+            .collect();
+        if table.rows.len() > MAX_DRAWN_ROWS {
+            let more = (table.rows.len() - MAX_DRAWN_ROWS).to_string();
+            rows.push((vec![format!("… +{more}")], false, None));
         }
+        let totals = (!table.totals.is_empty()).then(|| table.totals.clone());
+        let columns = headers.len().max(1);
+        let sketched: Vec<usize> = rows.iter().filter_map(|(_, _, s)| s.map(|s| s.0)).collect();
+        // Each column as wide as its longest text (an estimate from the
+        // character count, unless the schedule chose a font), within the
+        // limits; a column of sketches as wide as they need. Headings run across.
+        let widest = |texts: &mut dyn Iterator<Item = &String>, size: f64| {
+            crate::text_fonts::widest(texts.map(String::as_str), size, &look.font)
+        };
+        let widths: Vec<f64> = (0..columns)
+            .map(|c| {
+                let texts = rows.iter().filter(|(_, heading, sketch)| !heading && sketch.is_none_or(|s| s.0 != c));
+                let mut texts = texts.map(|(r, ..)| r.get(c)).chain(totals.iter().map(|t| t.get(c))).flatten();
+                let mut header = headers.get(c).filter(|_| look.show_headers).into_iter();
+                let needed = widest(&mut texts, text_size).max(widest(&mut header, header_size)) + 2.0 * PAD;
+                let width = needed.clamp(MIN_COLUMN, MAX_COLUMN.max(MIN_COLUMN * text_size / TEXT));
+                if sketched.contains(&c) { width.max(crate::bending::SKETCH_WIDTH) } else { width }
+            })
+            .collect();
+        let body_row = row_for(text_size);
+        // A row with a sketch as tall as the table says, else as its sketch needs.
+        let fixed = table
+            .sketch_row
+            .filter(|h| h.is_finite())
+            .map(|h| h.clamp(cc_core::schedule::MIN_BENDING_ROW, cc_core::schedule::MAX_BENDING_ROW));
+        let row_h = rows
+            .iter()
+            .map(|(_, _, s)| match s {
+                Some((c, sketch)) => fixed.unwrap_or_else(|| {
+                    let width = widths.get(*c).copied().unwrap_or(crate::bending::SKETCH_WIDTH);
+                    crate::bending::sketch_row_height(sketch, body_row, text_size, width)
+                }),
+                None => body_row,
+            })
+            .collect();
+        let (title_h, header_h) = (
+            if look.show_title { row_for(title_size) } else { 0.0 },
+            if look.show_headers { row_for(header_size) } else { 0.0 },
+        );
+        Self { look, title: title.to_string(), headers, rows, totals, widths, title_h, header_h, row_h, body_row }
     }
-    if look.outline {
-        d.line(at(0.0, top), at(0.0, bottom), LineStyle::Projection, None);
-        d.line(at(width, top), at(width, bottom), LineStyle::Projection, None);
+
+    fn width(&self) -> f64 {
+        self.widths.iter().sum()
     }
-    // Column rules, row by row (the title and headings run across).
-    let heading_at = |r: usize| r >= lead && rows.get(r - lead).is_some_and(|(_, heading, _)| *heading);
-    if look.grid_lines {
-        for r in usize::from(look.show_title)..lines {
-            if heading_at(r) {
+
+    fn totals_height(&self) -> f64 {
+        if self.totals.is_some() { self.body_row } else { 0.0 }
+    }
+
+    /// Height of a piece with the title, the headers and `rows` (and the totals).
+    fn height(&self, rows: std::ops::Range<usize>, totals: bool) -> f64 {
+        let body: f64 = self.row_h.get(rows).map_or(0.0, |h| h.iter().sum());
+        self.title_h + self.header_h + body + if totals { self.totals_height() } else { 0.0 }
+    }
+
+    /// The rows of each column (ranges of `rows`, at least one, in order),
+    /// as `split` says, `tail` (millimeters) ending the last column.
+    fn chunks(&self, split: Split, tail: f64) -> Vec<std::ops::Range<usize>> {
+        let n = self.rows.len();
+        if split.is_none() || n == 0 {
+            return std::iter::once(0..n).collect();
+        }
+        let lead = self.title_h + self.header_h;
+        let cap = split.max_height.filter(|h| h.is_finite()).map(|h| (h - lead).max(0.0));
+        // Each row's height as it counts when it opens a column: a heading
+        // with the row after it, the last row with the tail.
+        let need = |i: usize| {
+            let h = self.row_h.get(i).copied().unwrap_or(0.0);
+            let next = match self.rows.get(i) {
+                Some((_, true, _)) if i + 1 < n => self.row_h.get(i + 1).copied().unwrap_or(0.0),
+                _ => 0.0,
+            };
+            h + next + if i + 1 == n { tail } else { 0.0 }
+        };
+        // Rows into columns of at most `room` (a column takes at least one row).
+        let fill = |room: f64| {
+            let mut out = Vec::new();
+            let (mut from, mut used) = (0, 0.0);
+            for i in 0..n {
+                let h = self.row_h.get(i).copied().unwrap_or(0.0);
+                if i > from && used + need(i) > room + 1e-9 {
+                    out.push(from..i);
+                    (from, used) = (i, 0.0);
+                }
+                used += h;
+            }
+            out.push(from..n);
+            out
+        };
+        let room = match split.columns.filter(|c| *c > 1) {
+            // The least room that fits the rows in that many columns.
+            Some(columns) => {
+                let total: f64 = self.row_h.iter().sum::<f64>() + tail;
+                let (mut lo, mut hi) = (0.0_f64, total.max(0.0));
+                for _ in 0..48 {
+                    let mid = (lo + hi) / 2.0;
+                    if fill(mid).len() <= columns as usize { hi = mid } else { lo = mid }
+                }
+                cap.map_or(hi, |c| hi.min(c))
+            }
+            None => cap.unwrap_or(f64::INFINITY),
+        };
+        fill(room)
+    }
+
+    /// Draw the title, the headers, `rows` and, with `totals`, the totals
+    /// with the top left corner at `origin` (paper millimeters); returns
+    /// where the piece ends.
+    fn draw(
+        &self,
+        d: &mut crate::Drawing2D,
+        table: &Table,
+        rows: std::ops::Range<usize>,
+        totals: bool,
+        origin: glam::DVec2,
+        k: f64,
+    ) -> f64 {
+        use crate::{Anchor, LineStyle};
+        use cc_core::ColumnAlign;
+        let look = &self.look;
+        let (text_size, header_size, title_size) = (look.text_size, look.header_size, look.title_size);
+        let ink = (None, &look.font);
+        let at = |x: f64, y: f64| (glam::DVec2::new(x, y) + origin) * k;
+        let top = 0.0;
+        let shown: &[DrawnRow] = self.rows.get(rows.clone()).unwrap_or(&[]);
+        let shown_h: &[f64] = self.row_h.get(rows).unwrap_or(&[]);
+        let totals = if totals { self.totals.as_ref() } else { None };
+        let widths = &self.widths;
+        let columns = widths.len().max(1);
+        let width = self.width();
+        // Row heights: the title, the headers, the rows, the totals.
+        let lead = usize::from(look.show_title) + usize::from(look.show_headers);
+        let mut heights = Vec::new();
+        if look.show_title {
+            heights.push(self.title_h);
+        }
+        if look.show_headers {
+            heights.push(self.header_h);
+        }
+        heights.extend_from_slice(shown_h);
+        if totals.is_some() {
+            heights.push(self.body_row);
+        }
+        let mut ys = vec![top];
+        for h in &heights {
+            ys.push(ys.last().copied().unwrap_or(top) - h);
+        }
+        let bottom = ys.last().copied().unwrap_or(top);
+        let lines = heights.len();
+
+        // The title, centered in its row.
+        if look.show_title
+            && let (Some(&y0), Some(&y1)) = (ys.first(), ys.get(1))
+        {
+            let middle = at(width / 2.0, (y0 + y1) / 2.0 - title_size / 2.0);
+            d.styled_text(middle, &self.title, title_size, (Anchor::CenterBottom, 0.0), None, ink);
+        }
+        // Rules: the frame, and the lines under the title, the headers and above
+        // the totals stronger than those between rows.
+        for (r, y) in ys.iter().enumerate() {
+            let edge = r == 0 || r == lines;
+            let strong = edge || r <= lead || (totals.is_some() && r == lines - 1);
+            let drawn = if edge { look.outline } else { look.grid_lines || strong };
+            if drawn {
+                let style = if strong { LineStyle::Projection } else { LineStyle::Thin };
+                d.line(at(0.0, *y), at(width, *y), style, None);
+            }
+        }
+        if look.outline {
+            d.line(at(0.0, top), at(0.0, bottom), LineStyle::Projection, None);
+            d.line(at(width, top), at(width, bottom), LineStyle::Projection, None);
+        }
+        // Column rules, row by row (the title and headings run across).
+        let heading_at = |r: usize| r >= lead && shown.get(r - lead).is_some_and(|(_, heading, _)| *heading);
+        if look.grid_lines {
+            for r in usize::from(look.show_title)..lines {
+                if heading_at(r) {
+                    continue;
+                }
+                let (Some(&y0), Some(&y1)) = (ys.get(r), ys.get(r + 1)) else { continue };
+                let mut x = 0.0;
+                for w in widths.iter().take(columns - 1) {
+                    x += w;
+                    d.line(at(x, y0), at(x, y1), LineStyle::Thin, None);
+                }
+            }
+        }
+        // The texts, a row at a time from the headers down.
+        let head = look.show_headers.then_some((&self.headers, false, None, true));
+        let body = head
+            .into_iter()
+            .chain(shown.iter().map(|(r, heading, sketch)| (r, *heading, *sketch, false)))
+            .chain(totals.into_iter().map(|t| (t, false, None, false)));
+        let first = usize::from(look.show_title);
+        for (r, (row, heading, sketch, is_header)) in body.enumerate() {
+            let (Some(&y0), Some(&y1)) = (ys.get(r + first), ys.get(r + first + 1)) else { continue };
+            let size = if is_header { header_size } else { text_size };
+            let baseline = (y0 + y1) / 2.0 - size / 2.0;
+            if heading {
+                if let Some(text) = row.first().filter(|t| !t.is_empty()) {
+                    d.styled_text(at(PAD, baseline), text.clone(), size, (Anchor::LeftBottom, 0.0), None, ink);
+                }
                 continue;
             }
-            let (Some(&y0), Some(&y1)) = (ys.get(r), ys.get(r + 1)) else { continue };
             let mut x = 0.0;
-            for w in widths.iter().take(columns - 1) {
+            for (c, text) in row.iter().enumerate() {
+                let w = widths.get(c).copied().unwrap_or(MIN_COLUMN);
+                if let Some((_, s)) = sketch.filter(|s| s.0 == c) {
+                    let (lo, hi) = (glam::DVec2::new(x, y1) + origin, glam::DVec2::new(x + w, y0) + origin);
+                    crate::bending::draw_sketch(d, s, (lo, hi), k);
+                } else if !text.is_empty() {
+                    // Numbers to the right and texts to the left, unless the column says otherwise.
+                    let numeric =
+                        !is_header && text.trim_start().starts_with(|ch: char| ch.is_ascii_digit() || ch == '-');
+                    let align = match table.align.get(c).copied().unwrap_or_default() {
+                        ColumnAlign::Auto if numeric => ColumnAlign::Right,
+                        ColumnAlign::Auto => ColumnAlign::Left,
+                        other => other,
+                    };
+                    let (px, anchor) = match align {
+                        ColumnAlign::Right => (x + w - PAD, Anchor::RightBottom),
+                        ColumnAlign::Center => (x + w / 2.0, Anchor::CenterBottom),
+                        _ => (x + PAD, Anchor::LeftBottom),
+                    };
+                    d.styled_text(at(px, baseline), text.clone(), size, (anchor, 0.0), None, ink);
+                }
                 x += w;
-                d.line(at(x, y0), at(x, y1), LineStyle::Thin, None);
             }
         }
+        origin.y + bottom
     }
-    // The texts, a row at a time from the headers down.
-    let head = look.show_headers.then_some((&headers, false, None, true));
-    let body = head
-        .into_iter()
-        .chain(rows.iter().map(|(r, heading, sketch)| (r, *heading, *sketch, false)))
-        .chain(totals.iter().map(|t| (t, false, None, false)));
-    let first = usize::from(look.show_title);
-    for (r, (row, heading, sketch, is_header)) in body.enumerate() {
-        let (Some(&y0), Some(&y1)) = (ys.get(r + first), ys.get(r + first + 1)) else { continue };
-        let size = if is_header { header_size } else { text_size };
-        let baseline = (y0 + y1) / 2.0 - size / 2.0;
-        if heading {
-            if let Some(text) = row.first().filter(|t| !t.is_empty()) {
-                d.text_at(at(PAD, baseline), text.clone(), size, Anchor::LeftBottom, 0.0);
-            }
-            continue;
-        }
-        let mut x = 0.0;
-        for (c, text) in row.iter().enumerate() {
-            let w = widths.get(c).copied().unwrap_or(MIN_COLUMN);
-            if let Some((_, s)) = sketch.filter(|s| s.0 == c) {
-                let (lo, hi) = (glam::DVec2::new(x, y1), glam::DVec2::new(x + w, y0));
-                crate::bending::draw_sketch(d, s, (lo, hi), k);
-            } else if !text.is_empty() {
-                // Numbers to the right and texts to the left, unless the column says otherwise.
-                let numeric = !is_header && text.trim_start().starts_with(|ch: char| ch.is_ascii_digit() || ch == '-');
-                let align = match table.align.get(c).copied().unwrap_or_default() {
-                    ColumnAlign::Auto if numeric => ColumnAlign::Right,
-                    ColumnAlign::Auto => ColumnAlign::Left,
-                    other => other,
-                };
-                let (px, anchor) = match align {
-                    ColumnAlign::Right => (x + w - PAD, Anchor::RightBottom),
-                    ColumnAlign::Center => (x + w / 2.0, Anchor::CenterBottom),
-                    _ => (x + PAD, Anchor::LeftBottom),
-                };
-                d.text_at(at(px, baseline), text.clone(), size, anchor, 0.0);
-            }
-            x += w;
-        }
-    }
-    bottom
 }
 
 #[cfg(test)]
@@ -1451,13 +1850,38 @@ mod tests {
             totals: vec!["1".into(), String::new()],
             ..Default::default()
         };
-        let csv = to_csv(&table, |h| h.to_uppercase(), |c| c.raw().to_string());
+        let csv = to_csv(&table, |h| h.to_uppercase(), |c| c.raw().to_string(), |_| String::new());
         assert_eq!(csv, "A;B\r\n\"x;y\";k\r\n1;\r\n");
         // A table under it follows a blank line and its caption.
         let under = Table { headers: vec!["c"], totals: vec!["2".into()], caption: Some("cap"), ..Default::default() };
         let both = Table { summary: Some(Box::new(under)), ..table };
-        let csv = to_csv(&both, |h| h.to_uppercase(), |c| c.raw().to_string());
+        let csv = to_csv(&both, |h| h.to_uppercase(), |c| c.raw().to_string(), |_| String::new());
         assert!(csv.ends_with("1;\r\n\r\nCAP\r\nC\r\n2\r\n"), "{csv:?}");
+    }
+
+    #[test]
+    fn structured_notes_draw_and_export_through_the_callback() {
+        let table = Table {
+            headers: vec!["a"],
+            rows: vec![Row::new(cc_core::ElementId(1), vec![Cell::Text("x".into())])],
+            note: Some(TableNote::FinishMeasurement(Default::default())),
+            ..Default::default()
+        };
+        assert_eq!(table.note.as_ref().map(TableNote::key), Some("schedule-finish-note"));
+        let csv = to_csv(&table, |h| h.to_string(), |c| c.raw().to_string(), |_| "NOTA".into());
+        assert!(csv.ends_with("NOTA\r\n"), "{csv:?}");
+        let d = drawing_split(&table, "T", 1000, &|k| k.to_string(), &|_| "NOTA".into(), Split::default());
+        assert!(texts(&d).iter().any(|(t, _)| t == "NOTA"));
+    }
+
+    #[test]
+    fn power_cells_use_the_unit_notation() {
+        let n = format::number(1500.0, 0);
+        assert_eq!(Value::Power(1500.0).cell(), Cell::Text(format!("{n} VA")));
+        format::set_russian_unit_symbols(true);
+        let russian = Value::Power(1500.0).cell();
+        format::set_russian_unit_symbols(false);
+        assert_eq!(russian, Cell::Text(format!("{n} ВА")));
     }
 
     #[test]
@@ -1482,7 +1906,7 @@ mod tests {
             totals: vec!["-12".into()],
             ..Default::default()
         };
-        let csv = to_csv(&table, |h| h.to_uppercase(), |c| c.raw().to_string());
+        let csv = to_csv(&table, |h| h.to_uppercase(), |c| c.raw().to_string(), |_| String::new());
         let row = csv.lines().nth(1).unwrap();
         let cells: Vec<&str> = row.split(';').collect();
         assert_eq!(cells[0], "\"'=1+1\"");
@@ -1523,5 +1947,151 @@ mod tests {
         let big = drawing(&t, "Windows", 50, &|key| key.to_string());
         let (blo, bhi) = big.bounds().unwrap();
         assert!(((bhi.y - blo.y) - (hi.y - lo.y) * 50.0).abs() < 1e-9);
+    }
+
+    fn drawing(table: &Table, title: &str, scale: u32, label: &dyn Fn(&str) -> String) -> crate::Drawing2D {
+        drawing_split(table, title, scale, label, &|_| String::new(), Split::default())
+    }
+
+    fn plain_table(rows: usize) -> Table {
+        let mut rows: Vec<Row> =
+            (0..rows).map(|i| Row::new(cc_core::ElementId(i as u64), vec![Cell::Text(format!("r{i}"))])).collect();
+        if let Some(r) = rows.first_mut() {
+            r.heading = true;
+        }
+        Table { headers: vec!["col-mark"], rows, totals: vec!["TOTAL".into()], ..Default::default() }
+    }
+
+    fn texts(d: &crate::Drawing2D) -> Vec<(String, glam::DVec2)> {
+        d.prims
+            .iter()
+            .filter_map(|p| match p {
+                crate::Prim::Text { text, pos, .. } => Some((text.clone(), *pos)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A row with a straight bar is shorter than one with a stirrup, and a
+    /// height the schedule gives every sketched row is kept.
+    #[test]
+    fn sketched_rows_take_their_height() {
+        use crate::bending::BarSketch;
+        let straight = BarSketch { legs: vec![vec![glam::DVec2::ZERO, glam::DVec2::new(5.0, 0.0)]], labels: vec![] };
+        let stirrup = BarSketch {
+            legs: [(0.0, 0.0), (0.44, 0.0), (0.44, 0.14), (0.0, 0.14), (0.0, 0.0)]
+                .windows(2)
+                .map(|w| vec![glam::DVec2::from(w[0]), glam::DVec2::from(w[1])])
+                .collect(),
+            labels: vec![],
+        };
+        let row = |sketch: BarSketch| Row { sketch: Some((1, sketch)), ..Row::new(cc_core::ElementId(1), vec![]) };
+        let mut table = Table {
+            headers: vec!["col-mark", "col-shape"],
+            rows: vec![row(straight), row(stirrup)],
+            ..Default::default()
+        };
+        let label = |k: &str| k.to_string();
+        let layout = Layout::of(&table, "T", &label);
+        assert!(layout.row_h[0] < layout.row_h[1], "{:?}", layout.row_h);
+        assert!(layout.row_h[1] <= crate::bending::SKETCH_ROW);
+        table.sketch_row = Some(12.0);
+        assert_eq!(Layout::of(&table, "T", &label).row_h, [12.0, 12.0]);
+        // Out of range: within the limits.
+        table.sketch_row = Some(1e9);
+        assert_eq!(Layout::of(&table, "T", &label).row_h, [cc_core::schedule::MAX_BENDING_ROW; 2]);
+    }
+
+    /// Split at a height, the rows continue in columns to the right, each
+    /// with the title and headers, the totals and summary only in the last.
+    #[test]
+    fn a_schedule_splits_into_columns() {
+        let label = |k: &str| k.to_string();
+        let with_summary = |rows: usize| {
+            let mut table = plain_table(rows);
+            table.summary = Some(Box::new(Table {
+                headers: vec!["col-length"],
+                rows: vec![Row::new(cc_core::ElementId(0), vec![Cell::Text("SUM".into())])],
+                caption: Some("caption"),
+                ..Default::default()
+            }));
+            table
+        };
+        let probe = with_summary(1);
+        let layout = Layout::of(&probe, "Title", &label);
+        let lead = layout.title_h + layout.header_h;
+        let row = layout.body_row;
+        let under = Layout::of(probe.summary.as_deref().unwrap(), "caption", &label);
+        let tail = row + TABLE_GAP + under.height(0..1, true);
+        let split = Split { max_height: Some(lead + 10.0 * row + tail), columns: None };
+        // A column holds `per` rows; the last 9 and the totals and summary.
+        let per = ((10.0 * row + tail) / row + 1e-9).floor() as usize;
+        let table = with_summary(2 * per + 9);
+        let layout = Layout::of(&table, "Title", &label);
+        let chunks = layout.chunks(split, tail);
+        assert_eq!(chunks, [0..per, per..2 * per, 2 * per..2 * per + 9]);
+        let (r1, r2) = (format!("r{per}"), format!("r{}", 2 * per));
+        let d = drawing_split(&table, "Title", 1000, &label, &|_| String::new(), split);
+        let all = texts(&d);
+        let count = |t: &str| all.iter().filter(|(x, _)| x == t).count();
+        assert_eq!(
+            (count("Title"), count("col-mark"), count("TOTAL"), count("SUM"), count("caption")),
+            (3, 3, 1, 1, 1)
+        );
+        let x_of = |t: &str| all.iter().find(|(x, _)| x == t).map(|(_, p)| p.x).unwrap();
+        // Each column to the right of the one before; the totals in the last.
+        assert!(x_of("r0") < x_of(&r1) && x_of(&r1) < x_of(&r2));
+        assert!(x_of("TOTAL") > x_of(&r2) - 1e-9 && x_of("SUM") > x_of(&r1));
+        // No column taller than asked.
+        let (lo, hi) = d.bounds().unwrap();
+        assert!(hi.y - lo.y <= split.max_height.unwrap() + 1e-6, "{lo} {hi}");
+        // Unsplit: one column.
+        let whole = texts(&drawing(&table, "Title", 1000, &label));
+        assert_eq!(whole.iter().filter(|(x, _)| x == "Title").count(), 1);
+    }
+
+    /// A heading stays with its first row; a tiny height still gives each
+    /// column a row; a number of columns balances the rows.
+    #[test]
+    fn splits_keep_headings_and_never_leave_a_column_empty() {
+        let mut table = plain_table(12);
+        for i in [4, 8] {
+            table.rows[i].heading = true;
+        }
+        let label = |k: &str| k.to_string();
+        let layout = Layout::of(&table, "T", &label);
+        let row = layout.body_row;
+        let lead = layout.title_h + layout.header_h;
+        for rows in 1..12 {
+            let split = Split { max_height: Some(lead + rows as f64 * row), columns: None };
+            let chunks = layout.chunks(split, 0.0);
+            for c in &chunks {
+                assert!(!c.is_empty());
+                // A column ends on a heading only when that is all it holds.
+                assert!(c.len() == 1 || !table.rows[c.end - 1].heading, "{rows}: {chunks:?}");
+            }
+            assert_eq!(chunks.first().unwrap().start, 0);
+            assert_eq!(chunks.last().unwrap().end, 12);
+        }
+        for h in [0.0, -5.0, 1e-3, f64::NAN] {
+            let chunks = layout.chunks(Split { max_height: Some(h), columns: None }, 100.0);
+            assert_eq!(chunks.iter().map(|c| c.len()).sum::<usize>(), 12, "{h}");
+        }
+        let chunks = layout.chunks(Split { max_height: None, columns: Some(3) }, 0.0);
+        assert_eq!(chunks.len(), 3, "{chunks:?}");
+        assert!(chunks.iter().all(|c| c.len() >= 3), "{chunks:?}");
+        // More columns than rows: one row each at most.
+        let chunks = layout.chunks(Split { max_height: None, columns: Some(50) }, 0.0);
+        assert!(chunks.len() <= 12 && chunks.iter().all(|c| !c.is_empty()), "{chunks:?}");
+        // An empty schedule draws its header once.
+        let d = drawing_split(
+            &plain_table(0),
+            "T",
+            100,
+            &label,
+            &|_| String::new(),
+            Split { max_height: Some(1.0), columns: Some(4) },
+        );
+        assert_eq!(texts(&d).iter().filter(|(x, _)| x == "T").count(), 1);
     }
 }

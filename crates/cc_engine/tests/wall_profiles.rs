@@ -125,10 +125,10 @@ fn outlines_that_are_no_profile_are_refused_with_the_point() {
     let (code, message) = fails(&mut s, "wall_profile_set", json!({"wall": w, "points": c}));
     assert_eq!(code, ErrorCode::InvalidArguments);
     assert!(message.contains("more than twice") && message.contains("u = 1.000"), "{message}");
-    // Crossing itself, past the wall's end, a hole.
+    // Crossing itself, too far past the wall's end, a hole.
     let bow = json!([[0, 0], [4, 3], [4, 0], [0, 3]]);
     assert!(fails(&mut s, "wall_profile_set", json!({"wall": w, "points": bow})).1.contains("cross"));
-    let long = json!([[0, 0], [7, 0], [7, 3], [0, 3]]);
+    let long = json!([[0, 0], [700, 0], [700, 3], [0, 3]]);
     assert!(fails(&mut s, "wall_profile_set", json!({"wall": w, "points": long})).1.contains("past the wall's ends"));
     let holed = json!([
         {"kind": "rectangle", "corner": [0, 0], "opposite": [6, 3]},
@@ -141,6 +141,53 @@ fn outlines_that_are_no_profile_are_refused_with_the_point() {
     assert_eq!(fails(&mut s, "wall_profile_set", json!({"wall": w, "curves": open})).0, ErrorCode::InvalidArguments);
     // Nothing changed.
     assert!(derived(&mut s, w).get("profile").is_none());
+}
+
+/// The lowest and highest corners of a wall's body.
+fn body_bounds(s: &mut Session, w: u64) -> (glam::DVec3, glam::DVec3) {
+    s.geometry()
+        .body_of(ElementId(w))
+        .filter_map(|x| x.bounds())
+        .fold((glam::DVec3::INFINITY, glam::DVec3::NEG_INFINITY), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)))
+}
+
+/// Issue #545: a profile drawn past the wall's ends is kept as drawn and the
+/// body runs on along the wall's line as far as it goes.
+#[test]
+fn a_profile_past_the_ends_carries_the_body_on() {
+    let mut s = Session::default();
+    let w = wall(&mut s);
+    let thickness = num(&derived(&mut s, w)["thickness"]);
+    // The base from the start to the end, the end edge slanting out 1.2 m past the end
+    // up to 3.5 m, and the top back to 3 m at the start, as drawn in the issue.
+    let points = json!([[0, 0], [6, 0], [7.2, 3.5], [0, 3]]);
+    let out = run(&mut s, "wall_profile_set", json!({"wall": w, "points": points}));
+    let p = &out["derived"]["profile"];
+    close(num(&p["start"]), 0.0, "starts at the wall's start");
+    close(num(&p["end"]), 7.2, "stored past the end");
+    let area = (6.0 * 3.5 + 7.2 * 3.0) / 2.0;
+    close(num(&p["area"]), area, "face area");
+    close(num(&derived(&mut s, w)["volume"]), area * thickness, "volume");
+    let (lo, hi) = body_bounds(&mut s, w);
+    close(lo.x, 0.0, "the body starts at the start");
+    close(hi.x, 7.2, "the body runs on past the end");
+    close(hi.z, 3.5, "up to the profile's highest point");
+    // The wall's own line is unchanged.
+    let wall_params = &out["params"];
+    close(num(&wall_params["end"][0]), 6.0, "the end stays");
+    // Past the start too, through sketch_set.
+    let before = json!([{"kind": "rectangle", "corner": [-1.5, 0], "opposite": [6, 3]}]);
+    run(&mut s, "sketch_set", json!({"id": w, "curves": before}));
+    close(num(&derived(&mut s, w)["profile"]["start"]), -1.5, "stored before the start");
+    let (lo, hi) = body_bounds(&mut s, w);
+    close(lo.x, -1.5, "the body runs on before the start");
+    close(hi.x, 6.0, "and stops at the end");
+    close(num(&derived(&mut s, w)["volume"]), 7.5 * 3.0 * thickness, "volume");
+    // Too far past an end is refused with the reason.
+    let far = json!([[0, 0], [500, 0], [500, 3], [0, 3]]);
+    let (code, message) = fails(&mut s, "wall_profile_set", json!({"wall": w, "points": far}));
+    assert_eq!(code, ErrorCode::InvalidArguments);
+    assert!(message.contains("past the wall's ends"), "{message}");
 }
 
 #[test]
@@ -187,7 +234,7 @@ fn wall_create_takes_a_profile() {
     ]);
     let out = run(&mut s, "wall_create", json!({"start": [0, 0], "end": [5, 0], "profile": profile}));
     close(num(&out["derived"]["profile"]["area"]), 5.0 * 1.75, "area");
-    let bad = json!([{"kind": "rectangle", "corner": [0, 0], "opposite": [9, 2]}]);
+    let bad = json!([{"kind": "rectangle", "corner": [0, 0], "opposite": [900, 2]}]);
     assert!(s.execute("wall_create", json!({"start": [0, 3], "end": [5, 3], "profile": bad})).is_err());
 }
 

@@ -12,14 +12,15 @@ use glam::DVec2;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 /// Refuse to edit a pinned element.
-fn not_pinned(p: &Project, id: ElementId) -> Result<()> {
+pub(crate) fn not_pinned(p: &Project, id: ElementId) -> Result<()> {
     if p.is_pinned(id) { Err(EngineError::rejected(t!("msg-pinned-skipped", "count" => 1))) } else { Ok(()) }
 }
 
 /// Split `ids` into free and pinned elements (pinned ones are not changed).
-fn unpinned(p: &Project, ids: Vec<ElementId>) -> (Vec<ElementId>, Vec<ElementId>) {
+pub(crate) fn unpinned(p: &Project, ids: Vec<ElementId>) -> (Vec<ElementId>, Vec<ElementId>) {
     ids.into_iter().partition(|id| !p.is_pinned(*id))
 }
 
@@ -68,8 +69,9 @@ impl Command for ElementsDelete {
     }
 }
 
-/// Move elements by `delta` (walls take their doors and windows; doors and
-/// windows alone slide along their wall).
+/// Move elements by `delta` (walls take their doors and windows, pipes their
+/// valves; doors and windows alone slide along their wall, valves alone along
+/// their pipe, to the point moved projected onto it).
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ElementsMove {
@@ -85,6 +87,129 @@ impl Command for ElementsMove {
     fn run(self, s: &mut Session) -> Result<Value> {
         transform(s, &self.ids, PlanTransform::translate(point(self.delta)?), t!("tx-move"))
     }
+}
+
+/// Move elements as a view shows them: `delta` runs along the view's own
+/// right and up. In plans that is [`ElementsMove`]. In elevations and
+/// sections the elements of the model go along the view in plan and up or
+/// down in height: walls and columns whole, doors and windows within their
+/// wall (never under its base). What a view holds (text notes, dimensions,
+/// detail lines, pictures, imported drawings) moves in that view only. A
+/// dimension tied to elements that stay keeps measuring them: its line
+/// moves. Returns the elements `changed`, the pinned ones left
+/// (`pinned_skipped`) and those that cannot move this way (`skipped`).
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ElementsNudge {
+    /// The 2D view (id or name) the directions are of.
+    pub view: refs::Ref,
+    /// Element ids.
+    pub ids: Vec<u64>,
+    /// Displacement `[right, up]` in the view's coordinates, meters.
+    pub delta: Point,
+}
+
+impl Command for ElementsNudge {
+    const NAME: &'static str = "elements_nudge";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let p = s.project();
+        let view_id = refs::view(p, &self.view)?;
+        let view = p.view(view_id).ok_or_else(|| EngineError::not_found("view"))?;
+        let delta = point(self.delta)?;
+        // What the delta is to the model: a move in plan and a rise.
+        let model = match view.projection() {
+            Some(projection) => Some((projection.right * delta.x, delta.y)),
+            None => view.is_plan().then_some((delta, 0.0)),
+        };
+        let (free, pinned) = unpinned(p, refs::elements(p, &self.ids)?);
+        let moving: BTreeSet<ElementId> = free.iter().copied().collect();
+        let (mut flat, mut plan, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
+        let mut kinds: Vec<(ElementId, ElementKind)> = Vec::new();
+        for id in free {
+            let Some(element) = p.element(id) else { continue };
+            match (element.owner_view(), model) {
+                (Some(owner), _) if owner != view_id => skipped.push(id),
+                (Some(_), _) => match &element.kind {
+                    ElementKind::Dimension(d) if tied(d, &moving) => match d.line_moved(delta) {
+                        Some(d) => kinds.push((id, ElementKind::Dimension(Box::new(d)))),
+                        None => skipped.push(id),
+                    },
+                    _ => flat.push(id),
+                },
+                (None, None) => skipped.push(id),
+                (None, Some((across, rise))) => {
+                    let hosted = element.as_hosted().is_some_and(|h| moving.contains(&h.host));
+                    // Doors and windows go up with their wall.
+                    let lifted = if rise == 0.0 || hosted { None } else { lifted(&element.kind, rise) };
+                    if across != DVec2::ZERO {
+                        plan.push(id);
+                    } else if lifted.is_none() && !hosted {
+                        skipped.push(id);
+                    }
+                    kinds.extend(lifted.map(|kind| (id, kind)));
+                }
+            }
+        }
+        let changed = edit(s, t!("tx-move"), |e| {
+            let mut changed: BTreeSet<ElementId> = BTreeSet::new();
+            // The kinds first: they were made from the elements as they are.
+            for (id, kind) in kinds {
+                if let Some(element) = e.element_mut(id) {
+                    element.kind = kind;
+                    changed.insert(id);
+                }
+            }
+            changed.extend(e.transform_elements(&flat, &PlanTransform::translate(delta)));
+            if let Some((across, _)) = model {
+                changed.extend(e.transform_elements(&plan, &PlanTransform::translate(across)));
+            }
+            Ok(changed.into_iter().collect::<Vec<_>>())
+        })?;
+        Ok(json!({
+            "changed": ids_json(&changed),
+            "pinned_skipped": ids_json(&pinned),
+            "skipped": ids_json(&skipped),
+        }))
+    }
+}
+
+/// Whether a dimension measures something that is not among `moving`.
+fn tied(d: &cc_core::Dimension, moving: &BTreeSet<ElementId>) -> bool {
+    d.clone().all_refs_mut().flatten().any(|r| r.element().is_none_or(|id| !moving.contains(&id)))
+}
+
+/// `kind` moved up whole by `dz`; `None` for what has no height of its own
+/// (a wall with a profile or attached to a roof, what its host places).
+fn lifted(kind: &ElementKind, dz: f64) -> Option<ElementKind> {
+    let top = |top: &mut cc_core::WallTop| {
+        if let cc_core::WallTop::Level { offset, .. } = top {
+            *offset += dz;
+        }
+    };
+    let mut kind = kind.clone();
+    match &mut kind {
+        ElementKind::Wall(w) => {
+            if w.profile.is_some() || w.attach_top.is_some() {
+                return None;
+            }
+            w.base_offset += dz;
+            top(&mut w.top);
+        }
+        ElementKind::Column(c) => {
+            c.base_offset += dz;
+            top(&mut c.top);
+        }
+        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
+            h.sill_height = (h.sill_height + dz).max(h.sill_height.min(0.0));
+        }
+        ElementKind::Pipe(run) | ElementKind::Conduit(run) | ElementKind::CableTray(run) => {
+            run.start_offset += dz;
+            run.end_offset += dz;
+        }
+        _ => return raised(&kind, false, dz),
+    }
+    Some(kind)
 }
 
 /// Copy elements by `delta`; with `count` > 1, a linear array of that many
@@ -116,27 +241,7 @@ impl Command for ElementsCopy {
 
 /// Center of the elements' extents in plan.
 fn center_of(s: &mut Session, ids: &[ElementId]) -> Option<DVec2> {
-    let mut pts: Vec<DVec2> = Vec::new();
-    let geom = s.geometry().clone();
-    let p = s.project();
-    for id in ids {
-        for solid in geom.solids_of(*id) {
-            if let Some((lo, hi)) = solid.bounds() {
-                pts.extend([lo.truncate(), hi.truncate()]);
-            }
-        }
-        let Some(e) = p.element(*id) else { continue };
-        if let Some((a, b)) = cc_core::wall_ops::line_of(e) {
-            pts.extend([a, b]);
-        }
-        if let ElementKind::Room(r) = &e.kind {
-            pts.push(r.position);
-        }
-    }
-    let (lo, hi) = pts
-        .iter()
-        .fold(None, |acc: Option<(DVec2, DVec2)>, q| Some(acc.map_or((*q, *q), |(lo, hi)| (lo.min(*q), hi.max(*q)))))?;
-    Some((lo + hi) * 0.5)
+    extents_of(s, ids).map(|(lo, hi)| (lo + hi) * 0.5)
 }
 
 /// Rotate elements by `angle` degrees (counter-clockwise) about `center`
@@ -529,12 +634,11 @@ impl Command for GroupCreate {
         if members.len() < 2 {
             return Err(EngineError::invalid(t!("msg-group-two")));
         }
-        let name = match self.name.map(|n| n.trim().to_string()) {
-            Some(n) if !n.is_empty() => n,
-            Some(_) => return Err(EngineError::invalid(t!("msg-group-name"))),
+        let name = match self.name {
+            Some(n) => group_name(p, &n, None)?,
             None => (1..)
                 .map(|n| t!("group-default-name", "n" => n))
-                .find(|n| !p.groups.values().any(|g| &g.name == n))
+                .find(|n| p.group_named(n).is_none())
                 .unwrap_or_default(),
         };
         let mut id = cc_core::GroupId(0);
@@ -567,6 +671,257 @@ impl Command for GroupUngroup {
             Ok(())
         })?;
         Ok(json!({"ungrouped": group.members.iter().map(|m| m.0).collect::<Vec<_>>()}))
+    }
+}
+
+/// A group's name as given, trimmed: refused when empty or taken by a group
+/// other than `except`.
+fn group_name(p: &Project, name: &str, except: Option<cc_core::GroupId>) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(EngineError::invalid(t!("msg-group-name")));
+    }
+    match p.group_named(name) {
+        Some(other) if Some(other) != except => Err(EngineError::invalid(t!("msg-group-name-taken", "name" => name))),
+        _ => Ok(name.to_string()),
+    }
+}
+
+/// The group a reference names: its id, or its name.
+pub(crate) fn group_ref(p: &Project, r: &crate::refs::Ref) -> Result<cc_core::GroupId> {
+    let found = match r {
+        crate::refs::Ref::Id(id) => Some(cc_core::GroupId(*id)).filter(|g| p.groups.contains_key(g)),
+        crate::refs::Ref::Name(name) => p.group_named(name),
+    };
+    found.ok_or_else(|| EngineError::not_found(t!("msg-group-missing")))
+}
+
+/// Rename a group. Names are unique and not empty.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupRename {
+    /// Group id or name (see `groups_list`).
+    pub group: crate::refs::Ref,
+    /// The new name, unique among the project's groups.
+    pub name: String,
+}
+
+impl Command for GroupRename {
+    const NAME: &'static str = "group_rename";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let id = group_ref(s.project(), &self.group)?;
+        let name = group_name(s.project(), &self.name, Some(id))?;
+        edit(s, t!("tx-group-rename"), |e| {
+            e.rename_group(id, name.clone());
+            Ok(())
+        })?;
+        Ok(json!({"id": id.0, "name": name}))
+    }
+}
+
+/// Add elements to a group. An element in another group moves into this
+/// one (a group left empty goes); elements already in it are ignored.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupAdd {
+    /// Group id or name (see `groups_list`).
+    pub group: crate::refs::Ref,
+    /// The elements to add.
+    pub ids: Vec<u64>,
+}
+
+impl Command for GroupAdd {
+    const NAME: &'static str = "group_add";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let p = s.project();
+        let id = group_ref(p, &self.group)?;
+        let members = p.groups.get(&id).map(|g| g.members.clone()).unwrap_or_default();
+        let added: std::collections::BTreeSet<ElementId> =
+            refs::elements(p, &self.ids)?.into_iter().filter(|m| !members.contains(m)).collect();
+        if added.is_empty() {
+            return Err(EngineError::invalid(t!("msg-group-nothing-new")));
+        }
+        edit(s, t!("tx-group-add"), |e| {
+            e.add_to_group(id, &added);
+            Ok(())
+        })?;
+        let added: Vec<ElementId> = added.into_iter().collect();
+        Ok(json!({"id": id.0, "added": ids_json(&added)}))
+    }
+}
+
+/// Take elements out of a group; a group left empty is deleted.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupRemove {
+    /// Group id or name (see `groups_list`).
+    pub group: crate::refs::Ref,
+    /// The elements to take out, all members of the group.
+    pub ids: Vec<u64>,
+}
+
+impl Command for GroupRemove {
+    const NAME: &'static str = "group_remove";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let p = s.project();
+        let id = group_ref(p, &self.group)?;
+        let members = p.groups.get(&id).map(|g| g.members.clone()).unwrap_or_default();
+        let removed: std::collections::BTreeSet<ElementId> = refs::elements(p, &self.ids)?.into_iter().collect();
+        if removed.is_empty() || !removed.is_subset(&members) {
+            return Err(EngineError::invalid(t!("msg-group-not-member")));
+        }
+        edit(s, t!("tx-group-remove"), |e| {
+            e.remove_from_group(id, &removed);
+            Ok(())
+        })?;
+        let deleted = !s.project().groups.contains_key(&id);
+        let removed: Vec<ElementId> = removed.into_iter().collect();
+        Ok(json!({"id": id.0, "removed": ids_json(&removed), "group_deleted": deleted}))
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Delete a group and its elements (pinned elements stay, ungrouped); with
+/// `elements: false`, only the group goes, as `group_ungroup` does.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupDelete {
+    /// Group id or name (see `groups_list`).
+    pub group: crate::refs::Ref,
+    /// Delete the group's elements too (default true).
+    #[serde(default = "yes")]
+    pub elements: bool,
+}
+
+impl Command for GroupDelete {
+    const NAME: &'static str = "group_delete";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let p = s.project();
+        let id = group_ref(p, &self.group)?;
+        let members: Vec<ElementId> =
+            p.groups.get(&id).map(|g| g.members.iter().copied().collect()).unwrap_or_default();
+        let (free, pinned) = if self.elements {
+            // A cap's piles go only with their cap (it would put them back).
+            let owned = super::piles::owned_piles(p, &members);
+            unpinned(p, members.into_iter().filter(|m| !owned.contains(m)).collect())
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        edit(s, t!("tx-group-delete"), |e| {
+            e.remove_group(id);
+            for m in &free {
+                e.remove_element(*m);
+            }
+            Ok(())
+        })?;
+        Ok(json!({"deleted": ids_json(&free), "pinned_skipped": ids_json(&pinned)}))
+    }
+}
+
+/// The plan extents of elements: their solids, wall lines and room points.
+fn extents_of(s: &mut Session, ids: &[ElementId]) -> Option<(DVec2, DVec2)> {
+    let mut pts: Vec<DVec2> = Vec::new();
+    let geom = s.geometry().clone();
+    let p = s.project();
+    for id in ids {
+        for solid in geom.solids_of(*id) {
+            if let Some((lo, hi)) = solid.bounds() {
+                pts.extend([lo.truncate(), hi.truncate()]);
+            }
+        }
+        let Some(e) = p.element(*id) else { continue };
+        if let Some((a, b)) = cc_core::wall_ops::line_of(e) {
+            pts.extend([a, b]);
+        }
+        if let ElementKind::Room(r) = &e.kind {
+            pts.push(r.position);
+        }
+    }
+    pts.iter()
+        .filter(|q| q.is_finite())
+        .fold(None, |acc: Option<(DVec2, DVec2)>, q| Some(acc.map_or((*q, *q), |(lo, hi)| (lo.min(*q), hi.max(*q)))))
+}
+
+/// A group's base point: the low corner of its members' plan extents.
+pub(crate) fn group_base(s: &mut Session, id: cc_core::GroupId) -> Option<DVec2> {
+    let members: Vec<ElementId> = s.project().groups.get(&id)?.members.iter().copied().collect();
+    extents_of(s, &members).map(|(lo, _)| lo)
+}
+
+/// Place a copy of a group's elements as a new group, like a component:
+/// moved by `delta`, or with the group's base point (the low corner of its
+/// plan extents, see `groups_list`) at `position`; on `level` when given
+/// (as `elements_paste` does). The doors and windows of copied walls come
+/// along. The new group is named after the original with a number
+/// ("Kitchen 2") unless `name` is given, and remembers the group it was
+/// placed from (`source` in `groups_list`); the copies are not linked to it.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GroupPlace {
+    /// Group id or name (see `groups_list`).
+    pub group: crate::refs::Ref,
+    /// Displacement `[dx, dy]` of the copy, meters (or give `position`).
+    #[serde(default)]
+    pub delta: Option<Point>,
+    /// Where the copy's base point goes, `[x, y]` in meters (or give `delta`).
+    #[serde(default)]
+    pub position: Option<Point>,
+    /// Level id or name to place the copy on (default: each element's own level).
+    #[serde(default)]
+    pub level: Option<crate::refs::Ref>,
+    /// The new group's name (default: the original's name and a number).
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+impl Command for GroupPlace {
+    const NAME: &'static str = "group_place";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let id = group_ref(s.project(), &self.group)?;
+        let delta = match (self.delta, self.position) {
+            (Some(d), None) => point(d)?,
+            (None, Some(at)) => {
+                let base = group_base(s, id).ok_or_else(|| EngineError::invalid(t!("msg-group-no-extent")))?;
+                point(at)? - base
+            }
+            _ => return Err(EngineError::invalid(t!("msg-group-place-where"))),
+        };
+        let p = s.project();
+        let level = self.level.as_ref().map(|l| refs::level(p, l)).transpose()?;
+        let Some(group) = p.groups.get(&id) else {
+            return Err(EngineError::not_found(t!("msg-group-missing")));
+        };
+        // Copies of copies point at the original, while it exists.
+        let source = group.source.filter(|g| p.groups.contains_key(g)).unwrap_or(id);
+        let name = match &self.name {
+            Some(n) => group_name(p, n, None)?,
+            None => {
+                let base = p.groups.get(&source).map_or(group.name.as_str(), |g| g.name.as_str()).to_string();
+                (2..).map(|n| format!("{base} {n}")).find(|n| p.group_named(n).is_none()).unwrap_or(base)
+            }
+        };
+        let members: Vec<ElementId> = group.members.iter().copied().collect();
+        let set = p.copy_set(&members);
+        let t = PlanTransform::translate(delta);
+        let mut new_id = cc_core::GroupId(0);
+        let created = edit(s, t!("tx-group-place"), |e| {
+            let created = e.paste_elements(&set, &[t], level);
+            if created.is_empty() {
+                return Err(EngineError::rejected(t!("msg-paste-nothing")));
+            }
+            new_id = e.add_group(name.clone(), created.iter().copied().collect());
+            e.set_group_source(new_id, Some(source));
+            Ok(created)
+        })?;
+        Ok(json!({"id": new_id.0, "name": name, "source": source.0, "created": ids_json(&created)}))
     }
 }
 
@@ -652,14 +1007,53 @@ impl Command for TrimExtend {
 
 /// Split a linear element (wall, beam, grid) or a detail line at a point;
 /// returns the new element. A detail circle or whole ellipse splits into
-/// halves, from the point and from the one opposite.
+/// halves, from the point and from the one opposite. A straight wall split
+/// within the body of another wall that crosses it splits where their
+/// location lines cross, so its halves meet that wall from both sides.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ElementSplit {
     /// Element id.
     pub id: u64,
-    /// Where to split (projected on the element's line).
+    /// Where to split (projected on the element's line; on a straight wall, within another
+    /// wall crossing it, the crossing of their location lines).
     pub point: Point,
+}
+
+/// Where to split wall `id` asked at `at`: the crossing of its location line
+/// with that of another straight wall on its level whose body holds the
+/// point (projected on the wall's line) away from its ends, or `at` itself
+/// (issue #704: a click near the crossing splits at it).
+fn split_point(s: &mut Session, id: ElementId, at: DVec2) -> DVec2 {
+    let (project, geom) = s.project_and_geometry();
+    let Some(e) = project.element(id) else { return at };
+    let Some(w) = e.as_wall().filter(|w| w.spline.is_none() && w.arc().is_none()) else { return at };
+    let Some(dir) = (w.end - w.start).try_normalize() else { return at };
+    let len = w.start.distance(w.end);
+    let on = w.start + dir * (at - w.start).dot(dir);
+    let mut best: Option<(f64, DVec2)> = None;
+    for (other, ow) in project.walls().filter(|(o, _)| o.id != id && o.level == e.level) {
+        let Some(g) = geom.walls.get(&other.id).filter(|g| !g.is_curved() && g.curtain.is_none()) else { continue };
+        let (u, v) = g.local(on);
+        if v.abs() > g.half || u <= 0.0 || u >= g.length {
+            continue;
+        }
+        let Some(od) = (ow.end - ow.start).try_normalize() else { continue };
+        let denom = dir.perp_dot(od);
+        if denom.abs() < 1e-6 {
+            continue;
+        }
+        let t = (ow.start - w.start).perp_dot(od) / denom;
+        let x = w.start + dir * t;
+        if !(t > 1e-3 && t < len - 1e-3 && x.is_finite()) {
+            continue;
+        }
+        let d = x.distance(on);
+        if best.is_none_or(|(b, _)| d < b) {
+            best = Some((d, x));
+        }
+    }
+    best.map_or(at, |(_, x)| x)
 }
 
 impl Command for ElementSplit {
@@ -668,7 +1062,7 @@ impl Command for ElementSplit {
     fn run(self, s: &mut Session) -> Result<Value> {
         let id = refs::element(s.project(), self.id)?;
         not_pinned(s.project(), id)?;
-        let at = point(self.point)?;
+        let at = split_point(s, id, point(self.point)?);
         let new = edit(s, t!("tx-split"), |e| Ok(e.split(id, at)?))?;
         Ok(json!({ "original": id.0, "created": new.0 }))
     }
@@ -700,12 +1094,20 @@ impl Command for ElementOffset {
 
 /// Align an element onto a line of a reference element, in plan: the edge
 /// picked on the element (a wall's face, a column's side) moves onto the
-/// line picked on the reference (a face or side, or the location line of a
-/// grid or of an element picked without a point). When the two are not
-/// parallel the element first turns about the picked point of its edge. An
-/// arc wall moves onto the circle of a concentric arc wall (its radius
-/// changes). Alignment is in plan, so the elements may be on different
-/// levels (a column above onto the face of the column below).
+/// line picked on the reference: a face or side, the center of a wall or an
+/// object, a grid, a detail line or a line of an imported drawing (or the
+/// location line of an element picked without a point). When the two are not
+/// parallel the element first turns about the picked point of its edge; a
+/// door, window or opening only slides along its (straight) wall. An arc
+/// wall or beam moves by the arc picked of it (its middle or a face) onto
+/// a concentric arc (its radius changes). Alignment is in plan, so the elements may be on different
+/// levels (a column above onto the face of the column below). With `view`
+/// an elevation or a section, the picks are points of that view and the
+/// lines those drawn there: by vertical lines (a wall's face cut, a beam's
+/// side) the element moves across the view until its line lies on the
+/// reference's; by horizontal lines (a beam's underside, a wall's top) a
+/// wall's or column's top or bottom, whichever is picked, rises or drops
+/// onto the reference's line, and other elements move up or down whole.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ElementAlign {
@@ -713,33 +1115,53 @@ pub struct ElementAlign {
     pub id: u64,
     /// Element whose line it moves onto.
     pub reference: u64,
-    /// Plan point `[x, y]` near the edge of `id` that moves onto the reference line (the edge of
-    /// its plan outline nearest to it). Without it a linear element moves its location line, and
+    /// Plan point `[x, y]` near the side, line or center of `id` that moves onto the reference
+    /// line (the one nearest to it). Without it a linear element moves its location line, and
     /// other elements their insertion point, onto the line.
     #[serde(default)]
     pub pick: Option<Point>,
-    /// Plan point `[x, y]` near the line of `reference` to align to (the edge of its plan outline
-    /// nearest to it, such as a wall face). Without it the reference's location line is used,
+    /// Plan point `[x, y]` near the line of `reference` to align to (the nearest of its sides,
+    /// such as a wall face, its lines and its center). Without it the reference's location line is used,
     /// which a column or component does not have.
     #[serde(default)]
     pub reference_pick: Option<Point>,
+    /// The view the picks were made in. An elevation or a section takes the picks as points of
+    /// that view (both needed); a plan, or none, as plan points. The lines drawn of imported
+    /// drawings and regions are found only with it.
+    #[serde(default)]
+    pub view: Option<refs::Ref>,
 }
 
-/// The line of element `id` that Align uses: the edge of its plan outline
-/// nearest to `pick` (a wall face, a column side), else its location line
-/// (grids have only that). An arc wall gives its arc.
-pub fn align_line(
-    project: &cc_core::Project,
+/// The line of element `id` that Align uses in plan: the one of
+/// [`crate::align::in_plan`] with a pick (of what can go `onto` the
+/// reference, [`crate::align::moved_in_plan`], for the element that moves),
+/// else its location line.
+fn align_path(
+    project: &Project,
     geom: &cc_geom::ModelGeometry,
-    id: ElementId,
-    pick: Option<DVec2>,
+    drawing: Option<&cc_views::Drawing2D>,
+    (id, pick): (ElementId, Option<DVec2>),
+    onto: Option<&cc_core::wall_ops::Path>,
 ) -> Option<cc_core::wall_ops::Path> {
-    use cc_core::wall_ops::{Path, path_of};
-    let path = project.element(id).and_then(path_of);
-    if let Some(Path::Arc(_)) = path {
-        return path;
+    let picked = pick.and_then(|at| match onto {
+        Some(onto) => crate::align::moved_in_plan(project, geom, drawing, id, at, onto),
+        None => crate::align::in_plan(project, geom, drawing, id, at),
+    });
+    picked.map(|l| l.path).or_else(|| project.element(id).and_then(cc_core::wall_ops::path_of))
+}
+
+/// Where a door, window or opening moves along its wall so that the point
+/// `on` of it comes onto the line through `r0` along `v`. One on an arc or
+/// spline wall is refused.
+fn slide(p: &Project, id: ElementId, on: DVec2, (r0, v): (DVec2, DVec2)) -> Result<Option<PlanTransform>> {
+    let Some(dir) = crate::align::slide_direction(p, id) else { return Ok(None) };
+    let dir = dir.ok_or(cc_core::wall_ops::EditError::Curved)?;
+    let n = v.perp();
+    let across = dir.dot(n);
+    if across.abs() < 1e-6 {
+        return Err(cc_core::wall_ops::EditError::Parallel.into());
     }
-    pick.and_then(|at| geom.nearest_plan_edge(id, at)).map(|(a, b)| Path::Line(a, b)).or(path)
+    Ok(Some(PlanTransform::translate(dir * ((r0 - on).dot(n) / across))))
 }
 
 /// The turn (radians, within ±90°) that makes direction `from` parallel to `to`.
@@ -769,52 +1191,337 @@ impl Command for ElementAlign {
         if [id, reference_id].iter().any(|x| s.project().element(*x).is_some_and(cc_core::wall_ops::is_spline)) {
             return Err(EditError::Spline.into());
         }
+        let mut drawing = None;
+        if let Some(view) = &self.view {
+            let view = refs::view(s.project(), view)?;
+            let level_view = |v: &&cc_core::View| {
+                use cc_core::ViewKind::*;
+                matches!(v.kind, Elevation { .. } | Section { .. } | InteriorElevation { .. })
+            };
+            drawing = s.drawing(view);
+            if let Some(frame) = s.project().view(view).filter(level_view).and_then(cc_views::view_frame) {
+                let (Some(pick), Some(reference_pick)) = (pick, reference_pick) else {
+                    return Err(EngineError::invalid(
+                        "aligning in an elevation or a section needs pick and reference_pick",
+                    ));
+                };
+                return align_in_view(s, view, &frame, (id, pick), (reference_id, reference_pick));
+            }
+        }
         s.geometry();
-        let (project, geom) = (&s.doc.project, s.geom());
-        let reference = align_line(project, geom, reference_id, reference_pick).ok_or_else(|| {
+        let (project, geom, drawing) = (&s.doc.project, s.geom(), drawing.as_deref());
+        let reference = align_path(project, geom, drawing, (reference_id, reference_pick), None).ok_or_else(|| {
             EngineError::invalid(format!(
                 "element {} has no line: give reference_pick near the edge to align to",
                 self.reference
             ))
         })?;
-        let moved = align_line(project, geom, id, pick);
-        // Arc walls onto concentric arcs.
-        if let (Some(Path::Arc(_)), Path::Arc(_)) = (&moved, &reference) {
-            edit(s, t!("tx-align"), |e| Ok(e.align_to(id, reference)?))?;
+        let moved = align_path(project, geom, drawing, (id, pick), Some(&reference));
+        // Arc walls onto concentric arcs: the arc picked (its middle or a
+        // face) lands on the reference, so the location line goes as far.
+        if let (Some(Path::Arc(m)), Path::Arc(r)) = (&moved, &reference) {
+            let location = project.element(id).and_then(cc_core::wall_ops::path_of);
+            let radius = match location {
+                Some(Path::Arc(c)) => r.radius + c.radius - m.radius,
+                _ => r.radius,
+            };
+            let onto = Path::Arc(cc_core::arc::Arc { radius, ..*r });
+            edit(s, t!("tx-align"), |e| Ok(e.align_to(id, onto)?))?;
             return Ok(super::created(s, id));
         }
+        align_flat(s, id, moved, pick, reference)
+    }
+}
+
+/// Align the line `moved` of element `id` (its insertion point without one),
+/// picked at `pick`, onto the line `reference`, in plan or on the sheet of
+/// the view that holds the element.
+fn align_flat(
+    s: &mut Session,
+    id: ElementId,
+    moved: Option<cc_core::wall_ops::Path>,
+    pick: Option<DVec2>,
+    reference: cc_core::wall_ops::Path,
+) -> Result<Value> {
+    use cc_core::wall_ops::{EditError, Path};
+    let Path::Line(r0, r1) = reference else { return Err(EditError::Curved.into()) };
+    let v = (r1 - r0).normalize_or_zero();
+    if v == DVec2::ZERO {
+        return Err(EditError::Degenerate.into());
+    }
+    // The point of the element that lands on the reference line, and the
+    // direction of its edge (none for a lone insertion point).
+    let (on, dir) = match moved {
+        Some(Path::Line(a, b)) => {
+            let u = (b - a).normalize_or_zero();
+            if u == DVec2::ZERO {
+                return Err(EditError::Degenerate.into());
+            }
+            let at = pick.map_or(a, |p| a + u * (p - a).dot(u));
+            (at, Some(u))
+        }
+        Some(Path::Arc(_)) => return Err(EditError::Curved.into()),
+        None => (insertion_point(s, id)?, None),
+    };
+    let turn = dir.map_or(0.0, |u| turn_to_parallel(u, v));
+    let n = v.perp();
+    let shift = n * (r0 - on).dot(n);
+    let mut t = PlanTransform::translate(shift);
+    if turn.abs() > 1e-9 {
+        t = PlanTransform::rotate_about(on, turn).then(t);
+    }
+    // What a wall holds only goes along it.
+    if let Some(along) = slide(s.project(), id, on, (r0, v))? {
+        t = along;
+    }
+    edit(s, t!("tx-align"), |e| {
+        e.transform_elements(&[id], &t);
+        Ok(())
+    })?;
+    Ok(super::created(s, id))
+}
+
+/// Align a section on a line of a reference element, in plan: the section's
+/// line turns (by less than a right angle, so the section keeps looking the
+/// same way as near as it can) about the point picked on it, then moves
+/// across onto the line picked on the reference (a wall's face or location
+/// line, a detail line, a stair's edge, a column's side: what
+/// `element_align` takes), at any angle. Its length, depth and split are
+/// kept, and its detail views follow it; one undo step.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SectionAlign {
+    /// The section view (id or name) whose line moves.
+    pub section: refs::Ref,
+    /// Element whose line it moves onto.
+    pub reference: u64,
+    /// Plan point `[x, y]` on the section's line that stays put while it
+    /// turns (default: the line's middle).
+    #[serde(default)]
+    pub pick: Option<Point>,
+    /// Plan point `[x, y]` near the line of `reference` to align to (the edge of its plan outline
+    /// nearest to it). Without it the reference's location line is used.
+    #[serde(default)]
+    pub reference_pick: Option<Point>,
+    /// The plan the pick was made in (default: none): the lines drawn there of imported drawings
+    /// and regions can be aligned to as well.
+    #[serde(default)]
+    pub view: Option<refs::Ref>,
+}
+
+impl Command for SectionAlign {
+    const NAME: &'static str = "section_align";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        use cc_core::wall_ops::{EditError, Path};
+        let p = s.project();
+        let view = refs::view(p, &self.section)?;
+        let v = p.view(view).ok_or_else(|| EngineError::not_found("view"))?;
+        let cc_core::ViewKind::Section { start, end, .. } = v.kind else {
+            return Err(EngineError::invalid("only a section's line is aligned this way"));
+        };
+        if v.is_detail() {
+            return Err(EngineError::invalid("a detail view follows its parent section"));
+        }
+        let reference_id = refs::element(p, self.reference)?;
+        if p.element(reference_id).is_some_and(cc_core::wall_ops::is_spline) {
+            return Err(EditError::Spline.into());
+        }
+        let pick = self.pick.map(point).transpose()?;
+        let reference_pick = self.reference_pick.map(point).transpose()?;
+        let plan = self.view.as_ref().map(|v| refs::view(s.project(), v)).transpose()?;
+        let drawing = plan.and_then(|v| s.drawing(v));
+        s.geometry();
+        let drawing = drawing.as_deref();
+        let reference = align_path(&s.doc.project, s.geom(), drawing, (reference_id, reference_pick), None)
+            .ok_or_else(|| {
+                EngineError::invalid(format!(
+                    "element {} has no line: give reference_pick near the edge to align to",
+                    self.reference
+                ))
+            })?;
         let Path::Line(r0, r1) = reference else { return Err(EditError::Curved.into()) };
-        let v = (r1 - r0).normalize_or_zero();
-        if v == DVec2::ZERO {
+        let (Some(dir), Some(u)) = ((r1 - r0).try_normalize(), (end - start).try_normalize()) else {
+            return Err(EditError::Degenerate.into());
+        };
+        let on = pick.map_or((start + end) * 0.5, |p| start + u * (p - start).dot(u));
+        let turn = DVec2::from_angle(turn_to_parallel(u, dir));
+        let n = dir.perp();
+        let shift = n * (r0 - on).dot(n);
+        let moved = |q: DVec2| on + turn.rotate(q - on) + shift;
+        let (a, b) = (moved(start), moved(end));
+        if !(a.is_finite() && b.is_finite()) {
             return Err(EditError::Degenerate.into());
         }
-        // The point of the element that lands on the reference line, and the
-        // direction of its edge (none for a lone insertion point).
-        let (on, dir) = match moved {
-            Some(Path::Line(a, b)) => {
-                let u = (b - a).normalize_or_zero();
-                if u == DVec2::ZERO {
-                    return Err(EditError::Degenerate.into());
-                }
-                let at = pick.map_or(a, |p| a + u * (p - a).dot(u));
-                (at, Some(u))
-            }
-            Some(Path::Arc(_)) => return Err(EditError::Curved.into()),
-            None => (insertion_point(s, id)?, None),
-        };
-        let turn = dir.map_or(0.0, |u| turn_to_parallel(u, v));
-        let n = v.perp();
-        let shift = n * (r0 - on).dot(n);
-        let mut t = PlanTransform::translate(shift);
-        if turn.abs() > 1e-9 {
-            t = PlanTransform::rotate_about(on, turn).then(t);
-        }
         edit(s, t!("tx-align"), |e| {
-            e.transform_elements(&[id], &t);
+            let v = e.view_mut(view).ok_or_else(|| EngineError::not_found("view"))?;
+            if let cc_core::ViewKind::Section { start, end, .. } = &mut v.kind {
+                (*start, *end) = (a, b);
+            }
             Ok(())
         })?;
-        Ok(super::created(s, id))
+        Ok(json!({ "view": view.0, "start": a.to_array(), "end": b.to_array() }))
     }
+}
+
+/// Whether a line of a view runs up and down it (within a hundredth of a degree).
+fn upright(a: DVec2, b: DVec2) -> bool {
+    let d = b - a;
+    d.y.abs() > 1e-12 && (d.x / d.y).abs() < 2e-4
+}
+
+/// Whether a line of a view runs across it (within a hundredth of a degree).
+fn level(a: DVec2, b: DVec2) -> bool {
+    upright(DVec2::new(a.y, a.x), DVec2::new(b.y, b.x))
+}
+
+/// The thinnest an element is left by aligning its top or bottom, meters.
+const MIN_ALIGNED_HEIGHT: f64 = 0.01;
+
+/// `kind` with its top (or bottom) raised by `dz`: walls and columns
+/// stretch (their other end stays), other elements move up or down whole.
+/// `None` for what has no height to change this way (a wall with a profile,
+/// the top of a wall attached to a roof).
+fn raised(kind: &ElementKind, top: bool, dz: f64) -> Option<ElementKind> {
+    use cc_core::WallTop;
+    let stretch = |base_offset: &mut f64, height: &mut f64, wall_top: &mut WallTop| {
+        if top {
+            match wall_top {
+                WallTop::Unconnected => *height += dz,
+                WallTop::Level { offset, .. } => *offset += dz,
+            }
+        } else {
+            *base_offset += dz;
+            if *wall_top == WallTop::Unconnected {
+                *height -= dz;
+            }
+        }
+    };
+    let mut kind = kind.clone();
+    match &mut kind {
+        ElementKind::Wall(w) => {
+            if w.profile.is_some() || (top && w.attach_top.is_some()) {
+                return None;
+            }
+            stretch(&mut w.base_offset, &mut w.height, &mut w.top);
+        }
+        ElementKind::Column(c) => stretch(&mut c.base_offset, &mut c.height, &mut c.top),
+        ElementKind::Beam(b) => {
+            b.top_offset += dz;
+            if let Some(end) = &mut b.end_offset {
+                *end += dz;
+            }
+        }
+        ElementKind::Floor(f) => f.height_offset += dz,
+        ElementKind::Ceiling(c) => c.height_offset += dz,
+        ElementKind::Roof(r) => r.base_offset += dz,
+        ElementKind::Foundation(f) => f.top_offset += dz,
+        ElementKind::Component(c) => c.base_offset += dz,
+        _ => return None,
+    }
+    Some(kind)
+}
+
+/// Align in an elevation or a section: the line of `id` nearest to its pick
+/// (a side drawn there or its middle, [`crate::align::in_view`]) goes onto
+/// the line of the reference nearest to its pick. What the view itself
+/// holds (detail lines, regions, pictures) moves on the view's sheet
+/// ([`align_flat`]). Otherwise vertical lines move the element in plan
+/// along the view's horizontal axis; horizontal ones raise or lower it
+/// ([`align_height`]): by its middle the element goes up or down whole
+/// ([`lifted`]), by its top or bottom a wall or a column stretches
+/// ([`raised`]), and a door, window or opening moves its sill.
+fn align_in_view(
+    s: &mut Session,
+    view: cc_core::ViewId,
+    frame: &cc_views::Frame,
+    (id, pick): (ElementId, DVec2),
+    (reference, reference_pick): (ElementId, DVec2),
+) -> Result<Value> {
+    let drawing = s.drawing(view).ok_or_else(|| EngineError::not_found("view"))?;
+    let line = |e: ElementId, at: DVec2| match crate::align::in_view(s.project(), &drawing, e, at) {
+        Some(crate::align::AlignLine { path: cc_core::wall_ops::Path::Line(a, b), center }) => Ok((a, b, center)),
+        _ => Err(EngineError::invalid(format!("element {} is not drawn in the view", e.0))),
+    };
+    let (m0, m1, center) = line(id, pick)?;
+    let (r0, r1, _) = line(reference, reference_pick)?;
+    // What the view itself holds moves on its sheet.
+    if s.project().element(id).is_some_and(|e| e.owner_view().is_some()) {
+        use cc_core::wall_ops::Path;
+        return align_flat(s, id, Some(Path::Line(m0, m1)), Some(pick), Path::Line(r0, r1));
+    }
+    if level(m0, m1) && level(r0, r1) {
+        return align_height(s, frame, id, (m0, m1, center), (r0, r1));
+    }
+    if !upright(m0, m1) || !upright(r0, r1) {
+        return Err(EngineError::rejected(t!("msg-align-view-vertical")));
+    }
+    let right = frame.right.truncate();
+    // Only views looking level (elevations, sections), whose horizontal axis lies in plan.
+    if right.length() < 1e-9 || frame.right.z.abs() > 1e-9 || frame.forward.z.abs() > 1e-9 {
+        return Err(EngineError::rejected(t!("msg-align-view-vertical")));
+    }
+    let dx = (r0.x + r1.x - m0.x - m1.x) * 0.5;
+    if dx.abs() < 1e-12 {
+        return Ok(super::created(s, id));
+    }
+    let t = PlanTransform::translate(right * (dx / right.length_squared()));
+    edit(s, t!("tx-align"), |e| {
+        e.transform_elements(&[id], &t);
+        Ok(())
+    })?;
+    Ok(super::created(s, id))
+}
+
+/// Align the horizontal line `moved` of `id` onto the horizontal line
+/// `onto`, both of a view through `frame`: the element's top or bottom,
+/// whichever the line is nearer to, rises or drops by the difference; by
+/// its middle (the third of `moved`) it goes up or down whole.
+fn align_height(
+    s: &mut Session,
+    frame: &cc_views::Frame,
+    id: ElementId,
+    (a, b, center): (DVec2, DVec2, bool),
+    onto: (DVec2, DVec2),
+) -> Result<Value> {
+    let z = |(a, b): (DVec2, DVec2)| frame.unproject((a + b) * 0.5, 0.0).z;
+    let moved = (a, b);
+    let dz = z(onto) - z(moved);
+    if !dz.is_finite() || frame.up.z < 1.0 - 1e-9 {
+        return Err(EngineError::rejected(t!("msg-align-view-vertical")));
+    }
+    if dz.abs() < 1e-12 {
+        return Ok(super::created(s, id));
+    }
+    let bounds =
+        s.geometry().solids_of(id).filter_map(|solid| solid.bounds()).reduce(|(a, b), (c, d)| (a.min(c), b.max(d)));
+    let (lo, hi) = bounds.ok_or_else(|| EngineError::invalid(format!("element {} has no body to align by", id.0)))?;
+    let at = z(moved);
+    let top = (at - hi.z).abs() <= (at - lo.z).abs();
+    let element = s.project().element(id).ok_or_else(|| EngineError::not_found("element"))?;
+    // Doors and windows move within their wall, by their sill.
+    let hosted = element.as_hosted().map(|h| h.sill_height);
+    let kind = if center || hosted.is_some() { lifted(&element.kind, dz) } else { raised(&element.kind, top, dz) };
+    let kind = kind.filter(|k| match (hosted, k) {
+        (
+            Some(sill),
+            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h),
+        ) => (h.sill_height - sill - dz).abs() < 1e-9,
+        _ => true,
+    });
+    let kind = kind.ok_or_else(|| EngineError::rejected(t!("msg-align-view-height")))?;
+    // Walls and columns stretch: they must keep some height.
+    let stretches = !center && matches!(kind, ElementKind::Wall(_) | ElementKind::Column(_));
+    let (bottom, top_z) = if top { (lo.z, hi.z + dz) } else { (lo.z + dz, hi.z) };
+    if stretches && top_z - bottom < MIN_ALIGNED_HEIGHT {
+        return Err(EngineError::rejected(t!("msg-align-view-too-low")));
+    }
+    edit(s, t!("tx-align"), |e| {
+        let x = e.element_mut(id).ok_or_else(|| EngineError::not_found("element"))?;
+        x.kind = kind;
+        Ok(())
+    })?;
+    Ok(super::created(s, id))
 }
 
 /// Where an element without a location line stands in plan: a column's or
@@ -832,7 +1539,8 @@ fn insertion_point(s: &mut Session, id: ElementId) -> Result<DVec2> {
     Ok(DVec2::new(lo.x + hi.x, lo.y + hi.y) * 0.5)
 }
 
-/// Move one end of a wall, beam or grid (joined wall ends follow).
+/// Move one end of a wall, beam or grid. The ends of walls joined there
+/// follow, unless `joined` is false.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ElementMoveEnd {
@@ -842,6 +1550,9 @@ pub struct ElementMoveEnd {
     pub end: String,
     /// New position of that end.
     pub point: Point,
+    /// Whether the ends of walls joined with that end move with it (default true).
+    #[serde(default = "yes")]
+    pub joined: bool,
 }
 
 impl Command for ElementMoveEnd {
@@ -852,7 +1563,10 @@ impl Command for ElementMoveEnd {
         not_pinned(s.project(), id)?;
         let start = at_start(&self.end)?;
         let to = point(self.point)?;
-        edit(s, t!("tx-modify"), |e| Ok(e.move_endpoint(id, start, to)?))?;
+        let joined = self.joined;
+        edit(s, t!("tx-modify"), |e| {
+            Ok(if joined { e.move_endpoint(id, start, to) } else { e.move_endpoint_alone(id, start, to) }?)
+        })?;
         Ok(super::created(s, id))
     }
 }
@@ -936,8 +1650,9 @@ impl Command for GridsAlignEnds {
     }
 }
 
-/// Turn elements a quarter: components and columns rotate 90° about their
-/// insertion point; doors and windows flip to the other side of their wall;
+/// Turn elements a quarter: components, columns, stairs and ramps rotate 90°
+/// counter-clockwise about their insertion point (the middle of the foot of a
+/// stair or ramp, whose railings follow it); doors and windows flip to the other side of their wall;
 /// walls swap their exterior and interior sides as `wall_flip` does, their
 /// doors, windows and niches going with them, selected or not (the Space
 /// key on a selection), in the same undo step. Others, pinned elements and
@@ -971,9 +1686,12 @@ impl Command for ElementsTurn {
                     Some(
                         ElementKind::Component(_)
                             | ElementKind::Column(_)
+                            | ElementKind::Stair(_)
+                            | ElementKind::Ramp(_)
                             | ElementKind::Door(_)
                             | ElementKind::Window(_)
                             | ElementKind::Niche(_)
+                            | ElementKind::WallOpening(_)
                     )
                 ) && !with_wall(id)
             })
@@ -992,9 +1710,12 @@ impl Command for ElementsTurn {
                 match &mut el.kind {
                     ElementKind::Component(c) => c.rotation_deg = (c.rotation_deg + 90.0).rem_euclid(360.0),
                     ElementKind::Column(c) => c.rotation_deg = (c.rotation_deg + 90.0).rem_euclid(360.0),
-                    ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => {
-                        h.flip_facing = !h.flip_facing
-                    }
+                    ElementKind::Stair(s) => s.direction_deg = (s.direction_deg + 90.0).rem_euclid(360.0),
+                    ElementKind::Ramp(r) => r.direction_deg = (r.direction_deg + 90.0).rem_euclid(360.0),
+                    ElementKind::Door(h)
+                    | ElementKind::Window(h)
+                    | ElementKind::Niche(h)
+                    | ElementKind::WallOpening(h) => h.flip_facing = !h.flip_facing,
                     _ => {}
                 }
             }
@@ -1025,13 +1746,16 @@ impl Command for ElementsExport {
     fn run(self, s: &mut Session) -> Result<Value> {
         let ids = refs::elements(s.project(), &self.ids)?;
         let set = s.project().copy_set(&ids);
-        Ok(json!({ "elements": serde_json::to_value(set).map_err(|e| EngineError::invalid(e.to_string()))? }))
+        let mut elements = serde_json::to_value(&set).map_err(|e| EngineError::invalid(e.to_string()))?;
+        super::finishes::export_uids(s.project(), &set, &mut elements);
+        Ok(json!({ "elements": elements }))
     }
 }
 
 /// Paste a set from `elements_export` moved by `delta`, on `level` when
 /// given (else on their own levels). Elements whose type, level, view or
-/// wall does not exist here are skipped. Returns the new ids.
+/// wall does not exist here are skipped, and rooms keep only the finishes
+/// and finish scheme this project has. Returns the new ids.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ElementsPaste {
@@ -1056,8 +1780,9 @@ impl Command for ElementsPaste {
     const NAME: &'static str = "elements_paste";
     const KIND: CommandKind = CommandKind::Edit;
     fn run(self, s: &mut Session) -> Result<Value> {
-        let mut set: Vec<cc_core::Element> = serde_json::from_value(self.elements)
-            .map_err(|e| EngineError::invalid(format!("invalid elements: {e}")))?;
+        let mut set: Vec<cc_core::Element> =
+            Vec::deserialize(&self.elements).map_err(|e| EngineError::invalid(format!("invalid elements: {e}")))?;
+        super::finishes::paste_uids(s.project(), &self.elements, &mut set)?;
         let t = PlanTransform::translate(self.delta.map(point).transpose()?.unwrap_or(DVec2::ZERO));
         let level = self.level.as_ref().map(|l| refs::level(s.project(), l)).transpose()?;
         if let Some(view) = &self.view {
@@ -1161,6 +1886,12 @@ impl Command for WallAttach {
                 Some(ElementKind::Wall(w)) if w.spline.is_some() && target.is_some() => {
                     return Err(EngineError::invalid(format!(
                         "wall {} is a spline wall: its top is not attached to a roof, ceiling or floor yet",
+                        id.0
+                    )));
+                }
+                Some(ElementKind::Wall(w)) if !w.cross_section.is_vertical() && target.is_some() => {
+                    return Err(EngineError::invalid(format!(
+                        "wall {} is a slanted wall: its top is not attached to a roof, ceiling or floor",
                         id.0
                     )));
                 }

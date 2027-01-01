@@ -246,3 +246,33 @@ fn arc_curtain_walls_have_flat_panels_on_the_arc() {
         }
     }
 }
+
+/// Fine plans (issue 588) draw each glass panel as thick as it is, in thin
+/// lines where cut; other levels draw one line along it.
+#[test]
+fn fine_plans_show_the_glass_thickness() {
+    let mut s = Session::default();
+    let ty = curtain_type(&mut s, "Glazing 1 m");
+    let w = wall(&mut s, ty, [0.0, 0.0], [4.0, 0.0], 3.0);
+    let plan = run(&mut s, "views_list", json!({"category": "floor_plan"}))[0]["id"].as_u64().unwrap();
+    let thin = |s: &mut Session| -> Vec<[glam::DVec2; 2]> {
+        let d = s.drawing(cc_core::ViewId(plan)).unwrap();
+        d.prims
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Line { a, b, style: LineStyle::Thin, element, .. } if *element == Some(cc_core::ElementId(w)) => {
+                    Some([*a, *b])
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(thin(&mut s).is_empty());
+    run(&mut s, "view_set", json!({"view": plan, "detail": "fine"}));
+    let lines = thin(&mut s);
+    // Four panels of four sides, the long ones 2 cm apart.
+    assert_eq!(lines.len(), 4 * 4, "{lines:?}");
+    let ys: Vec<f64> = lines.iter().flatten().map(|p| p.y).collect();
+    let (lo, hi) = ys.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| (lo.min(*y), hi.max(*y)));
+    assert!((hi - lo - 0.02).abs() < 1e-9, "{lo} {hi}");
+}

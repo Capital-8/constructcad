@@ -50,7 +50,7 @@ pub(crate) fn device_type(p: &Project, device: DeviceKind, ports: Option<u32>) -
 
 /// The material named after template key `key`, added to the project (with
 /// the usual properties of `class` and `color`) when it has none.
-fn ensure_material(e: &mut EditCtx, key: &str, class: MaterialClass, color: [u8; 3]) -> String {
+pub(crate) fn ensure_material(e: &mut EditCtx, key: &str, class: MaterialClass, color: [u8; 3]) -> String {
     let name = crate::i18n::tr(key);
     if e.project().material(&name).is_none() {
         let mut m = Material::new(name.as_str(), color);

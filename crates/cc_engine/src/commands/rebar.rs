@@ -120,6 +120,93 @@ fn face_bars(p: &Project, host: ElementId, counts: Option<&[u32]>, spacing: Opti
     }
 }
 
+/// A face of a column's section: its index or its name in the column's
+/// `derived.faces`.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum FaceRef {
+    Index(u32),
+    Name(String),
+}
+
+/// The faces of a column whose bars `tie_faces` asks to tie: indices into
+/// its section's faces, each once, in order (none: every face).
+fn tie_faces(p: &Project, host: ElementId, list: Option<&[FaceRef]>) -> Result<Vec<u32>> {
+    let Some(list) = list else { return Ok(Vec::new()) };
+    let data = p.element(host).and_then(|e| p.element_type(e.type_id)).map(|t| &t.data);
+    let names = data.map(|d| cc_geom::rebar::column_face_names(p, d)).unwrap_or_default();
+    let faces = list
+        .iter()
+        .map(|f| match f {
+            FaceRef::Index(i) => Ok(*i),
+            FaceRef::Name(n) => names.iter().position(|m| m == n).map(|i| i as u32).ok_or_else(|| {
+                EngineError::invalid(format!("the section has no face '{n}': its faces are {}", names.join(", ")))
+            }),
+        })
+        .collect::<Result<Vec<u32>>>()?;
+    check_tie_faces(p, host, &faces)?;
+    let mut faces = faces;
+    faces.sort_unstable();
+    faces.dedup();
+    Ok(faces)
+}
+
+/// The bottom bars of a beam its ties hold, each once, in order (none: all
+/// but the outer two, of which there must be one).
+fn tie_bars(p: &Project, host: ElementId, list: Option<&[u32]>) -> Result<Vec<u32>> {
+    let count = cc_geom::rebar::beam_bottom_bars(p, host);
+    let Some(list) = list else {
+        return match count {
+            0..=2 => Err(EngineError::invalid(format!(
+                "the ties of a beam hold the inner bars of its bottom set, and it has none ({count} bottom bars): \
+                 add bottom bars first, or give `tie_bars`"
+            ))),
+            _ => Ok(Vec::new()),
+        };
+    };
+    let mut bars = list.to_vec();
+    bars.sort_unstable();
+    bars.dedup();
+    check_tie_faces(p, host, &bars)?;
+    Ok(bars)
+}
+
+/// Check the faces a column's ties are limited to (`RebarLayout::Ties`'
+/// `faces`): a column with a section, at least one face, each within its
+/// section's faces (`rebar_create` and `element_set` alike).
+pub(crate) fn check_tie_faces(p: &Project, host: ElementId, faces: &[u32]) -> Result<()> {
+    if p.element(host).is_some_and(|e| matches!(e.kind, cc_core::ElementKind::Beam(_))) {
+        // A beam's ties list bars of its bottom set instead.
+        let count = cc_geom::rebar::beam_bottom_bars(p, host);
+        return match faces.iter().find(|f| **f as usize >= count) {
+            None if !faces.is_empty() => Ok(()),
+            None => Err(EngineError::invalid("give `tie_bars` at least one bar, or leave it out for the inner ones")),
+            Some(bad) => Err(EngineError::invalid(format!(
+                "the beam's lowest layer has {count} bottom bars, from 0: no bar {bad}"
+            ))),
+        };
+    }
+    let data = p
+        .element(host)
+        .filter(|e| matches!(e.kind, cc_core::ElementKind::Column(_)))
+        .and_then(|e| p.element_type(e.type_id))
+        .map(|t| &t.data);
+    let count = data.map_or(0, |d| cc_geom::rebar::column_faces(p, d, 0.0).len());
+    if count == 0 {
+        return Err(EngineError::invalid("tie faces go in columns with a section"));
+    }
+    if faces.is_empty() {
+        return Err(EngineError::invalid("give `tie_faces` at least one face, or leave it out for every face"));
+    }
+    if let Some(bad) = faces.iter().find(|f| **f as usize >= count) {
+        return Err(EngineError::invalid(format!(
+            "the section has {count} faces, 0 to {}: no face {bad} (see `derived.faces` of the column)",
+            count - 1
+        )));
+    }
+    Ok(())
+}
+
 /// The hooks of new stirrups: bent by `hook` degrees (default 135; 0 for
 /// none), with straight ends of `tail` bar diameters (default 10).
 pub(crate) fn stirrup_hooks(hook: Option<f64>, tail: Option<f64>) -> Result<Option<StirrupHooks>> {
@@ -246,7 +333,8 @@ pub(crate) fn splice(
 /// `face_spacing`; on a curved face they stand at even angles. Its
 /// `stirrups` follow the section's outline, and `ties` adds cross-ties every
 /// `spacing`: a hooked bar from each bar between the corners to the bar
-/// opposite. With `max_length` a column's vertical bars are cut in lifts
+/// opposite, or only from the bars on the faces listed in `tie_faces`.
+/// With `max_length` a column's vertical bars are cut in lifts
 /// that lap by `lap`, all at the same heights unless `stagger` moves the
 /// splices of every other bar around the section up (half a lap, or an
 /// offset). `same_type` gives the set to every column (or beam) of the
@@ -266,6 +354,19 @@ pub(crate) fn splice(
 /// the support, the bars of both run half a lap past its middle, so they lap
 /// inside it (or reach its far face less the cover when it is not that
 /// deep). The anchorage counts in the bars' length before they are spliced.
+/// A beam that runs across the end is a support too, as deep as it is wide.
+/// Ends that frame into nothing the bars can run into are listed in
+/// `unanchored`, with a `warning`.
+///
+/// `start` and `end` limit a beam's set to a stretch of the beam: extra
+/// bottom bars at midspan, extra top bars over the supports, stirrups closer
+/// near the ends. A bar that stops inside the span is straight there, or
+/// ends in a leg of `span_hook`; an end over a support is as the whole
+/// beam's (`anchor` applies). A `start` below zero, or an `end` past the
+/// beam's length, runs top, bottom and side bars on over an inner support
+/// into the beam that carries on in line. Sets on one face share it: the
+/// first runs as if alone, the bars of the next go between those already
+/// there, or in the next layer where they do not fit.
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct RebarCreate {
@@ -301,12 +402,12 @@ pub struct RebarCreate {
     /// or 40 bar diameters where bars are kept whole (`max_length` 0).
     #[serde(default)]
     pub lap_at_joins: Option<bool>,
-    /// Beams, `top`, `bottom` and `sides`: anchor the bars into the columns and pile caps the
-    /// beam's ends frame into: `true` for 40 bar diameters past the support's near face, or the
+    /// Beams, `top`, `bottom` and `sides`: anchor the bars into the columns, pile caps and
+    /// crossing beams the beam's ends frame into: `true` for 40 bar diameters past the support's near face, or the
     /// anchorage length in bar diameters, 10 to 100 (default false: the bars stop the cover short
     /// of the ends). Where another beam carries on in line beyond the support, the bars of the
-    /// two lap inside it by `lap` (40 bar diameters where bars are kept whole). At an end joined to
-    /// another beam, `lap_at_joins` applies instead.
+    /// two lap inside it by `lap` (40 bar diameters where bars are kept whole). At an end where
+    /// another beam carries on in line, `lap_at_joins` applies instead.
     #[serde(default)]
     pub anchor: Option<AnchorArg>,
     /// With `anchor`: how top and bottom bars bend where the support is too shallow for the
@@ -314,11 +415,34 @@ pub struct RebarCreate {
     /// `none` (straight to the far face less the cover). Side bars never bend.
     #[serde(default)]
     pub anchor_hook: Option<String>,
+    /// Beams: where the set starts, meters along the beam from the start of its axis (default: the
+    /// beam's start). Below zero the bars start in the beam that carries on in line there.
+    #[serde(default)]
+    pub start: Option<f64>,
+    /// Beams: where the set ends, meters along the beam from the start of its axis (default: the
+    /// beam's end). Past the beam's length the bars end in the beam that carries on in line there.
+    #[serde(default)]
+    pub end: Option<f64>,
+    /// Beams, `top` and `bottom` with `start` or `end`: the 90° leg the bars end in where they
+    /// stop inside the span, meters (top bars down, bottom bars up, inside the cover; default 0:
+    /// straight).
+    #[serde(default)]
+    pub span_hook: Option<f64>,
     /// Columns, `stirrups`: several closed stirrups that overlap, one around each of the
     /// rectangles the section is made of (two in an L or a T, three in a U), instead of one
     /// following the whole outline. The section must have only square corners.
     #[serde(default)]
     pub overlapping: Option<bool>,
+    /// Beams, `stirrups`: the vertical legs of each stirrup, an even number, 2 (default) to 20:
+    /// the outer loop has two and each closed loop inside it two more, around the beam's inner
+    /// bottom bars (spread evenly across the beam where it has none).
+    #[serde(default)]
+    pub legs: Option<u32>,
+    /// Beams, `ties`: the bars of the bottom set's lowest layer that get a tie up to the top bar
+    /// above, 0 at the left of the beam's axis (default: all but the two in the stirrup's
+    /// corners).
+    #[serde(default)]
+    pub tie_bars: Option<Vec<u32>>,
     /// The part of the structure the sets belong to (e.g. "FOUNDATION", "WALL"), which
     /// schedules filter and group by (default: none).
     #[serde(default)]
@@ -345,6 +469,14 @@ pub struct RebarCreate {
     /// face, meters.
     #[serde(default)]
     pub face_spacing: Option<f64>,
+    /// Columns, `ties`: tie only the bars on these faces of the section, by their name or
+    /// index in the column's `derived.faces` (an annular sector's `outer_arc`, `end_side`,
+    /// `inner_arc` and `start_side`, 0 to 3; a rectangle's `x_max`, `y_max`, `x_min`, `y_min`),
+    /// e.g. the two arcs of an annular sector `["outer_arc", "inner_arc"]`. Default: every
+    /// face, as before (so a sector's radial sides are tied too). Each tie still runs to the
+    /// bar opposite.
+    #[serde(default)]
+    pub tie_faces: Option<Vec<FaceRef>>,
     /// Also give the set to every other column (or beam) of the host's type (default false).
     #[serde(default)]
     pub same_type: Option<bool>,
@@ -355,6 +487,58 @@ pub struct RebarCreate {
     /// `stirrups`: the straight end of each hook, in bar diameters (default 10; at least 5 cm).
     #[serde(default)]
     pub tail: Option<f64>,
+}
+
+impl RebarCreate {
+    /// The stretch of the beam `host` the set covers: its `start`, its `end` and the leg its
+    /// bars end in inside the span.
+    fn extent(
+        &self,
+        s: &mut Session,
+        host: ElementId,
+        beam: bool,
+        layout: &RebarLayout,
+    ) -> Result<(Option<f64>, Option<f64>, f64)> {
+        let start = self.start.map(|v| finite(v, "start")).transpose()?;
+        let end = self.end.map(|v| finite(v, "end")).transpose()?;
+        let span_hook = finite(self.span_hook.unwrap_or(0.0), "span_hook")?;
+        if start.is_none() && end.is_none() {
+            if span_hook != 0.0 {
+                return Err(EngineError::invalid("`span_hook` goes with `start` or `end`"));
+            }
+            return Ok((None, None, 0.0));
+        }
+        if !beam {
+            return Err(EngineError::invalid("`start` and `end` go with the sets of a beam"));
+        }
+        let probe = Rebar { start, end, span_hook, ..Rebar::new(host, layout.clone(), 0.0) };
+        if !probe.extent_is_valid() {
+            return Err(EngineError::invalid(format!(
+                "`end` must be at least {} m past `start`, and `span_hook`, for top and bottom bars, 0 to {} m",
+                Rebar::MIN_REACH,
+                cc_core::BarEnd::MAX_LEG
+            )));
+        }
+        let geom = s.geometry();
+        let Some(g) = geom.beams.get(&host) else { return Ok((start, end, span_hook)) };
+        let length = g.length * g.stretch();
+        if start.is_some_and(|v| v >= length) || end.is_some_and(|v| v <= 0.0) {
+            return Err(EngineError::invalid(format!(
+                "the stretch lies outside the beam, which is {length:.3} m long"
+            )));
+        }
+        // Past its ends there must be a beam to run into, and only bars along it do.
+        let [before, after] = cc_geom::rebar::carrying_on(geom, host);
+        let (out_start, out_end) = (start.is_some_and(|v| v < 0.0), end.is_some_and(|v| v > length + 1e-9));
+        if (out_start || out_end) && !layout.runs_along() {
+            return Err(EngineError::invalid("only bars along the beam run past its ends"));
+        }
+        if (out_start && !before) || (out_end && !after) {
+            let which = if out_start && !before { "start" } else { "end" };
+            return Err(EngineError::invalid(format!("no beam carries on in line past the beam's {which}")));
+        }
+        Ok((start, end, span_hook))
+    }
 }
 
 impl Command for RebarCreate {
@@ -396,8 +580,15 @@ impl Command for RebarCreate {
                     return Err(EngineError::invalid("spacing must be at least 0.02"));
                 }
                 match self.layout.as_str() {
-                    "ties" if beam => return Err(EngineError::invalid("cross-ties go in columns")),
-                    "ties" => RebarLayout::Ties { spacing },
+                    "ties" if beam && self.tie_faces.is_some() => {
+                        return Err(EngineError::invalid(
+                            "`tie_faces` goes with a column: a beam's ties take `tie_bars`",
+                        ));
+                    }
+                    "ties" if beam => {
+                        RebarLayout::Ties { spacing, faces: tie_bars(p, host_id, self.tie_bars.as_deref())? }
+                    }
+                    "ties" => RebarLayout::Ties { spacing, faces: tie_faces(p, host_id, self.tie_faces.as_deref())? },
                     _ => RebarLayout::Stirrups { spacing, hooks: stirrup_hooks(self.hook, self.tail)? },
                 }
             }
@@ -407,8 +598,21 @@ impl Command for RebarCreate {
                 )));
             }
         };
+        if self.tie_faces.is_some() && !matches!(layout, RebarLayout::Ties { .. }) {
+            return Err(EngineError::invalid("`tie_faces` goes with the `ties` of a column"));
+        }
         if (self.hook.is_some() || self.tail.is_some()) && !matches!(layout, RebarLayout::Stirrups { .. }) {
             return Err(EngineError::invalid("`hook` and `tail` go with `stirrups`"));
+        }
+        if self.tie_bars.is_some() && !(beam && matches!(layout, RebarLayout::Ties { .. })) {
+            return Err(EngineError::invalid("`tie_bars` goes with the `ties` of a beam"));
+        }
+        let legs = self.legs.unwrap_or(2);
+        if self.legs.is_some() && !(beam && matches!(layout, RebarLayout::Stirrups { .. })) {
+            return Err(EngineError::invalid("`legs` goes with the `stirrups` of a beam"));
+        }
+        if !Rebar::legs_are_valid(legs) {
+            return Err(EngineError::invalid(format!("legs must be an even number, 2 to {}", Rebar::MAX_LEGS)));
         }
         let by_face = self.faces.is_some() || self.face_spacing.is_some();
         if by_face && (beam || !matches!(layout, RebarLayout::Longitudinal { face: BarFace::Perimeter, .. })) {
@@ -432,6 +636,8 @@ impl Command for RebarCreate {
         if anchorage.is_some() && !(beam && Anchorage::fits(&layout)) {
             return Err(EngineError::invalid("`anchor` goes with the top, bottom and side bars of a beam"));
         }
+        let extent = self.extent(s, host_id, beam, &layout)?;
+        let p = s.project();
         // Overlapping stirrups: in a column whose section is made of rectangles.
         let overlapping = self.overlapping.unwrap_or(false);
         if overlapping {
@@ -486,12 +692,17 @@ impl Command for RebarCreate {
         let set = |host| {
             let (layout, faces, lifts) = (layout.clone(), faces.clone(), lifts.clone());
             let partition = partition.clone();
+            let (start, end, span_hook) = extent;
             ElementKind::Rebar(Rebar {
+                start,
+                end,
+                span_hook,
                 splice,
                 faces,
                 lap_at_joins,
                 anchorage,
                 overlapping,
+                legs,
                 lifts,
                 partition,
                 ..Rebar::new(host, layout, cover)
@@ -519,6 +730,26 @@ impl Command for RebarCreate {
             && let Some(map) = out.as_object_mut()
         {
             map.insert("also".into(), ids_json(&also));
+        }
+        // The ends an anchorage was asked for and that have nothing to hold it.
+        if anchorage.is_some() {
+            let (p, geom) = s.project_and_geometry();
+            let loose: Vec<Value> = std::iter::once(&id)
+                .chain(&also)
+                .filter_map(|set| {
+                    let ends = cc_geom::rebar::unanchored_ends(p, geom, *set);
+                    let names: Vec<&str> =
+                        ["start", "end"].into_iter().zip(ends).filter(|(_, loose)| *loose).map(|(n, _)| n).collect();
+                    (!names.is_empty()).then(|| json!({"id": set.0, "ends": names}))
+                })
+                .collect();
+            if let Some(map) = out.as_object_mut().filter(|_| !loose.is_empty()) {
+                map.insert("unanchored".into(), json!(loose));
+                map.insert(
+                    "warning".into(),
+                    json!("some bars are not anchored: the ends listed in `unanchored` frame into no column, pile cap or crossing beam with room for them"),
+                );
+            }
         }
         Ok(out)
     }
@@ -621,6 +852,7 @@ enum HostKind {
     Wall,
     Strip,
     PileCap,
+    Pad,
     Pile,
 }
 
@@ -630,6 +862,7 @@ fn host_kind(p: &Project, e: &cc_core::Element) -> Option<HostKind> {
     match &e.kind {
         ElementKind::Pile(_) => Some(HostKind::Pile),
         ElementKind::Foundation(_) if p.pile_cap(e).is_some() => Some(HostKind::PileCap),
+        ElementKind::Foundation(f) if matches!(f.shape, cc_core::FoundationShape::Pad { .. }) => Some(HostKind::Pad),
         ElementKind::Column(_) => Some(HostKind::Column),
         ElementKind::Beam(_) => Some(HostKind::Beam),
         ElementKind::Wall(_) => Some(HostKind::Wall),
@@ -668,8 +901,8 @@ fn same_section(p: &Project, a: &cc_core::Element, b: &cc_core::Element) -> bool
 
 /// Copy the reinforcement sets of one host (all, or those of `sets`) to other
 /// hosts of the same kind and section in one step: columns and beams of the
-/// same type or of types with the same section, walls, strip footings, pile
-/// caps and piles of the same type. Each copy keeps its bar type, layout, cover, splices,
+/// same type or of types with the same section, walls, strip and pad footings,
+/// pile caps and piles of the same type. Each copy keeps its bar type, layout, cover, splices,
 /// partition and hand-given mark. Floors and slab foundations, whose sets keep
 /// plan points, are not copied. With `replace`, each target's own sets go
 /// first. Nothing is changed when a target does not match. Returns the
@@ -677,7 +910,7 @@ fn same_section(p: &Project, a: &cc_core::Element, b: &cc_core::Element) -> bool
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct RebarCopy {
-    /// The host whose sets are copied: a column, beam, wall, strip footing, pile cap or pile.
+    /// The host whose sets are copied: a column, beam, wall, strip or pad footing, pile cap or pile.
     pub from: u64,
     /// The hosts that receive them.
     pub to: Vec<u64>,
@@ -698,7 +931,7 @@ impl Command for RebarCopy {
         let source = p.element(from).ok_or_else(|| EngineError::not_found("host"))?;
         let kind = host_kind(p, source).ok_or_else(|| {
             EngineError::invalid(
-                "copy from a column, beam, wall, strip footing, pile cap or pile (sets of floors and slab foundations keep plan points)",
+                "copy from a column, beam, wall, strip or pad footing, pile cap or pile (sets of floors and slab foundations keep plan points)",
             )
         })?;
         let own: Vec<ElementId> = p.rebar_of(from).map(|(e, _)| e.id).collect();
@@ -729,6 +962,7 @@ impl Command for RebarCopy {
                 return Err(EngineError::invalid("a host cannot be copied to itself"));
             }
             super::wall_spline::refuse(p, id, "it takes no reinforcement yet")?;
+            super::wall_slant::refuse(p, id, "it takes no reinforcement yet")?;
             if host_kind(p, e) != Some(kind) || !same_section(p, source, e) {
                 return Err(EngineError::invalid(format!(
                     "element {} is not a host of the same kind and section as {}",

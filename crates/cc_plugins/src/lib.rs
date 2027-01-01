@@ -29,9 +29,11 @@
 
 pub mod api;
 pub mod contributions;
+pub mod http;
 pub mod locales;
 pub mod plugin;
 pub mod process;
+pub mod python;
 pub mod script;
 pub mod store;
 pub mod testing;
@@ -39,10 +41,11 @@ pub mod tools;
 
 pub use cc_script::{convert, sandbox};
 
-pub use api::{API_VERSION, CommandRun, FileRun, ProcessRun};
-pub use contributions::{Button, ButtonSize, FileAction, Setting, SettingKind, When};
+pub use api::{API_VERSION, CommandRun, FileRun, HttpRun, ProcessRun};
+pub use contributions::{Button, ButtonSize, Catalog, CatalogSpec, FileAction, Setting, SettingKind, When};
 pub use locales::Locales;
 pub use plugin::{Manifest, Permissions, Plugin, PluginError, PluginHost};
+pub use python::run_python_script;
 pub use sandbox::Limits;
 pub use script::{ScriptOptions, ScriptOutput, run_script};
 pub use tools::{Tool, ToolSpec};

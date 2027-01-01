@@ -1,0 +1,212 @@
+{
+  "format": 1,
+  "code": "WOODS",
+  "name": "Madeiras e painéis",
+  "standard": "ISO 10456",
+  "sources": [
+    "ISO 10456:2007, Tabela 3: madeira 450 kg/m³ λ = 0,12; 500 kg/m³ λ = 0,13; 700 kg/m³ λ = 0,18, c = 1 600; compensado 500 kg/m³ λ = 0,13, c = 1 600; OSB 650 kg/m³ λ = 0,13; aglomerado 600 kg/m³ λ = 0,14; chapa de fibras 800 kg/m³ λ = 0,18 W/(m·K), c = 1 700 J/(kg·K)",
+    "Não são classes de resistência para cálculo estrutural"
+  ],
+  "materials": [
+    {
+      "name": "Madeira leve",
+      "names": {
+        "en": "Lightweight wood",
+        "es": "Madera ligera",
+        "fr": "Bois léger",
+        "de": "Leichtholz",
+        "it": "Legno leggero",
+        "lo": "ໄມ້ເບົາ",
+        "pl": "Drewno lekkie",
+        "uk-UA": "Легка деревина",
+        "ru": "Лёгкая древесина",
+        "zh-TW": "輕質木材",
+        "zh-CN": "轻质木材",
+        "ja": "低密度木材"
+      },
+      "class": "Wood",
+      "color": [
+        222,
+        196,
+        150
+      ],
+      "description": "Madeira de baixa densidade (ISO 10456: madeira 450 kg/m³)",
+      "density": 450.0,
+      "thermal_conductivity": 0.12,
+      "specific_heat": 1600.0
+    },
+    {
+      "name": "Madeira macia",
+      "names": {
+        "en": "Softwood",
+        "es": "Madera blanda",
+        "fr": "Bois tendre",
+        "de": "Weichholz",
+        "it": "Legno tenero",
+        "lo": "ໄມ້ເນື້ອອ່ອນ",
+        "pl": "Drewno miękkie",
+        "uk-UA": "М'яка деревина",
+        "ru": "Древесина хвойных пород",
+        "zh-TW": "軟材 (針葉樹)",
+        "zh-CN": "软木材 (针叶树)",
+        "ja": "軟材 (針葉樹)"
+      },
+      "class": "Wood",
+      "color": [
+        214,
+        180,
+        130
+      ],
+      "description": "Madeira de coníferas, macia (ISO 10456: madeira 500 kg/m³)",
+      "density": 500.0,
+      "thermal_conductivity": 0.13,
+      "specific_heat": 1600.0
+    },
+    {
+      "name": "Madeira dura",
+      "names": {
+        "en": "Hardwood",
+        "es": "Madera dura",
+        "fr": "Bois dur",
+        "de": "Hartholz",
+        "it": "Legno duro",
+        "lo": "ໄມ້ເນື້ອແຂງ",
+        "pl": "Drewno twarde",
+        "uk-UA": "Тверда деревина",
+        "ru": "Древесина лиственных пород",
+        "zh-TW": "硬材 (闊葉樹)",
+        "zh-CN": "硬木材 (阔叶树)",
+        "ja": "硬材 (広葉樹)"
+      },
+      "class": "Wood",
+      "color": [
+        150,
+        96,
+        60
+      ],
+      "description": "Madeira de folhosas, dura (ISO 10456: madeira 700 kg/m³)",
+      "density": 700.0,
+      "thermal_conductivity": 0.18,
+      "specific_heat": 1600.0
+    },
+    {
+      "name": "Compensado",
+      "names": {
+        "en": "Plywood",
+        "es": "Contrachapado",
+        "fr": "Contreplaqué",
+        "de": "Sperrholz",
+        "it": "Compensato",
+        "lo": "ໄມ້ອັດ",
+        "pl": "Sklejka",
+        "uk-UA": "Фанера",
+        "ru": "Фанера",
+        "zh-TW": "夾板",
+        "zh-CN": "胶合板",
+        "ja": "合板"
+      },
+      "class": "Wood",
+      "color": [
+        204,
+        170,
+        120
+      ],
+      "description": "Chapa de madeira compensada (ISO 10456: compensado 500 kg/m³)",
+      "density": 500.0,
+      "thermal_conductivity": 0.13,
+      "specific_heat": 1600.0
+    },
+    {
+      "name": "OSB",
+      "names": {
+        "lo": "ແຜ່ນ OSB",
+        "ru": "OSB",
+        "zh-TW": "OSB 定向粒片板",
+        "zh-CN": "OSB 定向刨花板"
+      },
+      "class": "Wood",
+      "color": [
+        200,
+        160,
+        100
+      ],
+      "description": "Painel de tiras de madeira orientadas (ISO 10456: OSB)",
+      "density": 650.0,
+      "thermal_conductivity": 0.13,
+      "specific_heat": 1700.0
+    },
+    {
+      "name": "Aglomerado",
+      "names": {
+        "en": "Particleboard",
+        "fr": "Panneau de particules",
+        "de": "Spanplatte",
+        "it": "Pannello truciolare",
+        "lo": "ແຜ່ນໄມ້ປາຕິເຄິນ",
+        "pl": "Płyta wiórowa",
+        "uk-UA": "Деревностружкова плита",
+        "ru": "ДСП",
+        "zh-TW": "塑合板",
+        "zh-CN": "刨花板",
+        "ja": "パーティクルボード"
+      },
+      "class": "Wood",
+      "color": [
+        196,
+        170,
+        130
+      ],
+      "description": "Painel de partículas (ISO 10456: aglomerado 600 kg/m³)",
+      "density": 600.0,
+      "thermal_conductivity": 0.14,
+      "specific_heat": 1700.0
+    },
+    {
+      "name": "MDF",
+      "names": {
+        "lo": "ແຜ່ນ MDF",
+        "ru": "МДФ",
+        "zh-TW": "MDF 中密度纖維板",
+        "zh-CN": "MDF 中密度纤维板"
+      },
+      "class": "Wood",
+      "color": [
+        180,
+        150,
+        110
+      ],
+      "description": "Painel de fibras de média densidade (ISO 10456: chapa de fibras 800 kg/m³)",
+      "density": 800.0,
+      "thermal_conductivity": 0.18,
+      "specific_heat": 1700.0
+    },
+    {
+      "name": "MDF branco",
+      "names": {
+        "en": "White MDF",
+        "es": "MDF blanco",
+        "fr": "MDF blanc",
+        "de": "MDF weiß",
+        "it": "MDF bianco",
+        "lo": "ແຜ່ນ MDF ເຄືອບສີຂາວ",
+        "pl": "MDF biały",
+        "uk-UA": "MDF білий",
+        "ru": "Белый МДФ",
+        "zh-TW": "白色貼皮 MDF",
+        "zh-CN": "白色饰面 MDF",
+        "ja": "白色メラミン化粧 MDF"
+      },
+      "class": "Wood",
+      "color": [
+        244,
+        244,
+        240
+      ],
+      "description": "Painel MDF com revestimento melamínico branco (ISO 10456: chapa de fibras 800 kg/m³)",
+      "finish": "Satin",
+      "density": 800.0,
+      "thermal_conductivity": 0.18,
+      "specific_heat": 1700.0
+    }
+  ]
+}

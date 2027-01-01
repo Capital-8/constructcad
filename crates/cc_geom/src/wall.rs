@@ -20,6 +20,10 @@ pub struct Opening {
     pub u1: f64,
     pub z0: f64,
     pub z1: f64,
+    /// A wall opening (issue #567): a plain hole with no filling, which
+    /// stands for itself in picking by the box it empties (see
+    /// [`WallGeom::hole_solid`] and [`crate::ModelGeometry::pick_where`]).
+    pub plain: bool,
 }
 
 /// A recess in one face of a wall (a niche): the wall is open from that
@@ -100,6 +104,13 @@ pub struct WallGeom {
     pub end_ext: (f64, f64),
     pub start_joined: bool,
     pub end_joined: bool,
+    /// Where three or more walls meet at a point and no pair runs through,
+    /// the polygon between their mitered ends that this wall's end carries
+    /// past its cut: wall-local `(u, v)` points in outline order (from the
+    /// left face's corner to the right face's at the start, the other way
+    /// at the end; both corners left out). Usually empty.
+    pub start_tip: Vec<DVec2>,
+    pub end_tip: Vec<DVec2>,
     pub openings: Vec<Opening>,
     /// Recesses in its faces (niches), apart from each other and from the openings.
     pub recesses: Vec<Recess>,
@@ -141,6 +152,128 @@ pub struct WallGeom {
     /// the order of `layers`; empty when every layer spans the whole wall.
     /// With them the body is stepped across the wall ([`Self::bands`]).
     pub layer_extents: Vec<Extent>,
+    /// A slanted wall's lean (see [`cc_core::wall_slant`]): how far its body
+    /// moves along `normal` per meter above `base_z` (`tan` of the angle; 0
+    /// upright). Everything else here describes the upright wall, which
+    /// [`Self::to_solid`] shears; plans cut it where [`Self::at_height`] puts it.
+    pub slant: f64,
+    /// How each end (`[start, end]`) follows the wall it is joined to when
+    /// one of the two leans (see [`EndPull`]); none for the other ends.
+    pub end_pull: [EndPull; 2],
+}
+
+/// How an end of a wall slides along the wall, height by height, so that it
+/// stays on the leaning face of the wall it is joined to (issue #625): a
+/// slanted wall pulls the ends of the walls that meet it, and its own end
+/// slides to stay on the face of a wall it meets askew. The corner is then
+/// closed at every height, as it is at the base, where the join is resolved.
+///
+/// Above their bases the two walls' faces have moved `t (z - base)` along
+/// their normals (`t` the tangent of each lean). The end goes where both
+/// faces still meet, which from where the wall's own lean puts it is
+/// `other (z - other_base) - own (z - base_z)` along its direction.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct EndPull {
+    /// The other wall's lean, per meter above its base, over the cosine
+    /// between this wall's direction and the other's normal.
+    pub other: f64,
+    /// The heights the other wall leans over (its lean is held outside them).
+    pub other_base: f64,
+    pub other_top: f64,
+    /// This wall's own lean seen across the other wall, per meter above its base.
+    pub own: f64,
+}
+
+impl EndPull {
+    pub fn is_none(&self) -> bool {
+        self.other == 0.0 && self.own == 0.0
+    }
+
+    /// How far along the wall (toward its end) the end has slid at height
+    /// `z`, for a wall whose base is at `base_z`.
+    pub fn at(&self, z: f64, base_z: f64) -> f64 {
+        if self.is_none() {
+            return 0.0;
+        }
+        let top = self.other_top.max(self.other_base);
+        let slide = self.other * (z.clamp(self.other_base, top) - self.other_base) - self.own * (z - base_z);
+        if slide.is_finite() { slide } else { 0.0 }
+    }
+
+    /// The slide summed over the heights from `base_z` to `top_z` (an area:
+    /// meters along the wall times meters of height). The slide runs
+    /// straight between the heights where the other wall starts and stops
+    /// leaning, so the sum is exact.
+    pub fn over(&self, base_z: f64, top_z: f64) -> f64 {
+        if self.is_none() || top_z.partial_cmp(&base_z) != Some(std::cmp::Ordering::Greater) {
+            return 0.0;
+        }
+        let mut stops = vec![base_z, top_z];
+        stops.extend([self.other_base, self.other_top].into_iter().filter(|z| *z > base_z && *z < top_z));
+        stops.sort_by(f64::total_cmp);
+        stops.windows(2).map(|w| 0.5 * (self.at(w[0], base_z) + self.at(w[1], base_z)) * (w[1] - w[0])).sum()
+    }
+}
+
+/// Walls closer to parallel than this (the cosine between one's direction
+/// and the other's normal) do not pull each other's ends: the end would run
+/// away along the wall.
+const MIN_PULL_COS: f64 = 0.2;
+
+/// The pull on one end of `walls[me]` (`at_start` selects it), joined there
+/// to `host` in a T or to the walls that end at the same point: `slants` are
+/// the walls' leans (0 upright) and `heights` their bases and tops. None
+/// when neither wall leans, or for curved walls. Among several walls at a
+/// junction, a leaning one that crosses this wall most squarely pulls.
+pub(crate) fn end_pull(
+    walls: &[WallLine],
+    me: usize,
+    at_start: bool,
+    host: Option<usize>,
+    slants: &[f64],
+    heights: &[(f64, f64)],
+) -> EndPull {
+    let none = EndPull::default();
+    let straight = |w: &WallLine| w.bulge == 0.0 && w.path.is_none();
+    let Some(a) = walls.get(me).filter(|a| straight(a)) else { return none };
+    let own_slant = slants.get(me).copied().unwrap_or(0.0);
+    let (dir, normal) = (a.chord_dir(), a.chord_dir().perp());
+    let q = a.drawn[if at_start { 0 } else { 1 }];
+    let meets = |b: &WallLine| {
+        (b.drawn[0].distance(q) < JOIN_TOL && b.join_start) || (b.drawn[1].distance(q) < JOIN_TOL && b.join_end)
+    };
+    let mut best: Option<(bool, f64, EndPull)> = None;
+    for (j, b) in walls.iter().enumerate() {
+        let joined = match host {
+            Some(h) => j == h,
+            None => j != me && meets(b),
+        };
+        if !joined || j == me || !straight(b) {
+            continue;
+        }
+        let other_slant = slants.get(j).copied().unwrap_or(0.0);
+        if own_slant == 0.0 && other_slant == 0.0 {
+            continue;
+        }
+        let other_normal = b.chord_dir().perp();
+        let cos = dir.dot(other_normal);
+        if cos.is_nan() || cos.abs() < MIN_PULL_COS {
+            continue;
+        }
+        let (other_base, other_top) = heights.get(j).copied().unwrap_or_default();
+        let pull = EndPull {
+            other: other_slant / cos,
+            other_base,
+            other_top,
+            own: own_slant * normal.dot(other_normal) / cos,
+        };
+        // A leaning neighbour first, then the squarest crossing.
+        let rank = (other_slant != 0.0, cos.abs());
+        if best.as_ref().is_none_or(|(leans, c, _)| rank > (*leans, *c)) {
+            best = Some((rank.0, rank.1, pull));
+        }
+    }
+    best.map_or(none, |(_, _, pull)| if pull.other.is_finite() && pull.own.is_finite() { pull } else { none })
 }
 
 /// Where the core of a wall met in a T runs through the outer layers of the
@@ -173,13 +306,20 @@ impl LayerGap {
 }
 
 /// How one end of a wall is cut by a neighbor.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct EndJoin {
     /// Distance along the ray (pointing into this wall) of the ray-left and ray-right faces.
     pub ray_left: f64,
     pub ray_right: f64,
     /// For a T-join, the wall whose face this end meets.
     pub host: Option<usize>,
+    /// At a junction of three or more ends with no pair running through
+    /// (see [`junction`]): every end there is mitered against its neighbours.
+    pub junction: bool,
+    /// The polygon left between the mitered ends of such a junction, which
+    /// this end carries past its cut: plan points from its ray-left face's
+    /// corner to its ray-right face's (both left out), counter-clockwise.
+    pub tip: Vec<DVec2>,
 }
 
 /// Minimal wall description used while resolving joins.
@@ -438,7 +578,7 @@ fn t_join(walls: &[WallLine], me: usize, at_start: bool, host: usize) -> Option<
     let (vl, vr) = a.ray_faces(at_start);
     let left = face_depth(a, at_start, vl, &face, fallback, p, da)?;
     let right = face_depth(a, at_start, vr, &face, fallback, p, da)?;
-    Some(EndJoin { ray_left: clamp(left), ray_right: clamp(right), host: Some(host) })
+    Some(EndJoin { ray_left: clamp(left), ray_right: clamp(right), host: Some(host), ..Default::default() })
 }
 
 /// Layer cleanup at a T: the end of `walls[me]` (core faces at offsets
@@ -518,6 +658,136 @@ pub(crate) fn embedded_in(wall: &WallLine, host: &WallLine) -> Option<(f64, f64)
     (inside && hi - lo > tol).then_some((lo, hi))
 }
 
+/// The least sine of the angle between two walls for them to clean up as a cross.
+const MIN_CROSS_SIN: f64 = 0.05;
+
+/// Where two straight walls cross in plan away from their ends (an X, issue
+/// #704): for each wall, the stretches `[left, right]` of its faces (as
+/// `(u0, u1)` along it) inside the other's body, which open in plan so the
+/// junction shows no line through it. `None` unless both walls run on past
+/// each other's faces, every end clear of the other's body by more than a T
+/// reaches (an end in or near the other wall is a T or an L, resolved at the
+/// end), and they cross at an angle.
+pub(crate) fn crossing(a: &WallLine, b: &WallLine) -> Option<[[(f64, f64); 2]; 2]> {
+    if a.is_curved() || b.is_curved() {
+        return None;
+    }
+    let sin = a.chord_dir().perp_dot(b.chord_dir()).abs();
+    if sin.is_nan() || sin <= MIN_CROSS_SIN {
+        return None;
+    }
+    let through = |w: &WallLine, other: &WallLine| -> Option<[(f64, f64); 2]> {
+        let (d, n, on) = (w.chord_dir(), w.chord_dir().perp(), other.chord_dir().perp());
+        // Offset across `other` of a point, and how fast it changes along `w`.
+        let across = |p: DVec2| (p - other.start).dot(on);
+        let slope = d.dot(on);
+        let (vs, ve) = (across(w.start), across(w.end));
+        let clear = other.half + GAP_TOL;
+        if !(vs.abs() > clear && ve.abs() > clear && vs * ve < 0.0 && slope.abs() > 1e-9) {
+            return None;
+        }
+        let len = w.length();
+        let mut gaps = [(0.0, 0.0); 2];
+        for (gap, side) in gaps.iter_mut().zip([1.0, -1.0]) {
+            let at = across(w.start + n * side * w.half);
+            let (u0, u1) = ((-other.half - at) / slope, (other.half - at) / slope);
+            let (lo, hi) = (u0.min(u1), u0.max(u1));
+            if !(lo > 0.0 && hi < len) {
+                return None;
+            }
+            *gap = (lo, hi);
+        }
+        Some(gaps)
+    };
+    Some([through(a, b)?, through(b, a)?])
+}
+
+/// Distance into wall `a` (its end selected by the flag) where its
+/// ray-left face (`left`) or its ray-right face meets the facing face of
+/// wall `b` at an L: this wall's ray-left face with `b`'s ray-right face,
+/// and the other way round.
+fn miter_depth(
+    walls: &[WallLine],
+    (a, a_start): (usize, bool),
+    (b, b_start): (usize, bool),
+    left: bool,
+) -> Option<f64> {
+    let (wa, wb) = (walls.get(a)?, walls.get(b)?);
+    let (p, da) = wa.end_ray(a_start);
+    // The neighbor's body end: away from `p` when the location lines are off center.
+    let (pb, db) = wb.end_ray(b_start);
+    let nb = db.perp();
+    let (vl, vr) = wa.ray_faces(a_start);
+    let (bl, br) = wb.ray_faces(b_start);
+    if left {
+        face_depth(wa, a_start, vl, &wb.face(br, p), (pb - nb * wb.half, db), p, da)
+    } else {
+        face_depth(wa, a_start, vr, &wb.face(bl, p), (pb + nb * wb.half, db), p, da)
+    }
+}
+
+/// The least angle between neighbouring walls at a junction for their
+/// faces to be mitered, radians.
+const MIN_JUNCTION_ANGLE: f64 = 0.01;
+
+/// Three or more ends meeting at one point with no pair running through:
+/// around the point, each end's ray-left face is mitered against the
+/// ray-right face of the next end counter-clockwise (as at an L-join), so
+/// the walls meet face to face. Those corners bound a convex polygon in the
+/// middle that no wall covers; the thickest wall (the first of them in
+/// `walls`) carries it as the tip of its end, so the walls fill the joint
+/// with no overlap and no gap. `None` (every end square) when two walls run
+/// along each other or the corners do not make such a polygon.
+fn junction(walls: &[WallLine], me: usize, at_start: bool, ends: &[(usize, DVec2, bool)]) -> Option<EndJoin> {
+    let mut around: Vec<(usize, bool, f64)> = Vec::with_capacity(ends.len() + 1);
+    for (i, s) in std::iter::once((me, at_start)).chain(ends.iter().map(|&(i, _, s)| (i, s))) {
+        let d = walls.get(i)?.end_ray(s).1;
+        around.push((i, s, d.y.atan2(d.x)));
+    }
+    around.sort_by(|x, y| x.2.total_cmp(&y.2).then(x.0.cmp(&y.0)));
+    let n = around.len();
+    // corners[k]: where the ray-left face of around[k] meets the ray-right face of around[k + 1].
+    let mut corners = Vec::with_capacity(n);
+    let mut depths = vec![(0.0, 0.0); n];
+    for k in 0..n {
+        let (a, a_start, angle) = around[k];
+        let (b, b_start, next) = around[(k + 1) % n];
+        let gap = if k + 1 == n { next + std::f64::consts::TAU - angle } else { next - angle };
+        // (A NaN angle fails here too.)
+        if !(gap > MIN_JUNCTION_ANGLE && gap < std::f64::consts::TAU - MIN_JUNCTION_ANGLE) {
+            return None;
+        }
+        let (wa, wb) = (walls.get(a)?, walls.get(b)?);
+        let left = miter_depth(walls, (a, a_start), (b, b_start), true)?;
+        let right = miter_depth(walls, (b, b_start), (a, a_start), false)?;
+        let reach = |w: &WallLine, d: f64| d.is_finite() && d.abs() <= 10.0 * w.half.max(0.05);
+        if !reach(wa, left) || !reach(wb, right) {
+            return None;
+        }
+        depths[k].0 = left;
+        depths[(k + 1) % n].1 = right;
+        let u = if a_start { left } else { wa.length() - left };
+        corners.push(wa.locate_point(u, wa.ray_faces(a_start).0));
+    }
+    // The polygon between the cuts: convex and counter-clockwise, or the walls do not meet cleanly.
+    let turns = (0..n).all(|k| {
+        let (p, q, r) = (corners[k], corners[(k + 1) % n], corners[(k + 2) % n]);
+        (q - p).perp_dot(r - q) >= -1e-9
+    });
+    let area = crate::polygon::signed_area(&corners);
+    if !turns || area < -1e-9 {
+        return None;
+    }
+    let k = around.iter().position(|&(i, s, _)| i == me && s == at_start)?;
+    let half = |x: usize| around.get(x).and_then(|t| walls.get(t.0)).map_or(0.0, |w| w.half);
+    let index = |x: usize| around.get(x).map_or(usize::MAX, |t| t.0);
+    let primary = (0..n).max_by(|&x, &y| half(x).total_cmp(&half(y)).then(index(y).cmp(&index(x))))?;
+    // Its tip: the other corners of the polygon, in order around the point.
+    let tip = if k == primary && area > 1e-9 { (1..n - 1).map(|t| corners[(k + t) % n]).collect() } else { Vec::new() };
+    let (ray_left, ray_right) = depths[k];
+    Some(EndJoin { ray_left, ray_right, host: None, junction: true, tip })
+}
+
 /// Resolve the join at one end of `walls[me]` (`at_start` selects the end).
 /// Faces of arc walls are their true circles; where two faces do not cross
 /// the end is cut along the tangent of the arc at the end instead.
@@ -529,7 +799,7 @@ pub(crate) fn resolve_join(walls: &[WallLine], me: usize, at_start: bool) -> Opt
     let (p, da) = a.end_ray(at_start);
     let max_ext = 10.0 * a.half.max(0.05);
     let clamp = |t: f64| t.clamp(-max_ext, max_ext);
-    let square = || Some(EndJoin { ray_left: 0.0, ray_right: 0.0, host: None });
+    let square = || Some(EndJoin::default());
 
     // Other wall ends at the same drawn point (that allow joining), as rays into each wall.
     let q = a.drawn[if at_start { 0 } else { 1 }];
@@ -553,18 +823,20 @@ pub(crate) fn resolve_join(walls: &[WallLine], me: usize, at_start: bool) -> Opt
         let (bi, db, b_start) = ends[0];
         let b = walls.get(bi)?;
         if da.perp_dot(db).abs() < 1e-6 {
-            // Collinear (or tangent): a seamless butt when the thicknesses match.
-            return if (a.half - b.half).abs() < 1e-4 && da.dot(db) < 0.0 { square() } else { None };
+            // Collinear (or tangent): a seamless butt when the thicknesses match. Where the two
+            // ends meet inside a third wall (a wall split where it crosses another), each meets
+            // that wall in a T from its side instead, so the crossing cleans up (#704).
+            if (a.half - b.half).abs() < 1e-4 && da.dot(db) < 0.0 {
+                return match t_host(walls, me, p, da) {
+                    Some(host) => t_join(walls, me, at_start, host),
+                    None => square(),
+                };
+            }
+            return None;
         }
-        let nb = db.perp();
-        // The neighbor's body end: away from `p` when the location lines are off center.
-        let pb = b.end_ray(b_start).0;
-        // Pair this wall's ray-left face with the neighbor's ray-right face, and vice versa.
-        let (vl, vr) = a.ray_faces(at_start);
-        let (bl, br) = b.ray_faces(b_start);
-        let left = face_depth(a, at_start, vl, &b.face(br, p), (pb - nb * b.half, db), p, da)?;
-        let right = face_depth(a, at_start, vr, &b.face(bl, p), (pb + nb * b.half, db), p, da)?;
-        return Some(EndJoin { ray_left: clamp(left), ray_right: clamp(right), host: None });
+        let left = miter_depth(walls, (me, at_start), (bi, b_start), true)?;
+        let right = miter_depth(walls, (me, at_start), (bi, b_start), false)?;
+        return Some(EndJoin { ray_left: clamp(left), ray_right: clamp(right), ..Default::default() });
     }
 
     // Three or more ends: the thickest collinear pair runs through, the
@@ -583,7 +855,10 @@ pub(crate) fn resolve_join(walls: &[WallLine], me: usize, at_start: bool) -> Opt
                 }
             }
         }
-        let (i, j, _) = through?;
+        // No pair runs through: every end is mitered against its neighbours.
+        let Some((i, j, _)) = through else {
+            return junction(walls, me, at_start, &ends);
+        };
         if me == i || me == j {
             return square();
         }
@@ -592,6 +867,13 @@ pub(crate) fn resolve_join(walls: &[WallLine], me: usize, at_start: bool) -> Opt
 
     // T-join: the end lies on (or within a few centimeters of) another wall,
     // away from its ends.
+    t_host(walls, me, p, da).and_then(|i| t_join(walls, me, at_start, i))
+}
+
+/// The wall whose body the end at `p` (ray `da` into `walls[me]`) stops in
+/// or a few centimeters short of, away from that wall's ends, for a T-join:
+/// the nearest such wall not along this one.
+fn t_host(walls: &[WallLine], me: usize, p: DVec2, da: DVec2) -> Option<usize> {
     let mut best: Option<(usize, f64)> = None;
     for (i, b) in walls.iter().enumerate() {
         if i == me {
@@ -608,7 +890,7 @@ pub(crate) fn resolve_join(walls: &[WallLine], me: usize, at_start: bool) -> Opt
             best = Some((i, off));
         }
     }
-    best.and_then(|(i, _)| t_join(walls, me, at_start, i))
+    best.map(|(i, _)| i)
 }
 
 /// Exact plan area of the band `half` either side of the arc `a` whose left
@@ -693,9 +975,17 @@ impl WallGeom {
         let length = line.length();
         // At the start the ray runs along +u and ray-left is the wall's left;
         // at the end the ray runs along -u and ray-left is the wall's right.
-        let start_ext = start.map_or((0.0, 0.0), |j| (j.ray_left, j.ray_right));
-        let end_ext = end.map_or((length, length), |j| (length - j.ray_right, length - j.ray_left));
+        let start_ext = start.as_ref().map_or((0.0, 0.0), |j| (j.ray_left, j.ray_right));
+        let end_ext = end.as_ref().map_or((length, length), |j| (length - j.ray_right, length - j.ray_left));
+        // A tip runs from the ray-left face's corner to the ray-right face's: the outline's order at either end.
+        let tip = |j: &Option<EndJoin>| -> Vec<DVec2> {
+            let Some(j) = j else { return Vec::new() };
+            j.tip.iter().map(|p| line.locate(*p)).map(|(u, v)| DVec2::new(u, v)).collect()
+        };
+        let (start_tip, end_tip) = (tip(&start), tip(&end));
         Self {
+            start_tip,
+            end_tip,
             element,
             origin: line.start,
             dir,
@@ -723,7 +1013,49 @@ impl WallGeom {
             profile: None,
             curtain: None,
             layer_extents: Vec::new(),
+            slant: 0.0,
+            end_pull: [EndPull::default(); 2],
         }
+    }
+
+    /// Whether an end follows the lean of a wall it is joined to (see [`EndPull`]).
+    pub fn is_pulled(&self) -> bool {
+        self.end_pull.iter().any(|p| !p.is_none())
+    }
+
+    /// How far the start and the end have slid along the wall at height `z`.
+    fn pulls_at(&self, z: f64) -> (f64, f64) {
+        (self.end_pull[0].at(z, self.base_z), self.end_pull[1].at(z, self.base_z))
+    }
+
+    /// How far a slanted wall's body has moved in plan at height `z`
+    /// (zero for an upright wall).
+    pub fn lean_at(&self, z: f64) -> DVec2 {
+        if self.slant == 0.0 { DVec2::ZERO } else { self.normal * (self.slant * (z - self.base_z)) }
+    }
+
+    /// The wall as it stands at height `z`, for plans: a slanted wall's
+    /// upright description moved by [`Self::lean_at`], and the ends that
+    /// follow a leaning wall where they have slid to (see [`EndPull`]);
+    /// itself when upright with no such end.
+    pub fn at_height(&self, z: f64) -> std::borrow::Cow<'_, Self> {
+        let (start, end) = self.pulls_at(z);
+        if self.slant == 0.0 && start == 0.0 && end == 0.0 {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut g = self.clone();
+        g.origin += self.lean_at(z);
+        // The cut of each end, its tip and where its core ends move along the wall together.
+        (g.start_ext.0, g.start_ext.1) = (g.start_ext.0 + start, g.start_ext.1 + start);
+        (g.end_ext.0, g.end_ext.1) = (g.end_ext.0 + end, g.end_ext.1 + end);
+        g.start_tip.iter_mut().for_each(|p| p.x += start);
+        g.end_tip.iter_mut().for_each(|p| p.x += end);
+        for (core, slide) in g.core_ends.iter_mut().zip([start, end]) {
+            if let Some((left, right)) = core {
+                (*left, *right) = (*left + slide, *right + slide);
+            }
+        }
+        std::borrow::Cow::Owned(g)
     }
 
     /// The top of the profile segment that holds `mid`, carried on to `u`
@@ -952,6 +1284,28 @@ impl WallGeom {
         }
     }
 
+    /// The corners of opening `o`'s hole on the face at `v` (`half` on the
+    /// left face, `-half` on the right), as the wall stands (a slanted
+    /// wall's lean applied): from the bottom at `u0` round to the top at `u0`.
+    pub fn hole_face(&self, o: &Opening, v: f64) -> [DVec3; 4] {
+        let at = |u: f64, z: f64| {
+            let p = self.world(u, v) + self.lean_at(z);
+            DVec3::new(p.x, p.y, z)
+        };
+        [at(o.u0, o.z0), at(o.u1, o.z0), at(o.u1, o.z1), at(o.u0, o.z1)]
+    }
+
+    /// The box opening `o` empties through the wall: its faces on both
+    /// faces of the wall, its jambs, sill and head. Nothing is drawn with it;
+    /// a plain wall opening, which has no solid of its own, is picked by it.
+    pub fn hole_solid(&self, o: &Opening) -> Solid {
+        let (a, b) = (self.hole_face(o, self.half), self.hole_face(o, -self.half));
+        let mut s = Solid::new(o.element, Category::WallOpening, [0, 0, 0]);
+        let quad = |i: usize, j: usize| vec![a[i], a[j], b[j], b[i]];
+        s.add_polygons([a.to_vec(), b.iter().rev().copied().collect(), quad(0, 1), quad(1, 2), quad(2, 3), quad(3, 0)]);
+        s
+    }
+
     fn world3(&self, u: f64, v: f64, z: f64) -> DVec3 {
         let p = self.world(u, v);
         DVec3::new(p.x, p.y, z)
@@ -1073,14 +1427,68 @@ impl WallGeom {
         }
     }
 
-    /// Plan footprint of a column, counter-clockwise.
+    /// Plan footprint of a column, counter-clockwise (with the tip of an
+    /// end it reaches, see [`Self::start_tip`]).
     pub fn column_polygon(&self, c: &Column) -> Vec<DVec2> {
-        self.outline(c.left, c.right)
+        self.outline_with_tips(c.left, c.right, (self.reaches_end(c, true), self.reaches_end(c, false)))
     }
 
     /// Full plan footprint of the wall.
     pub fn footprint(&self) -> Vec<DVec2> {
-        self.outline((self.start_ext.0, self.end_ext.0), (self.start_ext.1, self.end_ext.1))
+        self.outline_with_tips((self.start_ext.0, self.end_ext.0), (self.start_ext.1, self.end_ext.1), (true, true))
+    }
+
+    /// [`Self::outline`] with the tips of the start and of the end where asked.
+    fn outline_with_tips(&self, left: (f64, f64), right: (f64, f64), (start, end): (bool, bool)) -> Vec<DVec2> {
+        let h = self.half;
+        let world = |t: &DVec2| self.world(t.x, t.y);
+        let mut pts = self.path(right.0, right.1, -h);
+        if end {
+            pts.extend(self.end_tip.iter().map(world));
+        }
+        pts.extend(self.path(left.1, left.0, h));
+        if start {
+            pts.extend(self.start_tip.iter().map(world));
+        }
+        pts
+    }
+
+    /// Whether column `c` runs to the wall's start (`at_start`) or end, cut as the wall's end is.
+    pub fn reaches_end(&self, c: &Column, at_start: bool) -> bool {
+        let (ext, l, r) =
+            if at_start { (self.start_ext, c.left.0, c.right.0) } else { (self.end_ext, c.left.1, c.right.1) };
+        (ext.0 - l).abs() < 1e-9 && (ext.1 - r).abs() < 1e-9
+    }
+
+    /// The tip of the start (`at_start`) or of the end (see
+    /// [`Self::start_tip`]) as a plan polygon, counter-clockwise: the end's
+    /// cut and the tip beyond it. `None` without one.
+    pub fn tip_polygon(&self, at_start: bool) -> Option<Vec<DVec2>> {
+        let h = self.half;
+        let (tip, first, last) = if at_start {
+            (&self.start_tip, self.world(self.start_ext.0, h), self.world(self.start_ext.1, -h))
+        } else {
+            (&self.end_tip, self.world(self.end_ext.1, -h), self.world(self.end_ext.0, h))
+        };
+        if tip.is_empty() {
+            return None;
+        }
+        let mut pts = vec![first];
+        pts.extend(tip.iter().map(|t| self.world(t.x, t.y)));
+        pts.push(last);
+        Some(pts)
+    }
+
+    /// The solid intervals of the tip of an end that column `c` reaches:
+    /// level, the column's at the middle of the end's cut.
+    fn tip_heights(&self, c: &Column, at_start: bool) -> Vec<(f64, f64)> {
+        let (l, r) = if at_start { self.start_ext } else { self.end_ext };
+        self.intervals_at(c, (l + r) * 0.5)
+    }
+
+    /// The tips of the ends column `c` reaches, as [`Self::tip_polygon`]s.
+    pub fn column_tips(&self, c: &Column) -> Vec<Vec<DVec2>> {
+        [true, false].into_iter().filter(|&s| self.reaches_end(c, s)).filter_map(|s| self.tip_polygon(s)).collect()
     }
 
     /// Cut openings and split the wall into columns.
@@ -1181,10 +1589,11 @@ impl WallGeom {
     /// Net volume: each column's plan area times its solid height, less the
     /// recesses. Computed analytically because the body solid omits end caps
     /// at joins (and meshes arcs with chords). A banded wall's is the sum of
-    /// its layers' ([`Self::layer_volumes`]).
+    /// its layers' ([`Self::layer_volumes`]). Ends that follow a leaning
+    /// wall (see [`EndPull`]) add or take what they slide over.
     pub fn volume(&self) -> f64 {
         if self.is_banded() {
-            return self.layer_volumes().iter().sum::<f64>().max(0.0);
+            return (self.layer_volumes().iter().sum::<f64>() + self.pulled_volume()).max(0.0);
         }
         let body: f64 = self
             .columns
@@ -1194,11 +1603,31 @@ impl WallGeom {
                 // footprint is their height at its centroid.
                 let at = self.centroid_u(c);
                 let height: f64 = self.intervals_at(c, at).iter().map(|(z0, z1)| z1 - z0).sum();
-                self.outline_area(c.left, c.right) * height
+                let tips: f64 = [true, false]
+                    .into_iter()
+                    .filter(|&s| self.reaches_end(c, s))
+                    .filter_map(|s| {
+                        let height: f64 = self.tip_heights(c, s).iter().map(|(z0, z1)| z1 - z0).sum();
+                        Some(crate::polygon::area(&self.tip_polygon(s)?) * height)
+                    })
+                    .sum();
+                self.outline_area(c.left, c.right) * height + tips
             })
             .sum();
         let recessed: f64 = self.recesses.iter().map(|r| self.recess_volume(r)).sum();
-        (body - recessed).max(0.0)
+        (body - recessed + self.pulled_volume()).max(0.0)
+    }
+
+    /// What the ends that follow a leaning wall add to the body (negative
+    /// when they take from it): the wall's thickness times how far each end
+    /// slides, summed over its height. The end grows the wall when it slides
+    /// forward, the start when it slides back.
+    pub fn pulled_volume(&self) -> f64 {
+        if !self.is_pulled() || self.is_curved() {
+            return 0.0;
+        }
+        let [start, end] = self.end_pull;
+        2.0 * self.half * (end.over(self.base_z, self.top_z) - start.over(self.base_z, self.top_z))
     }
 
     /// The pieces `[u0, u1, bottom at u0, bottom at u1, top at u0, top at
@@ -1321,6 +1750,43 @@ impl WallGeom {
     /// Exterior faces of the wall body (arc faces as smooth facets). A
     /// banded wall's is stepped across it (see [`Self::bands`]).
     pub fn to_solid(&self, color: [u8; 3]) -> Solid {
+        let mut s = self.upright_solid(color);
+        self.pull_ends(&mut s);
+        if self.slant != 0.0 {
+            s.shear(self.base_z, self.normal * self.slant);
+        }
+        s
+    }
+
+    /// Slides the ends of the upright body `s` that follow a leaning wall
+    /// (see [`EndPull`]): the points of each end's cut, and whatever lies
+    /// beyond it (its tip, a core run on into the other wall), move along
+    /// the wall by the pull at their height. Faces stay flat: the side
+    /// faces only grow or shrink, and the end's cut tilts as one plane.
+    fn pull_ends(&self, s: &mut Solid) {
+        if !self.is_pulled() || self.is_curved() {
+            return;
+        }
+        let h = self.half.max(1e-9);
+        let dir = self.dir.extend(0.0);
+        let [start, end] = self.end_pull;
+        s.slide(|p| {
+            let (u, v) = self.local(p.truncate());
+            // Across the wall, from the right face (0) to the left (1): the cut runs between their corners.
+            let f = ((v + h) / (2.0 * h)).clamp(0.0, 1.0);
+            let cut = |(left, right): (f64, f64)| right + (left - right) * f;
+            if !end.is_none() && u >= cut(self.end_ext) - 1e-6 {
+                p + dir * end.at(p.z, self.base_z)
+            } else if !start.is_none() && u <= cut(self.start_ext) + 1e-6 {
+                p + dir * start.at(p.z, self.base_z)
+            } else {
+                p
+            }
+        });
+    }
+
+    /// The body of the wall standing upright (before a slanted wall's shear).
+    fn upright_solid(&self, color: [u8; 3]) -> Solid {
         if self.is_banded() {
             return self.banded_solid(color);
         }
@@ -1415,6 +1881,32 @@ impl WallGeom {
             }
         }
         self.recess_faces(&mut s);
+        // The tip an end carries at a junction: its top and bottom, and its
+        // sides where no other wall closes the joint (instead of the cap).
+        let ends = [(true, self.columns.first(), self.start_joined), (false, self.columns.last(), self.end_joined)];
+        let mut tipped = [false, false];
+        for (k, (at_start, col, joined)) in ends.into_iter().enumerate() {
+            let (Some(col), Some(tip)) = (col, self.tip_polygon(at_start)) else { continue };
+            tipped[k] = true;
+            for (z0, z1) in self.tip_heights(col, at_start) {
+                s.faces.push(Face::new(tip.iter().map(|p| DVec3::new(p.x, p.y, z1)).collect(), DVec3::Z));
+                s.faces.push(Face::new(tip.iter().rev().map(|p| DVec3::new(p.x, p.y, z0)).collect(), -DVec3::Z));
+                if joined {
+                    continue;
+                }
+                for w in tip.windows(2) {
+                    let (a, b) = (w[0], w[1]);
+                    let n = (b - a).perp().normalize_or_zero();
+                    let verts = vec![
+                        DVec3::new(a.x, a.y, z0),
+                        DVec3::new(b.x, b.y, z0),
+                        DVec3::new(b.x, b.y, z1),
+                        DVec3::new(a.x, a.y, z1),
+                    ];
+                    s.faces.push(Face::new(verts, -DVec3::new(n.x, n.y, 0.0)));
+                }
+            }
+        }
         // End caps, omitted where another wall closes the joint.
         let cap = |s: &mut Solid, col: &Column, (ul, ur): (f64, f64), outward: f64| {
             let e = self.world(ul, h) - self.world(ur, -h);
@@ -1429,11 +1921,13 @@ impl WallGeom {
             }
         };
         if !self.start_joined
+            && !tipped[0]
             && let Some(c) = self.columns.first()
         {
             cap(&mut s, c, self.start_ext, -1.0);
         }
         if !self.end_joined
+            && !tipped[1]
             && let Some(c) = self.columns.last()
         {
             cap(&mut s, c, self.end_ext, 1.0);
@@ -1609,7 +2103,7 @@ mod tests {
     fn opening_removes_volume() {
         let walls = [line((0.0, 0.0), (5.0, 0.0))];
         let mut g = geom(&walls, 0);
-        g.set_openings(vec![Opening { element: ElementId(9), u0: 1.0, u1: 2.0, z0: 1.0, z1: 2.0 }]);
+        g.set_openings(vec![Opening { element: ElementId(9), u0: 1.0, u1: 2.0, z0: 1.0, z1: 2.0, plain: false }]);
         assert_eq!(g.columns.len(), 3);
         assert_eq!(g.columns[1].solid, vec![(0.0, 1.0), (2.0, 3.0)]);
         let v = g.to_solid([0; 3]).volume();
@@ -1671,6 +2165,71 @@ mod tests {
         let mut pair = pair;
         pair[1].half = 0.2;
         assert!(resolve_join(&pair, 0, false).is_none());
+    }
+
+    /// Walls ending at the origin with no pair running through (issue #601):
+    /// their footprints fill the joint with no overlap and no gap, and nothing
+    /// of them lies outside the walls' bands.
+    fn assert_junction_fills_the_joint(walls: &[WallLine]) {
+        let geoms: Vec<WallGeom> = (0..walls.len()).map(|i| geom(walls, i)).collect();
+        for g in &geoms {
+            let at_origin = g.origin.length() < 1e-9;
+            assert!(if at_origin { g.start_joined } else { g.end_joined }, "every wall joins at the point");
+        }
+        assert_eq!(geoms.iter().filter(|g| !g.start_tip.is_empty() || !g.end_tip.is_empty()).count(), 1);
+        let prints: Vec<Vec<DVec2>> = geoms.iter().map(|g| g.footprint()).collect();
+        // The half-band of each wall from the point outward (`margin` inside its edges).
+        let band = |g: &WallGeom, p: DVec2, margin: f64| {
+            let (u, v) = g.local(p);
+            let from_point = if g.origin.length() < 1e-9 { u } else { g.length - u };
+            v.abs() < g.half - margin && from_point > margin
+        };
+        let step = 0.0047;
+        for i in 0..256 {
+            for j in 0..256 {
+                let p = DVec2::new(-0.6 + step * i as f64, -0.6 + step * j as f64);
+                let count = prints.iter().filter(|f| crate::polygon::contains(f, p)).count();
+                assert!(count <= 1, "{p} lies in {count} walls");
+                if geoms.iter().any(|g| band(g, p, 1e-3)) {
+                    assert_eq!(count, 1, "{p} is in a wall's band but in no footprint");
+                }
+                // Within a wall's band carried on past the point (so nothing sticks out).
+                if count == 1 {
+                    assert!(geoms.iter().any(|g| band(g, p, -1e-3 - g.length)), "{p} lies outside every band");
+                }
+            }
+        }
+        // The mesh of each wall, closed, holds its volume (a tip's included).
+        for g in &geoms {
+            let mut closed = g.clone();
+            (closed.start_joined, closed.end_joined) = (false, false);
+            let (mesh, volume) = (closed.to_solid([0; 3]).volume(), g.volume());
+            let area = crate::polygon::area(&g.footprint());
+            assert!((mesh - volume).abs() < 1e-9 && (volume - area * 3.0).abs() < 1e-9, "{mesh} {volume} {area}");
+        }
+    }
+
+    #[test]
+    fn three_walls_at_a_point_with_no_pair_through_meet_cleanly() {
+        // Down to the point, along to it and off at 45° (the issue's corner).
+        let walls = [line((0.0, 2.0), (0.0, 0.0)), line((-2.0, 0.0), (0.0, 0.0)), line((0.0, 0.0), (1.5, -1.5))];
+        assert_junction_fills_the_joint(&walls);
+        // The thickest wall carries the middle.
+        let mut thick = walls.clone();
+        thick[1].half = 0.15;
+        assert_junction_fills_the_joint(&thick);
+        assert!(!geom(&thick, 1).end_tip.is_empty());
+        // A Y, a narrow fork, and four walls.
+        let at = |deg: f64, out: bool| {
+            let p = DVec2::from_angle(deg.to_radians()) * 2.0;
+            if out { line((0.0, 0.0), (p.x, p.y)) } else { line((p.x, p.y), (0.0, 0.0)) }
+        };
+        assert_junction_fills_the_joint(&[at(90.0, true), at(210.0, false), at(330.0, true)]);
+        assert_junction_fills_the_joint(&[at(0.0, true), at(30.0, true), at(60.0, false)]);
+        assert_junction_fills_the_joint(&[at(10.0, true), at(80.0, false), at(170.0, true), at(250.0, true)]);
+        // Two walls along each other: every end stays square (and nothing panics).
+        let along = [at(0.0, true), at(0.1, true), at(120.0, true)];
+        assert!((0..3).all(|i| resolve_join(&along, i, true).is_none()));
     }
 
     fn arc(a: (f64, f64), b: (f64, f64), bulge: f64) -> WallLine {

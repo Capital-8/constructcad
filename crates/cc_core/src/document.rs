@@ -28,9 +28,22 @@ struct Settings {
     fill_patterns: crate::fill_pattern::FillPatterns,
     profiles: BTreeMap<crate::ProfileId, crate::structural_profile::ProfileDef>,
     pipe_series: BTreeMap<crate::PipeSeriesId, crate::PipeSeries>,
+    finish_types: BTreeMap<crate::FinishId, crate::finish::FinishDef>,
+    finish_schemes: BTreeMap<crate::FinishSchemeId, crate::finish::FinishScheme>,
+    finish_surfaces: std::collections::BTreeSet<crate::finish::SurfaceKind>,
+    finish_measurement: crate::finish::FinishMeasurement,
     option_sets: Vec<crate::OptionSet>,
+    zones: Vec<crate::zone::Zone>,
+    revisions: Vec<crate::revision::Revision>,
+    revision_numbering: crate::revision::RevisionNumbering,
+    global_params: Vec<crate::global_param::GlobalParam>,
+    area_schemes: Vec<crate::area::AreaScheme>,
+    parameters: Vec<crate::parameter::ProjectParameter>,
+    clash_tests: Vec<crate::clash::ClashTest>,
+    links: Vec<crate::link::ModelLink>,
     browser: crate::browser::BrowserOrganization,
     bar_marking: crate::bar_marks::BarMarking,
+    viewport_title: crate::viewport_title::ViewportTitle,
     sun_presets: Vec<crate::sun::SunPreset>,
     plugin_data: crate::plugin_data::PluginData,
 }
@@ -56,9 +69,22 @@ impl Settings {
             fill_patterns: p.fill_patterns.clone(),
             profiles: p.profiles.clone(),
             pipe_series: p.pipe_series.clone(),
+            finish_types: p.finish_types.clone(),
+            finish_schemes: p.finish_schemes.clone(),
+            finish_surfaces: p.finish_surfaces.clone(),
+            finish_measurement: p.finish_measurement.clone(),
             option_sets: p.option_sets.clone(),
+            zones: p.zones.clone(),
+            revisions: p.revisions.clone(),
+            revision_numbering: p.revision_numbering,
+            global_params: p.global_params.clone(),
+            area_schemes: p.area_schemes.clone(),
+            parameters: p.parameters.clone(),
+            clash_tests: p.clash_tests.clone(),
+            links: p.links.clone(),
             browser: p.browser.clone(),
             bar_marking: p.bar_marking.clone(),
+            viewport_title: p.viewport_title.clone(),
             sun_presets: p.sun_presets.clone(),
             plugin_data: p.plugin_data.clone(),
         }
@@ -83,9 +109,22 @@ impl Settings {
         p.fill_patterns = self.fill_patterns;
         p.profiles = self.profiles;
         p.pipe_series = self.pipe_series;
+        p.finish_types = self.finish_types;
+        p.finish_schemes = self.finish_schemes;
+        p.finish_surfaces = self.finish_surfaces;
+        p.finish_measurement = self.finish_measurement;
         p.option_sets = self.option_sets;
+        p.zones = self.zones;
+        p.revisions = self.revisions;
+        p.revision_numbering = self.revision_numbering;
+        p.global_params = self.global_params;
+        p.area_schemes = self.area_schemes;
+        p.parameters = self.parameters;
+        p.clash_tests = self.clash_tests;
+        p.links = self.links;
         p.browser = self.browser;
         p.bar_marking = self.bar_marking;
+        p.viewport_title = self.viewport_title;
         p.sun_presets = self.sun_presets;
         p.plugin_data = self.plugin_data;
     }
@@ -205,7 +244,7 @@ impl<'a> EditCtx<'a> {
     /// The elements this edit has changed so far, each with its state before
     /// the edit (`None`: it was added). Elements touched but left as they
     /// were are skipped.
-    pub(crate) fn element_changes(&self) -> Vec<(ElementId, Option<&Element>)> {
+    pub fn element_changes(&self) -> Vec<(ElementId, Option<&Element>)> {
         self.tx
             .elements
             .iter()
@@ -280,6 +319,9 @@ impl<'a> EditCtx<'a> {
             // A wall's framing goes with it (and the framing's members with the framing).
             pending.extend(self.project.framings_of(id));
             pending.extend(self.project.valves_of(id).map(|(e, _)| e.id));
+            pending.extend(self.project.components_on(id).map(|e| e.id));
+            // A trench goes with the last pipe in it.
+            pending.extend(self.leave_trenches(id));
             self.touch_element(id);
             self.project.elements.remove(&id);
             // A pinned element removed with its host or view takes its pin along.
@@ -294,6 +336,17 @@ impl<'a> EditCtx<'a> {
             if self.project.joined_with(id).next().is_some() {
                 self.touch_settings();
                 self.project.joins.retain(|&(a, b)| a != id && b != id);
+            }
+            // A marker's interior elevations go with it, and a wall's own view of a
+            // marker with it; a room's markers stay, with no room.
+            for view in self.project.interior_views_of(id) {
+                self.remove_view(view);
+            }
+            let markers: Vec<ElementId> = self.project.markers_in_room(id).collect();
+            for m in markers {
+                if let Some(crate::ElementKind::InteriorMarker(marker)) = self.element_mut(m).map(|e| &mut e.kind) {
+                    marker.room = None;
+                }
             }
             // A board's diagrams go with it.
             let diagrams: Vec<ViewId> = self
@@ -317,7 +370,18 @@ impl<'a> EditCtx<'a> {
                 for group in self.project.groups.values_mut() {
                     group.members.remove(&id);
                 }
-                self.project.groups.retain(|_, g| !g.members.is_empty());
+                self.prune_groups();
+            }
+        }
+    }
+
+    /// Drop empty groups, and the sources of copies whose source went.
+    fn prune_groups(&mut self) {
+        self.project.groups.retain(|_, g| !g.members.is_empty());
+        let ids: std::collections::BTreeSet<crate::GroupId> = self.project.groups.keys().copied().collect();
+        for group in self.project.groups.values_mut() {
+            if group.source.is_some_and(|s| !ids.contains(&s)) {
+                group.source = None;
             }
         }
     }
@@ -442,6 +506,9 @@ impl<'a> EditCtx<'a> {
                 t.data.rename_material(old, new);
             }
         }
+        for def in self.finish_types_mut().values_mut() {
+            def.rename_material(old, new);
+        }
         for id in self.project.material_instance_users(old) {
             if let Some(crate::ElementKind::Component(c)) = self.element_mut(id).map(|e| &mut e.kind) {
                 c.text_overrides.values_mut().filter(|v| *v == old).for_each(|v| *v = new.to_string());
@@ -450,6 +517,11 @@ impl<'a> EditCtx<'a> {
         for id in self.project.material_paint_users(old) {
             if let Some(e) = self.element_mut(id) {
                 e.paints.iter_mut().filter(|p| p.material == old).for_each(|p| p.material = new.to_string());
+            }
+        }
+        for id in self.project.material_mass_users(old) {
+            if let Some(crate::ElementKind::Mass(m)) = self.element_mut(id).map(|e| &mut e.kind) {
+                m.material = Some(new.to_string());
             }
         }
         if let Some(m) = self.materials_mut().iter_mut().find(|m| m.name == old) {
@@ -506,8 +578,8 @@ impl<'a> EditCtx<'a> {
         for group in self.project.groups.values_mut() {
             group.members.retain(|m| !members.contains(m));
         }
-        self.project.groups.retain(|_, g| !g.members.is_empty());
-        self.project.groups.insert(id, crate::Group { name, members });
+        self.project.groups.insert(id, crate::Group::new(name, members));
+        self.prune_groups();
         id
     }
 
@@ -518,6 +590,63 @@ impl<'a> EditCtx<'a> {
         }
         self.touch_settings();
         self.project.groups.remove(&id);
+        self.prune_groups();
+        true
+    }
+
+    /// Rename a group; returns whether it exists. Callers keep names unique.
+    pub fn rename_group(&mut self, id: crate::GroupId, name: String) -> bool {
+        if !self.project.groups.contains_key(&id) {
+            return false;
+        }
+        self.touch_settings();
+        if let Some(group) = self.project.groups.get_mut(&id) {
+            group.name = name;
+        }
+        true
+    }
+
+    /// Record the group `id` was placed as a copy of.
+    pub fn set_group_source(&mut self, id: crate::GroupId, source: Option<crate::GroupId>) {
+        if !self.project.groups.contains_key(&id) || source == Some(id) {
+            return;
+        }
+        self.touch_settings();
+        if let Some(group) = self.project.groups.get_mut(&id) {
+            group.source = source;
+        }
+        self.prune_groups();
+    }
+
+    /// Put `members` into group `id`, taking them out of any other group
+    /// (a group left empty goes); returns whether the group exists.
+    pub fn add_to_group(&mut self, id: crate::GroupId, members: &std::collections::BTreeSet<ElementId>) -> bool {
+        if !self.project.groups.contains_key(&id) {
+            return false;
+        }
+        self.touch_settings();
+        for (gid, group) in self.project.groups.iter_mut() {
+            if *gid == id {
+                group.members.extend(members.iter().copied());
+            } else {
+                group.members.retain(|m| !members.contains(m));
+            }
+        }
+        self.prune_groups();
+        true
+    }
+
+    /// Take `members` out of group `id` (a group left empty goes); returns
+    /// whether the group exists.
+    pub fn remove_from_group(&mut self, id: crate::GroupId, members: &std::collections::BTreeSet<ElementId>) -> bool {
+        if !self.project.groups.contains_key(&id) {
+            return false;
+        }
+        self.touch_settings();
+        if let Some(group) = self.project.groups.get_mut(&id) {
+            group.members.retain(|m| !members.contains(m));
+        }
+        self.prune_groups();
         true
     }
 
@@ -557,21 +686,104 @@ impl<'a> EditCtx<'a> {
         }
     }
 
+    /// Interior elevations look from where their marker and their wall put
+    /// them (see [`crate::Project::interior_frame`]); a view whose wall is
+    /// gone stays as it looked. Views of faces that are not of their
+    /// marker's mode go (a marker changed from sides to walls, or back).
+    fn sync_interior_views(&mut self) {
+        let p = &*self.project;
+        let stray: Vec<ViewId> = p
+            .views
+            .values()
+            .filter(|v| match &v.kind {
+                ViewKind::InteriorElevation { marker, face, .. } => {
+                    matches!(p.element(*marker).map(|e| &e.kind), Some(crate::ElementKind::InteriorMarker(m)) if !m.takes(*face))
+                }
+                _ => false,
+            })
+            .map(|v| v.id)
+            .collect();
+        for view in stray {
+            self.remove_view(view);
+        }
+        let p = &*self.project;
+        let changed: Vec<(ViewId, glam::DVec2, glam::DVec2)> = p
+            .views
+            .values()
+            .filter_map(|v| {
+                let ViewKind::InteriorElevation { marker, face, left, origin, look, .. } = &v.kind else {
+                    return None;
+                };
+                let Some(crate::ElementKind::InteriorMarker(m)) = p.element(*marker).map(|e| &e.kind) else {
+                    return None;
+                };
+                let want = p.interior_frame(m, *face, *left)?;
+                (want != (*origin, *look)).then_some((v.id, want.0, want.1))
+            })
+            .collect();
+        for (id, at, dir) in changed {
+            if let Some(ViewKind::InteriorElevation { origin, look, .. }) = self.view_mut(id).map(|v| &mut v.kind) {
+                *origin = at;
+                *look = dir;
+            }
+        }
+        self.relabel_interior_views();
+    }
+
+    /// Markers whose labels changed in this edit rename their views that
+    /// still end in the old label (`Kitchen 2` becomes `Kitchen B`).
+    fn relabel_interior_views(&mut self) {
+        let labels_of = |e: &Option<crate::Element>| match e.as_ref().map(|e| &e.kind) {
+            Some(crate::ElementKind::InteriorMarker(m)) => Some(m.labels),
+            _ => None,
+        };
+        let changed: BTreeMap<ElementId, (crate::interior::Labels, crate::interior::Labels)> = self
+            .tx
+            .elements
+            .iter()
+            .filter_map(|(id, (before, _))| {
+                let old = labels_of(before)?;
+                let new = labels_of(&self.project.elements.get(id).cloned())?;
+                (old != new).then_some((*id, (old, new)))
+            })
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        let renames: Vec<(ViewId, String)> = self
+            .project
+            .views
+            .values()
+            .filter_map(|v| {
+                let ViewKind::InteriorElevation { marker, number, .. } = v.kind else { return None };
+                let (old, new) = changed.get(&marker)?;
+                let stem = v.name.strip_suffix(&old.label(number))?;
+                stem.ends_with(' ').then(|| (v.id, format!("{stem}{}", new.label(number))))
+            })
+            .collect();
+        for (id, name) in renames {
+            if let Some(v) = self.view_mut(id) {
+                v.name = name;
+            }
+        }
+    }
+
     /// Keep view graphics consistent with the model: drop overrides of
     /// missing elements and missing filters, unassign missing templates,
     /// and copy each template's controlled properties into its views.
     fn sync_views(&mut self) {
-        // Templates drop filters that no longer exist.
+        // Templates drop filters and hidden linked models that no longer exist.
         let filters = &self.project.filters;
-        let stale = self
-            .project
-            .templates
-            .values()
-            .any(|t| t.graphics.filters.iter().any(|f| !filters.contains_key(&f.filter)));
+        let stale = self.project.templates.values().any(|t| {
+            let missing = |id: &crate::LinkId| self.project.link(*id).is_none();
+            t.graphics.filters.iter().any(|f| !filters.contains_key(&f.filter))
+                || t.graphics.hidden_links.iter().any(missing)
+        });
         if stale {
-            let filters = filters.clone();
+            let (filters, links) = (filters.clone(), self.project.links.clone());
             for t in self.templates_mut().values_mut() {
                 t.graphics.filters.retain(|f| filters.contains_key(&f.filter));
+                t.graphics.repair_hidden_links(&links);
             }
         }
         let elevations = self.project.elevation_ids();
@@ -585,10 +797,14 @@ impl<'a> EditCtx<'a> {
                     || !v.graphics.is_empty()
                     || !v.tag_offsets.is_empty()
                     || !v.tags.is_empty()
+                    || !v.fitting_placements.is_empty()
+                    || v.fitting_tags
                     || !v.tag_types.is_empty()
+                    || !v.tagged.is_empty()
                     || v.mark_type.is_some()
                     || !v.mark_offsets.is_empty()
                     || !v.level_heads.is_empty()
+                    || !v.grid_heads.is_empty()
             })
             .filter_map(|v| {
                 let mut new = v.clone();
@@ -598,12 +814,17 @@ impl<'a> EditCtx<'a> {
                     None => {}
                 }
                 new.graphics.repair(&p.filters, Some(&|id| p.elements.contains_key(&id)));
-                // Tags of deleted elements and deleted tag types go.
+                // Hidden marks of deleted views (or of views that lost their mark) go.
+                new.graphics.repair_hidden_marks(&|id| p.views.get(&id).is_some_and(|v| v.mark_category().is_some()));
+                new.graphics.repair_hidden_links(&p.links);
+                // Tags of deleted elements (and fittings of deleted runs) and deleted tag types go.
                 crate::tag::repair_view_tags(&mut new, &p.elements, &p.types);
                 // Mark types and moved markers of deleted types and views go.
                 crate::view_mark::repair_view_marks(&mut new, &elevations, &p.types);
                 // Heads of deleted levels go.
                 crate::level_head::repair_view_level_heads(&mut new, &level_ids);
+                // Those of deleted grids go.
+                crate::grid_head::repair_view_grid_heads(&mut new, &p.elements);
                 (new != *v).then_some((v.id, new))
             })
             .collect();
@@ -624,6 +845,12 @@ impl<'a> EditCtx<'a> {
     pub fn bar_marking_mut(&mut self) -> &mut crate::bar_marks::BarMarking {
         self.touch_settings();
         &mut self.project.bar_marking
+    }
+
+    /// How the titles of viewports look.
+    pub fn viewport_title_mut(&mut self) -> &mut crate::viewport_title::ViewportTitle {
+        self.touch_settings();
+        &mut self.project.viewport_title
     }
 
     /// The project's line styles.
@@ -676,6 +903,30 @@ impl<'a> EditCtx<'a> {
     pub fn pipe_series_mut(&mut self) -> &mut BTreeMap<crate::PipeSeriesId, crate::PipeSeries> {
         self.touch_settings();
         &mut self.project.pipe_series
+    }
+
+    /// The project's room finish definitions.
+    pub fn finish_types_mut(&mut self) -> &mut BTreeMap<crate::FinishId, crate::finish::FinishDef> {
+        self.touch_settings();
+        &mut self.project.finish_types
+    }
+
+    /// The project's room finish schemes.
+    pub fn finish_schemes_mut(&mut self) -> &mut BTreeMap<crate::FinishSchemeId, crate::finish::FinishScheme> {
+        self.touch_settings();
+        &mut self.project.finish_schemes
+    }
+
+    /// Custom surface kinds of the project.
+    pub fn finish_surfaces_mut(&mut self) -> &mut std::collections::BTreeSet<crate::finish::SurfaceKind> {
+        self.touch_settings();
+        &mut self.project.finish_surfaces
+    }
+
+    /// The project's room finish measurement convention.
+    pub fn finish_measurement_mut(&mut self) -> &mut crate::finish::FinishMeasurement {
+        self.touch_settings();
+        &mut self.project.finish_measurement
     }
 
     /// Construction phases, in time order.
@@ -909,7 +1160,9 @@ impl<'a> EditCtx<'a> {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             for (set_type, set) in sets {
                 let set_id = ElementId(self.alloc_id());
@@ -925,7 +1178,9 @@ impl<'a> EditCtx<'a> {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 });
             }
         }
@@ -965,6 +1220,32 @@ impl<'a> EditCtx<'a> {
     /// the creation phase (views: the last phase and the default phase
     /// filter), and hosted elements follow their hosts
     /// ([`Project::phase_fixes`]).
+    /// Global parameters stop driving the elements and levels this edit
+    /// deleted (and dimensions that are no longer dimensions).
+    fn sync_global_bindings(&mut self) {
+        use crate::global_param::Binding;
+        let p = &*self.project;
+        if p.global_params.iter().all(|g| g.bindings.is_empty()) {
+            return;
+        }
+        let gone = |b: &Binding| match b {
+            Binding::Field { element, .. } => !p.elements.contains_key(element),
+            Binding::Dimension { element } => {
+                !p.elements.get(element).is_some_and(|e| matches!(e.kind, crate::ElementKind::Dimension(_)))
+            }
+            Binding::Level { level } => !p.levels.iter().any(|l| l.id == *level),
+        };
+        if !p.global_params.iter().any(|g| g.bindings.iter().any(gone)) {
+            return;
+        }
+        let keep: Vec<Vec<bool>> =
+            p.global_params.iter().map(|g| g.bindings.iter().map(|b| !gone(b)).collect()).collect();
+        for (g, keep) in self.global_params_mut().iter_mut().zip(keep) {
+            let mut k = keep.into_iter();
+            g.bindings.retain(|_| k.next().unwrap_or(true));
+        }
+    }
+
     fn sync_phases(&mut self) {
         let p = &*self.project;
         let Some(last) = p.last_phase() else { return };
@@ -1006,10 +1287,58 @@ impl<'a> EditCtx<'a> {
         }
     }
 
+    /// The linked models (see [`crate::link`]).
+    pub fn links_mut(&mut self) -> &mut Vec<crate::link::ModelLink> {
+        self.touch_settings();
+        &mut self.project.links
+    }
+
+    /// The clash tests (see [`crate::clash`]).
+    pub fn clash_tests_mut(&mut self) -> &mut Vec<crate::clash::ClashTest> {
+        self.touch_settings();
+        &mut self.project.clash_tests
+    }
+
+    /// The project parameters (see [`crate::parameter`]).
+    pub fn parameters_mut(&mut self) -> &mut Vec<crate::parameter::ProjectParameter> {
+        self.touch_settings();
+        &mut self.project.parameters
+    }
+
     /// Design option sets (see [`crate::design_option`]).
     pub fn option_sets_mut(&mut self) -> &mut Vec<crate::OptionSet> {
         self.touch_settings();
         &mut self.project.option_sets
+    }
+
+    /// The project's zones (see [`crate::zone`]).
+    pub fn zones_mut(&mut self) -> &mut Vec<crate::zone::Zone> {
+        self.touch_settings();
+        &mut self.project.zones
+    }
+
+    /// The project's revisions (see [`crate::revision`]).
+    pub fn revisions_mut(&mut self) -> &mut Vec<crate::revision::Revision> {
+        self.touch_settings();
+        &mut self.project.revisions
+    }
+
+    /// How the project's revisions are numbered.
+    pub fn revision_numbering_mut(&mut self) -> &mut crate::revision::RevisionNumbering {
+        self.touch_settings();
+        &mut self.project.revision_numbering
+    }
+
+    /// The project's global parameters.
+    pub fn global_params_mut(&mut self) -> &mut Vec<crate::global_param::GlobalParam> {
+        self.touch_settings();
+        &mut self.project.global_params
+    }
+
+    /// The project's area schemes.
+    pub fn area_schemes_mut(&mut self) -> &mut Vec<crate::area::AreaScheme> {
+        self.touch_settings();
+        &mut self.project.area_schemes
     }
 
     /// Keep design options consistent: model elements added by this edit
@@ -1185,6 +1514,7 @@ impl<'a> EditCtx<'a> {
         self.sync_attachments();
         self.sync_wall_splines();
         self.sync_wall_profiles();
+        self.sync_component_hosts();
         // Locked dimensions move what they lock before the dimensions follow.
         self.hold_locked_dimensions();
         self.sync_dimensions();
@@ -1194,9 +1524,11 @@ impl<'a> EditCtx<'a> {
         self.sync_member_phases();
         self.sync_sketches();
         self.sync_callouts();
+        self.sync_interior_views();
         self.sync_sun_ground();
         self.sync_tag_types();
         self.sync_views();
+        self.sync_global_bindings();
         let p = &*self.project;
         self.tx.elements.retain(|id, c| {
             c.1 = p.elements.get(id).cloned();
@@ -1398,6 +1730,11 @@ impl Document {
             self.last_merge_key = None;
             self.revision += 1;
         }
+    }
+
+    /// Forget what could be redone.
+    pub fn clear_redo(&mut self) {
+        self.redo.clear();
     }
 
     /// Apply a change that is saved but not undoable, and that no derived
@@ -1707,7 +2044,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         })
     }
@@ -1817,7 +2156,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         });
         doc.edit("delete", |e| e.remove_element(wall));
@@ -1856,7 +2197,9 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 });
             }
             let selfie = ElementId(e.alloc_id());
@@ -1879,7 +2222,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             e.remove_element(selfie);
             (a, b)
@@ -1913,7 +2258,9 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 })
             })
         };

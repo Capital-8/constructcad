@@ -5,14 +5,14 @@
 use crate::drawing::Anchor;
 use crate::notes::{self, SymbolPens};
 use crate::tag::{self, Align, TagCtx, TagSpot};
-use crate::{Drawing2D, LineStyle, Pen, format};
+use crate::{Drawing2D, LineStyle, Pen, format, text_fonts};
 use cc_core::dim_style::DimensionStyle;
 use cc_core::grid::{BubbleEnds, GridStyle};
+use cc_core::grid_head::GridHead;
 use cc_core::tag::{TagPlacement, TagSymbol, TagTarget};
 use cc_core::{Dimension, DimensionKind, ElementKind, LevelId, Project, TypeData, ViewId};
 use cc_geom::ModelGeometry;
 use glam::DVec2;
-use std::collections::BTreeMap;
 
 /// Model meters per paper millimeter at `scale`.
 fn mm(scale: u32) -> f64 {
@@ -24,11 +24,68 @@ pub const HIGHLIGHT_ONLY: [u8; 4] = [255, 255, 255, 0];
 /// Nearly invisible fill that makes text tags clickable.
 const PICK_AREA: [u8; 4] = [255, 255, 255, 1];
 
+/// Soft colors areas are filled with, picked by name (areas of one name
+/// share their color, so a plan reads by use).
+const AREA_COLORS: [[u8; 3]; 10] = [
+    [129, 199, 132],
+    [100, 181, 246],
+    [255, 183, 77],
+    [186, 104, 200],
+    [77, 208, 225],
+    [240, 98, 146],
+    [174, 213, 129],
+    [121, 134, 203],
+    [255, 213, 79],
+    [161, 136, 127],
+];
+
+/// The fill color of areas named `name`.
+pub fn area_color(name: &str) -> [u8; 3] {
+    let hash = name.trim().to_lowercase().bytes().fold(5381u64, |h, b| h.wrapping_mul(33) ^ u64::from(b));
+    AREA_COLORS[(hash % AREA_COLORS.len() as u64) as usize]
+}
+
+/// An area of an area plan: its boundary filled in the color of its name,
+/// and its name and area at its point (crossed out when its lines do not
+/// enclose it).
+fn area_tag(
+    d: &mut Drawing2D,
+    geom: &ModelGeometry,
+    id: cc_core::ElementId,
+    a: &cc_core::area::Area,
+    scale: u32,
+    label: &dyn Fn(&str) -> String,
+) {
+    let boundary = geom.areas.get(&id);
+    if let Some(b) = boundary {
+        let [r, g, bl] = area_color(&a.name);
+        d.fill(b.clone(), [r, g, bl, 110], Some(id));
+    }
+    let size = 2.5;
+    let line = size * 1.4 * mm(scale);
+    let value = match boundary {
+        Some(b) => format::area(cc_geom::polygon::area(b)),
+        None => label("area-not-enclosed"),
+    };
+    let name = if a.number.trim().is_empty() { a.name.clone() } else { format!("{} {}", a.number, a.name) };
+    d.tag_text(a.position + DVec2::new(0.0, line * 0.5), name, size, Anchor::Center, 0.0, Some(id));
+    d.tag_text(a.position - DVec2::new(0.0, line * 0.5), value, size * 0.85, Anchor::Center, 0.0, Some(id));
+    // A clickable spot over the texts.
+    let half = DVec2::new(line * 3.0, line);
+    let spot = vec![
+        a.position - half,
+        a.position + DVec2::new(half.x, -half.y),
+        a.position + half,
+        a.position + DVec2::new(-half.x, half.y),
+    ];
+    d.fill(spot, PICK_AREA, Some(id));
+}
+
 /// Tags a view moved by hand: offsets in plan by the element they tag.
 #[cfg(test)]
 pub type TagOffsets = std::collections::BTreeMap<cc_core::ElementId, DVec2>;
 
-/// Tags of rooms and openings, and grids, for a floor or ceiling plan of
+/// Tags of rooms and openings, room separation lines, property lines and grids, for a floor or ceiling plan of
 /// `level`; `label` translates the keys some tag fields give.
 #[allow(clippy::too_many_arguments)]
 pub fn plan_annotations(
@@ -42,8 +99,20 @@ pub fn plan_annotations(
     label: &dyn Fn(&str) -> String,
 ) {
     let ctx = TagCtx { project, geom, scale: view.scale, placements: &view.tags, types: &view.tag_types, label };
+    let north = cc_core::property_line::true_north(project);
+    // An area plan shows the areas and boundary lines of its scheme (other plans show none).
+    let scheme = view.kind.area_scheme().filter(|_| !ceiling);
+    if scheme.is_some() {
+        crate::area_legend::draw(d, project, geom, view);
+    }
     for e in project.elements.values() {
         match &e.kind {
+            ElementKind::AreaBoundary(l) if e.level == level && Some(l.scheme) == scheme => {
+                d.line(l.start, l.end, LineStyle::Projection, Some(e.id));
+            }
+            ElementKind::Area(a) if e.level == level && Some(a.scheme) == scheme => {
+                area_tag(d, geom, e.id, a, view.scale, label);
+            }
             ElementKind::Room(room) if e.level == level && !structural => {
                 let boundary = geom.rooms.get(&e.id);
                 if let Some(boundary) = boundary {
@@ -60,15 +129,27 @@ pub fn plan_annotations(
                     tag::draw(d, &ctx, &tag, spot, boundary.is_none());
                 }
             }
+            // A room separation line has no body: plans of its level draw the line itself.
+            ElementKind::RoomSeparator(l) if e.level == level && !structural => {
+                d.line(l.start, l.end, LineStyle::Thin, Some(e.id));
+            }
+            // Property lines in the floor plans of their level, with their bearings and distances.
+            ElementKind::PropertyLine(l) if e.level == level && !ceiling && !structural => {
+                crate::property_line::draw(d, l, e.id, view.scale, north);
+            }
             ElementKind::Grid(grid) => {
                 let placement = view.tags.get(&e.id).copied().unwrap_or_default();
-                grid_line(d, project, e, grid, (grid.start, grid.end), (view.scale, placement));
+                let head = GridHead::default();
+                grid_line(d, project, e, grid, (grid.start, grid.end), (view.scale, placement, head));
             }
             _ => {}
         }
     }
     if !ceiling && !structural {
         opening_tags(d, &ctx, level);
+    }
+    if matches!(view.kind, cc_core::ViewKind::FloorPlan { .. }) && !view.kind.is_roof_plan() {
+        crate::view_tags::plan_walls(d, &ctx, view, level, geom);
     }
 }
 
@@ -79,7 +160,8 @@ fn cm(meters: f64) -> String {
 }
 
 /// A steel or cold-formed profile's name (`IPE 200`), else the section's size in
-/// centimeters (inches in imperial units): `15×40`, `Ø30`.
+/// centimeters (inches in imperial units): `15×40`, `Ø30`, or an annular
+/// sector's inner and outer radii and turn: `R200/220 30°`.
 pub fn section_label(project: &Project, data: &TypeData) -> Option<String> {
     use cc_core::ColumnSection as C;
     use cc_core::structural_profile::{ProfileMaterial as M, ProfileShape};
@@ -94,6 +176,14 @@ pub fn section_label(project: &Project, data: &TypeData) -> Option<String> {
         && let ProfileShape::Round { d } | ProfileShape::RoundTube { d, .. } = def.shape
     {
         return Some(format!("Ø{}", cm(d)));
+    }
+    // An annular sector: its radii and turn (its box would read as a rectangle).
+    if let Some(def) = project.type_profile_def(data)
+        && let ProfileShape::AnnularSector { r_in, r_out, sweep } = def.shape
+    {
+        let decimals = usize::from((sweep - sweep.round()).abs() > 1e-6);
+        let radii = if r_in > 0.0 { format!("{}/{}", cm(r_in), cm(r_out)) } else { cm(r_out) };
+        return Some(format!("R{radii} {}°", format::number(sweep, decimals)));
     }
     Some(match data {
         TypeData::Beam { width, height, .. } => format!("{}×{}", cm(*width), cm(*height)),
@@ -133,13 +223,19 @@ pub fn structure_tags(
         .collect();
     let ctx =
         TagCtx { project, geom, scale, placements: &placements, types: &Default::default(), label: &|k| k.to_string() };
-    structure_tags_in(d, &ctx, level);
+    structure_tags_in(d, &ctx, level, project.level_elevation(level) + 1.2, false);
 }
 
-/// [`structure_tags`] with a view's tag adjustments and types.
-pub fn structure_tags_in(d: &mut Drawing2D, ctx: &TagCtx, level: LevelId) {
+/// [`structure_tags`] with a view's tag adjustments and types, in the plan
+/// of `level` cut at `cut_z`: the columns of other levels the plan sees
+/// (see [`crate::plan::column_in_plan`]) are tagged too.
+pub fn structure_tags_in(d: &mut Drawing2D, ctx: &TagCtx, level: LevelId, cut_z: f64, structural: bool) {
     let (project, geom, mm) = (ctx.project, ctx.geom, ctx.mm());
-    for e in project.elements.values().filter(|e| e.level == level) {
+    let shown = |e: &&cc_core::Element| match e.kind {
+        ElementKind::Column(_) => crate::plan::column_in_plan(project, e, level, cut_z, structural),
+        _ => e.level == level,
+    };
+    for e in project.elements.values().filter(shown) {
         let Some(target) = TagTarget::of(e, project) else { continue };
         let spot = match &e.kind {
             ElementKind::Beam(_) => {
@@ -183,26 +279,30 @@ pub fn structure_tags_in(d: &mut Drawing2D, ctx: &TagCtx, level: LevelId) {
 /// ends that get a bubble (the grid's own, else its style's).
 pub fn grid_style(project: &Project, e: &cc_core::Element, grid: &cc_core::Grid) -> (f64, GridStyle, BubbleEnds) {
     let (bubble, style) = match project.element_type(e.type_id).map(|t| &t.data) {
-        Some(TypeData::Grid { bubble, style }) => (*bubble, *style),
+        Some(TypeData::Grid { bubble, style }) => (*bubble, style.clone()),
         _ => (8.0, GridStyle::default()),
     };
-    (bubble, style, grid.ends.unwrap_or(style.ends))
+    let ends = grid.ends.unwrap_or(style.ends);
+    (bubble, style, ends)
 }
 
 /// The line of the grid `e` from `start` to `end` (in the view's drawing
 /// coordinates) at 1:`scale`, with a bubble at the ends its style says,
 /// each moved as the view's `placement` says (with an elbow leader back to
-/// the line's end) or, when the placement hides them, none.
+/// the line's end) or, when the placement hides them, none. An elevation's
+/// or a section's `head` says which ends get one there and where their
+/// elbows kink.
 fn grid_line(
     d: &mut Drawing2D,
     project: &Project,
     e: &cc_core::Element,
     grid: &cc_core::Grid,
     (start, end): (DVec2, DVec2),
-    (scale, placement): (u32, TagPlacement),
+    (scale, placement, head): (u32, TagPlacement, GridHead),
 ) {
     let id = Some(e.id);
     let (bubble, style, ends) = grid_style(project, e, grid);
+    let ends = head.heads.unwrap_or(ends);
     let dir = (end - start).normalize_or_zero();
     let r = bubble * mm(scale) / 2.0;
     let styled = style.pen.is_some() || style.color.is_some();
@@ -214,21 +314,37 @@ fn grid_line(
         layer: None,
     });
     let pen = styled.then_some(Pen { color: style.color, weight: style.pen, ..Pen::default() });
-    d.line_pen(start, end, LineStyle::Center, line_pen, id);
+    let finite = |o: DVec2| Some(o).filter(|o| o.is_finite()).unwrap_or(DVec2::ZERO);
+    // Where a bubble's elbow with a kink set leaves the line, and the kink.
+    let kink = |shown: bool, tip: DVec2, out: DVec2, offset: DVec2, at: Option<f64>| {
+        let at = at.filter(|a| shown && !placement.hidden && a.is_finite() && offset != DVec2::ZERO)?;
+        let along = offset.dot(out);
+        let aside = (offset - out * along).length();
+        // (Never back past the middle of the line.)
+        let at = at.min((start.distance(end) / 2.0 + along - aside).max(0.0));
+        Some((tip + out * (along - at - aside), tip + offset - out * at))
+    };
+    let (start_offset, end_offset) = (finite(placement.start_offset), finite(placement.offset));
+    let start_kink = kink(ends.at_start(), start, -dir, start_offset, head.bottom_elbow_at);
+    let end_kink = kink(ends.at_end(), end, dir, end_offset, head.top_elbow_at);
+    let line = (start_kink.map_or(start, |k| k.0), end_kink.map_or(end, |k| k.0));
+    d.line_pen(line.0, line.1, LineStyle::Center, line_pen, id);
     if placement.hidden {
         return;
     }
     let bubbles = [
-        (true, ends.at_start(), start, -dir, placement.start_offset),
-        (false, ends.at_end(), end, dir, placement.offset),
+        (true, ends.at_start(), start, -dir, start_offset, start_kink),
+        (false, ends.at_end(), end, dir, end_offset, end_kink),
     ];
-    for (at_start, shown, tip, out, offset) in bubbles {
+    for (at_start, shown, tip, out, offset, kink) in bubbles {
         if !shown {
             continue;
         }
-        let offset = Some(offset).filter(|o| o.is_finite()).unwrap_or(DVec2::ZERO);
         let center = tip + out * r + offset;
-        if offset != DVec2::ZERO {
+        if let Some((from, kink)) = kink {
+            // Slanted from the line to the kink, then along to the bubble.
+            d.polyline_pen(&[from, kink, center - out * r], false, LineStyle::Annotation, pen, id);
+        } else if offset != DVec2::ZERO {
             // An elbow: along the line, across to the bubble, along again.
             let near = center - out * r;
             let run = (near - tip).dot(out).max(0.0) / 3.0;
@@ -252,7 +368,8 @@ fn grid_line(
         d.fill(circle, PICK_AREA, id);
         if !matches!(style.symbol, TagSymbol::Component(_)) {
             let size = style.text_height(bubble);
-            d.colored_text(center, grid.name.as_str(), size, (Anchor::Center, 0.0), id, style.color);
+            let look = (style.color, &style.font);
+            d.styled_text(center, grid.name.as_str(), size, (Anchor::Center, 0.0), id, look);
         }
         d.bubbles.push(crate::BubbleHandle { element: e.id, start: at_start, center, radius: r, offset });
     }
@@ -269,15 +386,10 @@ const GRID_LEAN: f64 = 0.01;
 /// and between its cut and its depth. They belong to their grid, so the
 /// view's graphics hide them with the category or one by one. The grid's
 /// style draws them, the line's bottom being its start; the view's
-/// `placements` move or hide their bubbles as in plans.
-pub fn projected_grids(
-    d: &mut Drawing2D,
-    project: &Project,
-    frame: &crate::projected::Frame,
-    scale: u32,
-    placements: &BTreeMap<cc_core::ElementId, TagPlacement>,
-) {
-    let mm = mm(scale);
+/// placements (`View::tags`) move or hide their bubbles as in plans, and its
+/// `View::grid_heads` say how far each line runs and which ends get one.
+pub fn projected_grids(d: &mut Drawing2D, project: &Project, frame: &crate::projected::Frame, view: &cc_core::View) {
+    let mm = mm(view.scale);
     let levels = project.levels.iter().map(|l| frame.project(glam::DVec3::new(0.0, 0.0, l.elevation)).y);
     let (lo, hi) = match d.bounds() {
         Some((lo, hi)) => (lo.y, hi.y),
@@ -304,8 +416,12 @@ pub fn projected_grids(
         if frame.near.is_some_and(|n| far < n - 1e-6) || frame.far.is_some_and(|f| near > f + 1e-6) {
             continue;
         }
-        let placement = placements.get(&e.id).copied().unwrap_or_default();
-        grid_line(d, project, e, grid, (DVec2::new(x, bottom), DVec2::new(x, top)), (scale, placement));
+        let placement = view.tags.get(&e.id).copied().unwrap_or_default();
+        let head = view.grid_heads.get(&e.id).copied().unwrap_or_default();
+        let (low, high) = (head.bottom.unwrap_or(bottom), head.top.unwrap_or(top));
+        // (A model grown past an end set by hand would turn the line over.)
+        let (low, high) = if high - low > 1e-6 { (low, high) } else { (bottom, top) };
+        grid_line(d, project, e, grid, (DVec2::new(x, low), DVec2::new(x, high)), (view.scale, placement, head));
     }
 }
 
@@ -356,6 +472,30 @@ pub fn dimensions(d: &mut Drawing2D, project: &Project, view: ViewId, scale: u32
     }
 }
 
+/// Dimensions that show only their text have no line to click: their text's
+/// box picks them, where the view still shows it.
+pub fn text_only_picks(d: &mut Drawing2D, project: &Project, view: ViewId, scale: u32) {
+    let shown: std::collections::BTreeSet<_> = d
+        .prims
+        .iter()
+        .filter_map(|p| match p {
+            crate::Prim::Text { element: Some(id), .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    for id in shown {
+        let Some(e) = project.element(id) else { continue };
+        let ElementKind::Dimension(dim) = &e.kind else { continue };
+        if !dim.text_only || dim.view != view {
+            continue;
+        }
+        let (text_size, style) = dimension_type(project, e.type_id);
+        if let Some(layout) = dimension_layout(dim, scale, &style) {
+            d.pick_areas.push((text_box(&layout, &style.font, text_size, scale), id));
+        }
+    }
+}
+
 /// The pen of a style's lines, if it sets any.
 fn line_pen(style: &DimensionStyle) -> Option<Pen> {
     (style.line_weight.is_some() || style.color.is_some()).then_some(Pen {
@@ -366,7 +506,7 @@ fn line_pen(style: &DimensionStyle) -> Option<Pen> {
 }
 
 /// Draw a laid-out dimension: lines, marks, the box behind an opaque
-/// text, and the text.
+/// text, and the text (in the style's `text_color`).
 pub fn draw_dimension(
     d: &mut Drawing2D,
     layout: &DimensionLayout,
@@ -381,9 +521,10 @@ pub fn draw_dimension(
     }
     draw_marks(d, layout, style, scale, id);
     if style.opaque_text {
-        d.fill(text_box(layout, text_size, scale), OPAQUE, id);
+        d.fill(text_box(layout, &style.font, text_size, scale), OPAQUE, id);
     }
-    d.tag_text(layout.text_pos, layout.text.clone(), text_size, Anchor::CenterBottom, layout.text_angle, id);
+    let at = (Anchor::CenterBottom, layout.text_angle);
+    d.styled_text(layout.text_pos, layout.text.clone(), text_size, at, id, (style.text_color, &style.font));
 }
 
 /// White behind an opaque dimension text.
@@ -416,9 +557,9 @@ pub fn draw_marks(
 }
 
 /// The box an opaque text hides, a little larger than the text.
-fn text_box(layout: &DimensionLayout, size: f64, scale: u32) -> Vec<DVec2> {
+fn text_box(layout: &DimensionLayout, font: &cc_core::TextFont, size: f64, scale: u32) -> Vec<DVec2> {
     let mm = mm(scale);
-    let (half, height, pad) = (layout.text.chars().count() as f64 * 0.6 * size * mm / 2.0, size * mm, 0.4 * mm);
+    let (half, height, pad) = (text_fonts::width(&layout.text, size, font) * mm / 2.0, size * mm, 0.4 * mm);
     let (along, up) = (DVec2::from_angle(layout.text_angle), DVec2::from_angle(layout.text_angle).perp());
     let c = layout.text_pos;
     let (w, lo, hi) = (along * (half + pad), up * -pad, up * (height + pad));
@@ -504,7 +645,7 @@ pub fn dimension_layout(dim: &Dimension, scale: u32, style: &DimensionStyle) -> 
             // The running total reads along the witness line, past the dimension line.
             let text = format::meters(measured.abs());
             let (angle, up) = upright(out_b);
-            let width = style.label(&text).chars().count() as f64 * 0.6 * 2.5 * mm;
+            let width = text_fonts::width(&style.label(&text), 2.5, &style.font) * mm;
             let pos = pb + out_b * (extension + 0.5 * mm + width / 2.0) - up * 1.25 * mm;
             (text, pos, angle)
         }
@@ -564,6 +705,10 @@ pub fn dimension_layout(dim: &Dimension, scale: u32, style: &DimensionStyle) -> 
             (format!("{prefix} {}", format::meters(dim.value())), mid + up * text_offset, angle)
         }
     };
+    if dim.text_only {
+        lines.clear();
+        marks.clear();
+    }
     Some(DimensionLayout { lines, marks, text: style.label(&text), text_pos, text_angle })
 }
 
@@ -592,6 +737,7 @@ mod tests {
             kind,
             refs: Default::default(),
             locked: None,
+            text_only: false,
         }
     }
 
@@ -751,6 +897,7 @@ mod tests {
                 height: 3.0,
                 top: WallTop::Unconnected,
                 structural: true,
+                base_support: Default::default(),
             };
             e.add_element(Element {
                 id,
@@ -764,7 +911,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         });
         assert!(doc.project.type_section(&doc.project.types[&type_id].data).is_none());
@@ -849,5 +998,26 @@ mod section_label_tests {
             profile_mirror: false,
         };
         assert_eq!(section_label(&p, &column).as_deref(), Some("Ø30"));
+    }
+
+    /// Issue #718: the box of a sector column read as a rectangular section.
+    #[test]
+    fn an_annular_sector_column_is_tagged_with_its_radii_and_turn() {
+        let (mut p, id) = with_profile(ProfileMaterial::Concrete);
+        let column = TypeData::Column {
+            section: ColumnSection::Rectangular { width: 0.851, depth: 0.333 },
+            material: "m".into(),
+            profile: Some(id),
+            profile_rotation_deg: 0.0,
+            profile_mirror: false,
+        };
+        let mut label = |r_in, r_out, sweep| {
+            p.profiles.get_mut(&id).unwrap().shape = ProfileShape::AnnularSector { r_in, r_out, sweep };
+            section_label(&p, &column).unwrap()
+        };
+        assert_eq!(label(2.0, 2.2, 30.0), "R200/220 30°");
+        assert_eq!(label(2.0, 2.2, 22.5).replace(',', "."), "R200/220 22.5°");
+        // A circular sector has no inner radius.
+        assert_eq!(label(0.0, 0.5, 90.0), "R50 90°");
     }
 }

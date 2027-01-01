@@ -19,16 +19,69 @@ pub struct Xf {
     pub origin: DVec2,
     /// Screen points per drawing unit.
     pub scale: f64,
+    /// How the drawing is turned on screen, a unit vector (cos, sin):
+    /// `DVec2::X` upright (a turned view, see [`cc_views::view_turn`]).
+    pub turn: DVec2,
 }
 
 impl Xf {
     pub fn to_screen(self, p: DVec2) -> Pos2 {
-        let d = (p - self.origin) * self.scale;
+        let d = self.turn.rotate(p - self.origin) * self.scale;
         Pos2::new(self.screen.x + d.x as f32, self.screen.y - d.y as f32)
     }
 
     pub fn to_world(self, s: Pos2) -> DVec2 {
-        self.origin + DVec2::new((s.x - self.screen.x) as f64, (self.screen.y - s.y) as f64) / self.scale
+        self.origin + self.unturn(DVec2::new((s.x - self.screen.x) as f64, (self.screen.y - s.y) as f64)) / self.scale
+    }
+
+    /// A screen direction (y up) as a drawing direction.
+    pub fn unturn(self, v: DVec2) -> DVec2 {
+        DVec2::new(self.turn.x, -self.turn.y).rotate(v)
+    }
+
+    /// The turn as an angle, radians counter-clockwise (texts add it).
+    pub fn angle(self) -> f64 {
+        self.turn.y.atan2(self.turn.x)
+    }
+
+    /// Whether the drawing shows upright.
+    pub fn upright(self) -> bool {
+        self.turn == DVec2::X
+    }
+}
+
+/// Where plan points show on screen, for the previews tools draw: a 2D
+/// view's [`Xf`], or a horizontal plane of a 3D view
+/// (`crate::modify3d::PlaneXf`), where points behind the eye show nowhere.
+pub trait PlanScreen {
+    /// The screen position of plan point `p`, `None` where it does not show.
+    fn screen(&self, p: DVec2) -> Option<Pos2>;
+    /// Screen points per meter (in a 3D view, near the pointer).
+    fn ppm(&self) -> f64;
+    /// The segment from `a` to `b` on screen: the part of it that shows.
+    fn line(&self, a: DVec2, b: DVec2) -> Option<(Pos2, Pos2)> {
+        Some((self.screen(a)?, self.screen(b)?))
+    }
+}
+
+impl PlanScreen for Xf {
+    fn screen(&self, p: DVec2) -> Option<Pos2> {
+        Some(self.to_screen(p))
+    }
+    fn ppm(&self) -> f64 {
+        self.scale
+    }
+}
+
+impl<T: PlanScreen + ?Sized> PlanScreen for &T {
+    fn screen(&self, p: DVec2) -> Option<Pos2> {
+        (**self).screen(p)
+    }
+    fn ppm(&self) -> f64 {
+        (**self).ppm()
+    }
+    fn line(&self, a: DVec2, b: DVec2) -> Option<(Pos2, Pos2)> {
+        (**self).line(a, b)
     }
 }
 
@@ -275,16 +328,77 @@ fn clip_segment(a: Pos2, b: Pos2, rect: egui::Rect) -> Option<(Pos2, Pos2, f32)>
     Some((a + d * t0, a + d * t1, d.length() * t0))
 }
 
-/// A dashed line inside `clip`, its dashes continuing the pattern from `a`,
-/// with its vertex count (none when the budget has no room for it).
-fn dashed(a: Pos2, b: Pos2, stroke: Stroke, on: &[f32], off: &[f32], clip: egui::Rect) -> Option<(Vec<Shape>, usize)> {
+/// A dashed line inside `clip`, its dashes continuing the pattern from
+/// `along` before `a` (how far along its run of lines `a` is, see
+/// [`DashRun`]), with its vertex count (none when out of `clip`).
+fn dashed(
+    (a, b, along): (Pos2, Pos2, f32),
+    stroke: Stroke,
+    on: &[f32],
+    off: &[f32],
+    clip: egui::Rect,
+) -> Option<(Vec<Shape>, usize)> {
     let (pa, pb, start) = clip_segment(a, b, clip)?;
-    let period: f32 = on.iter().chain(off).sum();
-    if !(period > 0.0 && period.is_finite()) {
+    let period: f32 = on.iter().zip(off).map(|(on, off)| on + off).sum();
+    let length = pa.distance(pb);
+    // (A period too short to see is a solid line.)
+    if !(period > 0.1 && period.is_finite() && length.is_finite()) {
         return Some((vec![Shape::line_segment([pa, pb], stroke)], LINE_VERTICES));
     }
-    let count = ((pa.distance(pb) / period).ceil() as usize + 1).saturating_mul(on.len()).saturating_mul(LINE_VERTICES);
-    Some((Shape::dashed_line_with_offset(&[pa, pb], stroke, on, off, start % period), count))
+    let dir = (pb - pa) / length.max(f32::MIN_POSITIVE);
+    let mut shapes = Vec::new();
+    let mut at = -((start + along) % period);
+    while at < length {
+        for (on, off) in on.iter().zip(off) {
+            let (from, to) = (at.max(0.0), (at + on).min(length));
+            if to > from {
+                shapes.push(Shape::line_segment([pa + dir * from, pa + dir * to], stroke));
+            }
+            at += on + off;
+        }
+    }
+    let count = shapes.len().saturating_mul(LINE_VERTICES);
+    Some((shapes, count))
+}
+
+/// How far along a run of lines that continue one another (each starting
+/// where the one before ended, in the same style and pen: the chords of an
+/// arc) each line starts, so the dashes run on along the whole curve
+/// instead of starting again at every chord, as exports draw them.
+#[derive(Default)]
+pub(crate) struct DashRun {
+    end: Option<(DVec2, cc_views::LineStyle, Option<cc_views::Pen>)>,
+    /// Length of the run so far, model units.
+    along: f64,
+}
+
+impl DashRun {
+    /// Most lines [`Self::before`] goes back over.
+    const BACK: usize = 256;
+
+    /// The run as it stands before primitive `i` of `d`.
+    pub(crate) fn before(d: &Drawing2D, i: usize) -> Self {
+        let mut run = Self::default();
+        for prim in d.prims.get(i.saturating_sub(Self::BACK)..i).into_iter().flatten() {
+            run.next(prim);
+        }
+        run
+    }
+
+    /// How far along its run `prim` starts, model units (0 for what is not a line).
+    pub(crate) fn next(&mut self, prim: &Prim) -> f64 {
+        let Prim::Line { a, b, style, pen, .. } = prim else {
+            self.end = None;
+            return 0.0;
+        };
+        if self.end != Some((*a, *style, *pen)) {
+            self.along = 0.0;
+        }
+        let start = self.along;
+        self.end = Some((*b, *style, *pen));
+        self.along += a.distance(*b);
+        start
+    }
 }
 
 pub fn paint_drawing(painter: &Painter, d: &Drawing2D, xf: &Xf, opts: &PaintOptions) {
@@ -292,16 +406,20 @@ pub fn paint_drawing(painter: &Painter, d: &Drawing2D, xf: &Xf, opts: &PaintOpti
     let ctx = painter.ctx();
     let mut budget = Budget::start(ctx);
     let mut out = Vec::new();
-    let mut paint =
-        |prim: &Prim| match prim_shapes(ctx, d, prim, xf, opts, clip, &mut Gate::Budget(&mut budget), &mut out) {
+    let mut run = DashRun::default();
+    let mut paint = |prim: &Prim| {
+        let along = run.next(prim);
+        match prim_shapes(ctx, d, (prim, along), xf, opts, clip, &mut Gate::Budget(&mut budget), &mut out) {
             Drawn::Nothing => {}
             Drawn::Shapes => painter.extend(out.drain(..)),
             Drawn::Text { at, px } => {
-                if let Prim::Text { text, anchor, angle, color, .. } = prim {
-                    paint_text(painter, at, text, px, (*anchor, *angle as f32), *color);
+                if let Prim::Text { text, anchor, angle, color, font, .. } = prim {
+                    let place = (*anchor, (*angle + xf.angle()) as f32);
+                    paint_text(painter, at, text, px, place, (*color, font.as_deref()));
                 }
             }
-        };
+        }
+    };
     match opts.only {
         // Only the primitives of a few elements: found through the drawing's index.
         Some(only) => d.prims_of(only).into_iter().filter_map(|i| d.prims.get(i)).for_each(&mut paint),
@@ -311,13 +429,14 @@ pub fn paint_drawing(painter: &Painter, d: &Drawing2D, xf: &Xf, opts: &PaintOpti
 }
 
 /// The shapes of one primitive of `d` on screen (into `out`), unless it lies
-/// outside `clip`, is left out by `opts` or `gate` refuses it. Texts are left
-/// to the caller.
+/// outside `clip`, is left out by `opts` or `gate` refuses it. A line comes
+/// with how far along its run it starts ([`DashRun`]). Texts are left to the
+/// caller.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prim_shapes(
     ctx: &egui::Context,
     d: &Drawing2D,
-    prim: &Prim,
+    (prim, along): (&Prim, f64),
     xf: &Xf,
     opts: &PaintOptions,
     clip: egui::Rect,
@@ -390,7 +509,9 @@ pub(crate) fn prim_shapes(
                 }
                 out.push(Shape::line_segment([pa, pb], stroke));
             } else {
-                let Some((shapes, n)) = dashed(pa, pb, stroke, &on, &off, clip) else { return Drawn::Nothing };
+                let Some((shapes, n)) = dashed((pa, pb, (along * xf.scale) as f32), stroke, &on, &off, clip) else {
+                    return Drawn::Nothing;
+                };
                 if !gate.take(n, background) {
                     return Drawn::Nothing;
                 }
@@ -423,7 +544,7 @@ pub(crate) fn prim_shapes(
             // Too small to read: a thin line where the text is, so it is
             // seen to be there (issue #318).
             if (GREEK_PX..MIN_TEXT_PX).contains(&px) {
-                let (a, b) = greek(text, px, at, *anchor, *angle as f32);
+                let (a, b) = greek(text, px, at, *anchor, (*angle + xf.angle()) as f32);
                 if !egui::Rect::from_two_pos(a, b).intersects(clip) {
                     return Drawn::Nothing;
                 }
@@ -543,29 +664,45 @@ fn image_shapes(
     }
 }
 
-/// Text anchored at `pos` and rotated by `angle` (radians, counter-clockwise on the drawing).
-/// Paint `text` at `pos`, `px` points high, in its own `color` (`None`: the ink).
+/// Paint `text` at `pos`, `px` points high, rotated by `angle` (radians,
+/// counter-clockwise on the drawing), in its own `color` (`None`: the ink)
+/// and `font` (`None`: the interface's).
 pub(crate) fn paint_text(
     painter: &Painter,
     pos: Pos2,
     text: &str,
     px: f32,
     (anchor, angle): (cc_views::Anchor, f32),
-    color: Option<[u8; 3]>,
+    (color, font): (Option<[u8; 3]>, Option<&cc_core::TextFont>),
 ) {
     let ink = color.map_or(Color32::from_gray(20), |[r, g, b]| Color32::from_rgb(r, g, b));
-    let galley = painter.layout_no_wrap(text.to_string(), egui::FontId::proportional(px), ink);
+    let id =
+        font.map_or_else(|| egui::FontId::proportional(px), |f| crate::drawing_fonts::font_id(painter.ctx(), f, px));
+    let galley = painter.layout_no_wrap(text.to_string(), id, ink);
+    let local = galley_offset(&galley, px, anchor);
+    // Screen Y points down, so drawing rotations are negated.
+    let rot = egui::emath::Rot2::from_angle(-angle);
+    let top_left = pos + rot * local;
+    painter.add(egui::epaint::TextShape::new(top_left, galley, ink).with_angle(-angle));
+}
+
+/// Where the top-left corner of `galley` (a text `px` points high) goes
+/// from the text's point, before turning: fonts leave different room over
+/// and under their letters, so every font, the interface's too, stands on
+/// its baseline where the exports put it ([`cc_views::text_fonts::baseline`],
+/// issue #693).
+fn galley_offset(galley: &egui::Galley, px: f32, anchor: cc_views::Anchor) -> egui::Vec2 {
     let size = galley.size();
-    let local = match anchor {
+    let mut local = match anchor {
         cc_views::Anchor::LeftBottom => egui::vec2(0.0, -size.y),
         cc_views::Anchor::CenterBottom => egui::vec2(-size.x / 2.0, -size.y),
         cc_views::Anchor::RightBottom => egui::vec2(-size.x, -size.y),
         cc_views::Anchor::Center => egui::vec2(-size.x / 2.0, -size.y / 2.0),
     };
-    // Screen Y points down, so drawing rotations are negated.
-    let rot = egui::emath::Rot2::from_angle(-angle);
-    let top_left = pos + rot * local;
-    painter.add(egui::epaint::TextShape::new(top_left, galley, ink).with_angle(-angle));
+    if let Some((row, glyph)) = galley.rows.first().and_then(|row| Some((row, row.glyphs.first()?))) {
+        local.y = -(cc_views::text_fonts::baseline(anchor) as f32) * px - row.pos.y - glyph.pos.y;
+    }
+    local
 }
 
 #[cfg(test)]
@@ -587,12 +724,56 @@ mod tests {
         let ctx = egui::Context::default();
         let none = BTreeSet::new();
         let opts = PaintOptions { highlight: &none, px_per_mm: 4.0, mono: None, only: None };
-        let xf = Xf { screen: Pos2::new(0.0, 800.0), origin: DVec2::ZERO, scale };
+        let xf = Xf { screen: Pos2::new(0.0, 800.0), origin: DVec2::ZERO, scale, turn: glam::DVec2::X };
         ctx.begin_pass(egui::RawInput::default());
         paint_drawing(&ctx.layer_painter(egui::LayerId::background()), d, &xf, &opts);
         let mut output = ctx.end_pass();
         output.textures_delta.clear();
         vertices(&ctx.tessellate(output.shapes, output.pixels_per_point))
+    }
+
+    /// Issue #693: text in the interface's font stands on the baseline the
+    /// exports give it (PDF, SVG and PNG), for every anchor, so a number
+    /// centered in a tag head or a view title over its line sits where the
+    /// sheet shows it.
+    #[test]
+    fn default_text_stands_where_the_exports_put_it() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        // The fonts set take effect from the next pass.
+        ctx.begin_pass(egui::RawInput::default());
+        ctx.end_pass().textures_delta.clear();
+        ctx.begin_pass(egui::RawInput::default());
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let px = 100.0;
+        let galley = painter.layout_no_wrap("2 HALL".into(), egui::FontId::proportional(px), Color32::BLACK);
+        let row = &galley.rows[0];
+        let below_top = row.pos.y + row.glyphs[0].pos.y;
+        for anchor in [
+            cc_views::Anchor::LeftBottom,
+            cc_views::Anchor::CenterBottom,
+            cc_views::Anchor::RightBottom,
+            cc_views::Anchor::Center,
+        ] {
+            // Screen y runs down: a baseline over the point is negative.
+            let baseline = galley_offset(&galley, px, anchor).y + below_top;
+            let export = -(cc_views::text_fonts::baseline(anchor) as f32) * px;
+            assert!((baseline - export).abs() < 0.1, "{anchor:?}: {baseline} on screen, {export} exported");
+        }
+        ctx.end_pass().textures_delta.clear();
+    }
+
+    /// A turned view: the drawing turns on screen and back again.
+    #[test]
+    fn a_turned_transform_turns_and_returns() {
+        let turn = DVec2::from_angle(-std::f64::consts::FRAC_PI_2);
+        let xf = Xf { screen: Pos2::new(100.0, 100.0), origin: DVec2::new(1.0, 1.0), scale: 10.0, turn };
+        // A point east of the center shows below it (the model turned a quarter clockwise).
+        let p = xf.to_screen(DVec2::new(2.0, 1.0));
+        assert!((p - Pos2::new(100.0, 110.0)).length() < 1e-4, "{p:?}");
+        let back = xf.to_world(Pos2::new(130.0, 80.0));
+        assert!(xf.to_screen(back).distance(Pos2::new(130.0, 80.0)) < 1e-3);
+        assert!((xf.angle() + std::f64::consts::FRAC_PI_2).abs() < 1e-12 && !xf.upright());
     }
 
     /// Issue #318: a text too small to read still shows, as a line where
@@ -604,12 +785,13 @@ mod tests {
         let mut d = Drawing2D::default();
         d.tag_text(DVec2::new(1.0, 1.0), "2.00", 2.5, cc_views::Anchor::CenterBottom, 0.0, None);
         let clip = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 800.0));
-        let xf = Xf { screen: Pos2::new(0.0, 800.0), origin: DVec2::ZERO, scale: 100.0 };
+        let xf = Xf { screen: Pos2::new(0.0, 800.0), origin: DVec2::ZERO, scale: 100.0, turn: glam::DVec2::X };
         let drawn = |px_per_mm: f64| {
             let opts = PaintOptions { highlight: &none, px_per_mm, mono: None, only: None };
             let mut budget = Budget::with_left(1000);
             let mut out = Vec::new();
-            let r = prim_shapes(&ctx, &d, &d.prims[0], &xf, &opts, clip, &mut Gate::Budget(&mut budget), &mut out);
+            let r =
+                prim_shapes(&ctx, &d, (&d.prims[0], 0.0), &xf, &opts, clip, &mut Gate::Budget(&mut budget), &mut out);
             (r, out)
         };
         assert!(matches!(drawn(4.0).0, Drawn::Text { .. }));
@@ -649,11 +831,41 @@ mod tests {
         let clip = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(100.0, 100.0));
         let stroke = Stroke::new(1.0, Color32::BLACK);
         // A line a million points long through a view 100 wide.
-        let (shapes, n) = dashed(Pos2::new(-5e5, 50.0), Pos2::new(5e5, 50.0), stroke, &[6.0], &[4.0], clip).unwrap();
+        let (shapes, n) =
+            dashed((Pos2::new(-5e5, 50.0), Pos2::new(5e5, 50.0), 0.0), stroke, &[6.0], &[4.0], clip).unwrap();
         assert!(shapes.len() <= 11 && n <= 12 * LINE_VERTICES, "{} {n}", shapes.len());
-        assert!(dashed(Pos2::new(-50.0, 500.0), Pos2::new(50.0, 500.0), stroke, &[6.0], &[4.0], clip).is_none());
+        assert!(dashed((Pos2::new(-50.0, 500.0), Pos2::new(50.0, 500.0), 0.0), stroke, &[6.0], &[4.0], clip).is_none());
         let (a, b, start) = clip_segment(Pos2::new(-10.0, 0.0), Pos2::new(110.0, 0.0), clip).unwrap();
         assert_eq!((a, b, start), (Pos2::new(0.0, 0.0), Pos2::new(100.0, 0.0), 10.0));
+    }
+
+    /// Issue #754: the dashes of an arc run on along its chords, shorter than
+    /// a dash, instead of starting again at each (which drew it solid).
+    #[test]
+    fn dashes_run_on_along_the_chords_of_an_arc() {
+        let mut d = Drawing2D::default();
+        d.arc(DVec2::ZERO, 100.0, 0.0, std::f64::consts::PI, cc_views::LineStyle::Hidden, None);
+        let clip = egui::Rect::from_min_max(Pos2::new(-500.0, -500.0), Pos2::new(500.0, 500.0));
+        let stroke = Stroke::new(1.0, Color32::BLACK);
+        let mut run = DashRun::default();
+        let (mut drawn, mut whole) = (0.0, 0.0);
+        for prim in &d.prims {
+            let along = run.next(prim) as f32;
+            let Prim::Line { a, b, .. } = prim else { panic!("a line") };
+            let at = |p: &DVec2| Pos2::new(p.x as f32, p.y as f32);
+            // Dashes longer than a chord (19.6): alone, each chord would be drawn whole.
+            let (shapes, _) = dashed((at(a), at(b), along), stroke, &[30.0], &[20.0], clip).unwrap();
+            for s in shapes {
+                let Shape::LineSegment { points: [p, q], .. } = s else { panic!("a segment") };
+                drawn += p.distance(q);
+            }
+            whole += a.distance(*b) as f32;
+        }
+        assert!((drawn / whole - 0.6).abs() < 0.05, "{drawn} of {whole}");
+        // A chunk of the cache that starts halfway takes up the run where it was.
+        let half = d.prims.len() / 2;
+        let along = DashRun::before(&d, half).next(&d.prims[half]);
+        assert!((along - f64::from(whole) / 2.0).abs() < 1e-2, "{along}");
     }
 
     /// Issue #160: egui feathered a sliver face along its miters, out of all

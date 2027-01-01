@@ -21,61 +21,88 @@ elements by id.
 | Module | Items | Summary |
 |---|---|---|
 | [`cc_engine`](#mod-cc_engine) | 5 | The ConstructCraft engine: every user-facing operation as a named command that runs on a `Session` without a GUI. |
-| [`cc_engine::commands`](#mod-cc_engine-commands) | 10 | The commands, by area. |
+| [`cc_engine::align`](#mod-cc_engine-align) | 6 | The line Align takes of an element: the side, the line or the center nearest to where it was clicked. |
+| [`cc_engine::bcf`](#mod-cc_engine-bcf) | 8 | BCF (BIM Collaboration Format) 2.1 files: issues about a model that coordination programs exchange, each a topic with a status, a description, comments and a viewpoint (a camera and the elements it is about, by IFC GlobalId). |
+| [`cc_engine::commands`](#mod-cc_engine-commands) | 12 | The commands, by area. |
 | [`cc_engine::commands::analytical`](#mod-cc_engine-commands-analytical) | 2 | The analytical model of the structure, for structural analysis programs. |
-| [`cc_engine::commands::annotate`](#mod-cc_engine-commands-annotate) | 9 | Dimensions: place (associated with what they measure) and drive by value. |
+| [`cc_engine::commands::annotate`](#mod-cc_engine-commands-annotate) | 12 | Dimensions: place (associated with what they measure) and drive by value. |
+| [`cc_engine::commands::areas`](#mod-cc_engine-commands-areas) | 8 | Area plans: area schemes, the area boundary lines and areas of a scheme, and area plans (floor plans that show a scheme's areas filled in color). |
+| [`cc_engine::commands::auto_dimension`](#mod-cc_engine-commands-auto_dimension) | 3 | Dimensions placed for what is selected (issue #706): the length of walls and detail lines, whole or in segments; and dimensions changed after they are placed: their line moved, or only their text shown. |
 | [`cc_engine::commands::bar_marks`](#mod-cc_engine-commands-bar_marks) | 13 | Bar marks, bending schedules, bar tags and the check of bar lengths (see `cc_core::bar_marks`, `cc_core::bar_tag`, `cc_geom::bar_marks` and `cc_views::bending`). |
 | [`cc_engine::commands::bracing`](#mod-cc_engine-commands-bracing) | 4 | Parametric bracing: `bracing_create` makes a host that keeps the braces of one bay of a frame in step with its pattern, storeys and brace type. |
 | [`cc_engine::commands::browser`](#mod-cc_engine-commands-browser) | 7 | Project browser organization (see `cc_core::browser`): named schemes that group the browser's views by view type, level, discipline or phase. |
+| [`cc_engine::commands::buried`](#mod-cc_engine-commands-buried) | 4 | Pipes laid at a cover depth under a terrain (issue #691): each is split where the ground breaks, and laid again when the ground, or the pipe's own line, changes. |
 | [`cc_engine::commands::cable_tray`](#mod-cc_engine-commands-cable_tray) | 5 | Cable trays: open rectangular runs carrying electrical circuits, joined like conduits (see `cc_core::mep`, `cc_geom::mep_net`). |
 | [`cc_engine::commands::cabling`](#mod-cc_engine-commands-cabling) | 3 | Structured cabling: racks, data outlets and the horizontal cables between them. |
 | [`cc_engine::commands::cad`](#mod-cc_engine-commands-cad) | 11 | Imported CAD drawings (DWG, DXF and SVG underlays, and pictures): importing a file into a 2D view and showing or hiding its layers. |
 | [`cc_engine::commands::cad_explode`](#mod-cc_engine-commands-cad_explode) | 3 | Exploding an imported drawing (`cad_explode`): its visible primitives become native, editable elements of its view in one undo step. |
 | [`cc_engine::commands::callout`](#mod-cc_engine-commands-callout) | 7 | Callouts and detail views (see `cc_core::callout`). |
+| [`cc_engine::commands::clash`](#mod-cc_engine-commands-clash) | 10 | Clash detection (see `cc_core::clash` and `cc_geom::clash`) and BCF files (`crate::bcf`): tests of one set of categories against another, their runs, the review of what they found, and issues exchanged with coordination programs. |
 | [`cc_engine::commands::component`](#mod-cc_engine-commands-component) | 18 | Editing a component's definition piece by piece: parameters, reference planes and lines, and dimensions between planes that parameters drive (see `cc_core::component_ref`). |
-| [`cc_engine::commands::component_connector`](#mod-cc_engine-commands-component_connector) | 5 | Connectors of a component: the points where pipes and conduits join it (a toilet's water inlet and sewer outlet, an outlet's electrical connection), each with the kind of system it takes, a position and a diameter as expressions, and the direction runs leave it. |
-| [`cc_engine::commands::component_piece`](#mod-cc_engine-commands-component_piece) | 9 | Pieces of a component drawn as sketches: an outline on the plan, front or side plane extruded along the plane's normal, revolved about an axis in it, swept along a path or blended into a second outline; solid or void. |
-| [`cc_engine::commands::component_script`](#mod-cc_engine-commands-component_script) | 5 | Scripted components: writing a script piece (its declarations become the component's parameters and hotspots), reading and setting parameter values of a type or of placed elements, and moving hotspots. |
+| [`cc_engine::commands::component_connector`](#mod-cc_engine-commands-component_connector) | 6 | Connectors of a component: the points where pipes and conduits join it (a toilet's water inlet and sewer outlet, an outlet's electrical connection), each with the kind of system it takes, a position and a diameter as expressions, and the direction runs leave it. |
+| [`cc_engine::commands::component_host`](#mod-cc_engine-commands-component_host) | 5 | Components made for walls and ceilings, and what placed ones hold on to (see `cc_core::component_host`). |
+| [`cc_engine::commands::component_piece`](#mod-cc_engine-commands-component_piece) | 11 | Pieces of a component drawn as sketches: an outline on the plan, front or side plane extruded along the plane's normal, revolved about an axis in it, swept along a path or blended into a second outline; solid or void. |
+| [`cc_engine::commands::component_script`](#mod-cc_engine-commands-component_script) | 9 | Scripted components: writing a script piece (its declarations become the component's parameters and hotspots), reading and setting parameter values of a type or of placed elements, and moving hotspots. |
 | [`cc_engine::commands::connection`](#mod-cc_engine-commands-connection) | 5 | Steel and timber connections (see `cc_core::connection`): placing them on member ends, the checks `element_set` runs on them and the values `element_get` derives. |
-| [`cc_engine::commands::create`](#mod-cc_engine-commands-create) | 31 | Creating elements, with the same defaults as the drawing tools. |
+| [`cc_engine::commands::create`](#mod-cc_engine-commands-create) | 34 | Creating elements, with the same defaults as the drawing tools. |
 | [`cc_engine::commands::curtain`](#mod-cc_engine-commands-curtain) | 7 | Curtain walls: walls of a type with a curtain grid (see `cc_core::curtain`). |
 | [`cc_engine::commands::design_options`](#mod-cc_engine-commands-design_options) | 15 | Design options: option sets, their options and primary option, the option elements belong to, the option each view shows and the option being edited (see `cc_core::design_option`). |
-| [`cc_engine::commands::detail`](#mod-cc_engine-commands-detail) | 5 | Detail lines: 2D lines, arcs, circles and ellipses drawn in one view (see `cc_core::detail`). |
+| [`cc_engine::commands::detail`](#mod-cc_engine-commands-detail) | 6 | Detail lines: 2D lines, arcs, circles and ellipses drawn in one view (see `cc_core::detail`). |
 | [`cc_engine::commands::detail_component`](#mod-cc_engine-commands-detail_component) | 7 | Detail components: reusable 2D components placed in one view (see `cc_core::detail_component`). |
-| [`cc_engine::commands::devices`](#mod-cc_engine-commands-devices) | 7 | Device types the engine provides on demand: a project that has no type for a kind of device (a data outlet, a rack, an air terminal, an earth electrode…) gets the built-in one with the first device placed, in the same undo step (see `cc_core::component::device_library`). |
+| [`cc_engine::commands::devices`](#mod-cc_engine-commands-devices) | 8 | Device types the engine provides on demand: a project that has no type for a kind of device (a data outlet, a rack, an air terminal, an earth electrode…) gets the built-in one with the first device placed, in the same undo step (see `cc_core::component::device_library`). |
 | [`cc_engine::commands::doors`](#mod-cc_engine-commands-doors) | 1 | Door types: swing doors of one or two leaves and French doors (glazed, from the floor), built from the definitions of `cc_core::openings`. |
 | [`cc_engine::commands::edit`](#mod-cc_engine-commands-edit) | 4 | Changing element parameters (the Properties panel). |
 | [`cc_engine::commands::fill_patterns`](#mod-cc_engine-commands-fill_patterns) | 13 | Fill patterns (hatches): the built-in patterns and the project's own (see `cc_core::fill_pattern`), which materials (cut and surface patterns), filled region types and view overrides use. |
+| [`cc_engine::commands::finishes`](#mod-cc_engine-commands-finishes) | 21 | Room finishes catalogue, schemes and room surface assignments (see `cc_core::finish`). |
 | [`cc_engine::commands::foundation`](#mod-cc_engine-commands-foundation) | 6 | Foundations: pads under columns, strips (ground beams) under walls and slabs, placed one by one or under existing columns and walls. |
 | [`cc_engine::commands::framing`](#mod-cc_engine-commands-framing) | 8 | Bracing and trusses: sloped members between points in space, braces between columns and trusses laid out from a span, a height and a pattern. |
+| [`cc_engine::commands::global_params`](#mod-cc_engine-commands-global_params) | 7 | Global parameters: named values of the project that drive element fields, level elevations and locked dimensions (`cc_core::global_param`). |
 | [`cc_engine::commands::graph`](#mod-cc_engine-commands-graph) | 8 | Visual programming graphs (see `crate::graph`): run a `.ccgraph`, check it, list the nodes a graph can use, and see or release the elements a graph made. |
 | [`cc_engine::commands::graphics`](#mod-cc_engine-commands-graphics) | 28 | View graphics: category visibility and overrides, element overrides and hiding in a view, view filters, view templates and temporary hiding and isolation. |
 | [`cc_engine::commands::grid_frame`](#mod-cc_engine-commands-grid_frame) | 3 | A multi-storey grid frame: on every storey of a range of levels, columns at the grid intersections (tops attached to the level above) and beams along the grids on the upper level, plus optional secondary beams, in one undo step. |
-| [`cc_engine::commands::io`](#mod-cc_engine-commands-io) | 13 | Files: IFC import/export, SketchUp and OBJ import, sheet PDF/SVG, view PNG/SVG/PDF, schedule CSV, component files. |
+| [`cc_engine::commands::hydraulics`](#mod-cc_engine-commands-hydraulics) | 4 | Flow, head loss and pressure in a branched pipe network (see `cc_geom::hydraulics`). |
+| [`cc_engine::commands::interior`](#mod-cc_engine-commands-interior) | 5 | Interior elevations: a marker in a space closed by walls and a view of each of its faces, the four sides around it or the walls of the space (see `cc_core::interior` and `cc_views::interior`). |
+| [`cc_engine::commands::io`](#mod-cc_engine-commands-io) | 17 | Files: IFC import/export, SketchUp and OBJ import, sheet PDF/SVG, view PNG/SVG/PDF, schedule CSV, component files. |
+| [`cc_engine::commands::level_heads`](#mod-cc_engine-commands-level_heads) | 5 | How elevations and sections show the levels: hide a level in one view, choose which ends of its line carry a head, move a head up or down with an elbow so the heads of levels close together do not overlap. |
 | [`cc_engine::commands::level_mark`](#mod-cc_engine-commands-level_mark) | 2 | Level marks: the elevation of a point written in a plan, an elevation or a section (see `cc_core::level_mark`). |
 | [`cc_engine::commands::levels`](#mod-cc_engine-commands-levels) | 5 | Levels: create (with their plans, also as a storey above or below another), rename, change elevation or storey height, delete. |
 | [`cc_engine::commands::lightning`](#mod-cc_engine-commands-lightning) | 7 | Lightning protection: conductors on the roof, down the walls and in the ground (an earth ring), air terminals on the roof, earth electrodes, and a coverage check of the roofs (see `cc_core::lightning`, `cc_geom::lightning`). |
-| [`cc_engine::commands::line_style`](#mod-cc_engine-commands-line_style) | 5 | Line styles: the built-in styles and the project's own (see `cc_core::detail`), used by detail lines and region boundaries. |
+| [`cc_engine::commands::line_style`](#mod-cc_engine-commands-line_style) | 6 | Line styles: the built-in styles and the project's own (see `cc_core::detail`), used by detail lines and region boundaries. |
+| [`cc_engine::commands::links`](#mod-cc_engine-commands-links) | 6 | Linked models (see `cc_core::link`): other projects and IFC models shown in this one where a link places them, read from their files by the session (`Session::read_link`). |
+| [`cc_engine::commands::macros`](#mod-cc_engine-commands-macros) | 4 | Macros (scripts of `crate::script`): run one whole, check one without running it, and write one in its canonical form. |
 | [`cc_engine::commands::mass`](#mod-cc_engine-commands-mass) | 11 | Conceptual masses: creating them (an extrusion, or a loft to another outline) and choosing and reading their mass floors. |
-| [`cc_engine::commands::materials`](#mod-cc_engine-commands-materials) | 8 | Materials: create, duplicate, rename, change, delete. |
-| [`cc_engine::commands::mep`](#mod-cc_engine-commands-mep) | 21 | Building services: pipes and conduits, plumbing systems and electrical circuits, and what they add up to (lengths, loads, fixture units). |
-| [`cc_engine::commands::modify`](#mod-cc_engine-commands-modify) | 25 | Modifying elements: delete, move, copy/array, rotate, mirror, pin, flip, joins, trim/extend, split, offset, align, end points. |
-| [`cc_engine::commands::niche`](#mod-cc_engine-commands-niche) | 2 | Niches (issue #304): recesses in one face of a wall, hosted like doors and windows. |
+| [`cc_engine::commands::materials`](#mod-cc_engine-commands-materials) | 11 | Materials: create, duplicate, rename, change, delete; the material libraries. |
+| [`cc_engine::commands::mep`](#mod-cc_engine-commands-mep) | 23 | Building services: pipes and conduits, plumbing systems and electrical circuits, and what they add up to (lengths, loads, fixture units). |
+| [`cc_engine::commands::modify`](#mod-cc_engine-commands-modify) | 36 | Modifying elements: delete, move, copy/array, rotate, mirror, pin, flip, joins, trim/extend, split, offset, align, end points. |
+| [`cc_engine::commands::niche`](#mod-cc_engine-commands-niche) | 3 | Niches (issue #304): recesses in one face of a wall, hosted like doors and windows. |
 | [`cc_engine::commands::pad`](#mod-cc_engine-commands-pad) | 5 | Building pads: flat areas graded into a terrain, with cut and fill slopes out to the existing ground (see `cc_core::pad`). |
 | [`cc_engine::commands::paint`](#mod-cc_engine-commands-paint) | 4 | Painted faces: a material on one surface of an element (see `cc_core::paint` for how a paint finds its face after the model changes). |
+| [`cc_engine::commands::parameters`](#mod-cc_engine-commands-parameters) | 11 | Project parameters (see `cc_core::parameter`): defining them, and the values elements and types hold for them. |
 | [`cc_engine::commands::phases`](#mod-cc_engine-commands-phases) | 18 | Construction phases: the project's phases, the phases of elements (built, demolished), phase filters and the graphics of each status (see `cc_core::phase`). |
+| [`cc_engine::commands::pile_rebar`](#mod-cc_engine-commands-pile_rebar) | 5 | Reinforcement of pile caps and piles: a cap's bottom bars over its piles, its top mesh, its side bars and its stirrups; a pile's bars around its section projecting into the cap, and a spiral or ties around them. |
 | [`cc_engine::commands::piles`](#mod-cc_engine-commands-piles) | 12 | Piles and pile caps (see `cc_core::pile`): free piles, pile and pile cap types, caps placed one by one or under columns (their piles made with them), and tie beams between caps. |
+| [`cc_engine::commands::pipe_supports`](#mod-cc_engine-commands-pipe_supports) | 5 | Supports along pipes (issue #697): a component on each pipe every so often, as far apart as its series says for its size (see `cc_core::pipe_support`). |
+| [`cc_engine::commands::pipe_takeoff`](#mod-cc_engine-commands-pipe_takeoff) | 4 | The pipe takeoff (issue #696): what to buy for the pipes of the model. |
+| [`cc_engine::commands::pipe_transition`](#mod-cc_engine-commands-pipe_transition) | 3 | Transitions between pipe series (issue #688): the adapters that join pipes of one series to the fittings of another, declared on the series the fittings are of (see `cc_core::Transition`). |
+| [`cc_engine::commands::pipes`](#mod-cc_engine-commands-pipes) | 16 | Pipe series (see `cc_core::pipe_series`): the built-in catalog, the project's series, their files and the pipe types that are sizes of a series. |
+| [`cc_engine::commands::plugin_data`](#mod-cc_engine-commands-plugin_data) | 3 | Data plugins keep in the project, per element and per project, namespaced by plugin id (see `cc_core::plugin_data`). |
 | [`cc_engine::commands::profiles`](#mod-cc_engine-commands-profiles) | 12 | Structural profiles (see `cc_core::structural_profile`): the named cross-sections column and beam types are drawn and built with. |
 | [`cc_engine::commands::project`](#mod-cc_engine-commands-project) | 10 | The session's project: new, open, save, information, undo, units, language. |
+| [`cc_engine::commands::project_template`](#mod-cc_engine-commands-project_template) | 5 | Project templates of the user (issue #633): a project's setup kept in a file of its own (`.cctpl`, the project format) that new projects start from. |
+| [`cc_engine::commands::property_line`](#mod-cc_engine-commands-property_line) | 8 | Property lines: the boundaries of lots on the site, sketched or entered as a table of courses (see `cc_core::property_line`). |
 | [`cc_engine::commands::query`](#mod-cc_engine-commands-query) | 18 | Reading the model: categories, levels, types, elements, views, materials, schedules. |
 | [`cc_engine::commands::ramp`](#mod-cc_engine-commands-ramp) | 6 | Ramps: creating them in any shape and checking them against the accessibility rules of their type. |
-| [`cc_engine::commands::rebar`](#mod-cc_engine-commands-rebar) | 6 | Reinforcement: sets of bars in beams and columns, and copying a host's sets to others. |
-| [`cc_engine::commands::region`](#mod-cc_engine-commands-region) | 6 | Filled and masking regions: 2D areas drawn in one view (see `cc_core::region`), sketched like floors (`curves`: an outline and the loops inside it as openings). |
+| [`cc_engine::commands::rebar`](#mod-cc_engine-commands-rebar) | 13 | Reinforcement: sets of bars in beams and columns, and copying a host's sets to others. |
+| [`cc_engine::commands::region`](#mod-cc_engine-commands-region) | 7 | Filled and masking regions: 2D areas drawn in one view (see `cc_core::region`), sketched like floors (`curves`: an outline and the loops inside it as openings). |
 | [`cc_engine::commands::render`](#mod-cc_engine-commands-render) | 1 | Photorealistic rendering of 3D views (path tracing, `cc_raytracing`). |
+| [`cc_engine::commands::revisions`](#mod-cc_engine-commands-revisions) | 15 | Revisions and revision clouds (see `cc_core::revision`): the project's sequence of revisions, the clouds that mark a revision's changes in a view, and the revisions of each sheet. |
+| [`cc_engine::commands::roof_join`](#mod-cc_engine-commands-roof_join) | 4 | Roof joins: a cross wing or bay joined to the roof it meets (see `cc_geom::roof_join`, which works out what each roof keeps). |
 | [`cc_engine::commands::roofing`](#mod-cc_engine-commands-roofing) | 2 | Roof coverings and framing: checking a roof against its tiles. |
-| [`cc_engine::commands::schedule`](#mod-cc_engine-commands-schedule) | 2 | Schedule definitions (see `cc_core::schedule`): the fields a schedule shows, its filters, its sorting and grouping, how each column is written and how the table looks on paper. |
+| [`cc_engine::commands::room_colors`](#mod-cc_engine-commands-room_colors) | 2 | Rooms colored by a value in floor plans, with a legend (see `cc_core::room_colors`). |
+| [`cc_engine::commands::schedule`](#mod-cc_engine-commands-schedule) | 3 | Schedule definitions (see `cc_core::schedule`): the fields a schedule shows, its filters, its sorting and grouping, how each column is written and how the table looks on paper. |
+| [`cc_engine::commands::section_box`](#mod-cc_engine-commands-section_box) | 2 | The section box of 3D views (see `cc_core::section_box`). |
 | [`cc_engine::commands::shaft`](#mod-cc_engine-commands-shaft) | 3 | Shaft openings: vertical openings through the floors, ceilings and roofs between their base and top (see `cc_core::shaft`). |
-| [`cc_engine::commands::sheets`](#mod-cc_engine-commands-sheets) | 14 | Sheets and their title blocks: paper, title block, fields and issue date of a sheet; title block components and their 2D pieces. |
+| [`cc_engine::commands::sheets`](#mod-cc_engine-commands-sheets) | 15 | Sheets and their title blocks: paper, title block, fields and issue date of a sheet; title block components and their 2D pieces. |
 | [`cc_engine::commands::site`](#mod-cc_engine-commands-site) | 4 | The site location (latitude, longitude, elevation, true north and the postal address) and the map data brought in around it (a site drawing and context masses from OpenStreetMap). |
 | [`cc_engine::commands::sketch`](#mod-cc_engine-commands-sketch) | 7 | Sketched outlines: the curves of floors, ceilings, roofs and masses (see `cc_core::sketch`), given to the commands that create them as `curves`, read with `sketch_get` and drawn again with `sketch_set`. |
 | [`cc_engine::commands::slab_rebar`](#mod-cc_engine-commands-slab_rebar) | 2 | Slab reinforcement: a mesh, or ring and radial bars, in the top and bottom layers of floors and foundation slabs, and trimming bars around their openings. |
@@ -86,32 +113,49 @@ elements by id.
 | [`cc_engine::commands::structure_material`](#mod-cc_engine-commands-structure_material) | 9 | Column and beam types by structural material (concrete, steel, timber): the first type of a material, else a default made from the profile catalog (steel `W200x26,6`, timber `MLC 9x32`) or a 20 x 40 concrete rectangle, in one undo step. |
 | [`cc_engine::commands::sun`](#mod-cc_engine-commands-sun) | 13 | The sun of a view (see `cc_core::sun`): its settings as commands show and take them (`view_get`, `view_set`), where it stands, the frames of a study, and the project's named presets. |
 | [`cc_engine::commands::sweep`](#mod-cc_engine-commands-sweep) | 4 | Swept profiles: a profile (a closed outline held by the type) carried along a path in plan, for baseboards, crown moldings, fascias, gutters and copings. |
-| [`cc_engine::commands::topography`](#mod-cc_engine-commands-topography) | 8 | Terrain: topography surfaces from measured points inside a boundary (see `cc_core::topography`). |
-| [`cc_engine::commands::types`](#mod-cc_engine-commands-types) | 7 | Types and components: change, duplicate, delete, create components. |
+| [`cc_engine::commands::tags`](#mod-cc_engine-commands-tags) | 9 | Tags of elements in plans (see `cc_core::tag`): tag types, and how each floor or ceiling plan adjusts the tag of an element (moved, turned, another type, hidden, its leader). |
+| [`cc_engine::commands::topography`](#mod-cc_engine-commands-topography) | 9 | Terrain: topography surfaces from measured points inside a boundary (see `cc_core::topography`). |
+| [`cc_engine::commands::trench`](#mod-cc_engine-commands-trench) | 5 | Trenches along buried pipes, or along a path (issue #690): their width, layers and depth come from their type, their quantities from the pipes and the ground (see `cc_geom::trench`). |
+| [`cc_engine::commands::types`](#mod-cc_engine-commands-types) | 8 | Types and components: change, duplicate, delete, create components. |
 | [`cc_engine::commands::valve`](#mod-cc_engine-commands-valve) | 4 | Valves on pipes: inline accessories hosted by a pipe at a distance along its run (see `cc_core::mep::Valve`). |
-| [`cc_engine::commands::views`](#mod-cc_engine-commands-views) | 11 | Views and sheets: create, change, duplicate, delete, place on sheets. |
+| [`cc_engine::commands::view_marks`](#mod-cc_engine-commands-view_marks) | 6 | Marks of sections and elevations in plans (see `cc_core::view_mark`): view mark types, the type a section or an elevation is marked with, and where each floor plan puts the marker of an elevation. |
+| [`cc_engine::commands::views`](#mod-cc_engine-commands-views) | 15 | Views and sheets: create, change, duplicate, delete, place on sheets. |
+| [`cc_engine::commands::wall_draw`](#mod-cc_engine-commands-wall_draw) | 6 | Walls drawn as shapes (issue #497): the wall tool's lines, rectangles, polygons, circles, arcs, ellipses, splines and picked lines become walls joined end to end, in one undo step. |
 | [`cc_engine::commands::wall_framing`](#mod-cc_engine-commands-wall_framing) | 5 | Light steel and wood framing of walls (see `cc_core::wall_framing`): the host element and the catalog types its members get by default. |
+| [`cc_engine::commands::wall_opening`](#mod-cc_engine-commands-wall_opening) | 4 | Wall openings (issue #567): plain rectangular holes through a wall (a passage with no door leaf or frame), hosted like doors and windows. |
+| [`cc_engine::commands::wall_profile`](#mod-cc_engine-commands-wall_profile) | 8 | Wall elevation profiles (see `cc_core::wall_profile`): the outline of a wall's face in its own elevation plane, `u` meters along its location line from its start and `z` meters above its base, so its base and top need not be level. |
 | [`cc_engine::commands::wall_rebar`](#mod-cc_engine-commands-wall_rebar) | 6 | Wall reinforcement: horizontal (ring) and vertical bars near each face of a wall, and ties between the faces. |
+| [`cc_engine::commands::wall_slant`](#mod-cc_engine-commands-wall_slant) | 4 | Slanted walls (see `cc_core::wall_slant`): a wall whose whole body leans by an angle from the vertical about its base. |
+| [`cc_engine::commands::wall_spline`](#mod-cc_engine-commands-wall_spline) | 5 | Spline walls (see `cc_core::wall_spline`): a wall whose location line is a smooth free-form curve, a chain of cubic Bézier segments. |
+| [`cc_engine::commands::zones`](#mod-cc_engine-commands-zones) | 7 | Zones of rooms (see `cc_core::zone`): named groups of rooms with a number, a color and a description, and their area and volume. |
 | [`cc_engine::defaults`](#mod-cc_engine-defaults) | 11 | Defaults applied when elements are created (shared by the drawing tools). |
 | [`cc_engine::dimensions`](#mod-cc_engine-dimensions) | 3 | Dimensions that follow and drive the model. |
+| [`cc_engine::draco`](#mod-cc_engine-draco) | 13 | Draco mesh compression (Google's open bitstream, the glTF extension `KHR_draco_mesh_compression`) over the pure Rust `draco-core` crate: `encode` compresses a triangle mesh with positions, normals and texture coordinates, `decode` reads one back. |
 | [`cc_engine::error`](#mod-cc_engine-error) | 3 |  |
-| [`cc_engine::extension`](#mod-cc_engine-extension) | 3 | Commands added at run time (plugins). |
+| [`cc_engine::extension`](#mod-cc_engine-extension) | 9 | Commands added at run time (plugins). |
+| [`cc_engine::files`](#mod-cc_engine-files) | 8 | What files the commands running may read and write (`FileAccess`), and the scope a plugin command or event handler runs in (`PluginScope`). |
 | [`cc_engine::gltf`](#mod-cc_engine-gltf) | 3 | glTF 2.0 models (`.glb`, or `.gltf` with its buffers embedded as data URIs or in files next to it) as component types: each node of the scene's root, with everything below it, becomes a type of fixed mesh pieces, one per material, placed by an element at the center of its footprint and the bottom of its extent. |
+| [`cc_engine::gltf_export`](#mod-cc_engine-gltf_export) | 4 | glTF 2.0 export (binary `.glb`) of what a 3D view shows, for visualization programs (real-time renderers such as Twinmotion, game engines, web viewers). |
 | [`cc_engine::graph`](#mod-cc_engine-graph) | 15 | Visual programming graphs: nodes joined by wires, evaluated as a dataflow over the engine's commands. |
 | [`cc_engine::graph::builtin`](#mod-cc_engine-graph-builtin) | 11 | The built-in nodes: input values, math, lists, geometry (as the JSON values commands take: points `[x, y]` and curves) and element parameters. |
 | [`cc_engine::graph::eval`](#mod-cc_engine-graph-eval) | 8 | Running a graph: nodes in dataflow order, lists mapped over, the elements edit nodes create bound to their calls. |
 | [`cc_engine::graph::lace`](#mod-cc_engine-graph-lace) | 4 | Lacing: a node given lists where it takes single values runs once per item, and its outputs become lists of the same shape. |
 | [`cc_engine::graph::ports`](#mod-cc_engine-graph-ports) | 4 | Ports of graph nodes: their types, read from command schemas, and how deep a value runs past what a port takes (the lists a node maps over). |
-| [`cc_engine::i18n`](#mod-cc_engine-i18n) | 11 | Localization: a Fluent-compatible subset (`key = value` messages with `{ $var }` placeholders). |
+| [`cc_engine::i18n`](#mod-cc_engine-i18n) | 13 | Localization: a Fluent-compatible subset (`key = value` messages with `{ $var }` placeholders). |
 | [`cc_engine::import_material`](#mod-cc_engine-import_material) | 7 | Materials of imported models (SketchUp, OBJ, glTF): name, color, opacity and texture. |
+| [`cc_engine::live`](#mod-cc_engine-live) | 8 | The live link between the running app and `ccad mcp`: the app listens on a local TCP port and writes the port and a random token to a discovery file in its data folder (`default_dir`); a client that can read the file (the same user) connects and asks the app to run commands in its open session, so the user sees the changes as they are made. |
 | [`cc_engine::obj`](#mod-cc_engine-obj) | 6 | Wavefront OBJ models as component types: each object (`o`, or `g` in a file without objects) becomes a type of fixed mesh pieces, one per material of its `.mtl` library, placed by an element at the center of its footprint and the bottom of its extent. |
 | [`cc_engine::osm`](#mod-cc_engine-osm) | 13 | OpenStreetMap data around the project site: the JSON an Overpass query returns, turned into a site drawing (buildings, streets, paths, railways, water, green areas, trees and street names, in project coordinates) and building footprints with heights for context masses; plus the answers of the address search (Nominatim) and of an elevation service. |
 | [`cc_engine::reference`](#mod-cc_engine-reference) | 1 | The command reference (`docs/commands.md`), generated from the catalog so it always matches the engine: `ccad reference > docs/commands.md`. |
-| [`cc_engine::refs`](#mod-cc_engine-refs) | 32 | Naming model objects in commands: levels, types, views, materials and systems by numeric id or by name; elements by id. |
+| [`cc_engine::refs`](#mod-cc_engine-refs) | 33 | Naming model objects in commands: levels, types, views, materials and systems by numeric id or by name; elements by id. |
 | [`cc_engine::registry`](#mod-cc_engine-registry) | 4 |  |
-| [`cc_engine::script`](#mod-cc_engine-script) | 10 | Scripts (macros): a list of commands with their arguments, as a JSON array of `{"command": ..., "args": {...}}` objects or one such object per line (`//` lines are comments). |
-| [`cc_engine::session`](#mod-cc_engine-session) | 4 |  |
+| [`cc_engine::rvt`](#mod-cc_engine-rvt) | 2 | The Revit converter that `rvt_import` runs in a child process (feature `rvt`). |
+| [`cc_engine::script`](#mod-cc_engine-script) | 20 | Scripts (macros): a list of commands with their arguments, as a JSON array of `{"command": ..., "args": {...}}` objects or one such object per line (`//` lines are comments). |
+| [`cc_engine::session`](#mod-cc_engine-session) | 6 |  |
 | [`cc_engine::skp`](#mod-cc_engine-skp) | 9 | SketchUp (.skp) models as component types: the geometry of each placed component or group becomes a type of fixed mesh pieces (one per material), placed by an element at the instance's position and plan rotation. |
+| [`cc_engine::step`](#mod-cc_engine-step) | 5 | STEP files (ISO 10303-21, the AP203, AP214 and AP242 shapes of mechanical CAD) as one component type: the solids and surface models of the file's shape representations, placed as its assembly structure says, are tessellated within a chord tolerance and scaled from the file's length unit to meters, one mesh piece per surface color. |
+| [`cc_engine::step::geom`](#mod-cc_engine-step-geom) | 8 | The curves and surfaces of STEP boundary representations, in the file's length unit: evaluation, the parameter of a point on them and how finely to sample them for a chord tolerance. |
+| [`cc_engine::step::tess`](#mod-cc_engine-step-tess) | 3 | Triangles of one face of a boundary representation: its bounding loops are found in the parameters of its surface, closed where they wrap around a periodic surface, and triangulated there (constrained Delaunay) with points inside on a grid fine enough for the tolerance; each triangle then faces the way the face does. |
 
 <a id="mod-cc_engine"></a>
 
@@ -121,12 +165,14 @@ elements by id.
 
 **Re-exports**
 
+- `pub use commands::mep::joined_offset_except`
 - `pub use defaults::{ conduit_offset, default_roof_base, default_top, default_wall_face, device_height, drain_slope, next_number, pipe_offset, tray_offset, walls_loop, walls_loop_at, }`
 - `pub use error::{EngineError, ErrorCode, Result}`
-- `pub use extension::Extension`
+- `pub use extension::{Event, EventKind, Extension, JobInfo, ModelChange, Outcome}`
+- `pub use files::{FileAccess, Grants, PluginScope, ScopeEdits}`
 - `pub use refs::{Ref, category_name}`
-- `pub use registry::{Command, CommandInfo, CommandKind, catalog, command_kind, describe}`
-- `pub use session::{Session, new_project, new_project_with}`
+- `pub use registry::{Command, CommandInfo, CommandKind, catalog, checks_paths, command_kind, describe}`
+- `pub use session::{Job, REDRAW_DELAY, Session, new_project, new_project_with}`
 
 **Items:** [`params_of`](#cc_engine-params_of) · [`element_params`](#cc_engine-element_params) · [`params_patch`](#cc_engine-params_patch) · [`value_patch`](#cc_engine-value_patch) · [`element_params_patch`](#cc_engine-element_params_patch)
 
@@ -187,6 +233,263 @@ pub fn element_params_patch(old: &cc_core::ElementKind, new: &cc_core::ElementKi
 
 `params_patch` for an element's kind, as `element_set` applies it.
 
+<a id="mod-cc_engine-align"></a>
+
+## `cc_engine::align`
+
+<sub>`crates/cc_engine/src/align.rs`</sub>
+
+The line Align takes of an element: the side, the line or the center
+nearest to where it was clicked. The app previews the same line.
+
+**Items:** [`AlignLine`](#cc_engine-align-alignline) · [`in_plan`](#cc_engine-align-in_plan) · [`moved_in_plan`](#cc_engine-align-moved_in_plan) · [`fits`](#cc_engine-align-fits) · [`slide_direction`](#cc_engine-align-slide_direction) · [`in_view`](#cc_engine-align-in_view)
+
+<a id="cc_engine-align-alignline"></a>
+
+### struct `AlignLine`
+
+```rust
+pub struct AlignLine
+```
+
+What Align takes of an element.
+
+**Traits:** `Debug`, `Clone`, `Copy`, `PartialEq`
+
+**Fields**
+
+- `path: Path`
+- `center: bool`
+
+  The middle of the element, not a side or a line of it.
+
+
+**Methods**
+
+- `pub fn distance(&self, p: DVec2) -> f64`
+
+  How far `p` is from it.
+
+
+<a id="cc_engine-align-in_plan"></a>
+
+### fn `in_plan`
+
+```rust
+pub fn in_plan(project: &Project, geom: &ModelGeometry, drawing: Option<&Drawing2D>, id: ElementId, at: DVec2) -> Option<AlignLine>
+```
+
+The line of element `id` that Align uses when it is picked at `at` in
+plan: a side (a wall's face, a column's side), its own line (grids,
+separators, detail lines) or its center (a wall's middle, the two axes
+of a column or a component, the middle of a door or window). An arc
+wall or beam gives the arc of its middle or of one of its faces. With
+the `drawing` of the view, the lines drawn of elements with no sides in
+plan (imported drawings, regions, property lines) are taken too, and the
+sides and center of a picture.
+
+<a id="cc_engine-align-moved_in_plan"></a>
+
+### fn `moved_in_plan`
+
+```rust
+pub fn moved_in_plan(project: &Project, geom: &ModelGeometry, drawing: Option<&Drawing2D>, id: ElementId, at: DVec2, onto: &Path) -> Option<AlignLine>
+```
+
+As `in_plan`, of the element Align moves onto the line `onto`: only
+what can go onto it (`fits`), so that what is picked is what moves.
+
+<a id="cc_engine-align-fits"></a>
+
+### fn `fits`
+
+```rust
+pub fn fits(project: &Project, id: ElementId, line: &AlignLine, onto: &Path) -> bool
+```
+
+Whether Align can put the line `line` of element `id` onto `onto`: a
+straight line onto a straight line, an arc of an arc wall or beam onto
+a concentric arc. What a wall holds only slides along it, so it must
+be a straight wall, the line not along it and `onto` not along it
+either.
+
+<a id="cc_engine-align-slide_direction"></a>
+
+### fn `slide_direction`
+
+```rust
+pub fn slide_direction(project: &Project, id: ElementId) -> Option<Option<DVec2>>
+```
+
+The direction a door, window or opening slides along its wall when it is
+aligned: `None` for what no wall holds, `Some(None)` when it cannot
+slide (its wall is an arc or a spline, or missing).
+
+<a id="cc_engine-align-in_view"></a>
+
+### fn `in_view`
+
+```rust
+pub fn in_view(project: &Project, drawing: &Drawing2D, id: ElementId, at: DVec2) -> Option<AlignLine>
+```
+
+The line of element `id` that Align uses when it is picked at `at` in an
+elevation or a section: a line drawn of it there, or its middle, across
+or up.
+
+<a id="mod-cc_engine-bcf"></a>
+
+## `cc_engine::bcf`
+
+<sub>`crates/cc_engine/src/bcf.rs`</sub>
+
+BCF (BIM Collaboration Format) 2.1 files: issues about a model that
+coordination programs exchange, each a topic with a status, a
+description, comments and a viewpoint (a camera and the elements it is
+about, by IFC GlobalId). `write` makes a `.bcf` (a ZIP archive with a
+folder per topic) and `read` takes one apart; neither knows about the
+project (see `commands::clash`).
+
+**Items:** [`MAX_FILE`](#cc_engine-bcf-max_file) · [`MAX_TOPICS`](#cc_engine-bcf-max_topics) · [`Camera`](#cc_engine-bcf-camera) · [`Comment`](#cc_engine-bcf-comment) · [`Topic`](#cc_engine-bcf-topic) · [`guid_text`](#cc_engine-bcf-guid_text) · [`write`](#cc_engine-bcf-write) · [`read`](#cc_engine-bcf-read)
+
+<a id="cc_engine-bcf-max_file"></a>
+
+### const `MAX_FILE`
+
+```rust
+pub const MAX_FILE: u64
+```
+
+The largest `.bcf` file read (bytes).
+
+<a id="cc_engine-bcf-max_topics"></a>
+
+### const `MAX_TOPICS`
+
+```rust
+pub const MAX_TOPICS: usize
+```
+
+The most topics read from one file.
+
+<a id="cc_engine-bcf-camera"></a>
+
+### struct `Camera`
+
+```rust
+pub struct Camera
+```
+
+A camera looking at a topic (meters, IFC world coordinates).
+
+**Traits:** `Debug`, `Clone`, `PartialEq`
+
+**Fields**
+
+- `position: DVec3`
+- `direction: DVec3`
+- `up: DVec3`
+- `field_of_view: f64`
+
+  Field of view in degrees (perspective).
+
+
+**Methods**
+
+- `pub fn looking_at(target: DVec3, distance: f64) -> Self`
+
+  A camera looking down at `target` from the south-east at `distance`.
+
+
+<a id="cc_engine-bcf-comment"></a>
+
+### struct `Comment`
+
+```rust
+pub struct Comment
+```
+
+A comment of a topic.
+
+**Traits:** `Debug`, `Clone`, `PartialEq`, `Default`
+
+**Fields**
+
+- `date: String`
+- `author: String`
+- `text: String`
+
+<a id="cc_engine-bcf-topic"></a>
+
+### struct `Topic`
+
+```rust
+pub struct Topic
+```
+
+An issue.
+
+**Traits:** `Debug`, `Clone`, `PartialEq`, `Default`
+
+**Fields**
+
+- `guid: String`
+
+  Its GUID (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`).
+
+- `title: String`
+- `status: String`
+
+  `Open`, `In Progress`, `Closed`… (free text in BCF).
+
+- `topic_type: String`
+
+  `Clash`, `Issue`, `Request`… (free text in BCF).
+
+- `description: String`
+- `author: String`
+- `date: String`
+
+  ISO 8601 date and time.
+
+- `comments: Vec<Comment>`
+- `components: Vec<String>`
+
+  The IFC GlobalIds of the elements it is about.
+
+- `camera: Option<Camera>`
+
+<a id="cc_engine-bcf-guid_text"></a>
+
+### fn `guid_text`
+
+```rust
+pub fn guid_text(n: u128) -> String
+```
+
+A 128-bit id written as a GUID.
+
+<a id="cc_engine-bcf-write"></a>
+
+### fn `write`
+
+```rust
+pub fn write(project_id: &str, project: &str, topics: &[Topic]) -> Vec<u8>
+```
+
+A BCF 2.1 file of `topics` for the project named `project` (its id `project_id`).
+
+<a id="cc_engine-bcf-read"></a>
+
+### fn `read`
+
+```rust
+pub fn read(data: &[u8]) -> Result<Vec<Topic>, String>
+```
+
+The topics of a BCF file (2.0, 2.1 or 3.0), in the order of their
+folders. A topic's first viewpoint gives its components and camera.
+
 <a id="mod-cc_engine-commands"></a>
 
 ## `cc_engine::commands`
@@ -196,7 +499,7 @@ pub fn element_params_patch(old: &cc_core::ElementKind, new: &cc_core::ElementKi
 The commands, by area. Each is a parameter struct implementing
 `crate::Command`; `crate::catalog` lists them all.
 
-**Items:** [`edit`](#cc_engine-commands-edit) · [`check`](#cc_engine-commands-check) · [`add_element`](#cc_engine-commands-add_element) · [`variant`](#cc_engine-commands-variant) · [`merge`](#cc_engine-commands-merge) · [`clearing_patch`](#cc_engine-commands-clearing_patch) · [`patch_variant`](#cc_engine-commands-patch_variant) · [`patch_value`](#cc_engine-commands-patch_value) · [`created`](#cc_engine-commands-created) · [`ids_json`](#cc_engine-commands-ids_json)
+**Items:** [`edit`](#cc_engine-commands-edit) · [`check`](#cc_engine-commands-check) · [`triangles_of`](#cc_engine-commands-triangles_of) · [`add_element`](#cc_engine-commands-add_element) · [`variant`](#cc_engine-commands-variant) · [`merge`](#cc_engine-commands-merge) · [`clearing_patch`](#cc_engine-commands-clearing_patch) · [`patch_variant`](#cc_engine-commands-patch_variant) · [`from_value_strict`](#cc_engine-commands-from_value_strict) · [`patch_value`](#cc_engine-commands-patch_value) · [`created`](#cc_engine-commands-created) · [`ids_json`](#cc_engine-commands-ids_json)
 
 <a id="cc_engine-commands-edit"></a>
 
@@ -218,6 +521,16 @@ pub(crate) fn check(p: &Project) -> Result<()>
 ```
 
 The project is consistent: repairing a copy would change nothing.
+
+<a id="cc_engine-commands-triangles_of"></a>
+
+### fn `triangles_of`
+
+```rust
+pub(crate) fn triangles_of(p: &Project, id: ElementId) -> Option<Vec<[glam::DVec3; 3]>>
+```
+
+The surface of terrain `id`, graded by its pads.
 
 <a id="cc_engine-commands-add_element"></a>
 
@@ -281,6 +594,19 @@ pub(crate) fn patch_variant<T: serde::Serialize + serde::de::DeserializeOwned>(v
 
 Apply a merge patch to the fields of an enum value (keeping its variant).
 
+<a id="cc_engine-commands-from_value_strict"></a>
+
+### fn `from_value_strict`
+
+```rust
+pub(crate) fn from_value_strict<T: serde::de::DeserializeOwned>(value: Value, what: &str) -> Result<T>
+```
+
+Read `value` as a `T`, refusing a field `T` does not have (at any depth)
+instead of dropping it: a patch merged into a value's own fields only
+adds unknown ones through the patch, so a typo or a field of another
+version is reported, never silently lost.
+
 <a id="cc_engine-commands-patch_value"></a>
 
 ### fn `patch_value`
@@ -330,10 +656,31 @@ pub struct AnalyticalModelGet
 The analytical model of the structure: structural columns and beams as
 members along their center lines between shared nodes. Beams framed into
 columns end on the column axis, beams ending on beams end on their line,
-and members are split where others connect. Each member carries its
-`section`: the profile's name, `width` and `height` (m), `area` (m²), `ix`, `iy` and `j` (m⁴).
+and members are split where others connect; a column top that only beams
+frame into ends on their axis. Support nodes (column bases) carry their
+`base_support` (`fixed` or `pinned`, the column's) and `restraint`
+(`[ux, uy, uz, rx, ry, rz]`, true where held). Each member carries its
+`section`: the profile's name, `shape` and `material`, `width` and `height` (m), `area` (m²), `ix`, `iy` and `j` (m⁴),
+about the section axes the document's `axes` describes.
+The members of an arc beam follow its arc: each has an `arc` (`bulge`,
+`center`, `radius`, `sweep` in degrees) and the arc's `length`. An arc
+beam framed into a column whose axis is off its arc ends on the arc
+nearest the axis, and a member of `kind` `link` (`rigid`, no section)
+joins that end to the column's node. An annular-sector column's node is
+its section's centroid (off its insertion point, the middle of its box).
+`materials` lists the members' materials with their `modulus`,
+`shear_modulus`, `poisson`, `density` and strengths (SI units, null where unknown).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `arc_segments: Option<u32>`
+
+  Split each curved member (part of an arc beam) into this many straight
+  members, between new nodes on its arc, for programs that take only
+  straight members (1 to 360; default: keep the arcs).
+
 
 <a id="cc_engine-commands-analytical-analyticalexport"></a>
 
@@ -353,6 +700,12 @@ Write the analytical model (as `analytical_model` returns it) to a JSON file.
 
   Path of the .json file to write.
 
+- `arc_segments: Option<u32>`
+
+  Split each curved member (part of an arc beam) into this many straight
+  members, between new nodes on its arc, for programs that take only
+  straight members (1 to 360; default: keep the arcs).
+
 
 <a id="mod-cc_engine-commands-annotate"></a>
 
@@ -362,7 +715,7 @@ Write the analytical model (as `analytical_model` returns it) to a JSON file.
 
 Dimensions: place (associated with what they measure) and drive by value.
 
-**Items:** [`DimensionCreate`](#cc_engine-commands-annotate-dimensioncreate) · [`DimensionChainCreate`](#cc_engine-commands-annotate-dimensionchaincreate) · [`DimensionOrdinateCreate`](#cc_engine-commands-annotate-dimensionordinatecreate) · [`DimensionSetValue`](#cc_engine-commands-annotate-dimensionsetvalue) · [`LeaderArgs`](#cc_engine-commands-annotate-leaderargs) · [`TextCreate`](#cc_engine-commands-annotate-textcreate) · [`TextAddLeader`](#cc_engine-commands-annotate-textaddleader) · [`TextRemoveLeader`](#cc_engine-commands-annotate-textremoveleader) · [`TagMove`](#cc_engine-commands-annotate-tagmove)
+**Items:** [`DimensionCreate`](#cc_engine-commands-annotate-dimensioncreate) · [`DimensionChainCreate`](#cc_engine-commands-annotate-dimensionchaincreate) · [`MAX_CHAIN_POINTS`](#cc_engine-commands-annotate-max_chain_points) · [`DimensionOrdinateCreate`](#cc_engine-commands-annotate-dimensionordinatecreate) · [`DimensionSetValue`](#cc_engine-commands-annotate-dimensionsetvalue) · [`DimensionLock`](#cc_engine-commands-annotate-dimensionlock) · [`LeaderArgs`](#cc_engine-commands-annotate-leaderargs) · [`TextCreate`](#cc_engine-commands-annotate-textcreate) · [`TextAddLeader`](#cc_engine-commands-annotate-textaddleader) · [`TextRemoveLeader`](#cc_engine-commands-annotate-textremoveleader) · [`TagMove`](#cc_engine-commands-annotate-tagmove) · [`MAX_TAG_OFFSET`](#cc_engine-commands-annotate-max_tag_offset)
 
 <a id="cc_engine-commands-annotate-dimensioncreate"></a>
 
@@ -469,6 +822,16 @@ the others measure along that direction.
   Dimension type id or name (default: the default dimension type).
 
 
+<a id="cc_engine-commands-annotate-max_chain_points"></a>
+
+### const `MAX_CHAIN_POINTS`
+
+```rust
+pub(crate) const MAX_CHAIN_POINTS: usize
+```
+
+Most points of a dimension chain.
+
 <a id="cc_engine-commands-annotate-dimensionordinatecreate"></a>
 
 ### struct `DimensionOrdinateCreate`
@@ -540,6 +903,36 @@ diameter dimensions are read-only.
   New value: meters, or degrees for angular dimensions.
 
 
+<a id="cc_engine-commands-annotate-dimensionlock"></a>
+
+### struct `DimensionLock`
+
+```rust
+pub struct DimensionLock
+```
+
+Lock or unlock dimensions (#447). A locked dimension keeps its value:
+moving the element at one of its ends moves the element at the other
+along it, in the same undo step (and so on along a chain of locked
+dimensions); an edit that would still change it, such as moving both
+ends apart or one end of a dimension whose other element is pinned, is
+refused. Only linear and aligned dimensions in plans whose two ends
+follow elements can be locked; `dimension_set_value` gives a locked
+dimension its new value. One undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `ids: Vec<u64>`
+
+  Dimension element ids.
+
+- `locked: bool`
+
+  Lock (`true`, the default) or unlock (`false`).
+
+
 <a id="cc_engine-commands-annotate-leaderargs"></a>
 
 ### struct `LeaderArgs`
@@ -581,6 +974,7 @@ as for dimensions). Without `width` it is single-line text (only line
 breaks in `text` break it); with `width` (paper millimeters) it is
 multiline text wrapped to that width. Leaders point from the text to
 what it describes, each with one segment or two (with an `elbow`).
+The text's color is its type's (`type_set` `params.color`).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -694,6 +1088,336 @@ element gets a leader to it. Each plan keeps its own tag positions.
 - `reset: bool`
 
   Put the tag back in its default spot.
+
+
+<a id="cc_engine-commands-annotate-max_tag_offset"></a>
+
+### const `MAX_TAG_OFFSET`
+
+```rust
+pub(crate) const MAX_TAG_OFFSET: f64
+```
+
+Farthest a tag may be moved from its default spot, meters.
+
+<a id="mod-cc_engine-commands-areas"></a>
+
+## `cc_engine::commands::areas`
+
+<sub>`crates/cc_engine/src/commands/areas.rs`</sub>
+
+Area plans: area schemes, the area boundary lines and areas of a
+scheme, and area plans (floor plans that show a scheme's areas filled in
+color). See `cc_core::area`.
+
+**Items:** [`scheme`](#cc_engine-commands-areas-scheme) · [`AreaSchemesList`](#cc_engine-commands-areas-areaschemeslist) · [`AreaSchemeCreate`](#cc_engine-commands-areas-areaschemecreate) · [`AreaSchemeSet`](#cc_engine-commands-areas-areaschemeset) · [`AreaSchemeDelete`](#cc_engine-commands-areas-areaschemedelete) · [`AreaPlanCreate`](#cc_engine-commands-areas-areaplancreate) · [`AreaBoundaryCreate`](#cc_engine-commands-areas-areaboundarycreate) · [`AreaCreate`](#cc_engine-commands-areas-areacreate)
+
+<a id="cc_engine-commands-areas-scheme"></a>
+
+### fn `scheme`
+
+```rust
+pub fn scheme(p: &Project, r: &Ref) -> Result<AreaSchemeId>
+```
+
+The area scheme `r` names (id or name).
+
+<a id="cc_engine-commands-areas-areaschemeslist"></a>
+
+### struct `AreaSchemesList`
+
+```rust
+pub struct AreaSchemesList
+```
+
+The project's area schemes: id, name, description, and how many areas,
+boundary lines and area plans each has.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-areas-areaschemecreate"></a>
+
+### struct `AreaSchemeCreate`
+
+```rust
+pub struct AreaSchemeCreate
+```
+
+Add an area scheme: a way of measuring areas (gross, rentable, usable,
+by a code's rules…) with its own boundary lines, areas and area plans.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `name: String`
+
+  Its name, unique in the project.
+
+- `description: String`
+
+  What it measures.
+
+
+<a id="cc_engine-commands-areas-areaschemeset"></a>
+
+### struct `AreaSchemeSet`
+
+```rust
+pub struct AreaSchemeSet
+```
+
+Rename an area scheme or change its description.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `scheme: Ref`
+
+  The scheme: id or name.
+
+- `name: Option<String>`
+
+  A new name, unique in the project.
+
+- `description: Option<String>`
+
+  A new description.
+
+
+<a id="cc_engine-commands-areas-areaschemedelete"></a>
+
+### struct `AreaSchemeDelete`
+
+```rust
+pub struct AreaSchemeDelete
+```
+
+Delete an area scheme with its areas, boundary lines and area plans.
+Returns how many of each went.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `scheme: Ref`
+
+  The scheme: id or name.
+
+
+<a id="cc_engine-commands-areas-areaplancreate"></a>
+
+### struct `AreaPlanCreate`
+
+```rust
+pub struct AreaPlanCreate
+```
+
+Make an area plan of a level: a floor plan that shows the areas and
+boundary lines of an area scheme, the areas filled in color with their
+name and area. A project with no area scheme gets the default ones
+(gross building and rentable). With `from_walls` (the default) and no
+boundary line of the scheme on the level yet, lines are drawn along the
+outside of the level's walls, and one area is placed inside them.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `level: Option<Ref>`
+
+  Level id or name (default: the lowest level).
+
+- `scheme: Option<Ref>`
+
+  The area scheme: id or name (default: the first).
+
+- `name: Option<String>`
+
+  The view's name (default: the scheme's and the level's).
+
+- `from_walls: bool`
+
+  Draw boundary lines along the outside of the level's walls when the
+  scheme has none there yet.
+
+
+<a id="cc_engine-commands-areas-areaboundarycreate"></a>
+
+### struct `AreaBoundaryCreate`
+
+```rust
+pub struct AreaBoundaryCreate
+```
+
+Draw an area boundary line from `start` to `end` on a level, in an area
+scheme: the areas of the scheme on either side stop at it. Walls do not
+bound areas; only these lines do.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `start: Point`
+
+  Start point.
+
+- `end: Point`
+
+  End point.
+
+- `scheme: Ref`
+
+  The area scheme: id or name.
+
+- `level: Option<Ref>`
+
+  Level id or name (default: the lowest level).
+
+
+<a id="cc_engine-commands-areas-areacreate"></a>
+
+### struct `AreaCreate`
+
+```rust
+pub struct AreaCreate
+```
+
+Place an area of a scheme at a point its boundary lines enclose on a
+level, with a name and a number (default: the next free number of the
+scheme).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `point: Point`
+
+  A point inside the area.
+
+- `scheme: Ref`
+
+  The area scheme: id or name.
+
+- `level: Option<Ref>`
+
+  Level id or name (default: the lowest level).
+
+- `name: Option<String>`
+
+  Default: the area default name.
+
+- `number: Option<String>`
+
+  Default: the next free number among the scheme's areas.
+
+
+<a id="mod-cc_engine-commands-auto_dimension"></a>
+
+## `cc_engine::commands::auto_dimension`
+
+<sub>`crates/cc_engine/src/commands/auto_dimension.rs`</sub>
+
+Dimensions placed for what is selected (issue #706): the length of walls
+and detail lines, whole or in segments; and dimensions changed after they
+are placed: their line moved, or only their text shown.
+
+**Items:** [`DimensionAuto`](#cc_engine-commands-auto_dimension-dimensionauto) · [`DimensionLineMove`](#cc_engine-commands-auto_dimension-dimensionlinemove) · [`DimensionTextOnly`](#cc_engine-commands-auto_dimension-dimensiontextonly)
+
+<a id="cc_engine-commands-auto_dimension-dimensionauto"></a>
+
+### struct `DimensionAuto`
+
+```rust
+pub struct DimensionAuto
+```
+
+Dimension walls and detail lines without picking points: each element
+gets its whole length as one dimension, or a chain of dimensions with
+`segments`. The segments of a wall (in a plan) are its stretches between
+the doors, windows, niches and wall openings the view shows and the width
+of each of them; those of a detail line run between its crossings with the other detail lines
+of its view. Walls are measured on the face the dimension line is beside,
+corner to corner, and the dimensions follow the walls and openings as
+hand-placed ones do. Only straight walls and lines have them. One undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `ids: Vec<u64>`
+
+  Wall and detail line ids.
+
+- `view: Option<Ref>`
+
+  Plan (id or name) the dimensions of walls go in; detail lines are dimensioned in their own view.
+
+- `segments: bool`
+
+  A chain along the segments instead of the whole length (default false).
+
+- `offset: Option<f64>`
+
+  Distance of the dimension line from the wall's face or the line, positive to the left of its direction
+  (a wall's exterior side) and negative to the right (default: 10 mm on paper at the view's scale).
+
+- `type_ref: Option<Ref>`
+
+  Dimension type id or name (default: the default dimension type).
+
+
+<a id="cc_engine-commands-auto_dimension-dimensionlinemove"></a>
+
+### struct `DimensionLineMove`
+
+```rust
+pub struct DimensionLineMove
+```
+
+Move the lines of placed dimensions and keep what they measure: each
+dimension line goes by the part of `delta` that leads away from its
+measured points (an angle's arc by the part along its middle), and the
+ends stay where they are, with or without elements to follow. Radius and
+diameter dimensions have no such line and are left (`skipped`), as pinned
+ones are (`pinned_skipped`). One undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `ids: Vec<u64>`
+
+  Dimension element ids.
+
+- `delta: Point`
+
+  Displacement `[dx, dy]` in the view's drawing coordinates, meters.
+
+
+<a id="cc_engine-commands-auto_dimension-dimensiontextonly"></a>
+
+### struct `DimensionTextOnly`
+
+```rust
+pub struct DimensionTextOnly
+```
+
+Show only the text of dimensions, without their dimension and witness
+lines and marks, or the whole dimension again. One undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `ids: Vec<u64>`
+
+  Dimension element ids.
+
+- `text_only: bool`
+
+  Only the text (`true`, the default) or the whole dimension (`false`).
 
 
 <a id="mod-cc_engine-commands-bar_marks"></a>
@@ -879,7 +1603,9 @@ summary per diameter and grade (total length and weight; with
 `waste_percent`, the weight with the waste added). Totals add the bars
 exactly. It is placed on sheets, exported (`view_export`) and written to
 CSV (`schedule_export_csv`, shapes as codes such as `L 30-470`) like any
-schedule; `view_set` changes its `def.bending` options later.
+schedule; on sheets each row with a sketch is as tall as its shape
+needs (a straight bar's row compact) unless `row_height` gives one
+height; `schedule_set` (`bending`) or `view_set` change its options later.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -904,6 +1630,11 @@ schedule; `view_set` changes its `def.bending` options later.
 - `hide_totals: bool`
 
   Hide the totals row of the marks (default false).
+
+- `row_height: Option<f64>`
+
+  Height of every row with a sketch on sheets, millimeters (4 to 50;
+  default: each row as its sketch needs, a straight bar's compact).
 
 
 <a id="cc_engine-commands-bar_marks-takes_tags"></a>
@@ -963,8 +1694,10 @@ Tag a reinforcement set in a plan, an elevation or a section: a text
 such as `25 N1 Ø12.5 c/12 C=500` (the count, the mark, the diameter in
 millimeters, the spacing in centimeters for sets with one, the length of
 one bar in centimeters, `C=var` when they differ; a set of several marks
-shows its first and `+`), derived from the set each time; `multiplier`
-writes `2x` first for a set repeated on both faces. The view draws the
+shows its first and `+`, or with `marks: all` every mark, runs joined:
+`N25, N35–N48`), derived from the set each time; `multiplier` writes
+`2x` first for a set repeated on both faces, and `prefix` and `suffix`
+frame the text (`INF … `, `… SUP`) to tell layers apart. The view draws the
 set's bars as thin lines (dots where seen end-on), so the tag points at
 them. The tag goes with its view and its set. A project gets a bar tag
 type (2.5 mm text) with its first tag; `element_get` gives the text
@@ -1001,6 +1734,19 @@ type (2.5 mm text) with its first tag; `element_get` gives the text
 - `parts: Option<TagParts>`
 
   The parts of the text to write, `{count, mark, diameter, spacing, length}`, each true or false (default: all).
+
+- `marks: Option<String>`
+
+  The marks of a set with several: `first` (the first and `+`, the default) or `all`
+  (every mark, runs of consecutive numbers joined: `N25, N35–N48`).
+
+- `prefix: Option<String>`
+
+  Text written first, such as `INF` (one line, at most 32 characters).
+
+- `suffix: Option<String>`
+
+  Text written last, such as `SUP` (one line, at most 32 characters).
 
 - `type_ref: Option<Ref>`
 
@@ -1299,6 +2045,8 @@ The project browser's tree: the views grouped as the scheme in use (or
 (its criterion), `name`, `value` (the view type, level id, discipline or
 phase id), how many `views` it holds and its `children`; a view row has
 `view` (its id) and `name`. Plans come in the order of their levels.
+`search` keeps only the views whose name contains the text (any letter
+case), every view of a group whose name does, and the groups around them.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -1312,6 +2060,99 @@ phase id), how many `views` it holds and its `children`; a view row has
 
   Criteria to group by instead of a scheme's, outermost first:
   `view_type`, `level`, `discipline`, `phase`.
+
+- `search: Option<String>`
+
+  Text to find in the names of views and groups.
+
+
+<a id="mod-cc_engine-commands-buried"></a>
+
+## `cc_engine::commands::buried`
+
+<sub>`crates/cc_engine/src/commands/buried.rs`</sub>
+
+Pipes laid at a cover depth under a terrain (issue #691): each is split
+where the ground breaks, and laid again when the ground, or the pipe's
+own line, changes.
+
+**Items:** [`TOLERANCE`](#cc_engine-commands-buried-tolerance) · [`MAX_COVER`](#cc_engine-commands-buried-max_cover) · [`follow`](#cc_engine-commands-buried-follow) · [`PipeBury`](#cc_engine-commands-buried-pipebury)
+
+<a id="cc_engine-commands-buried-tolerance"></a>
+
+### const `TOLERANCE`
+
+```rust
+pub const TOLERANCE: f64
+```
+
+How far a pipe may stray from the ground's profile, meters.
+
+<a id="cc_engine-commands-buried-max_cover"></a>
+
+### const `MAX_COVER`
+
+```rust
+pub const MAX_COVER: f64
+```
+
+Deepest cover, meters.
+
+<a id="cc_engine-commands-buried-follow"></a>
+
+### fn `follow`
+
+```rust
+pub(crate) fn follow(e: &mut EditCtx)
+```
+
+Lay again the buried pipes this edit touched: those under a terrain it
+changed (its points, outline, level or pads), those whose own line it
+changed and the drains that go on from any of them. One given other elevations by hand is no longer kept at its
+cover, nor one whose terrain is gone; one now partly off the terrain
+stays as it is.
+
+<a id="cc_engine-commands-buried-pipebury"></a>
+
+### struct `PipeBury`
+
+```rust
+pub struct PipeBury
+```
+
+Lay pipes at a depth under the ground: the top of each stays `cover`
+below the terrain along its whole length (within 2 cm), so it is split
+where the ground breaks, its valves going to the piece they are on. With
+`min_slope` (percent, along the flow from each pipe's start) it goes
+deeper where the ground would make it rise, each pipe going on from the
+end of the one before in `pipes`. The pipes follow the terrain, its pads
+and their own ends when they change, until their elevations are given by
+hand; `release` leaves them where they are. Returns the ids of all the
+pipes made of them.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `pipes: Vec<u64>`
+
+  Pipe element ids, along the flow.
+
+- `cover: Option<f64>`
+
+  Depth of the pipe's top below the ground, meters.
+
+- `terrain: Option<u64>`
+
+  Terrain element id (default: the one over the first pipe).
+
+- `min_slope: Option<f64>`
+
+  Least fall along the flow, percent (default 0: it may rise).
+
+- `release: bool`
+
+  Stop following the ground.
 
 
 <a id="mod-cc_engine-commands-cable_tray"></a>
@@ -1723,7 +2564,9 @@ pub struct ImageImport
 Import a picture (PNG, JPEG, GIF, BMP or WebP) or an SVG drawing into a
 2D view (plan, ceiling plan, elevation, section, legend or drafting view), in one undo
 step, as an imported drawing under the model: placed, scaled, rotated,
-pinned, hidden and printed like an imported DWG or DXF. A picture is as
+hidden and printed like an imported DWG or DXF, but not pinned unless
+`pinned` says so, so `elements_move`, `elements_copy`, `elements_rotate`
+and `elements_mirror` take it as it is. A picture is as
 large as its resolution makes it on paper (96 dpi when the file declares
 none), times `scale`, unless `width` sets its width in the view; the
 file's bytes are kept in the project. An SVG keeps its paths (curves as
@@ -1768,6 +2611,11 @@ are not read.
 - `halftone: Option<bool>`
 
   Draw it faded (default false).
+
+- `pinned: Option<bool>`
+
+  Pin it, so that moving, rotating, mirroring and deleting leave it
+  alone until `elements_pin` unpins it (default false).
 
 
 <a id="cc_engine-commands-cad-image_extensions"></a>
@@ -2050,6 +2898,268 @@ for and its rectangle.
   The parent view (id or name).
 
 
+<a id="mod-cc_engine-commands-clash"></a>
+
+## `cc_engine::commands::clash`
+
+<sub>`crates/cc_engine/src/commands/clash.rs`</sub>
+
+Clash detection (see `cc_core::clash` and `cc_geom::clash`) and BCF
+files (`crate::bcf`): tests of one set of categories against another,
+their runs, the review of what they found, and issues exchanged with
+coordination programs.
+
+**Items:** [`test`](#cc_engine-commands-clash-test) · [`ClashTestsList`](#cc_engine-commands-clash-clashtestslist) · [`ClashTestGet`](#cc_engine-commands-clash-clashtestget) · [`ClashTestCreate`](#cc_engine-commands-clash-clashtestcreate) · [`ClashTestSet`](#cc_engine-commands-clash-clashtestset) · [`ClashTestDelete`](#cc_engine-commands-clash-clashtestdelete) · [`ClashTestRun`](#cc_engine-commands-clash-clashtestrun) · [`ClashUpdate`](#cc_engine-commands-clash-clashupdate) · [`BcfExport`](#cc_engine-commands-clash-bcfexport) · [`BcfRead`](#cc_engine-commands-clash-bcfread)
+
+<a id="cc_engine-commands-clash-test"></a>
+
+### fn `test`
+
+```rust
+pub(crate) fn test(p: &Project, r: &Ref) -> Result<ClashTestId>
+```
+
+A clash test by id or name.
+
+<a id="cc_engine-commands-clash-clashtestslist"></a>
+
+### struct `ClashTestsList`
+
+```rust
+pub struct ClashTestsList
+```
+
+The project's clash tests: their sets (category names; empty takes
+every category), tolerance, last run and how many clashes have each status.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-clash-clashtestget"></a>
+
+### struct `ClashTestGet`
+
+```rust
+pub struct ClashTestGet
+```
+
+One clash test with its clashes, numbered from 1 in the order first
+found: the two elements (A's first), the middle of the overlap, its depth
+(the smallest side of the box round it, meters), the volume shared, the
+status, note and the day it was first found.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `test: Ref`
+
+  The test: id or name.
+
+- `status: Vec<String>`
+
+  Only clashes with these statuses (`new`, `active`, `reviewed`,
+  `approved`, `resolved`); empty lists them all.
+
+
+<a id="cc_engine-commands-clash-clashtestcreate"></a>
+
+### struct `ClashTestCreate`
+
+```rust
+pub struct ClashTestCreate
+```
+
+Create a clash test of set `a` against set `b`, each a list of category
+names (`wall`, `beam`, `pipe`…; empty takes every category with a body).
+Rooms, areas, terrain and conceptual masses are never checked; neither
+are an element and what it hosts or is joined to.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `name: String`
+
+  Name (unique).
+
+- `a: Vec<String>`
+
+  Categories of set A.
+
+- `b: Vec<String>`
+
+  Categories of set B.
+
+- `tolerance: Option<f64>`
+
+  Overlaps no deeper than this are left out (meters; default 0.001).
+
+
+<a id="cc_engine-commands-clash-clashtestset"></a>
+
+### struct `ClashTestSet`
+
+```rust
+pub struct ClashTestSet
+```
+
+Change a clash test's name, sets or tolerance. Its clashes stay until
+the next run, which reconciles them with the new settings.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `test: Ref`
+
+  The test: id or name.
+
+- `name: Option<String>`
+
+  New name (unique).
+
+- `a: Option<Vec<String>>`
+
+  Categories of set A (empty: every category).
+
+- `b: Option<Vec<String>>`
+
+  Categories of set B (empty: every category).
+
+- `tolerance: Option<f64>`
+
+  Overlaps no deeper than this are left out (meters).
+
+
+<a id="cc_engine-commands-clash-clashtestdelete"></a>
+
+### struct `ClashTestDelete`
+
+```rust
+pub struct ClashTestDelete
+```
+
+Delete a clash test and its clashes.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `test: Ref`
+
+  The test: id or name.
+
+
+<a id="cc_engine-commands-clash-clashtestrun"></a>
+
+### struct `ClashTestRun`
+
+```rust
+pub struct ClashTestRun
+```
+
+Run a clash test over the model's bodies (one undo step). A clash found
+again keeps its status and note (a resolved one is active again), one
+found for the first time is new, and one not found is resolved. Returns
+how many were found, new and resolved, and whether the run stopped at
+the most pairs it checks (`cut_short`).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `test: Ref`
+
+  The test: id or name.
+
+
+<a id="cc_engine-commands-clash-clashupdate"></a>
+
+### struct `ClashUpdate`
+
+```rust
+pub struct ClashUpdate
+```
+
+Review clashes of a test: set their status (`new`, `active`, `reviewed`,
+`approved`, `resolved`) or note.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `test: Ref`
+
+  The test: id or name.
+
+- `clashes: Vec<usize>`
+
+  The clashes' numbers (from 1, as `clash_test_get` gives them).
+
+- `status: Option<String>`
+
+  New status.
+
+- `note: Option<String>`
+
+  New note.
+
+
+<a id="cc_engine-commands-clash-bcfexport"></a>
+
+### struct `BcfExport`
+
+```rust
+pub struct BcfExport
+```
+
+Write the clashes of clash tests as a BCF 2.1 file (`.bcf`) for
+coordination programs: a topic per clash (type `Clash`, status `Open`,
+`In Progress`, `Closed` or `Resolved`), titled with the two elements,
+its note as a comment, and a viewpoint selecting both elements by IFC
+GlobalId (the ids `ifc_export` writes) with a camera looking at the
+clash. Returns the path and how many topics were written.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `path: PathBuf`
+
+  Path of the .bcf file to write.
+
+- `tests: Vec<Ref>`
+
+  The tests (ids or names); empty takes them all.
+
+- `include_closed: bool`
+
+  Also the approved and resolved clashes.
+
+
+<a id="cc_engine-commands-clash-bcfread"></a>
+
+### struct `BcfRead`
+
+```rust
+pub struct BcfRead
+```
+
+Read the topics of a BCF file (2.0, 2.1 or 3.0) without changing the
+model: title, status, type, description, author, date, comments, the
+elements of the project its viewpoint selects (matched by IFC GlobalId:
+the ids `ifc_export` writes, or those an IFC import kept) and how many
+it names that the project does not have, and its camera.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `path: PathBuf`
+
+  Path of the .bcf file.
+
+
 <a id="mod-cc_engine-commands-component"></a>
 
 ## `cc_engine::commands::component`
@@ -2157,8 +3267,9 @@ Add a parameter to a component (to every type, with the same value).
 
 - `kind: Option<String>`
 
-  `length` (default), `angle`, `number` or `text` (a title block's
-  per-sheet field, with `instance`).
+  `length` (default), `angle`, `number`, `boolean` (yes or no: value 1
+  or 0, which expressions and piece conditions read) or `text` (a
+  title block's per-sheet field, with `instance`).
 
 - `instance: Option<bool>`
 
@@ -2167,6 +3278,26 @@ Add a parameter to a component (to every type, with the same value).
 - `text: Option<String>`
 
   Value of a `text` parameter (default empty).
+
+- `label: Option<String>`
+
+  Shown instead of the name among a placed component's options.
+
+- `group: Option<String>`
+
+  The heading it is listed under among a placed component's options.
+
+- `hidden: Option<bool>`
+
+  Left out of a placed component's options (a value the component computes with).
+
+- `min: Option<f64>`
+
+  The least a numeric value may be.
+
+- `max: Option<f64>`
+
+  The most a numeric value may be (with `min`, the options show a slider).
 
 
 <a id="cc_engine-commands-component-componentparamset"></a>
@@ -2178,8 +3309,10 @@ pub struct ComponentParamSet
 ```
 
 Change a component parameter: its value (for the type named only), kind,
-whether elements may override it, or its name (every expression,
-dimension and type follows a rename).
+whether elements may override it, its name (every expression, dimension,
+action and type follows a rename), or how a placed component's options
+show it: its `label`, the `group` it is listed under, whether it is
+`hidden` there, and the range (`min`, `max`) its value stays in.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -2199,7 +3332,7 @@ dimension and type follows a rename).
 
 - `kind: Option<String>`
 
-  `length`, `angle` or `number`.
+  `length`, `angle`, `number` or `boolean`.
 
 - `instance: Option<bool>`
 
@@ -2208,6 +3341,30 @@ dimension and type follows a rename).
 - `rename: Option<String>`
 
   New name.
+
+- `label: Option<String>`
+
+  Shown instead of the name among a placed component's options (empty: the name).
+
+- `group: Option<String>`
+
+  The heading it is listed under among a placed component's options (empty: none).
+
+- `hidden: Option<bool>`
+
+  Left out of a placed component's options.
+
+- `min: Option<f64>`
+
+  The least a numeric value may be.
+
+- `max: Option<f64>`
+
+  The most a numeric value may be.
+
+- `clear_range: bool`
+
+  Remove the range (`min` and `max`).
 
 
 <a id="cc_engine-commands-component-componentparamdelete"></a>
@@ -2398,7 +3555,8 @@ pub struct ComponentDimensionAdd
 Dimension two parallel reference planes in a view (`plan`, `front` or
 `side`, one that sees them edge-on). With `label`, a length parameter
 drives it: the second plane moves to the first plus the parameter (the
-parameter is created with the current distance when missing).
+parameter is created with the current distance when missing). A
+`locked` one keeps its distance: the second plane follows the first.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -2428,6 +3586,10 @@ parameter is created with the current distance when missing).
 
   Where the dimension line sits across the planes (meters, default 0).
 
+- `locked: bool`
+
+  Keep the distance: the second plane follows the first.
+
 
 <a id="cc_engine-commands-component-componentdimensionset"></a>
 
@@ -2439,8 +3601,10 @@ pub struct ComponentDimensionSet
 
 Change a dimension between reference planes: label it with a parameter
 (`label`, created when missing), take its label off (`label: ""`, the
-planes stay), move its line (`place`) or give it a new `value` (the
-label's parameter for this type, or the moving plane's position).
+planes stay), lock or unlock it (`locked`: a locked dimension keeps its
+distance, its moving plane following the other), move its line
+(`place`) or give it a new `value` (the label's parameter for this type,
+or the moving plane's position).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -2466,6 +3630,10 @@ label's parameter for this type, or the moving plane's position).
 
   Where the dimension line sits across the planes.
 
+- `locked: Option<bool>`
+
+  Lock (`true`, at its distance) or unlock (`false`, the planes stay).
+
 
 <a id="cc_engine-commands-component-componentdimensiondelete"></a>
 
@@ -2475,7 +3643,8 @@ label's parameter for this type, or the moving plane's position).
 pub struct ComponentDimensionDelete
 ```
 
-Remove a dimension between reference planes (the planes stay).
+Remove a dimension between reference planes (the planes stay; a locked
+one's moving plane no longer follows).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -2500,7 +3669,11 @@ pub struct ComponentEqualAdd
 
 Keep the plane `middle` halfway between the parallel planes `a` and `b`
 (an equality, EQ): its position becomes `(a + b) / 2`, so it follows
-whatever moves them. Shown in `view` (`plan`, `front` or `side`) as two
+whatever moves them. When the middle cannot move (an origin plane, or one
+a labeled or locked dimension sets), an outer plane moves instead: with a
+dimension between `a` and `b`, the plane it measures from goes half of it
+from the middle (a `Width` centered on `CenterX`), else one outer plane
+mirrors the other. Shown in `view` (`plan`, `front` or `side`) as two
 equal dimensions.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
@@ -2567,7 +3740,17 @@ connection), each with the kind of system it takes, a position and a
 diameter as expressions, and the direction runs leave it. A reference
 plane's name in a coordinate locks the connector to that plane.
 
-**Items:** [`DIRECTIONS`](#cc_engine-commands-component_connector-directions) · [`direction_name`](#cc_engine-commands-component_connector-direction_name) · [`ComponentConnectorAdd`](#cc_engine-commands-component_connector-componentconnectoradd) · [`ComponentConnectorSet`](#cc_engine-commands-component_connector-componentconnectorset) · [`ComponentConnectorDelete`](#cc_engine-commands-component_connector-componentconnectordelete)
+**Items:** [`MAX_CONNECTORS`](#cc_engine-commands-component_connector-max_connectors) · [`DIRECTIONS`](#cc_engine-commands-component_connector-directions) · [`direction_name`](#cc_engine-commands-component_connector-direction_name) · [`ComponentConnectorAdd`](#cc_engine-commands-component_connector-componentconnectoradd) · [`ComponentConnectorSet`](#cc_engine-commands-component_connector-componentconnectorset) · [`ComponentConnectorDelete`](#cc_engine-commands-component_connector-componentconnectordelete)
+
+<a id="cc_engine-commands-component_connector-max_connectors"></a>
+
+### const `MAX_CONNECTORS`
+
+```rust
+pub(crate) const MAX_CONNECTORS: usize
+```
+
+Most connectors of a component.
 
 <a id="cc_engine-commands-component_connector-directions"></a>
 
@@ -2716,6 +3899,120 @@ Remove a connector of a component.
   The connector's index.
 
 
+<a id="mod-cc_engine-commands-component_host"></a>
+
+## `cc_engine::commands::component_host`
+
+<sub>`crates/cc_engine/src/commands/component_host.rs`</sub>
+
+Components made for walls and ceilings, and what placed ones hold on to
+(see `cc_core::component_host`).
+
+**Items:** [`WALL_REACH`](#cc_engine-commands-component_host-wall_reach) · [`HostedPlace`](#cc_engine-commands-component_host-hostedplace) · [`hosted_place`](#cc_engine-commands-component_host-hosted_place) · [`ComponentHostingSet`](#cc_engine-commands-component_host-componenthostingset) · [`ComponentHostSet`](#cc_engine-commands-component_host-componenthostset)
+
+<a id="cc_engine-commands-component_host-wall_reach"></a>
+
+### const `WALL_REACH`
+
+```rust
+pub const WALL_REACH: f64
+```
+
+How far from a wall's face a component made for walls finds it, meters.
+
+<a id="cc_engine-commands-component_host-hostedplace"></a>
+
+### struct `HostedPlace`
+
+```rust
+pub struct HostedPlace
+```
+
+Where a component goes on its host.
+
+**Traits:** `Debug`, `Clone`, `Copy`, `PartialEq`
+
+**Fields**
+
+- `position: DVec2`
+- `rotation_deg: f64`
+- `base_offset: Option<f64>`
+
+  Its base above the level, when the host sets it (a ceiling).
+
+- `host: ComponentHost`
+
+<a id="cc_engine-commands-component_host-hosted_place"></a>
+
+### fn `hosted_place`
+
+```rust
+pub fn hosted_place(p: &Project, def: &ComponentDef, level: LevelId, at: DVec2, rotation: f64, host: Option<ElementId>) -> Result<HostedPlace>
+```
+
+Where a component `def` picked at `at` goes: with its back against the
+face of the wall there, turned `rotation` degrees from facing the room;
+or with its top against the ceiling over it. On `host` when given, else
+on what the component is made for near `at`.
+
+<a id="cc_engine-commands-component_host-componenthostingset"></a>
+
+### struct `ComponentHostingSet`
+
+```rust
+pub struct ComponentHostingSet
+```
+
+Say what a component is made to be placed on: `free` (anywhere), `wall`
+or `ceiling`. One made for walls is placed against the face of the wall
+at the point picked, facing the room (its back is its +Y side); one made
+for ceilings hangs from the ceiling over the point. Components already
+placed stay as they are.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `type_ref: Ref`
+
+  A type of the component: id or name.
+
+- `hosting: String`
+
+  `free`, `wall` or `ceiling`.
+
+
+<a id="cc_engine-commands-component_host-componenthostset"></a>
+
+### struct `ComponentHostSet`
+
+```rust
+pub struct ComponentHostSet
+```
+
+Make placed components hold on to a wall or ceiling, where they stand:
+they then follow it when it moves, turns, is flipped or changes
+thickness or height, and are deleted with it. Without `host`, each takes
+the wall within half a meter, or else the ceiling over it. `detach` lets
+them go.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `elements: Vec<u64>`
+
+  Component element ids.
+
+- `host: Option<u64>`
+
+  The wall or ceiling element id.
+
+- `detach: bool`
+
+  Let go of what they are on.
+
+
 <a id="mod-cc_engine-commands-component_piece"></a>
 
 ## `cc_engine::commands::component_piece`
@@ -2728,7 +4025,7 @@ in it, swept along a path or blended into a second outline; solid or
 void. Coordinates are expressions, so a reference
 plane's name locks a point (or the start and end) to that plane.
 
-**Items:** [`ExprArg`](#cc_engine-commands-component_piece-exprarg) · [`SketchPointArg`](#cc_engine-commands-component_piece-sketchpointarg) · [`BezierArg`](#cc_engine-commands-component_piece-bezierarg) · [`EllipseArg`](#cc_engine-commands-component_piece-ellipsearg) · [`profile_points`](#cc_engine-commands-component_piece-profile_points) · [`ComponentPieceAdd`](#cc_engine-commands-component_piece-componentpieceadd) · [`ComponentPieceSet`](#cc_engine-commands-component_piece-componentpieceset) · [`depth_end`](#cc_engine-commands-component_piece-depth_end) · [`ComponentPieceDelete`](#cc_engine-commands-component_piece-componentpiecedelete)
+**Items:** [`ExprArg`](#cc_engine-commands-component_piece-exprarg) · [`SketchPointArg`](#cc_engine-commands-component_piece-sketchpointarg) · [`BezierArg`](#cc_engine-commands-component_piece-bezierarg) · [`EllipseArg`](#cc_engine-commands-component_piece-ellipsearg) · [`profile_points`](#cc_engine-commands-component_piece-profile_points) · [`ComponentPieceAdd`](#cc_engine-commands-component_piece-componentpieceadd) · [`ComponentPieceSet`](#cc_engine-commands-component_piece-componentpieceset) · [`ComponentPieceArray`](#cc_engine-commands-component_piece-componentpiecearray) · [`ComponentPieceNest`](#cc_engine-commands-component_piece-componentpiecenest) · [`depth_end`](#cc_engine-commands-component_piece-depth_end) · [`ComponentPieceDelete`](#cc_engine-commands-component_piece-componentpiecedelete)
 
 <a id="cc_engine-commands-component_piece-exprarg"></a>
 
@@ -2882,7 +4179,8 @@ plane at `start`, mitered at its corners; or a `blend` from the outline
 at `start` to the `top` outline at `end`. Coordinates are numbers or expressions; a reference
 plane's name locks a coordinate (or `start`, `end`, `axis`) to that
 plane, so the piece follows it. With `void`, the piece is cut out of the
-solid pieces it overlaps.
+solid pieces it overlaps. With `visible`, the piece is part of the
+component only while that condition is not zero.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -2939,6 +4237,12 @@ solid pieces it overlaps.
 - `material: Option<String>`
 
   Project material name.
+
+- `visible: Option<String>`
+
+  A condition over the parameters (an expression, such as `Open` or
+  `Width > 1.2`): the piece is part of the component only while it is
+  not zero (default: always).
 
 
 <a id="cc_engine-commands-component_piece-componentpieceset"></a>
@@ -3014,6 +4318,134 @@ or drawn in plans, and for sketched pieces their outline, `start`, `end`
 
   Revolutions: degrees turned.
 
+- `visible: Option<String>`
+
+  A condition over the parameters (an expression): the piece is part
+  of the component only while it is not zero; empty for always.
+
+
+<a id="cc_engine-commands-component_piece-componentpiecearray"></a>
+
+### struct `ComponentPieceArray`
+
+```rust
+pub struct ComponentPieceArray
+```
+
+Repeat a piece of a component: along a line by the move `x`, `y`, `z`, or,
+with an `angle`, about the vertical axis through (`x`, `y`). `count` is
+how many there are, the piece itself included, and the move (or angle)
+goes from each to the next, or, with `extent`, from the first to the
+last. Each value is a number or an expression over the parameters and
+reference planes, so the array follows the component's size: `count`
+`Width / 0.15 + 1`, or `x` `Right - Left` with `extent` to keep its ends
+on two planes. The count is rounded down and kept from 1 to 500.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `type_ref: Ref`
+
+  A type of the component: id or name.
+
+- `index: usize`
+
+  The piece's index (from `component_get`).
+
+- `count: Option<ExprArg>`
+
+  How many, the piece itself included; left out, the piece is no
+  longer an array.
+
+- `x: Option<ExprArg>`
+
+  The move along the component's X, meters, or the axis's X (default 0).
+
+- `y: Option<ExprArg>`
+
+  The move along the component's Y, meters, or the axis's Y (default 0).
+
+- `z: Option<ExprArg>`
+
+  The move up, meters (default 0; not with an `angle`).
+
+- `angle: Option<ExprArg>`
+
+  Degrees counter-clockwise about the axis: makes the array radial.
+
+- `extent: bool`
+
+  The move or angle goes from the first to the last, not from each to
+  the next.
+
+
+**Methods**
+
+- `pub fn of(type_ref: Ref, index: usize, array: Option<&PieceArray>) -> Self`
+
+  The command that makes piece `index` the array `array` (none: a single piece).
+
+
+<a id="cc_engine-commands-component_piece-componentpiecenest"></a>
+
+### struct `ComponentPieceNest`
+
+```rust
+pub struct ComponentPieceNest
+```
+
+Put a component inside another as a piece (a handle on a door, chairs
+around a table), or change one put in before (`index`). The piece keeps a
+copy of the other component with the values of the type given; name that
+type again in `component` to take a new copy after it changed. Its place,
+rotation and the values of its parameters are numbers or expressions over
+the parameters and reference planes of the component holding it. Repeat
+it with `component_piece_array`; `component_piece_set` names it, gives it
+a condition or a material for its pieces without one, and
+`component_piece_delete` removes it.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `type_ref: Ref`
+
+  A type of the component that holds the piece: id or name.
+
+- `component: Option<Ref>`
+
+  The type of the component put in: id or name (needed for a new piece).
+
+- `index: Option<usize>`
+
+  The piece to change (default: a new one).
+
+- `name: Option<String>`
+
+  Name (default: the component's).
+
+- `x: Option<ExprArg>`
+
+  Where its origin stands along X, meters (default 0).
+
+- `y: Option<ExprArg>`
+
+  Where its origin stands along Y, meters (default 0).
+
+- `z: Option<ExprArg>`
+
+  Where its origin stands up, meters (default 0).
+
+- `rotation: Option<ExprArg>`
+
+  Degrees turned counter-clockwise about its origin (default 0).
+
+- `params: std::collections::BTreeMap<String, Option<ExprArg>>`
+
+  Values for its number, length, angle and yes/no parameters, by name:
+  numbers or expressions; null puts back the copy's own value.
+
 
 <a id="cc_engine-commands-component_piece-depth_end"></a>
 
@@ -3060,7 +4492,7 @@ component's parameters and hotspots), reading and setting parameter
 values of a type or of placed elements, and moving hotspots. See
 `cc_script::object` for the scripts themselves.
 
-**Items:** [`ComponentScriptSet`](#cc_engine-commands-component_script-componentscriptset) · [`script_errors`](#cc_engine-commands-component_script-script_errors) · [`ComponentParamsGet`](#cc_engine-commands-component_script-componentparamsget) · [`ComponentParamsSet`](#cc_engine-commands-component_script-componentparamsset) · [`ComponentHotspotMove`](#cc_engine-commands-component_script-componenthotspotmove)
+**Items:** [`ComponentScriptSet`](#cc_engine-commands-component_script-componentscriptset) · [`script_errors`](#cc_engine-commands-component_script-script_errors) · [`ComponentParamsGet`](#cc_engine-commands-component_script-componentparamsget) · [`ComponentActionAdd`](#cc_engine-commands-component_script-componentactionadd) · [`ComponentActionSet`](#cc_engine-commands-component_script-componentactionset) · [`ComponentActionDelete`](#cc_engine-commands-component_script-componentactiondelete) · [`ComponentInteract`](#cc_engine-commands-component_script-componentinteract) · [`ComponentParamsSet`](#cc_engine-commands-component_script-componentparamsset) · [`ComponentHotspotMove`](#cc_engine-commands-component_script-componenthotspotmove)
 
 <a id="cc_engine-commands-component_script-componentscriptset"></a>
 
@@ -3137,6 +4569,136 @@ share or `mixed` where they differ.
 - `elements: Vec<u64>`
 
   Placed components of one component (leave out with `type`).
+
+
+<a id="cc_engine-commands-component_script-componentactionadd"></a>
+
+### struct `ComponentActionAdd`
+
+```rust
+pub struct ComponentActionAdd
+```
+
+Give a component an action: what a click on a placed component with the
+Interact tool (or `component_interact`) does. It gives the instance
+parameter `param` its next value: a boolean flips, a choice takes its
+next choice, and a length, angle or number the next of `values` (back
+to the first after the last), so a door swings open and shut
+(`"values": [0, 90]` on its angle) or a drawer slides out without the
+element's properties being edited. The first action is the default one.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `type_ref: Ref`
+
+  A type of the component: id or name.
+
+- `name: String`
+
+  Name, unique in the component.
+
+- `param: String`
+
+  The instance parameter it changes.
+
+- `label: Option<String>`
+
+  Shown instead of the name.
+
+- `values: Vec<f64>`
+
+  The values a length, angle or number steps through (two or more; meters, degrees).
+
+
+<a id="cc_engine-commands-component_script-componentactionset"></a>
+
+### struct `ComponentActionSet`
+
+```rust
+pub struct ComponentActionSet
+```
+
+Change an action of a component: its name, label, the parameter it
+changes or the values it steps through (see `component_action_add`).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `type_ref: Ref`
+
+  A type of the component: id or name.
+
+- `name: String`
+
+  The action's current name.
+
+- `rename: Option<String>`
+
+  New name.
+
+- `label: Option<String>`
+
+  New label (empty: the name is shown).
+
+- `param: Option<String>`
+
+  The instance parameter it changes.
+
+- `values: Option<Vec<f64>>`
+
+  The values a length, angle or number steps through.
+
+
+<a id="cc_engine-commands-component_script-componentactiondelete"></a>
+
+### struct `ComponentActionDelete`
+
+```rust
+pub struct ComponentActionDelete
+```
+
+Remove an action of a component.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `type_ref: Ref`
+
+  A type of the component: id or name.
+
+- `name: String`
+
+  The action's name.
+
+
+<a id="cc_engine-commands-component_script-componentinteract"></a>
+
+### struct `ComponentInteract`
+
+```rust
+pub struct ComponentInteract
+```
+
+Run an action of a placed component, as a click with the Interact tool
+does: its parameter takes its next value on this element alone (see
+`component_action_add`). Without `action`, the component's first one.
+One undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `element: u64`
+
+  The placed component.
+
+- `action: Option<String>`
+
+  The action's name (default: the component's first action).
 
 
 <a id="cc_engine-commands-component_script-componentparamsset"></a>
@@ -3307,7 +4869,7 @@ pub(crate) fn derived(g: &cc_geom::connection::ConnectionGeom, out: &mut serde_j
 
 Creating elements, with the same defaults as the drawing tools.
 
-**Items:** [`top`](#cc_engine-commands-create-top) · [`create`](#cc_engine-commands-create-create) · [`WallCreate`](#cc_engine-commands-create-wallcreate) · [`arc_bulge`](#cc_engine-commands-create-arc_bulge) · [`check_bulge`](#cc_engine-commands-create-check_bulge) · [`check_arc`](#cc_engine-commands-create-check_arc) · [`check_beam_arc`](#cc_engine-commands-create-check_beam_arc) · [`HostedArgs`](#cc_engine-commands-create-hostedargs) · [`hosted_at`](#cc_engine-commands-create-hosted_at) · [`DoorCreate`](#cc_engine-commands-create-doorcreate) · [`WindowCreate`](#cc_engine-commands-create-windowcreate) · [`SketchArgs`](#cc_engine-commands-create-sketchargs) · [`sketched`](#cc_engine-commands-create-sketched) · [`sketch`](#cc_engine-commands-create-sketch) · [`FloorCreate`](#cc_engine-commands-create-floorcreate) · [`CeilingCreate`](#cc_engine-commands-create-ceilingcreate) · [`RoofCreate`](#cc_engine-commands-create-roofcreate) · [`check_roof_holes`](#cc_engine-commands-create-check_roof_holes) · [`check_openings`](#cc_engine-commands-create-check_openings) · [`RoofEdgeSet`](#cc_engine-commands-create-roofedgeset) · [`FloorOpeningAdd`](#cc_engine-commands-create-flooropeningadd) · [`FloorOpeningRemove`](#cc_engine-commands-create-flooropeningremove) · [`RoofOpeningRemove`](#cc_engine-commands-create-roofopeningremove) · [`RoomCreate`](#cc_engine-commands-create-roomcreate) · [`grids`](#cc_engine-commands-create-grids) · [`GridCreate`](#cc_engine-commands-create-gridcreate) · [`ColumnCreate`](#cc_engine-commands-create-columncreate) · [`BeamCreate`](#cc_engine-commands-create-beamcreate) · [`justification`](#cc_engine-commands-create-justification) · [`RailingCreate`](#cc_engine-commands-create-railingcreate) · [`ComponentPlace`](#cc_engine-commands-create-componentplace)
+**Items:** [`top`](#cc_engine-commands-create-top) · [`create`](#cc_engine-commands-create-create) · [`WallCreate`](#cc_engine-commands-create-wallcreate) · [`arc_bulge`](#cc_engine-commands-create-arc_bulge) · [`check_bulge`](#cc_engine-commands-create-check_bulge) · [`check_arc`](#cc_engine-commands-create-check_arc) · [`check_beam_arc`](#cc_engine-commands-create-check_beam_arc) · [`HostedArgs`](#cc_engine-commands-create-hostedargs) · [`hosted_at`](#cc_engine-commands-create-hosted_at) · [`DoorCreate`](#cc_engine-commands-create-doorcreate) · [`WindowCreate`](#cc_engine-commands-create-windowcreate) · [`SketchArgs`](#cc_engine-commands-create-sketchargs) · [`sketched`](#cc_engine-commands-create-sketched) · [`sketch`](#cc_engine-commands-create-sketch) · [`FloorCreate`](#cc_engine-commands-create-floorcreate) · [`CeilingCreate`](#cc_engine-commands-create-ceilingcreate) · [`RoofCreate`](#cc_engine-commands-create-roofcreate) · [`check_roof_holes`](#cc_engine-commands-create-check_roof_holes) · [`check_openings`](#cc_engine-commands-create-check_openings) · [`check_roof_edges`](#cc_engine-commands-create-check_roof_edges) · [`RoofEdgeSet`](#cc_engine-commands-create-roofedgeset) · [`FloorOpeningAdd`](#cc_engine-commands-create-flooropeningadd) · [`FloorOpeningRemove`](#cc_engine-commands-create-flooropeningremove) · [`RoofOpeningRemove`](#cc_engine-commands-create-roofopeningremove) · [`RoomCreate`](#cc_engine-commands-create-roomcreate) · [`RoomSeparatorCreate`](#cc_engine-commands-create-roomseparatorcreate) · [`grids`](#cc_engine-commands-create-grids) · [`GridCreate`](#cc_engine-commands-create-gridcreate) · [`GridFromWalls`](#cc_engine-commands-create-gridfromwalls) · [`ColumnCreate`](#cc_engine-commands-create-columncreate) · [`BeamCreate`](#cc_engine-commands-create-beamcreate) · [`justification`](#cc_engine-commands-create-justification) · [`RailingCreate`](#cc_engine-commands-create-railingcreate) · [`ComponentPlace`](#cc_engine-commands-create-componentplace)
 
 <a id="cc_engine-commands-create-top"></a>
 
@@ -3336,8 +4898,12 @@ pub struct WallCreate
 ```
 
 Create a wall from `start` to `end` on a level: straight, or an arc
-through `mid` (or with a `bulge` or a `radius`). Its top is `height` above its base,
-or attached to `top_level` (plus `top_offset`).
+through `mid` (or with a `bulge` or a `radius`); or a spline wall, a smooth
+free-form curve from `start` `through` points to `end`, or by its
+`control` points. Its top is `height` above its base, or attached to
+`top_level` (plus `top_offset`). A spline wall takes no doors, windows,
+niches, profile, attached top, reinforcement or framing yet, and no
+curtain wall type.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -3350,6 +4916,19 @@ or attached to `top_level` (plus `top_offset`).
 - `end: Point`
 
   End point of the wall line.
+
+- `through: Option<Vec<Point>>`
+
+  Spline walls: the points `[x, y]` the wall line passes through between `start` and `end`, in
+  order (at most 63; none makes a straight spline): a smooth curve through them all, whose
+  bends must leave the face inside them a radius of 5 cm at least.
+
+- `control: Option<Vec<Point>>`
+
+  Spline walls: the control points of the cubic Bézier segments of the wall line (`p0, c1, c2,
+  p1, c1, c2, p2…`, 3n + 1 of them for n segments, at most 64; as `element_get` shows them in
+  `params.spline.control`), from `start` (`p0`) to `end` (the last), its direction carrying on
+  where segments join. Instead of `through`.
 
 - `mid: Option<Point>`
 
@@ -3398,6 +4977,28 @@ or attached to `top_level` (plus `top_offset`).
 
   Which line of the wall `start`-`end` is: `Centerline` (default), `CoreCenter`,
   `FinishExterior`, `FinishInterior`, `CoreExterior` or `CoreInterior`.
+
+- `structural: Option<bool>`
+
+  A structural wall, one that takes reinforcement (default: as the wall type says; the
+  template's concrete wall types are structural, its masonry and partitions are not).
+  Changing the wall's type later leaves it as it is.
+
+- `profile: Option<Vec<super::sketch::CurveArg>>`
+
+  An elevation profile (see `wall_profile_set`): the outline of the wall's face as curves in its
+  elevation frame, `[u, z]` meters along `start`→`end` and above its base. Straight walls only.
+
+- `cross_section: Option<String>`
+
+  How the body stands: `Vertical` (default) or `Slanted`, leaning by `slant_angle` about its
+  base (straight walls that are not curtain walls, with no profile).
+
+- `slant_angle: Option<f64>`
+
+  Slanted walls: the lean from the vertical in degrees, at most 75 either way: positive
+  toward the exterior (left) face, negative toward the interior face. Given alone, it makes
+  the wall slanted. The layers keep their thicknesses measured horizontally.
 
 
 <a id="cc_engine-commands-create-arc_bulge"></a>
@@ -3689,6 +5290,16 @@ pub(crate) fn check_openings(boundary: &[DVec2], openings: &[Vec<DVec2>]) -> Res
 Openings of a floor or roof must be outlines with an area, inside the
 `boundary` (clear of its edges) and apart from each other.
 
+<a id="cc_engine-commands-create-check_roof_edges"></a>
+
+### fn `check_roof_edges`
+
+```rust
+pub(crate) fn check_roof_edges(roof: &Roof) -> Result<()>
+```
+
+A roof's own edge slopes and overhangs are numbers, none negative.
+
 <a id="cc_engine-commands-create-roofedgeset"></a>
 
 ### struct `RoofEdgeSet`
@@ -3697,9 +5308,13 @@ Openings of a floor or roof must be outlines with an area, inside the
 pub struct RoofEdgeSet
 ```
 
-Set the slope of one edge of a gable or hip roof's outline (edge `i` runs
-from outline point `i` to the next): `0` makes it a gable end, a positive
-slope an eave rising at that slope, `null` returns it to the shape's own.
+Set the slope or the overhang of one edge of a roof's outline (edge `i`
+runs from outline point `i` to the next). Slope (gable and hip roofs):
+`0` makes the edge a gable end, a positive slope an eave rising at that
+slope, `null` returns it to the shape's own. Overhang: how far the roof
+reaches past the edge, `null` for the roof's own; the roof planes stay
+where the roof's overhang puts them, so the eave moves along its plane
+(lower when it reaches further out). What is left out stays as it is.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -3713,9 +5328,14 @@ slope an eave rising at that slope, `null` returns it to the shape's own.
 
   Edge index, from 0.
 
-- `slope: Option<f64>`
+- `slope: Option<Option<f64>>`
 
   Slope as rise over run (0.5 = 50 %), `0` for a gable end, or `null` for the roof's slope.
+
+- `overhang: Option<Option<f64>>`
+
+  Overhang past the edge, meters (0 where the roof meets a wall or
+  another roof), or `null` for the roof's overhang.
 
 
 <a id="cc_engine-commands-create-flooropeningadd"></a>
@@ -3822,6 +5442,45 @@ Create a room at a point enclosed by room-bounding walls (its boundary follows t
 
   Upper limit above the level (default: the level's height).
 
+- `zone: Option<Ref>`
+
+  The zone it belongs to: id, name or number (default: none).
+
+
+<a id="cc_engine-commands-create-roomseparatorcreate"></a>
+
+### struct `RoomSeparatorCreate`
+
+```rust
+pub struct RoomSeparatorCreate
+```
+
+Draw a room separation line from `start` to `end` on a level: a line
+with no body that bounds rooms exactly like a room-bounding wall, so
+spaces open to each other (a hall open to a corridor, a kitchen open to
+the living room) are rooms of their own, each with its name, number and
+area. Rooms on either side stop at it and follow it when it is moved,
+trimmed or deleted. Plans of its level draw it as a thin line of the
+category `roomseparator`, which view graphics hide; 3D views, sections
+and exports of solids do not show it. A project without a room
+separation line type gets one.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `start: Point`
+
+  Start point.
+
+- `end: Point`
+
+  End point.
+
+- `level: Option<Ref>`
+
+  Level id or name (default: the lowest level).
+
 
 <a id="cc_engine-commands-create-grids"></a>
 
@@ -3862,6 +5521,39 @@ numbers otherwise). Names given this way are unique among the grids.
 - `name: Option<String>`
 
   Grid name (default: the next name of its series).
+
+- `level: Option<Ref>`
+
+  Level id or name (default: the lowest level).
+
+
+<a id="cc_engine-commands-create-gridfromwalls"></a>
+
+### struct `GridFromWalls`
+
+```rust
+pub struct GridFromWalls
+```
+
+Grids on the location lines of walls: each straight wall gets a grid
+along its location line, past each end by `extension`, named by the
+next name of its series (see `grid_create`). Walls on the same line share
+one grid that spans them all; a line that already has a grid gets none.
+Arc and spline walls get no grid (listed in `skipped`); it fails when no
+wall given is straight. Returns the new grid `ids` and the `skipped` walls
+with the reason (`curved` or `has_grid`).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `walls: Vec<u64>`
+
+  Wall ids.
+
+- `extension: Option<f64>`
+
+  How far each grid runs past the ends of its walls, meters (default 1).
 
 - `level: Option<Ref>`
 
@@ -3913,6 +5605,10 @@ Place a column; its top goes to the level above (or `height` when there is none)
 - `structural: Option<bool>`
 
   Load-bearing (default true); an architectural column is cut by the walls it is joined with.
+
+- `base_support: Option<String>`
+
+  The support at its base in the analytical model: `fixed` (default) or `pinned`.
 
 
 <a id="cc_engine-commands-create-beamcreate"></a>
@@ -4040,6 +5736,9 @@ air terminals on the roof under them, earth electrodes 0.50 m below the
 level; in imperial projects outlets 1'-6", switches 4'-0", boards and
 racks 4'-6", wall lights 7'-0") and may be put on a circuit or system of their kind; lightning
 protection devices join the first lightning protection system by default.
+On a wall, it is set with its back against the face at the point, and
+`rotation` turns it from facing the room; under a ceiling, with its top
+against it. It then follows that wall or ceiling.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -4068,6 +5767,11 @@ protection devices join the first lightning protection system by default.
 - `system: Option<Ref>`
 
   Circuit or system id, name or code to connect it to.
+
+- `host: Option<u64>`
+
+  The wall or ceiling (element id) it holds on to. A component made for
+  walls or ceilings (`component_hosting_set`) finds the one at the point.
 
 
 <a id="mod-cc_engine-commands-curtain"></a>
@@ -4637,7 +6341,7 @@ Detail lines: 2D lines, arcs, circles and ellipses drawn in one view
 trimmed, split, offset and deleted with the generic commands, and
 `element_get`/`element_set` show and change their curve and style.
 
-**Items:** [`MAX_CURVES`](#cc_engine-commands-detail-max_curves) · [`style_arg`](#cc_engine-commands-detail-style_arg) · [`DetailLineCreate`](#cc_engine-commands-detail-detaillinecreate) · [`normalize_patch`](#cc_engine-commands-detail-normalize_patch) · [`check`](#cc_engine-commands-detail-check)
+**Items:** [`MAX_CURVES`](#cc_engine-commands-detail-max_curves) · [`style_arg`](#cc_engine-commands-detail-style_arg) · [`DetailLineCreate`](#cc_engine-commands-detail-detaillinecreate) · [`DetailLineFillet`](#cc_engine-commands-detail-detaillinefillet) · [`normalize_patch`](#cc_engine-commands-detail-normalize_patch) · [`check`](#cc_engine-commands-detail-check)
 
 <a id="cc_engine-commands-detail-max_curves"></a>
 
@@ -4673,8 +6377,11 @@ legend or drafting view): lines, arcs, circles and ellipses in the
 view's drawing coordinates (meters, as for dimensions and text notes),
 shown only in that view, on top of the model. Each curve becomes one
 element (a polyline is its segments; rectangles and polygons their
-sides), all in one undo step. Detail lines are left out of 3D views and
-IFC export; DXF export puts them on a layer named after their style.
+sides), all in one undo step. A `radius` rounds the corners between
+joined straight lines and an `offset` moves each chain sideways, as for
+`walls_create` (ellipses then become splines). Detail lines are left out
+of 3D views and IFC export; DXF export puts them on a layer named after
+their style.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -4694,6 +6401,56 @@ IFC export; DXF export puts them on a layer named after their style.
   Line style: thin (default), medium, wide, hidden, dashed, center or
   dotted, or the name of one of the project's line styles
   (`line_styles_list`).
+
+- `offset: Option<f64>`
+
+  How far the lines lie from the curves given, meters: to the left of
+  an open chain, outside a closed one, negative the other way
+  (default 0).
+
+- `radius: Option<f64>`
+
+  Radius in meters of the arcs that round the corners between joined
+  straight lines (default 0: sharp corners).
+
+
+<a id="cc_engine-commands-detail-detaillinefillet"></a>
+
+### struct `DetailLineFillet`
+
+```rust
+pub struct DetailLineFillet
+```
+
+Round the corner between two straight detail lines of one view with an
+arc of `radius`: both are trimmed or extended to meet (keeping the part
+each pick point is on, as `trim_corner` does), then cut back to where an
+arc of `radius` tangent to both leaves them, and the arc, a detail line
+in the style of the first, fills the gap. One undo step; returns the arc.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `a: u64`
+
+  First detail line id.
+
+- `pick_a: Point`
+
+  A point on the part of `a` to keep.
+
+- `b: u64`
+
+  Second detail line id.
+
+- `pick_b: Point`
+
+  A point on the part of `b` to keep.
+
+- `radius: f64`
+
+  Radius of the arc, meters.
 
 
 <a id="cc_engine-commands-detail-normalize_patch"></a>
@@ -4909,7 +6666,7 @@ for a kind of device (a data outlet, a rack, an air terminal, an earth
 electrode…) gets the built-in one with the first device placed, in the
 same undo step (see `cc_core::component::device_library`).
 
-**Items:** [`parse_device`](#cc_engine-commands-devices-parse_device) · [`type_mep`](#cc_engine-commands-devices-type_mep) · [`device_type`](#cc_engine-commands-devices-device_type) · [`add_device_type`](#cc_engine-commands-devices-add_device_type) · [`NewDevice`](#cc_engine-commands-devices-newdevice) · [`add_device`](#cc_engine-commands-devices-add_device) · [`DeviceTypeCreate`](#cc_engine-commands-devices-devicetypecreate)
+**Items:** [`parse_device`](#cc_engine-commands-devices-parse_device) · [`type_mep`](#cc_engine-commands-devices-type_mep) · [`device_type`](#cc_engine-commands-devices-device_type) · [`ensure_material`](#cc_engine-commands-devices-ensure_material) · [`add_device_type`](#cc_engine-commands-devices-add_device_type) · [`NewDevice`](#cc_engine-commands-devices-newdevice) · [`add_device`](#cc_engine-commands-devices-add_device) · [`DeviceTypeCreate`](#cc_engine-commands-devices-devicetypecreate)
 
 <a id="cc_engine-commands-devices-parse_device"></a>
 
@@ -4939,6 +6696,17 @@ pub(crate) fn device_type(p: &Project, device: DeviceKind, ports: Option<u32>) -
 
 The first component type that is a `device` (and, for data outlets, has
 `ports` jacks when given).
+
+<a id="cc_engine-commands-devices-ensure_material"></a>
+
+### fn `ensure_material`
+
+```rust
+pub(crate) fn ensure_material(e: &mut EditCtx, key: &str, class: MaterialClass, color: [u8; 3]) -> String
+```
+
+The material named after template key `key`, added to the project (with
+the usual properties of `class` and `color`) when it has none.
 
 <a id="cc_engine-commands-devices-add_device_type"></a>
 
@@ -5112,7 +6880,7 @@ type (of the same category), mark, comments, and any of its `params`
 as `element_get` shows them (merged: only the fields given change, e.g.
 `{"height": 2.8}` for a wall or `{"shape": {"Gable": {"slope": 0.5,
 "ridge_deg": 0}}}` for a roof). The edit is refused if it would leave the
-model invalid.
+model invalid, or if `params` names a field the element does not have.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -5141,6 +6909,12 @@ model invalid.
 - `params: Option<Value>`
 
   Fields of the element's parameters to change.
+
+- `parameters: Option<serde_json::Map<String, Value>>`
+
+  Values of project parameters to change, by parameter name or id
+  (`null` removes a value; see `parameters_list`): text, a whole number,
+  a number (meters, m², m³ or degrees for measures) or true/false.
 
 
 <a id="cc_engine-commands-edit-patch_kind"></a>
@@ -5191,6 +6965,12 @@ none changes.
 - `comments: Option<String>`
 
   New comments of every element.
+
+- `parameters: Option<serde_json::Map<String, Value>>`
+
+  Values of project parameters to change, by parameter name or id
+  (`null` removes a value; see `parameters_list`): text, a whole number,
+  a number (meters, m², m³ or degrees for measures) or true/false.
 
 
 <a id="cc_engine-commands-edit-elementssettype"></a>
@@ -5568,6 +7348,520 @@ the text is returned either way.
 
   Path of the .pat file to write.
 
+
+<a id="mod-cc_engine-commands-finishes"></a>
+
+## `cc_engine::commands::finishes`
+
+<sub>`crates/cc_engine/src/commands/finishes.rs`</sub>
+
+Room finishes catalogue, schemes and room surface assignments (see
+`cc_core::finish`). Catalogue and schemes are project settings; room
+assignments live on the room element. Every edit is one undo step.
+
+**Items:** [`UnitArg`](#cc_engine-commands-finishes-unitarg) · [`export_uids`](#cc_engine-commands-finishes-export_uids) · [`paste_uids`](#cc_engine-commands-finishes-paste_uids) · [`FinishList`](#cc_engine-commands-finishes-finishlist) · [`FinishGet`](#cc_engine-commands-finishes-finishget) · [`FinishCreate`](#cc_engine-commands-finishes-finishcreate) · [`FinishDuplicate`](#cc_engine-commands-finishes-finishduplicate) · [`FinishSet`](#cc_engine-commands-finishes-finishset) · [`FinishDelete`](#cc_engine-commands-finishes-finishdelete) · [`FinishSchemeList`](#cc_engine-commands-finishes-finishschemelist) · [`FinishSchemeCreate`](#cc_engine-commands-finishes-finishschemecreate) · [`FinishSchemeDuplicate`](#cc_engine-commands-finishes-finishschemeduplicate) · [`FinishSchemeSet`](#cc_engine-commands-finishes-finishschemeset) · [`FinishSchemeDelete`](#cc_engine-commands-finishes-finishschemedelete) · [`RoomFinishSet`](#cc_engine-commands-finishes-roomfinishset) · [`RoomFinishClear`](#cc_engine-commands-finishes-roomfinishclear) · [`FinishMeasurementGet`](#cc_engine-commands-finishes-finishmeasurementget) · [`AreaBasisArg`](#cc_engine-commands-finishes-areabasisarg) · [`FinishMeasurementSet`](#cc_engine-commands-finishes-finishmeasurementset) · [`FinishIndex`](#cc_engine-commands-finishes-finishindex) · [`derived_room_finishes`](#cc_engine-commands-finishes-derived_room_finishes)
+
+<a id="cc_engine-commands-finishes-unitarg"></a>
+
+### enum `UnitArg`
+
+```rust
+pub enum UnitArg
+```
+
+Unit argument of `finish_create` and `finish_set`.
+
+**Traits:** `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Variants**
+
+- `SquareMetre`
+- `Metre`
+- `Each`
+
+<a id="cc_engine-commands-finishes-export_uids"></a>
+
+### fn `export_uids`
+
+```rust
+pub(crate) fn export_uids(p: &cc_core::Project, set: &[cc_core::Element], json: &mut Value)
+```
+
+Finish and scheme ids count up in each project, so an id alone may be
+another finish elsewhere: add to every room of an exported set the uids
+of what its ids refer to, as `uids: {finishes: {id: uid}, schemes: {id:
+uid}}` in its `finishes`. `paste_uids` reads them; a model never holds
+them.
+
+<a id="cc_engine-commands-finishes-paste_uids"></a>
+
+### fn `paste_uids`
+
+```rust
+pub(crate) fn paste_uids(p: &cc_core::Project, json: &Value, set: &mut [cc_core::Element]) -> Result<()>
+```
+
+Point the rooms of a set from `elements_export` at the finishes and
+schemes of this project with the uids they had where they were copied,
+and drop those this project does not have. Ids without a uid (a set
+written by hand) are kept, and checked when pasted.
+
+<a id="cc_engine-commands-finishes-finishlist"></a>
+
+### struct `FinishList`
+
+```rust
+pub struct FinishList
+```
+
+The project's finish definitions: id, name, description, surface, unit,
+counts of attributes/build-ups/rooms/schemes.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-finishes-finishget"></a>
+
+### struct `FinishGet`
+
+```rust
+pub struct FinishGet
+```
+
+One finish definition in full (name, description, surface, unit, optional
+project material name, attributes, build_up with its layers and their
+project material names), plus the `used_by` rooms and schemes that refer
+to it.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `finish: u64`
+
+  Finish id.
+
+
+<a id="cc_engine-commands-finishes-finishcreate"></a>
+
+### struct `FinishCreate`
+
+```rust
+pub struct FinishCreate
+```
+
+Create a finish definition. Required: valid `surface` slug and `unit`.
+Optional: `name` (unique; default: the localized "New finish" name with a
+suffix when taken), `material` (a project material name or index for the
+finish product), `description`, typed `attributes` (`[{name, value: {type,
+value, unit?}, definition?, source?, allowed?, min?, max?}]`), and
+`build_up` (`{layers: [{name, role?, thickness?, material?, note?}]}`,
+substrate first, where each layer's `material` names a project material).
+Returns the new `id`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `name: Option<String>`
+
+  Unique finish name (default: the localized "New finish" name, made unique).
+
+- `surface: String`
+
+  Surface kind slug: `floor`, `wall`, `ceiling`, `base` or a custom slug.
+
+- `unit: UnitArg`
+
+  Unit the finish is measured in: `metre` for `base`, `square_metre` or
+  `each` for `floor`, `wall` and `ceiling`, any for a custom surface.
+
+- `material: Option<Ref>`
+
+  Optional project material name or index for the finish product.
+
+- `description: Option<String>`
+
+  Optional description.
+
+- `attributes: Option<Value>`
+
+  Optional typed attributes.
+
+- `build_up: Option<Value>`
+
+  Optional build-up layers.
+
+
+<a id="cc_engine-commands-finishes-finishduplicate"></a>
+
+### struct `FinishDuplicate`
+
+```rust
+pub struct FinishDuplicate
+```
+
+Copy a finish definition under a new unique name (default: the source name
+with ` 2`, ` 3`… when taken). The copy has its own id, uid and build-up
+identity; attributes, layers, material and unit are copied as they are.
+Returns the new `id`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `finish: u64`
+
+  Finish id to copy.
+
+- `name: Option<String>`
+
+  New unique name (default: the source name with a unique suffix).
+
+
+<a id="cc_engine-commands-finishes-finishset"></a>
+
+### struct `FinishSet`
+
+```rust
+pub struct FinishSet
+```
+
+Change one finish definition; omitted fields stay as they are, an empty
+string clears `description`, an empty list clears a list, and `null`
+clears `material` or `build_up`. Changing `surface` is refused while
+rooms or schemes use the finish. Returns the finish id.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `finish: u64`
+
+  Finish id.
+
+- `name: Option<String>`
+
+  New unique name.
+
+- `description: Option<String>`
+
+  New description (`""` clears).
+
+- `surface: Option<String>`
+
+  New surface kind slug (refused while in use).
+
+- `unit: Option<UnitArg>`
+
+  New unit.
+
+- `material: Option<Option<Ref>>`
+
+  New project material name or index for the finish product (`null` clears).
+
+- `attributes: Option<Value>`
+
+  New attributes list (`[]` clears).
+
+- `build_up: Option<Option<Value>>`
+
+  New build-up (`null` clears).
+
+
+<a id="cc_engine-commands-finishes-finishdelete"></a>
+
+### struct `FinishDelete`
+
+```rust
+pub struct FinishDelete
+```
+
+Delete a finish definition. Refused (`in_use`, naming them) while rooms
+or schemes use it unless `replace_with` names a finish of the same surface kind:
+every room override/assignment and scheme entry then moves to the
+replacement in the same undo step. Returns the deleted id and, when
+replaced, the replacement id.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `finish: u64`
+
+  Finish id.
+
+- `replace_with: Option<u64>`
+
+  Finish id to replace it with in rooms and schemes.
+
+
+<a id="cc_engine-commands-finishes-finishschemelist"></a>
+
+### struct `FinishSchemeList`
+
+```rust
+pub struct FinishSchemeList
+```
+
+The project's finish schemes, sorted by name: id, name, each surface's
+finish (id, name) and the number of rooms following it.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-finishes-finishschemecreate"></a>
+
+### struct `FinishSchemeCreate`
+
+```rust
+pub struct FinishSchemeCreate
+```
+
+Create a finish scheme from `surfaces`, an object mapping surface kind
+slugs to finish ids (e.g. `{"floor": 3, "wall": 4}`); every finish must
+exist and match the surface kind. `name` is optional (default: the
+localized "New scheme" name, made unique). Returns the new scheme `id`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `name: Option<String>`
+
+  Unique scheme name (default: the localized "New scheme" name, made unique).
+
+- `surfaces: Value`
+
+  Surface kind slug to finish id.
+
+
+<a id="cc_engine-commands-finishes-finishschemeduplicate"></a>
+
+### struct `FinishSchemeDuplicate`
+
+```rust
+pub struct FinishSchemeDuplicate
+```
+
+Copy a finish scheme under a new unique name (default: the source name with
+` 2`, ` 3`… when taken), with its own id and uid. Returns the new scheme
+`id`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `scheme: u64`
+
+  Scheme id to copy.
+
+- `name: Option<String>`
+
+  New unique name (default: the source name with a unique suffix).
+
+
+<a id="cc_engine-commands-finishes-finishschemeset"></a>
+
+### struct `FinishSchemeSet`
+
+```rust
+pub struct FinishSchemeSet
+```
+
+Change one finish scheme: omitted fields stay, `surfaces` replaces the
+whole mapping and must be valid (at least one surface, and every finish
+exists and matches its surface). Returns the scheme id.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `scheme: u64`
+
+  Scheme id.
+
+- `name: Option<String>`
+
+  New unique scheme name.
+
+- `surfaces: Option<Value>`
+
+  New surface kind slug to finish id mapping.
+
+
+<a id="cc_engine-commands-finishes-finishschemedelete"></a>
+
+### struct `FinishSchemeDelete`
+
+```rust
+pub struct FinishSchemeDelete
+```
+
+Delete a finish scheme. Rooms that follow it keep their finishes as
+individual assignments (existing overrides win): the scheme's surfaces
+are materialised into each room before the scheme goes. Returns the
+deleted id and the rooms changed.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `scheme: u64`
+
+  Scheme id.
+
+
+<a id="cc_engine-commands-finishes-roomfinishset"></a>
+
+### struct `RoomFinishSet`
+
+```rust
+pub struct RoomFinishSet
+```
+
+Assign finishes to rooms in one undo step. Give either `finish` with
+`surface` (sets that surface; when the room follows a scheme this
+creates an override for that surface only) or `scheme` (the room
+follows the scheme; fills its surfaces and clears all overrides).
+Every id must be an existing room element.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `rooms: Vec<u64>`
+
+  Room element ids.
+
+- `surface: Option<String>`
+
+  Surface kind slug (required with `finish`, omitted with `scheme`).
+
+- `finish: Option<u64>`
+
+  Finish id to assign.
+
+- `scheme: Option<u64>`
+
+  Scheme id to apply.
+
+
+<a id="cc_engine-commands-finishes-roomfinishclear"></a>
+
+### struct `RoomFinishClear`
+
+```rust
+pub struct RoomFinishClear
+```
+
+Clear finish assignments from rooms in one undo step. With `surface`,
+removes that surface's override or assignment: a room following a
+scheme then shows the scheme's value again (or Not set when the
+scheme has none). Without `surface`, clears the room's scheme and all
+surface assignments.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `rooms: Vec<u64>`
+
+  Room element ids.
+
+- `surface: Option<String>`
+
+  Surface kind slug to clear (omitted: clear the whole finishes layer).
+
+
+<a id="cc_engine-commands-finishes-finishmeasurementget"></a>
+
+### struct `FinishMeasurementGet`
+
+```rust
+pub struct FinishMeasurementGet
+```
+
+The project's room-finish measurement convention: floor/ceiling area
+basis (`net` or `gross`), opening deduction threshold, and whether wall
+openings and floor-level doors are deducted.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-finishes-areabasisarg"></a>
+
+### enum `AreaBasisArg`
+
+```rust
+pub enum AreaBasisArg
+```
+
+Area basis argument of `finish_measurement_set`.
+
+**Traits:** `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Variants**
+
+- `Net`
+- `Gross`
+
+<a id="cc_engine-commands-finishes-finishmeasurementset"></a>
+
+### struct `FinishMeasurementSet`
+
+```rust
+pub struct FinishMeasurementSet
+```
+
+Change the project's room-finish measurement convention; omitted fields
+stay as they are. One undo step; quantities in schedules and the finishes
+index recompute on refresh.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `area_basis: Option<AreaBasisArg>`
+
+  Floor/ceiling plan area basis (`net` or `gross`).
+
+- `opening_threshold: Option<f64>`
+
+  Wall openings with an area at or below this many square metres are
+  not deducted from wall areas; floor-level doors still interrupt the base.
+
+- `deduct_openings_from_walls: Option<bool>`
+
+  Deduct openings over the threshold from wall areas.
+
+- `deduct_doors_from_base: Option<bool>`
+
+  Deduct floor-level doors from base/skirting runs.
+
+
+<a id="cc_engine-commands-finishes-finishindex"></a>
+
+### struct `FinishIndex`
+
+```rust
+pub struct FinishIndex
+```
+
+The Finishes Index: every definition with unit, total measured quantity
+across the rooms that use it (derived from room assignments and geometry
+under the project measurement convention) and the rooms/surfaces using
+it. A use with no quantity (an unclosed room, or a unit its surface is
+not measured in) has `unmeasured: true` and adds nothing to the total.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-finishes-derived_room_finishes"></a>
+
+### fn `derived_room_finishes`
+
+```rust
+pub(crate) fn derived_room_finishes(p: &cc_core::Project, room: &cc_core::Room) -> Value
+```
+
+JSON for a room's finishes as `element_get` derives them.
 
 <a id="mod-cc_engine-commands-foundation"></a>
 
@@ -6001,6 +8295,224 @@ pub(crate) fn derived(t: &Truss, out: &mut serde_json::Map<String, Value>)
 how many roles are detached, its span length and the pattern it is laid
 out with (a gable-only pattern falls back to Pratt).
 
+<a id="mod-cc_engine-commands-global_params"></a>
+
+## `cc_engine::commands::global_params`
+
+<sub>`crates/cc_engine/src/commands/global_params.rs`</sub>
+
+Global parameters: named values of the project that drive element
+fields, level elevations and locked dimensions (`cc_core::global_param`).
+Every change of a value, or of a binding, sets what it drives in the
+same undo step; an edit that would move a driven value away from its
+parameter is refused (see `check`).
+
+**Items:** [`check`](#cc_engine-commands-global_params-check) · [`GlobalParamCreate`](#cc_engine-commands-global_params-globalparamcreate) · [`GlobalParamSet`](#cc_engine-commands-global_params-globalparamset) · [`GlobalParamDelete`](#cc_engine-commands-global_params-globalparamdelete) · [`GlobalParamList`](#cc_engine-commands-global_params-globalparamlist) · [`GlobalParamBind`](#cc_engine-commands-global_params-globalparambind) · [`GlobalParamUnbind`](#cc_engine-commands-global_params-globalparamunbind)
+
+<a id="cc_engine-commands-global_params-check"></a>
+
+### fn `check`
+
+```rust
+pub(crate) fn check(driving: bool, p: &Project) -> Result<()>
+```
+
+Refuse an edit that leaves a driven value off its parameter's: the
+parameter is changed instead. Not while the parameters themselves set
+what they drive.
+
+<a id="cc_engine-commands-global_params-globalparamcreate"></a>
+
+### struct `GlobalParamCreate`
+
+```rust
+pub struct GlobalParamCreate
+```
+
+Create a global parameter: a named value of the project (`length`,
+`area`, `volume`, `angle`, `number`, `integer` or `yes_no`), set by
+hand or worked out by a formula of other global parameters.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `name: String`
+
+  Its name, as formulas use it: letters, digits and `_`, not starting with a digit.
+
+- `kind: Option<String>`
+
+  `length` (the default), `area`, `volume`, `angle`, `number`, `integer` or `yes_no`.
+
+- `value: Option<f64>`
+
+  The value: meters, square or cubic meters, degrees, or a plain number (default 0).
+
+- `formula: Option<String>`
+
+  A formula of other global parameters that gives the value (`ceiling + slab`).
+
+- `group: Option<String>`
+
+  The group it is listed in.
+
+- `description: Option<String>`
+
+  What it is for.
+
+
+<a id="cc_engine-commands-global_params-globalparamset"></a>
+
+### struct `GlobalParamSet`
+
+```rust
+pub struct GlobalParamSet
+```
+
+Change a global parameter: its name (formulas that use it follow), kind,
+value, formula (`""` to set it by hand), group or description. What it
+drives, and what the parameters worked out from it drive, follow in the
+same undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `param: Ref`
+
+  The parameter, id or name.
+
+- `name: Option<String>`
+
+  New name.
+
+- `kind: Option<String>`
+
+  New kind.
+
+- `value: Option<f64>`
+
+  New value (a parameter with a formula takes the formula's).
+
+- `formula: Option<String>`
+
+  New formula (`""`: none).
+
+- `group: Option<String>`
+
+  New group.
+
+- `description: Option<String>`
+
+  New description.
+
+
+<a id="cc_engine-commands-global_params-globalparamdelete"></a>
+
+### struct `GlobalParamDelete`
+
+```rust
+pub struct GlobalParamDelete
+```
+
+Delete a global parameter: what it drove keeps its value. Refused while
+another parameter's formula uses it.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `param: Ref`
+
+  The parameter, id or name.
+
+
+<a id="cc_engine-commands-global_params-globalparamlist"></a>
+
+### struct `GlobalParamList`
+
+```rust
+pub struct GlobalParamList
+```
+
+The project's global parameters: values (formulas worked out), what
+they drive and which formulas use them.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-global_params-globalparambind"></a>
+
+### struct `GlobalParamBind`
+
+```rust
+pub struct GlobalParamBind
+```
+
+Make a global parameter drive: a numeric field of elements (`field` of
+`ids`, as `element_set` names it in `params`: `height`, `top_offset`…;
+in the field's own unit), the elevation of `levels` and the value of
+`dimensions` (locked, so their elements hold it). Each takes the
+parameter's value now; a binding to another parameter moves here.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `param: Ref`
+
+  The parameter, id or name.
+
+- `ids: Vec<u64>`
+
+  Elements whose `field` it drives.
+
+- `field: Option<String>`
+
+  The field of `ids` it drives.
+
+- `levels: Vec<Ref>`
+
+  Levels (id or name) whose elevation it drives (length parameters).
+
+- `dimensions: Vec<u64>`
+
+  Dimensions whose value it drives (length parameters; linear or
+  aligned dimensions of plans with both ends on elements).
+
+
+<a id="cc_engine-commands-global_params-globalparamunbind"></a>
+
+### struct `GlobalParamUnbind`
+
+```rust
+pub struct GlobalParamUnbind
+```
+
+Stop global parameters from driving: every field of `ids` (or only
+`field`), `levels` and `dimensions` (which stay locked). Values stay.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `ids: Vec<u64>`
+
+  Elements whose driven fields are freed.
+
+- `field: Option<String>`
+
+  Only this field of `ids`.
+
+- `levels: Vec<Ref>`
+
+  Levels (id or name) whose elevation is freed.
+
+- `dimensions: Vec<u64>`
+
+  Dimensions whose value is freed.
+
+
 <a id="mod-cc_engine-commands-graph"></a>
 
 ## `cc_engine::commands::graph`
@@ -6247,12 +8759,15 @@ pub struct ViewGraphicsGet
 
 The visibility/graphics of a view (or of a view template): every
 category's visibility and overrides, the applied filters in order, the
-element overrides and hidden elements, the view's template and what it
+element overrides and hidden elements, the views whose marks it hides
+(`hidden_marks`, see `element_hide_in_view`), the view's template and what it
 controls, and what is temporarily hidden or isolated. Overrides are
 objects like `{"cut_lines": {"color": [255, 0, 0], "weight": 0.5,
 "pattern": "Dash"}, "projection_lines": {..}, "cut_fill": {"color": [..],
 "pattern": "Solid"}, "surface_fill": {..}, "halftone": true,
-"transparency": 0.5}` (absent attributes are not overridden).
+"transparency": 0.5}` (absent attributes are not overridden). Walls also
+give `layers`, the cut lines of their layers by function (see
+`view_graphics_set`).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -6278,7 +8793,14 @@ pub struct ViewGraphicsSet
 Show or hide a category in a view (or view template) and change its
 graphic overrides: `overrides` is merged into the current ones (`null`
 resets one attribute; see `view_graphics_get`), `reset` clears them
-first. Refused when the view's template controls its categories.
+first; `layers` does the same for the cut lines of a wall's layers by
+their function, its subcategories. The marks a view draws of other
+views have categories too: `sectionmark` (sections in plans),
+`elevationmark` (elevation markers in plans) and `calloutmark` (callouts
+in their parent views); of their overrides `halftone` and the
+`projection_lines` color go to the whole mark, the line weight and
+pattern to a section's line. Refused when the view's template controls
+its categories.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -6294,7 +8816,8 @@ first. Refused when the view's template controls its categories.
 
 - `category: String`
 
-  Category (`wall`, `door`, `room`, `dimension`…).
+  Category (`wall`, `door`, `room`, `dimension`…, `sectionmark`,
+  `elevationmark`, `calloutmark`).
 
 - `visible: Option<bool>`
 
@@ -6304,9 +8827,17 @@ first. Refused when the view's template controls its categories.
 
   Overrides to merge.
 
+- `layers: Option<Value>`
+
+  The cut lines of the category's layers by function (its subcategories;
+  walls only), merged like `overrides`: `{"structure": {"weight": 0.7},
+  "finish": {"color": [128, 128, 128], "weight": 0.18}}`, with
+  `substrate`, `insulation` and `membrane` too; a layer line takes them
+  over the category's lines, under the element's own, filters and phase.
+
 - `reset: bool`
 
-  Clear the category's overrides before merging.
+  Clear the category's overrides (and its layers' lines) before merging.
 
 
 <a id="cc_engine-commands-graphics-elementoverrideset"></a>
@@ -6352,7 +8883,10 @@ pub struct ElementHideInView
 ```
 
 Hide elements in one view (`hidden: false` shows them again). Hidden
-elements stay in the model and in other views.
+elements stay in the model and in other views. The id of a section, an
+elevation or a view with a callout hides the mark the view draws of it
+(a section's mark or an elevation's marker in a plan, a callout in its
+parent) in this view only; the result lists them in `hidden_marks`.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -6364,7 +8898,7 @@ elements stay in the model and in other views.
 
 - `ids: Vec<u64>`
 
-  Element ids.
+  Element ids, or ids of sections, elevations and callout views whose marks to hide.
 
 - `hidden: bool`
 
@@ -6905,7 +9439,11 @@ and not printed (sheets and exports show the view as it is); the
 application marks the view while it is active. `action`: `hide` and
 `isolate` (the elements `ids`), `hide_category` and `isolate_category`
 (`categories`, and the categories of `ids`), or `reset`. Hiding adds to
-what is already hidden; isolating replaces it.
+what is already hidden; isolating replaces it. `reveal_hidden` and
+`reveal_hidden_off` turn Reveal Hidden on and off: while it is on, the
+elements and marks hidden in the view (`element_hide_in_view`) are drawn
+too, in magenta, and everything else faint, so they can be picked and
+shown again; what is temporarily hidden or isolated shows meanwhile.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -6917,7 +9455,8 @@ what is already hidden; isolating replaces it.
 
 - `action: String`
 
-  `hide`, `isolate`, `hide_category`, `isolate_category` or `reset`.
+  `hide`, `isolate`, `hide_category`, `isolate_category`, `reset`,
+  `reveal_hidden` or `reveal_hidden_off`.
 
 - `ids: Vec<u64>`
 
@@ -7047,6 +9586,351 @@ were `skipped` (and bays `skipped_bays`).
   Secondary beams in each bay.
 
 
+<a id="mod-cc_engine-commands-hydraulics"></a>
+
+## `cc_engine::commands::hydraulics`
+
+<sub>`crates/cc_engine/src/commands/hydraulics.rs`</sub>
+
+Flow, head loss and pressure in a branched pipe network (see
+`cc_geom::hydraulics`).
+
+**Items:** [`NetworkPlace`](#cc_engine-commands-hydraulics-networkplace) · [`Outlet`](#cc_engine-commands-hydraulics-outlet) · [`DripLine`](#cc_engine-commands-hydraulics-dripline) · [`PipeHydraulics`](#cc_engine-commands-hydraulics-pipehydraulics)
+
+<a id="cc_engine-commands-hydraulics-networkplace"></a>
+
+### struct `NetworkPlace`
+
+```rust
+pub struct NetworkPlace
+```
+
+A place on the network: a fixture or device on it, or a point.
+
+**Traits:** `Debug`, `Clone`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Fields**
+
+- `element: Option<u64>`
+
+  A component connected to the network, or a pipe (its end nearest `point`, else its start).
+
+- `point: Option<Point>`
+
+  A plan point at a pipe's end or joint.
+
+
+<a id="cc_engine-commands-hydraulics-outlet"></a>
+
+### struct `Outlet`
+
+```rust
+pub struct Outlet
+```
+
+An outlet and what it takes.
+
+**Traits:** `Debug`, `Clone`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Fields**
+
+- `element: Option<u64>`
+
+  A component connected to the network, or a pipe (its end nearest `point`, else its start).
+
+- `point: Option<Point>`
+
+  A plan point at a pipe's end or joint.
+
+- `flow: f64`
+
+  Flow, m³/h.
+
+
+<a id="cc_engine-commands-hydraulics-dripline"></a>
+
+### struct `DripLine`
+
+```rust
+pub struct DripLine
+```
+
+Outlets at even spacing along pipes.
+
+**Traits:** `Debug`, `Clone`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Fields**
+
+- `pipes: Vec<u64>`
+
+  Pipe element ids.
+
+- `spacing: f64`
+
+  Distance between emitters, meters.
+
+- `flow: f64`
+
+  Flow of each emitter, l/h.
+
+
+<a id="cc_engine-commands-hydraulics-pipehydraulics"></a>
+
+### struct `PipeHydraulics`
+
+```rust
+pub struct PipeHydraulics
+```
+
+Work out a branched pressure network (irrigation, process water, a
+building's supply) from what its outlets take: the flow, speed and head
+loss of each pipe, the pressure at each outlet, and the worst path from
+the source. Flows come from `outlets`, from `drip_lines` (emitters all
+along pipes) and from the number parameter `flow_param` (m³/h) of the
+components connected to the network. Give the `source_pressure`, or the
+`outlet_pressure` every outlet needs to get the source pressure
+`required`. Friction takes the inside diameter of the pipe series (or
+the type's) and the material's roughness; fittings and valves are
+counted by loss coefficients. Networks with loops are refused.
+Pressures in kPa, flows in m³/h, lengths and heads in m, diameters in mm.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `source: NetworkPlace`
+
+  Where the water comes in.
+
+- `source_pressure: Option<f64>`
+
+  Pressure at the source, kPa.
+
+- `outlet_pressure: Option<f64>`
+
+  Least pressure wanted at every outlet, kPa (default 0).
+
+- `outlets: Vec<Outlet>`
+
+  The outlets and their flows.
+
+- `drip_lines: Vec<DripLine>`
+
+  Pipes with emitters all along.
+
+- `flow_param: Option<String>`
+
+  Name of a number parameter of components: their flow, m³/h.
+
+- `method: Option<String>`
+
+  `hazen_williams` (default) or `darcy_weisbach`.
+
+- `c: Option<f64>`
+
+  Hazen-Williams C for every pipe (default: by material; plastic 150,
+  copper 140, steel 120, cast iron 100).
+
+- `roughness: Option<f64>`
+
+  Darcy-Weisbach roughness for every pipe, mm (default: by material;
+  plastic and copper 0.0015, steel 0.045, cast iron 0.26).
+
+- `fittings: Option<bool>`
+
+  Count the losses at fittings and valves (default yes).
+
+- `max_speed: Option<f64>`
+
+  Highest speed wanted, m/s (default 3): faster pipes are not `ok`.
+
+
+<a id="mod-cc_engine-commands-interior"></a>
+
+## `cc_engine::commands::interior`
+
+<sub>`crates/cc_engine/src/commands/interior.rs`</sub>
+
+Interior elevations: a marker in a space closed by walls and a view of
+each of its faces, the four sides around it or the walls of the space
+(see `cc_core::interior` and `cc_views::interior`).
+
+**Items:** [`DEFAULT_SCALE`](#cc_engine-commands-interior-default_scale) · [`InteriorElevationsCreate`](#cc_engine-commands-interior-interiorelevationscreate) · [`InteriorElevationFacesSet`](#cc_engine-commands-interior-interiorelevationfacesset) · [`InteriorElevationModeSet`](#cc_engine-commands-interior-interiorelevationmodeset) · [`marker_views`](#cc_engine-commands-interior-marker_views)
+
+<a id="cc_engine-commands-interior-default_scale"></a>
+
+### const `DEFAULT_SCALE`
+
+```rust
+pub const DEFAULT_SCALE: u32
+```
+
+Default scale of an interior elevation (1:50).
+
+<a id="cc_engine-commands-interior-interiorelevationscreate"></a>
+
+### struct `InteriorElevationsCreate`
+
+```rust
+pub struct InteriorElevationsCreate
+```
+
+Place an interior elevation marker in a space closed by walls (a room's,
+or any other) and make a view of each of its faces. In the `directions`
+mode (the default) the faces are up to four sides at right angles:
+each view looks from the marker at the wall on that side, through the
+whole space. In the `walls` mode there is a view per wall of the space
+with at least `min_length` along it: each looks square on at the face
+of its wall that bounds the space, from `distance` in front of it (from
+the marker, when it stands nearer), showing that wall's stretch of the
+space. Every view is cropped across to what it shows and from the level
+to the ceiling or what covers the space above (else the room's height,
+else the level above), and follows the walls, the marker and the room
+as they change, taking in the walls, floor and ceiling cut around the
+space (the view's `surroundings`). Views are named after the room and
+numbered clockwise from north ("Kitchen 1", "Kitchen 2"…, or "Kitchen A",
+"Kitchen B"… with `labels: letters`), at 1:50.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `room: Option<u64>`
+
+  Room id: the marker stands at its point, on its level, and the views
+  take its name. Or give `position`.
+
+- `position: Option<Point>`
+
+  Where the marker stands in plan, `[x, y]` (with no `room`).
+
+- `level: Option<Ref>`
+
+  Level id or name, with `position` (default: the lowest level).
+
+- `mode: Option<String>`
+
+  `directions` (default: up to four sides) or `walls` (a view per wall).
+
+- `sides: Option<Vec<String>>`
+
+  Directions: the sides to show, `north`, `east`, `south`, `west` (default all four).
+
+- `walls: Option<Vec<u64>>`
+
+  Walls: the ids of the walls to show (default every wall of the space
+  long enough).
+
+- `rotation: Option<f64>`
+
+  Directions: turn of the sides counter-clockwise, degrees (default 0:
+  facing north, east, south and west of the plan), to face slanted walls.
+
+- `distance: Option<f64>`
+
+  Walls: how far in front of its wall each view is cut, meters (default 1).
+
+- `min_length: Option<f64>`
+
+  Walls: the least length of a wall along the space for it to get a
+  view, meters (default 0.3), leaving out column faces and short returns.
+
+- `labels: Option<String>`
+
+  How the marker labels its views at the arrows and in the names of
+  new views: `numbers` (default) or `letters` (A, B, C… in the order
+  of the numbers). Later through `element_set` (`{"labels": "Letters"}`).
+
+- `arrows: Option<String>`
+
+  How the marker's arrows are drawn: `filled` (default) or `outlined`.
+  Later through `element_set` (`{"arrows": "Outlined"}`).
+
+
+<a id="cc_engine-commands-interior-interiorelevationfacesset"></a>
+
+### struct `InteriorElevationFacesSet`
+
+```rust
+pub struct InteriorElevationFacesSet
+```
+
+Set the faces an interior elevation marker shows: `sides` for a marker
+in the directions mode, `walls` (ids) for one in the walls mode. Views
+are made for the faces added (numbered with the lowest numbers free) and
+deleted, with their viewports on sheets, for the faces left out. A wall
+the marker already shows may stay in the list after it stopped bounding
+the space. One undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `marker: u64`
+
+  Marker id.
+
+- `sides: Option<Vec<String>>`
+
+  Directions mode: the sides to show, `north`, `east`, `south`, `west` (at least one).
+
+- `walls: Option<Vec<u64>>`
+
+  Walls mode: the ids of the walls to show (at least one), among the
+  walls of the marker's space long enough (see `element_get`'s
+  `derived.walls`) and those it shows already.
+
+
+<a id="cc_engine-commands-interior-interiorelevationmodeset"></a>
+
+### struct `InteriorElevationModeSet`
+
+```rust
+pub struct InteriorElevationModeSet
+```
+
+Set what an interior elevation marker shows: `directions` (up to four
+sides at right angles) or `walls` (a view per wall of its space, with
+`distance` and `min_length`). Changing the mode deletes the marker's
+views and makes those of every face of the new mode. In the walls mode,
+a new `distance` moves where its views are cut and a new `min_length`
+deletes the views of walls of the space now too short (walls it lets in
+are added with `interior_elevation_faces_set`); it is refused when no
+view would be left. One undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `marker: u64`
+
+  Marker id.
+
+- `mode: String`
+
+  `directions` or `walls`.
+
+- `distance: Option<f64>`
+
+  Walls: how far in front of its wall each view is cut, meters
+  (default: as it is, else 1).
+
+- `min_length: Option<f64>`
+
+  Walls: the least length of a wall along the space for it to get a
+  view, meters (default: as it is, else 0.3).
+
+
+<a id="cc_engine-commands-interior-marker_views"></a>
+
+### fn `marker_views`
+
+```rust
+pub(crate) fn marker_views(p: &Project, marker: ElementId) -> Value
+```
+
+The views of a marker for `element_get`, by number.
+
 <a id="mod-cc_engine-commands-io"></a>
 
 ## `cc_engine::commands::io`
@@ -7055,7 +9939,7 @@ were `skipped` (and bays `skipped_bays`).
 
 Files: IFC import/export, SketchUp and OBJ import, sheet PDF/SVG, view PNG/SVG/PDF, schedule CSV, component files.
 
-**Items:** [`IfcImport`](#cc_engine-commands-io-ifcimport) · [`IfcExport`](#cc_engine-commands-io-ifcexport) · [`SheetExport`](#cc_engine-commands-io-sheetexport) · [`ViewExport`](#cc_engine-commands-io-viewexport) · [`ScheduleExportCsv`](#cc_engine-commands-io-scheduleexportcsv) · [`ComponentLoad`](#cc_engine-commands-io-componentload) · [`SkpImport`](#cc_engine-commands-io-skpimport) · [`ObjUnits`](#cc_engine-commands-io-objunits) · [`ObjImport`](#cc_engine-commands-io-objimport) · [`GltfImport`](#cc_engine-commands-io-gltfimport) · [`SkpComponentLoad`](#cc_engine-commands-io-skpcomponentload) · [`ComponentLibraryList`](#cc_engine-commands-io-componentlibrarylist) · [`ComponentSave`](#cc_engine-commands-io-componentsave)
+**Items:** [`IfcImport`](#cc_engine-commands-io-ifcimport) · [`RvtImport`](#cc_engine-commands-io-rvtimport) · [`IfcExport`](#cc_engine-commands-io-ifcexport) · [`GltfExport`](#cc_engine-commands-io-gltfexport) · [`SheetExport`](#cc_engine-commands-io-sheetexport) · [`ViewExport`](#cc_engine-commands-io-viewexport) · [`ScheduleExportCsv`](#cc_engine-commands-io-scheduleexportcsv) · [`ComponentLoad`](#cc_engine-commands-io-componentload) · [`SkpImport`](#cc_engine-commands-io-skpimport) · [`ObjUnits`](#cc_engine-commands-io-objunits) · [`ObjImport`](#cc_engine-commands-io-objimport) · [`GltfImport`](#cc_engine-commands-io-gltfimport) · [`SkpComponentLoad`](#cc_engine-commands-io-skpcomponentload) · [`GltfComponentLoad`](#cc_engine-commands-io-gltfcomponentload) · [`StepComponentLoad`](#cc_engine-commands-io-stepcomponentload) · [`ComponentLibraryList`](#cc_engine-commands-io-componentlibrarylist) · [`ComponentSave`](#cc_engine-commands-io-componentsave)
 
 <a id="cc_engine-commands-io-ifcimport"></a>
 
@@ -7077,6 +9961,42 @@ result has no file yet; save it with `project_save` and a path.
   Path of the .ifc file.
 
 
+<a id="cc_engine-commands-io-rvtimport"></a>
+
+### struct `RvtImport`
+
+```rust
+pub struct RvtImport
+```
+
+Import a Revit project file (.rvt), replacing the session's project. The
+file is converted to IFC4 by the `rvt` crate (rvt-rs, which reads Revit
+files without Revit) and imported as `ifc_import` imports an IFC file.
+The conversion runs in a separate process, stopped after `timeout`: a
+file that crashes or hangs the converter is an error and the open
+project is kept; so is a conversion stopped by the session's stop flag
+(`Session::set_stop_flag`, a `cancelled` error). Files saved by Revit 2023 to 2025 come across best; an
+element whose shape the converter cannot decode comes in as its bounding
+box, and parametric families, views and sheets do not come across.
+Returns what `ifc_import` returns, plus `revit_version` and `converted`:
+the building elements the converter wrote, those with a body, those that
+are their bounding box and its notes (in English). The result has no file
+yet; save it with `project_save` and a path. Only in builds with the
+`rvt` feature.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `path: PathBuf`
+
+  Path of the .rvt file.
+
+- `timeout: Option<f64>`
+
+  Seconds the conversion may take before it is stopped (default 600).
+
+
 <a id="cc_engine-commands-io-ifcexport"></a>
 
 ### struct `IfcExport`
@@ -7094,6 +10014,48 @@ Export the project as IFC4.
 - `path: PathBuf`
 
   Path of the .ifc file to write.
+
+
+<a id="cc_engine-commands-io-gltfexport"></a>
+
+### struct `GltfExport`
+
+```rust
+pub struct GltfExport
+```
+
+Export what a 3D view shows as a binary glTF 2.0 file (.glb), for
+visualization programs such as real-time renderers: one node per level,
+under it one node per element named `<type> [<id>]` (its id, unique id,
+category, type, mark and level in `extras`), one mesh primitive per
+material, materials named after the project's with their color, finish,
+transparency and texture, and texture coordinates on every face (in
+meters where the material has no texture). Exporting again gives the same
+names, so a program that reimports the file can keep the materials it
+replaced. The view's phase, design options, detail level and hidden
+elements apply; conceptual masses are left out. In meters, Y up. With
+`draco`, meshes are compressed with Draco (KHR_draco_mesh_compression).
+Returns the path, the elements, materials and textures written, the
+triangles and the file size in bytes.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `path: PathBuf`
+
+  Path of the .glb file to write.
+
+- `view: Option<Ref>`
+
+  3D view id or name (default: the first 3D view).
+
+- `draco: bool`
+
+  Compress the meshes with Draco (KHR_draco_mesh_compression): a much
+  smaller file, positions kept to 1/65536 of each element's size
+  (about 1.5 mm over 100 m); the program reading it must support the
+  extension.
 
 
 <a id="cc_engine-commands-io-sheetexport"></a>
@@ -7133,7 +10095,7 @@ pub struct ViewExport
 ```
 
 Export any view with a drawing (plan, elevation, section, 3D view as a
-hidden-line axonometric, legend, drafting view, diagram or sheet) as a
+hidden-line drawing in its projection, perspective or orthographic, legend, drafting view, diagram or sheet) as a
 PNG image, as vector SVG or PDF, or as DXF for other CAD programs (by
 `format`, else by the file extension). The view is drawn at its scale as
 printed, without temporary hiding, on a page that fits it; sheets keep
@@ -7142,6 +10104,11 @@ sheet in paper millimeters), each element on the layer of its category
 (detail lines, and regions with a boundary, on the layer named after
 their line style; region fills as `SOLID` triangles, their patterns as
 lines), colors as the nearest color index and line patterns as line types.
+Elevations, sections and 3D views are written as their visible linework
+by default (see `hidden_lines`); the result then says `hidden_lines`.
+Texts in a chosen font are embedded in a PDF, outlines in SVG and PNG and
+name the font in DXF; `fonts_not_embedded` lists the fonts whose license
+does not let a PDF embed them (written in Inter instead).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -7162,6 +10129,16 @@ lines), colors as the nearest color index and line patterns as line types.
 - `dpi: Option<f64>`
 
   Resolution of a PNG, in dots per inch (default 150).
+
+- `hidden_lines: Option<bool>`
+
+  For DXF: remove the lines hidden behind opaque surfaces, leave out
+  the surface fills and join the lines into polylines (default on for
+  elevations, sections and 3D views, off for other views; sheets are
+  always written as drawn). `false` writes the drawing's primitives as
+  displayed. A view too large to clean is written as drawn, with
+  `"hidden_lines": false` and a `warning` in the result. Other formats
+  ignore it.
 
 
 **Methods**
@@ -7338,8 +10315,9 @@ material, inserted at the center of its footprint and the bottom of its
 extent. glTF is in meters with Y up. Materials take their base color
 times its texture's average, the texture itself (repeating as the
 texture coordinates say) and, when blended, their opacity; missing
-materials are added by name. Lines and points are ignored, and
-compressed meshes (Draco, meshopt) are refused.
+materials are added by name. Lines and points are ignored;
+meshes compressed with Draco (KHR_draco_mesh_compression) are decoded,
+those compressed with meshopt refused.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -7386,6 +10364,95 @@ Missing materials are added by name and color.
 - `path: PathBuf`
 
   Path of the .skp file.
+
+
+<a id="cc_engine-commands-io-gltfcomponentload"></a>
+
+### struct `GltfComponentLoad`
+
+```rust
+pub struct GltfComponentLoad
+```
+
+Load a glTF 2.0 model (.glb or .gltf, including Draco-compressed meshes)
+as one reusable component type, ready to place like any component: its
+faces become fixed mesh pieces (one per material) with the file's origin
+as the insertion point. Optional `kind`, `ifc_class` and `properties`
+tag the component for BIM classification, Properties and IFC4 export.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `path: PathBuf`
+
+  Path of the .glb or .gltf file.
+
+- `name: Option<String>`
+
+  Component type name (default: the file stem).
+
+- `kind: Option<String>`
+
+  Component kind: `furniture`, `casework`, `plumbing`, `lighting`, `electrical`, or `generic` (default).
+
+- `ifc_class: Option<String>`
+
+  Optional IFC entity class (e.g. `IFCFURNITURE`, `IFCLIGHTFIXTURE`, `IFCSANITARYTERMINAL`).
+
+- `properties: Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, Value>>>`
+
+  Optional property sets (`{ "<PsetName>": { "<PropName>": <value> } }`) attached to the component type.
+
+
+<a id="cc_engine-commands-io-stepcomponentload"></a>
+
+### struct `StepComponentLoad`
+
+```rust
+pub struct StepComponentLoad
+```
+
+Load a STEP part (.step or .stp: the solids and surface models of
+AP203, AP214 and AP242 files, an assembly's parts where it places them)
+as one component type, ready to place like any component. Its curved
+faces are tessellated within `tolerance` and scaled from the file's
+length unit to meters, the file's origin as the insertion point and its
+Z axis up; each surface color makes a material. Pipe ports are found
+where a circular hole in a flat face opens into a cylindrical bore of
+the same diameter, and each gets a connector at its center, facing out
+of the face (the nearest of the six connector directions), with the
+bore's diameter; change or remove them with `component_connector_set`
+and `component_connector_remove`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `path: PathBuf`
+
+  Path of the .step or .stp file.
+
+- `name: Option<String>`
+
+  Component type name (default: the file stem).
+
+- `tolerance: Option<f64>`
+
+  Largest distance between the triangles and the curved surfaces, meters (default 0.0002, from 0.000001 to 0.05).
+
+- `kind: Option<String>`
+
+  Component kind: `furniture`, `casework`, `plumbing`, `lighting`, `electrical`, or `generic` (default).
+
+- `connectors: Option<bool>`
+
+  Add a connector at each pipe port found (default true).
+
+- `system: Option<String>`
+
+  Kind of system of those connectors: `cold_water` (default), `hot_water`, `sanitary`, `vent`,
+  `rainwater`, `power` or `lighting`.
 
 
 <a id="cc_engine-commands-io-componentlibrarylist"></a>
@@ -7438,6 +10505,157 @@ Save a component (all its types and the materials they use) to a .ccomp file.
   Path of the .ccomp file to write.
 
 
+<a id="mod-cc_engine-commands-level_heads"></a>
+
+## `cc_engine::commands::level_heads`
+
+<sub>`crates/cc_engine/src/commands/level_heads.rs`</sub>
+
+How elevations and sections show the levels: hide a level in one view,
+choose which ends of its line carry a head, move a head up or down with
+an elbow so the heads of levels close together do not overlap.
+
+**Items:** [`LevelHeadSet`](#cc_engine-commands-level_heads-levelheadset) · [`head`](#cc_engine-commands-level_heads-head) · [`view_level_heads_json`](#cc_engine-commands-level_heads-view_level_heads_json) · [`level_head_type`](#cc_engine-commands-level_heads-level_head_type) · [`LevelHeadTypeCreate`](#cc_engine-commands-level_heads-levelheadtypecreate)
+
+<a id="cc_engine-commands-level_heads-levelheadset"></a>
+
+### struct `LevelHeadSet`
+
+```rust
+pub struct LevelHeadSet
+```
+
+Adjust how an elevation or a section shows some levels, in one undo
+step: hide them in this view (`hidden`) or show them again, put their
+heads at the `end` of the line (the right, the default), at its
+`start`, at `both` ends or at `none`, and move a head up (or down,
+negative) from its line by an elbow (`elbow` for the end head,
+`start_elbow` for the start head, meters in the view; `0` puts it back
+on the line), with `elbow_at`/`start_elbow_at` saying how far back
+along the line from the head the kink reaches the head's height
+(meters in the view; `null`: the default, a few paper millimeters).
+`end` and `start` drag the line's right and left ends to an x of the
+view's drawing (meters; `null`: back past what the view draws): give
+several levels to keep their ends aligned. `reset` puts
+the levels back as the view draws them by
+default before the other fields apply. Each view keeps its own
+settings; the category *Levels* of the view's graphics hides them all.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `view: Ref`
+
+  Elevation or section id or name.
+
+- `levels: Vec<Ref>`
+
+  The levels (ids or names).
+
+- `hidden: Option<bool>`
+
+  Hide the levels in this view, or show them again.
+
+- `heads: Option<String>`
+
+  Which ends carry a head: `end`, `start`, `both` or `none`.
+
+- `elbow: Option<f64>`
+
+  How far the end head is moved up from the line, meters in the view (negative: down).
+
+- `start_elbow: Option<f64>`
+
+  How far the start head is moved up from the line, meters in the view (negative: down).
+
+- `elbow_at: Option<Option<f64>>`
+
+  Where the kink of the end head's elbow reaches its height, meters back along the line from the head (`null`: the default).
+
+- `start_elbow_at: Option<Option<f64>>`
+
+  The same for the start head.
+
+- `end: Option<Option<f64>>`
+
+  Where the line ends on the right, x in the view's drawing, meters (`null`: past what the view draws).
+
+- `start: Option<Option<f64>>`
+
+  Where the line ends on the left, x in the view's drawing, meters (`null`: past what the view draws).
+
+- `reset: bool`
+
+  Put the levels back as the view draws them by default, before the other fields apply.
+
+
+<a id="cc_engine-commands-level_heads-head"></a>
+
+### fn `head`
+
+```rust
+pub fn head(view: &View, level: LevelId) -> LevelHead
+```
+
+How `view` shows `level`.
+
+<a id="cc_engine-commands-level_heads-view_level_heads_json"></a>
+
+### fn `view_level_heads_json`
+
+```rust
+pub fn view_level_heads_json(p: &Project, view: &View) -> Value
+```
+
+How an elevation or a section shows each level, for `view_get` (`null`
+for views that draw no levels).
+
+<a id="cc_engine-commands-level_heads-level_head_type"></a>
+
+### fn `level_head_type`
+
+```rust
+pub(crate) fn level_head_type(p: &Project, r: &Ref) -> Result<ElementTypeId>
+```
+
+A level head type by id or name.
+
+<a id="cc_engine-commands-level_heads-levelheadtypecreate"></a>
+
+### struct `LevelHeadTypeCreate`
+
+```rust
+pub struct LevelHeadTypeCreate
+```
+
+Create a level head type: how the heads of levels are drawn at the ends
+of their lines in elevations and sections (the level head "family"). `style`
+changes the default (the heads views have always drawn), shaped like
+`params.style` in `type_get`: `symbol` (`Triangle`, pointing down to the
+line; `Circle`, a datum target with two quarters filled; `Diamond`;
+`None`, the texts alone; or `{"Component": id}` of a detail component
+drawn at paper size, a component meter being 1000 paper mm, its origin
+on the head's point and its texts' fields filled in), `size` (the
+symbol's height, paper mm), `name` (above the line) and `elevation`
+(below it), each `{text, size}` with `{Name}` and `{Elevation}`, and
+`color` ([r, g, b]) and `line_weight` (mm) of the level's line and head.
+A level uses its own type (`level_set` `head_type`), else the project's
+first, else the default style; `type_set` changes a level head type.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `name: Option<String>`
+
+  Type name (default: the language's name for a level head).
+
+- `style: Option<Value>`
+
+  Fields of the style to change from the default.
+
+
 <a id="mod-cc_engine-commands-level_mark"></a>
 
 ## `cc_engine::commands::level_mark`
@@ -7468,6 +10686,13 @@ pointing down to the point and measure its height (`position` y), with
 the raw level of a floor whose top the point lies on, in sections.
 `element_get` gives the levels and texts (`derived`); `element_set`
 changes the mark's `params`.
+A mark is one of the spot dimensions (`spot`): `elevation` (the level,
+the default; in plans the top of the highest floor, roof, terrain, pad,
+stair or ramp of the plan's level under the point), or in plans
+`coordinates` (the point's north and east coordinates, from the type's
+`origin` along the site's true north, by a cross) or `slope` (the slope
+of that surface under the point as the type writes it, on an arrow
+pointing down it).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -7502,6 +10727,10 @@ changes the mark's `params`.
 - `show_raw: Option<bool>`
 
   Write the raw level when there is one (default true).
+
+- `spot: Option<String>`
+
+  What it writes: `elevation` (default), `coordinates` or `slope` (plans only).
 
 
 <a id="cc_engine-commands-level_mark-levelmarktypecreate"></a>
@@ -7540,6 +10769,15 @@ its first level mark; `type_set` changes them.
 - `raw_suffix: Option<String>`
 
   Text after the raw level (default: the language's, e.g. "(N.O.)").
+
+- `slope_format: Option<String>`
+
+  How spot slopes are written: `percent` (default), `degrees` or `ratio`.
+
+- `origin: Option<Point>`
+
+  The east and north coordinates of the project origin that spot
+  coordinates start from, meters (default `[0, 0]`).
 
 
 <a id="mod-cc_engine-commands-levels"></a>
@@ -7647,6 +10885,11 @@ they are: a level and its views are named apart.
 
   New height from this level up to the next one, meters; the levels
   above move along. Refused for the highest level.
+
+- `head_type: Option<Option<Ref>>`
+
+  The level head type its heads are drawn with in elevations and
+  sections (id or name; `null`: the project's first).
 
 
 <a id="cc_engine-commands-levels-leveldelete"></a>
@@ -7948,7 +11191,7 @@ project's styles are project settings: `line_style_create`,
 `line_style_set` and `line_style_delete` change them in one undo step
 each; deleting a style moves what uses it to another style.
 
-**Items:** [`pattern_code`](#cc_engine-commands-line_style-pattern_code) · [`LineStylesList`](#cc_engine-commands-line_style-linestyleslist) · [`LineStyleCreate`](#cc_engine-commands-line_style-linestylecreate) · [`LineStyleSet`](#cc_engine-commands-line_style-linestyleset) · [`LineStyleDelete`](#cc_engine-commands-line_style-linestyledelete)
+**Items:** [`pattern_code`](#cc_engine-commands-line_style-pattern_code) · [`pattern_arg`](#cc_engine-commands-line_style-pattern_arg) · [`LineStylesList`](#cc_engine-commands-line_style-linestyleslist) · [`LineStyleCreate`](#cc_engine-commands-line_style-linestylecreate) · [`LineStyleSet`](#cc_engine-commands-line_style-linestyleset) · [`LineStyleDelete`](#cc_engine-commands-line_style-linestyledelete)
 
 <a id="cc_engine-commands-line_style-pattern_code"></a>
 
@@ -7958,7 +11201,15 @@ each; deleting a style moves what uses it to another style.
 pub fn pattern_code(p: LinePattern) -> &'static str
 ```
 
-A dash pattern's code: `solid`, `dash`, `short_dash`, `dot` or `dash_dot`.
+A dash pattern's code: `solid`, `dash`, `short_dash`, `dot`, `dash_dot` or `dash_dot_dot`.
+
+<a id="cc_engine-commands-line_style-pattern_arg"></a>
+
+### fn `pattern_arg`
+
+```rust
+pub(crate) fn pattern_arg(code: &str) -> Result<LinePattern>
+```
 
 <a id="cc_engine-commands-line_style-linestyleslist"></a>
 
@@ -7970,7 +11221,8 @@ pub struct LineStylesList
 
 The line styles detail lines and region boundaries can use: the
 built-in ones (by code) and the project's (by name), each with its
-weight on paper (mm), color, dash pattern and how many elements use it.
+weight on paper (mm), color, dash pattern and how many elements and
+section mark types use it.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -8004,7 +11256,7 @@ dash pattern. Commands then name it like a built-in style.
 
 - `pattern: Option<String>`
 
-  Dash pattern: solid (default), dash, short_dash, dot or dash_dot.
+  Dash pattern: solid (default), dash, short_dash, dot, dash_dot or dash_dot_dot.
 
 
 <a id="cc_engine-commands-line_style-linestyleset"></a>
@@ -8040,7 +11292,7 @@ and boundaries drawn with it follow.
 
 - `pattern: Option<String>`
 
-  Dash pattern: solid, dash, short_dash, dot or dash_dot.
+  Dash pattern: solid, dash, short_dash, dot, dash_dot or dash_dot_dot.
 
 
 <a id="cc_engine-commands-line_style-linestyledelete"></a>
@@ -8053,7 +11305,9 @@ pub struct LineStyleDelete
 
 Delete a project line style. The detail lines and region boundaries
 drawn with it move to `replace_with` (a built-in code or another
-project style's name; default `thin`) in the same undo step.
+project style's name; default `thin`) in the same undo step; section
+mark types drawn with it move to `replace_with` too, or, without one,
+go back to their own section line pen.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -8066,6 +11320,277 @@ project style's name; default `thin`) in the same undo step.
 - `replace_with: Option<String>`
 
   The style that takes its place where it is used (default `thin`).
+
+
+<a id="mod-cc_engine-commands-links"></a>
+
+## `cc_engine::commands::links`
+
+<sub>`crates/cc_engine/src/commands/links.rs`</sub>
+
+Linked models (see `cc_core::link`): other projects and IFC models
+shown in this one where a link places them, read from their files by the
+session (`Session::read_link`).
+
+**Items:** [`link`](#cc_engine-commands-links-link) · [`LinksList`](#cc_engine-commands-links-linkslist) · [`LinkAdd`](#cc_engine-commands-links-linkadd) · [`LinkSet`](#cc_engine-commands-links-linkset) · [`LinkRemove`](#cc_engine-commands-links-linkremove) · [`LinkReload`](#cc_engine-commands-links-linkreload)
+
+<a id="cc_engine-commands-links-link"></a>
+
+### fn `link`
+
+```rust
+pub(crate) fn link(p: &Project, r: &Ref) -> Result<LinkId>
+```
+
+A link by id or name.
+
+<a id="cc_engine-commands-links-linkslist"></a>
+
+### struct `LinksList`
+
+```rust
+pub struct LinksList
+```
+
+The project's linked models: name, path kept and file read, offset
+`[x, y, z]` (meters), rotation (degrees about the vertical), whether
+shown and halftone, and whether the file was read (`loaded`, with the
+linked project's name, level names and elevations and element count) or
+why not (`error`).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-links-linkadd"></a>
+
+### struct `LinkAdd`
+
+```rust
+pub struct LinkAdd
+```
+
+Link a model: another project (`.ccad`) or an IFC file (`.ifc`), shown
+where `offset` and `rotation` place its origin. Views draw it with the
+model; it cannot be picked or changed. The file is read now (refused if
+it cannot be) and kept relative to this project's folder when it lies
+under it. A linked project's own links are not shown.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `path: PathBuf`
+
+  The file to link.
+
+- `name: Option<String>`
+
+  Name (unique; default: the file's name).
+
+- `offset: Option<[f64; 3]>`
+
+  Where its origin stands `[x, y, z]` (meters; default the origin).
+
+- `rotation: Option<f64>`
+
+  Its turn about the vertical (degrees, counter-clockwise).
+
+- `halftone: bool`
+
+  Draw its lines faint in 2D views.
+
+
+<a id="cc_engine-commands-links-linkset"></a>
+
+### struct `LinkSet`
+
+```rust
+pub struct LinkSet
+```
+
+Change a linked model: its name, file, placement, or whether it is
+shown or halftone.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `link: Ref`
+
+  The link: id or name.
+
+- `name: Option<String>`
+
+  New name (unique).
+
+- `path: Option<PathBuf>`
+
+  Another file (read now; refused if it cannot be).
+
+- `offset: Option<[f64; 3]>`
+
+  Where its origin stands `[x, y, z]` (meters).
+
+- `rotation: Option<f64>`
+
+  Its turn about the vertical (degrees, counter-clockwise).
+
+- `visible: Option<bool>`
+
+  Whether views show it.
+
+- `halftone: Option<bool>`
+
+  Draw its lines faint in 2D views.
+
+
+<a id="cc_engine-commands-links-linkremove"></a>
+
+### struct `LinkRemove`
+
+```rust
+pub struct LinkRemove
+```
+
+Remove a linked model (its file stays as it is).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `link: Ref`
+
+  The link: id or name.
+
+
+<a id="cc_engine-commands-links-linkreload"></a>
+
+### struct `LinkReload`
+
+```rust
+pub struct LinkReload
+```
+
+Read every linked model again from its file (after it changed) and
+redraw what shows them; returns the links as `links_list` does.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="mod-cc_engine-commands-macros"></a>
+
+## `cc_engine::commands::macros`
+
+<sub>`crates/cc_engine/src/commands/macros.rs`</sub>
+
+Macros (scripts of `crate::script`): run one whole, check one without
+running it, and write one in its canonical form.
+
+**Items:** [`MAX_MACRO_BYTES`](#cc_engine-commands-macros-max_macro_bytes) · [`MacroRun`](#cc_engine-commands-macros-macrorun) · [`MacroCheck`](#cc_engine-commands-macros-macrocheck) · [`MacroFormat`](#cc_engine-commands-macros-macroformat)
+
+<a id="cc_engine-commands-macros-max_macro_bytes"></a>
+
+### const `MAX_MACRO_BYTES`
+
+```rust
+pub const MAX_MACRO_BYTES: u64
+```
+
+Largest macro file read (the app reads macros with the same bound).
+
+<a id="cc_engine-commands-macros-macrorun"></a>
+
+### struct `MacroRun`
+
+```rust
+pub struct MacroRun
+```
+
+Run a macro whole: all its steps, with nothing else in between, as one
+undo step. If a step fails, everything the earlier ones did is taken back
+and the error tells which step it was. Steps are queries and edits;
+commands that work with files or replace the project, `undo`, `redo`,
+`language_set` and `macro_run` itself are refused before anything runs,
+since they cannot be taken back. A step uses what an earlier one made with
+`{"$step": n}` (its `id`; `"path": "/created/0"` for another value of its
+result). Returns the number of `steps`, their `results` in order, and
+`undo_step`, which `undo` takes as `step` to undo this run and nothing
+else (null when nothing changed).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `text: Option<String>`
+
+  The macro itself: one `{"command": ..., "args": {...}}` object per
+  line (`//` lines are comments), or a JSON array of them.
+
+- `path: Option<String>`
+
+  Path of a macro file, instead of `text`.
+
+- `name: Option<String>`
+
+  Name of the undo step ("Run macro" by default).
+
+- `wait: Option<f64>`
+
+  Over MCP, when the project is open in the app and the app is busy (a
+  dialog is open, a long task runs): how many seconds the macro waits
+  in line, the oldest first, before it is refused. 30 by default, at
+  most 600, 0 to be refused at once. Keep it below the time your client
+  waits for a tool. Nothing waits elsewhere.
+
+
+<a id="cc_engine-commands-macros-macrocheck"></a>
+
+### struct `MacroCheck`
+
+```rust
+pub struct MacroCheck
+```
+
+Check a macro without running it: lines that are not steps, commands
+this session does not have, argument names a command refuses and
+required arguments left out, and `$step`/`$level` placeholders that
+cannot resolve. Returns the number of steps and the problems found, each
+with its line (from 1; null for the array format), its step (from 1) and
+its severity (`error`, or `warning` for what runs but is likely a
+mistake). Nothing runs.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `text: Option<String>`
+
+  The macro itself: one `{"command": ..., "args": {...}}` object per
+  line (`//` lines are comments), or a JSON array of them.
+
+- `path: Option<String>`
+
+  Path of a macro file, instead of `text`.
+
+
+<a id="cc_engine-commands-macros-macroformat"></a>
+
+### struct `MacroFormat`
+
+```rust
+pub struct MacroFormat
+```
+
+Write a macro in its canonical form: one step per line, as compact JSON
+the way recorded macros are saved, with comments and blank lines kept
+where they are and lines that are not steps kept as they are. A macro in
+the array format becomes one step per line. Returns `{text}`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `text: String`
+
+  The macro to format.
 
 
 <a id="mod-cc_engine-commands-mass"></a>
@@ -8091,7 +11616,7 @@ Create a conceptual mass: `outline` extruded `height` up from its level
 (plus `base_offset`), or lofted to another outline (`top`, or the base
 outline set in by `top_inset`). Mass floors are taken at every level the
 mass spans unless `floors` lists them. A project without a mass type
-gets one.
+gets one. A `material` colors this mass alone instead of its type's.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -8133,6 +11658,15 @@ gets one.
 - `floors: Option<Vec<Ref>>`
 
   Levels (ids or names) where mass floors are taken (default: every level the mass spans).
+
+- `plan_label: Option<String>`
+
+  What floor plans write on the mass: `area` (of the mass floor, the default), `volume`,
+  `area_and_volume` or `none`.
+
+- `material: Option<Ref>`
+
+  Material (index or name) of this mass alone, its color in 3D views (default: its type's material).
 
 
 <a id="cc_engine-commands-mass-spanned_levels"></a>
@@ -8361,9 +11895,9 @@ outline, on the mass's level at the height of its top.
 
 <sub>`crates/cc_engine/src/commands/materials.rs`</sub>
 
-Materials: create, duplicate, rename, change, delete.
+Materials: create, duplicate, rename, change, delete; the material libraries.
 
-**Items:** [`material_json`](#cc_engine-commands-materials-material_json) · [`MaterialCreate`](#cc_engine-commands-materials-materialcreate) · [`MaterialDuplicate`](#cc_engine-commands-materials-materialduplicate) · [`MaterialRename`](#cc_engine-commands-materials-materialrename) · [`MaterialSet`](#cc_engine-commands-materials-materialset) · [`MaterialDelete`](#cc_engine-commands-materials-materialdelete) · [`MaterialTextureSet`](#cc_engine-commands-materials-materialtextureset) · [`MaterialTextureClear`](#cc_engine-commands-materials-materialtextureclear)
+**Items:** [`material_json`](#cc_engine-commands-materials-material_json) · [`MaterialCreate`](#cc_engine-commands-materials-materialcreate) · [`MaterialDuplicate`](#cc_engine-commands-materials-materialduplicate) · [`MaterialRename`](#cc_engine-commands-materials-materialrename) · [`MaterialSet`](#cc_engine-commands-materials-materialset) · [`MaterialDelete`](#cc_engine-commands-materials-materialdelete) · [`MaterialTextureSet`](#cc_engine-commands-materials-materialtextureset) · [`MaterialTextureClear`](#cc_engine-commands-materials-materialtextureclear) · [`MaterialCatalog`](#cc_engine-commands-materials-materialcatalog) · [`MaterialLibraryImport`](#cc_engine-commands-materials-materiallibraryimport) · [`MaterialLibraryExport`](#cc_engine-commands-materials-materiallibraryexport)
 
 <a id="cc_engine-commands-materials-material_json"></a>
 
@@ -8540,6 +12074,126 @@ Take a material's texture away (its faces show the appearance color).
 
 - `material: Ref`
 
+<a id="cc_engine-commands-materials-materialcatalog"></a>
+
+### struct `MaterialCatalog`
+
+```rust
+pub struct MaterialCatalog
+```
+
+The built-in material libraries (the materials of a region or standard,
+such as Brazil's structural steels, reinforcing steels and concretes):
+each one's `code`, translated `name`, `region`, `standard` and number of
+`materials`. With `library`, that library alone, with its `sources` and
+its `materials` (name, class, color, description and physical values in
+SI units: kg/m³, W/(m·K), J/(kg·K), 1/K, MPa), each saying whether the
+project has a material of any of its names (`in_project`). A material's
+`name` is the one of `language` (its `main_name` when it has none), and
+`names` holds its translations.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `library: Option<String>`
+
+  A built-in library's code (ignoring case): list its materials.
+
+- `language: Option<String>`
+
+  The language of the materials' names, a code such as `en` or `pt-BR`
+  (default: the active language).
+
+
+<a id="cc_engine-commands-materials-materiallibraryimport"></a>
+
+### struct `MaterialLibraryImport`
+
+```rust
+pub struct MaterialLibraryImport
+```
+
+Import materials from a library into the project: a built-in one by
+`library` (see `material_catalog`), or a library file (JSON, the format
+`material_library_export` writes) by `path` or `text`. `materials` picks
+some by name, in any of their languages (default: all). Materials are
+named in `language` when the library has their name in it. A material
+the project already has under any of its names is kept as it is. One
+undo step; returns the names `imported` and `kept`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `library: Option<String>`
+
+  A built-in library's code (or give `path` or `text`).
+
+- `path: Option<PathBuf>`
+
+  Path of a library file.
+
+- `text: Option<String>`
+
+  A library file's text.
+
+- `materials: Option<Vec<String>>`
+
+  The materials to import, by name (default: all of the library's).
+
+- `language: Option<String>`
+
+  The language to name them in, a code such as `en` or `pt-BR`
+  (default: the active language).
+
+
+<a id="cc_engine-commands-materials-materiallibraryexport"></a>
+
+### struct `MaterialLibraryExport`
+
+```rust
+pub struct MaterialLibraryExport
+```
+
+Write project materials as a library file (JSON, SI units) that
+`material_library_import` reads, for another project or another user:
+to `path` when given; the `text` is returned either way. `materials`
+picks them by name (default: all of the project's).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `code: String`
+
+  The library's code, as importing projects see it.
+
+- `name: String`
+
+  The library's name.
+
+- `region: String`
+
+  The region it is for: `brazil`, `europe`, `us`, or empty.
+
+- `standard: String`
+
+  The standards its values follow.
+
+- `sources: Vec<String>`
+
+  The documents its values come from.
+
+- `materials: Option<Vec<String>>`
+
+  The materials to write, by name (default: all of the project's).
+
+- `path: Option<PathBuf>`
+
+  Path of the file to write.
+
+
 <a id="mod-cc_engine-commands-mep"></a>
 
 ## `cc_engine::commands::mep`
@@ -8549,7 +12203,7 @@ Take a material's texture away (its faces show the appearance color).
 Building services: pipes and conduits, plumbing systems and electrical
 circuits, and what they add up to (lengths, loads, fixture units).
 
-**Items:** [`parse_kind`](#cc_engine-commands-mep-parse_kind) · [`CABLED`](#cc_engine-commands-mep-cabled) · [`check_fits`](#cc_engine-commands-mep-check_fits) · [`mep_classes`](#cc_engine-commands-mep-mep_classes) · [`segment`](#cc_engine-commands-mep-segment) · [`joined_offset`](#cc_engine-commands-mep-joined_offset) · [`PipeCreate`](#cc_engine-commands-mep-pipecreate) · [`ConduitCreate`](#cc_engine-commands-mep-conduitcreate) · [`SystemsList`](#cc_engine-commands-mep-systemslist) · [`cabling_totals`](#cc_engine-commands-mep-cabling_totals) · [`SystemCreate`](#cc_engine-commands-mep-systemcreate) · [`new_system`](#cc_engine-commands-mep-new_system) · [`SystemSet`](#cc_engine-commands-mep-systemset) · [`SystemDelete`](#cc_engine-commands-mep-systemdelete) · [`SystemAssign`](#cc_engine-commands-mep-systemassign) · [`CircuitLoads`](#cc_engine-commands-mep-circuitloads) · [`MepFittings`](#cc_engine-commands-mep-mepfittings) · [`MepConnect`](#cc_engine-commands-mep-mepconnect) · [`nearest_on`](#cc_engine-commands-mep-nearest_on) · [`MepSizing`](#cc_engine-commands-mep-mepsizing) · [`MepSizeApply`](#cc_engine-commands-mep-mepsizeapply)
+**Items:** [`parse_kind`](#cc_engine-commands-mep-parse_kind) · [`CABLED`](#cc_engine-commands-mep-cabled) · [`check_fits`](#cc_engine-commands-mep-check_fits) · [`mep_classes`](#cc_engine-commands-mep-mep_classes) · [`segment`](#cc_engine-commands-mep-segment) · [`joined_offset`](#cc_engine-commands-mep-joined_offset) · [`joined_offset_except`](#cc_engine-commands-mep-joined_offset_except) · [`PipeCreate`](#cc_engine-commands-mep-pipecreate) · [`ConduitCreate`](#cc_engine-commands-mep-conduitcreate) · [`SystemsList`](#cc_engine-commands-mep-systemslist) · [`cabling_totals`](#cc_engine-commands-mep-cabling_totals) · [`SystemCreate`](#cc_engine-commands-mep-systemcreate) · [`new_system`](#cc_engine-commands-mep-new_system) · [`SystemSet`](#cc_engine-commands-mep-systemset) · [`SystemDelete`](#cc_engine-commands-mep-systemdelete) · [`SystemAssign`](#cc_engine-commands-mep-systemassign) · [`CircuitLoads`](#cc_engine-commands-mep-circuitloads) · [`MepFittings`](#cc_engine-commands-mep-mepfittings) · [`catalog_json`](#cc_engine-commands-mep-catalog_json) · [`MepConnect`](#cc_engine-commands-mep-mepconnect) · [`nearest_on`](#cc_engine-commands-mep-nearest_on) · [`MepSizing`](#cc_engine-commands-mep-mepsizing) · [`MepSizeApply`](#cc_engine-commands-mep-mepsizeapply)
 
 <a id="cc_engine-commands-mep-parse_kind"></a>
 
@@ -8612,6 +12266,18 @@ The elevation above `level` where a new run starting at `start` joins a
 run of its network there (runs of `category`: pipes of `system`, any
 conduit or cable tray; risers of other floors included): the run's
 elevation at that point, or on a riser the height nearest `wanted` within it.
+
+<a id="cc_engine-commands-mep-joined_offset_except"></a>
+
+### fn `joined_offset_except`
+
+```rust
+pub fn joined_offset_except(p: &Project, level: cc_core::LevelId, start: Point, category: Category, system: Option<SystemId>, wanted: f64, skip: Option<ElementId>) -> Option<f64>
+```
+
+`joined_offset` leaving out the run `skip` (a run just drawn to `start`),
+so a tool can tell whether a point lies on another run of the network and
+at what elevation, to join the two with a vertical run.
 
 <a id="cc_engine-commands-mep-pipecreate"></a>
 
@@ -8900,7 +12566,15 @@ pub struct MepFittings
 ```
 
 The fittings where pipes and conduits meet, counted by category, kind,
-angle (elbows), diameters and system: the fittings takeoff.
+angle (elbows), diameters and system: the fittings takeoff. Pipe
+fittings whose runs are all of pipe series are matched to the catalog:
+they add their `name`, the series `code`, `size` and `size2`,
+a `status` (`matched`, `composite`: a main fitting plus reducers and
+adapters to other series, or `missing`: the series sells no such
+fitting), `missing` with the `reason` (and its `reason_code`: angle,
+size, sizes, or series where pipes of two series meet without a
+transition, see `pipe_transition_set`), and, for composites, the
+`pieces` (name, kind, size, size2).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -8910,6 +12584,16 @@ angle (elbows), diameters and system: the fittings takeoff.
 
   Level id or name (default: every level).
 
+
+<a id="cc_engine-commands-mep-catalog_json"></a>
+
+### fn `catalog_json`
+
+```rust
+pub(crate) fn catalog_json(p: &Project, f: &cc_geom::mep_net::Fitting, item: &mut serde_json::Map<String, Value>)
+```
+
+What `mep_fittings` adds for a fitting matched to its series' catalog.
 
 <a id="cc_engine-commands-mep-mepconnect"></a>
 
@@ -8978,9 +12662,12 @@ farthest device (at most 4 %). Diameters in mm, lengths in m.
 pub struct MepSizeApply
 ```
 
-Give each sized pipe the smallest pipe type of the project at least as
-wide as `mep_sizing` requires. Pipes already wide enough keep their type
-unless `downsize` is set.
+Give each sized pipe the type `mep_sizing` requires. A pipe whose type is
+a size of a pipe series gets that series' type of the required size,
+made (named after the series and size) when the project lacks it; other
+pipes get the smallest pipe type of no series at least as wide. Pipes
+already wide enough keep their type unless `downsize` is set. Returns
+the pipes `changed` and the types `created`.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -9000,7 +12687,27 @@ unless `downsize` is set.
 Modifying elements: delete, move, copy/array, rotate, mirror, pin, flip,
 joins, trim/extend, split, offset, align, end points.
 
-**Items:** [`ElementsDelete`](#cc_engine-commands-modify-elementsdelete) · [`ElementsMove`](#cc_engine-commands-modify-elementsmove) · [`ElementsCopy`](#cc_engine-commands-modify-elementscopy) · [`ElementsRotate`](#cc_engine-commands-modify-elementsrotate) · [`ElementsMirror`](#cc_engine-commands-modify-elementsmirror) · [`ElementsPin`](#cc_engine-commands-modify-elementspin) · [`ElementFlip`](#cc_engine-commands-modify-elementflip) · [`WallJoin`](#cc_engine-commands-modify-walljoin) · [`GeometryJoin`](#cc_engine-commands-modify-geometryjoin) · [`GeometryUnjoin`](#cc_engine-commands-modify-geometryunjoin) · [`GroupCreate`](#cc_engine-commands-modify-groupcreate) · [`GroupUngroup`](#cc_engine-commands-modify-groupungroup) · [`TrimCorner`](#cc_engine-commands-modify-trimcorner) · [`TrimExtend`](#cc_engine-commands-modify-trimextend) · [`ElementSplit`](#cc_engine-commands-modify-elementsplit) · [`ElementOffset`](#cc_engine-commands-modify-elementoffset) · [`ElementAlign`](#cc_engine-commands-modify-elementalign) · [`align_line`](#cc_engine-commands-modify-align_line) · [`ElementMoveEnd`](#cc_engine-commands-modify-elementmoveend) · [`GridsAlignEnds`](#cc_engine-commands-modify-gridsalignends) · [`ElementsTurn`](#cc_engine-commands-modify-elementsturn) · [`ElementsExport`](#cc_engine-commands-modify-elementsexport) · [`ElementsPaste`](#cc_engine-commands-modify-elementspaste) · [`retarget`](#cc_engine-commands-modify-retarget) · [`WallAttach`](#cc_engine-commands-modify-wallattach)
+**Items:** [`not_pinned`](#cc_engine-commands-modify-not_pinned) · [`unpinned`](#cc_engine-commands-modify-unpinned) · [`ElementsDelete`](#cc_engine-commands-modify-elementsdelete) · [`ElementsMove`](#cc_engine-commands-modify-elementsmove) · [`ElementsNudge`](#cc_engine-commands-modify-elementsnudge) · [`ElementsCopy`](#cc_engine-commands-modify-elementscopy) · [`ElementsRotate`](#cc_engine-commands-modify-elementsrotate) · [`ElementsMirror`](#cc_engine-commands-modify-elementsmirror) · [`ElementsPin`](#cc_engine-commands-modify-elementspin) · [`ElementFlip`](#cc_engine-commands-modify-elementflip) · [`WallFlip`](#cc_engine-commands-modify-wallflip) · [`WallJoin`](#cc_engine-commands-modify-walljoin) · [`GeometryJoin`](#cc_engine-commands-modify-geometryjoin) · [`GeometryUnjoin`](#cc_engine-commands-modify-geometryunjoin) · [`GroupCreate`](#cc_engine-commands-modify-groupcreate) · [`GroupUngroup`](#cc_engine-commands-modify-groupungroup) · [`group_ref`](#cc_engine-commands-modify-group_ref) · [`GroupRename`](#cc_engine-commands-modify-grouprename) · [`GroupAdd`](#cc_engine-commands-modify-groupadd) · [`GroupRemove`](#cc_engine-commands-modify-groupremove) · [`GroupDelete`](#cc_engine-commands-modify-groupdelete) · [`group_base`](#cc_engine-commands-modify-group_base) · [`GroupPlace`](#cc_engine-commands-modify-groupplace) · [`TrimCorner`](#cc_engine-commands-modify-trimcorner) · [`TrimExtend`](#cc_engine-commands-modify-trimextend) · [`ElementSplit`](#cc_engine-commands-modify-elementsplit) · [`ElementOffset`](#cc_engine-commands-modify-elementoffset) · [`ElementAlign`](#cc_engine-commands-modify-elementalign) · [`SectionAlign`](#cc_engine-commands-modify-sectionalign) · [`ElementMoveEnd`](#cc_engine-commands-modify-elementmoveend) · [`GridsAlignEnds`](#cc_engine-commands-modify-gridsalignends) · [`ElementsTurn`](#cc_engine-commands-modify-elementsturn) · [`ElementsExport`](#cc_engine-commands-modify-elementsexport) · [`ElementsPaste`](#cc_engine-commands-modify-elementspaste) · [`retarget`](#cc_engine-commands-modify-retarget) · [`WallAttach`](#cc_engine-commands-modify-wallattach)
+
+<a id="cc_engine-commands-modify-not_pinned"></a>
+
+### fn `not_pinned`
+
+```rust
+pub(crate) fn not_pinned(p: &Project, id: ElementId) -> Result<()>
+```
+
+Refuse to edit a pinned element.
+
+<a id="cc_engine-commands-modify-unpinned"></a>
+
+### fn `unpinned`
+
+```rust
+pub(crate) fn unpinned(p: &Project, ids: Vec<ElementId>) -> (Vec<ElementId>, Vec<ElementId>)
+```
+
+Split `ids` into free and pinned elements (pinned ones are not changed).
 
 <a id="cc_engine-commands-modify-elementsdelete"></a>
 
@@ -9030,8 +12737,9 @@ elements stay, and so do the piles of a cap that is not deleted).
 pub struct ElementsMove
 ```
 
-Move elements by `delta` (walls take their doors and windows; doors and
-windows alone slide along their wall).
+Move elements by `delta` (walls take their doors and windows, pipes their
+valves; doors and windows alone slide along their wall, valves alone along
+their pipe, to the point moved projected onto it).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -9044,6 +12752,41 @@ windows alone slide along their wall).
 - `delta: Point`
 
   Displacement `[dx, dy]` in meters.
+
+
+<a id="cc_engine-commands-modify-elementsnudge"></a>
+
+### struct `ElementsNudge`
+
+```rust
+pub struct ElementsNudge
+```
+
+Move elements as a view shows them: `delta` runs along the view's own
+right and up. In plans that is `ElementsMove`. In elevations and
+sections the elements of the model go along the view in plan and up or
+down in height: walls and columns whole, doors and windows within their
+wall (never under its base). What a view holds (text notes, dimensions,
+detail lines, pictures, imported drawings) moves in that view only. A
+dimension tied to elements that stay keeps measuring them: its line
+moves. Returns the elements `changed`, the pinned ones left
+(`pinned_skipped`) and those that cannot move this way (`skipped`).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `view: refs::Ref`
+
+  The 2D view (id or name) the directions are of.
+
+- `ids: Vec<u64>`
+
+  Element ids.
+
+- `delta: Point`
+
+  Displacement `[right, up]` in the view's coordinates, meters.
 
 
 <a id="cc_engine-commands-modify-elementscopy"></a>
@@ -9188,6 +12931,37 @@ Flip a door or window to the other side of its wall (`facing`) and/or to the oth
   Flip the hinge to the other jamb.
 
 
+<a id="cc_engine-commands-modify-wallflip"></a>
+
+### struct `WallFlip`
+
+```rust
+pub struct WallFlip
+```
+
+Flip walls: swap their exterior and interior sides, their location line
+staying where it is (the Space key on selected walls). The wall is
+walked the other way: its layers mirror about the location line (a wall
+located by a finish face keeps that face on the line, its body goes to
+the other side); arcs keep their circle and splines their curve; its
+doors, windows and niches stay in place facing the same way; its
+profile and curtain grid stay in place along it (a curtain grid its type
+lays out from one end becomes the wall's own lines); its reinforcement
+stays on the faces looking the same way, its vertical bars at the same
+stations; dimensions keep their points. One
+undo step; pinned walls are left alone. A wall that cannot be flipped
+(an arc or spline too tight for its body on the other side) fails the
+command and nothing changes.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `walls: Vec<u64>`
+
+  Ids of the walls.
+
+
 <a id="cc_engine-commands-modify-walljoin"></a>
 
 ### struct `WallJoin`
@@ -9312,6 +13086,161 @@ Ungroup: the group goes, its elements stay.
   Group id (see `groups_list`, or `group` in `element_get`).
 
 
+<a id="cc_engine-commands-modify-group_ref"></a>
+
+### fn `group_ref`
+
+```rust
+pub(crate) fn group_ref(p: &Project, r: &crate::refs::Ref) -> Result<cc_core::GroupId>
+```
+
+The group a reference names: its id, or its name.
+
+<a id="cc_engine-commands-modify-grouprename"></a>
+
+### struct `GroupRename`
+
+```rust
+pub struct GroupRename
+```
+
+Rename a group. Names are unique and not empty.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `group: crate::refs::Ref`
+
+  Group id or name (see `groups_list`).
+
+- `name: String`
+
+  The new name, unique among the project's groups.
+
+
+<a id="cc_engine-commands-modify-groupadd"></a>
+
+### struct `GroupAdd`
+
+```rust
+pub struct GroupAdd
+```
+
+Add elements to a group. An element in another group moves into this
+one (a group left empty goes); elements already in it are ignored.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `group: crate::refs::Ref`
+
+  Group id or name (see `groups_list`).
+
+- `ids: Vec<u64>`
+
+  The elements to add.
+
+
+<a id="cc_engine-commands-modify-groupremove"></a>
+
+### struct `GroupRemove`
+
+```rust
+pub struct GroupRemove
+```
+
+Take elements out of a group; a group left empty is deleted.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `group: crate::refs::Ref`
+
+  Group id or name (see `groups_list`).
+
+- `ids: Vec<u64>`
+
+  The elements to take out, all members of the group.
+
+
+<a id="cc_engine-commands-modify-groupdelete"></a>
+
+### struct `GroupDelete`
+
+```rust
+pub struct GroupDelete
+```
+
+Delete a group and its elements (pinned elements stay, ungrouped); with
+`elements: false`, only the group goes, as `group_ungroup` does.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `group: crate::refs::Ref`
+
+  Group id or name (see `groups_list`).
+
+- `elements: bool`
+
+  Delete the group's elements too (default true).
+
+
+<a id="cc_engine-commands-modify-group_base"></a>
+
+### fn `group_base`
+
+```rust
+pub(crate) fn group_base(s: &mut Session, id: cc_core::GroupId) -> Option<DVec2>
+```
+
+A group's base point: the low corner of its members' plan extents.
+
+<a id="cc_engine-commands-modify-groupplace"></a>
+
+### struct `GroupPlace`
+
+```rust
+pub struct GroupPlace
+```
+
+Place a copy of a group's elements as a new group, like a component:
+moved by `delta`, or with the group's base point (the low corner of its
+plan extents, see `groups_list`) at `position`; on `level` when given
+(as `elements_paste` does). The doors and windows of copied walls come
+along. The new group is named after the original with a number
+("Kitchen 2") unless `name` is given, and remembers the group it was
+placed from (`source` in `groups_list`); the copies are not linked to it.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `group: crate::refs::Ref`
+
+  Group id or name (see `groups_list`).
+
+- `delta: Option<Point>`
+
+  Displacement `[dx, dy]` of the copy, meters (or give `position`).
+
+- `position: Option<Point>`
+
+  Where the copy's base point goes, `[x, y]` in meters (or give `delta`).
+
+- `level: Option<crate::refs::Ref>`
+
+  Level id or name to place the copy on (default: each element's own level).
+
+- `name: Option<String>`
+
+  The new group's name (default: the original's name and a number).
+
+
 <a id="cc_engine-commands-modify-trimcorner"></a>
 
 ### struct `TrimCorner`
@@ -9387,7 +13316,9 @@ pub struct ElementSplit
 
 Split a linear element (wall, beam, grid) or a detail line at a point;
 returns the new element. A detail circle or whole ellipse splits into
-halves, from the point and from the one opposite.
+halves, from the point and from the one opposite. A straight wall split
+within the body of another wall that crosses it splits where their
+location lines cross, so its halves meet that wall from both sides.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -9399,7 +13330,8 @@ halves, from the point and from the one opposite.
 
 - `point: Point`
 
-  Where to split (projected on the element's line).
+  Where to split (projected on the element's line; on a straight wall, within another
+  wall crossing it, the crossing of their location lines).
 
 
 <a id="cc_engine-commands-modify-elementoffset"></a>
@@ -9438,12 +13370,20 @@ pub struct ElementAlign
 
 Align an element onto a line of a reference element, in plan: the edge
 picked on the element (a wall's face, a column's side) moves onto the
-line picked on the reference (a face or side, or the location line of a
-grid or of an element picked without a point). When the two are not
-parallel the element first turns about the picked point of its edge. An
-arc wall moves onto the circle of a concentric arc wall (its radius
-changes). Alignment is in plan, so the elements may be on different
-levels (a column above onto the face of the column below).
+line picked on the reference: a face or side, the center of a wall or an
+object, a grid, a detail line or a line of an imported drawing (or the
+location line of an element picked without a point). When the two are not
+parallel the element first turns about the picked point of its edge; a
+door, window or opening only slides along its (straight) wall. An arc
+wall or beam moves by the arc picked of it (its middle or a face) onto
+a concentric arc (its radius changes). Alignment is in plan, so the elements may be on different
+levels (a column above onto the face of the column below). With `view`
+an elevation or a section, the picks are points of that view and the
+lines those drawn there: by vertical lines (a wall's face cut, a beam's
+side) the element moves across the view until its line lies on the
+reference's; by horizontal lines (a beam's underside, a wall's top) a
+wall's or column's top or bottom, whichever is picked, rises or drops
+onto the reference's line, and other elements move up or down whole.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -9459,28 +13399,66 @@ levels (a column above onto the face of the column below).
 
 - `pick: Option<Point>`
 
-  Plan point `[x, y]` near the edge of `id` that moves onto the reference line (the edge of
-  its plan outline nearest to it). Without it a linear element moves its location line, and
+  Plan point `[x, y]` near the side, line or center of `id` that moves onto the reference
+  line (the one nearest to it). Without it a linear element moves its location line, and
   other elements their insertion point, onto the line.
 
 - `reference_pick: Option<Point>`
 
-  Plan point `[x, y]` near the line of `reference` to align to (the edge of its plan outline
-  nearest to it, such as a wall face). Without it the reference's location line is used,
+  Plan point `[x, y]` near the line of `reference` to align to (the nearest of its sides,
+  such as a wall face, its lines and its center). Without it the reference's location line is used,
   which a column or component does not have.
 
+- `view: Option<refs::Ref>`
 
-<a id="cc_engine-commands-modify-align_line"></a>
+  The view the picks were made in. An elevation or a section takes the picks as points of
+  that view (both needed); a plan, or none, as plan points. The lines drawn of imported
+  drawings and regions are found only with it.
 
-### fn `align_line`
+
+<a id="cc_engine-commands-modify-sectionalign"></a>
+
+### struct `SectionAlign`
 
 ```rust
-pub fn align_line(project: &cc_core::Project, geom: &cc_geom::ModelGeometry, id: ElementId, pick: Option<DVec2>) -> Option<cc_core::wall_ops::Path>
+pub struct SectionAlign
 ```
 
-The line of element `id` that Align uses: the edge of its plan outline
-nearest to `pick` (a wall face, a column side), else its location line
-(grids have only that). An arc wall gives its arc.
+Align a section on a line of a reference element, in plan: the section's
+line turns (by less than a right angle, so the section keeps looking the
+same way as near as it can) about the point picked on it, then moves
+across onto the line picked on the reference (a wall's face or location
+line, a detail line, a stair's edge, a column's side: what
+`element_align` takes), at any angle. Its length, depth and split are
+kept, and its detail views follow it; one undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `section: refs::Ref`
+
+  The section view (id or name) whose line moves.
+
+- `reference: u64`
+
+  Element whose line it moves onto.
+
+- `pick: Option<Point>`
+
+  Plan point `[x, y]` on the section's line that stays put while it
+  turns (default: the line's middle).
+
+- `reference_pick: Option<Point>`
+
+  Plan point `[x, y]` near the line of `reference` to align to (the edge of its plan outline
+  nearest to it). Without it the reference's location line is used.
+
+- `view: Option<refs::Ref>`
+
+  The plan the pick was made in (default: none): the lines drawn there of imported drawings
+  and regions can be aligned to as well.
+
 
 <a id="cc_engine-commands-modify-elementmoveend"></a>
 
@@ -9490,7 +13468,8 @@ nearest to `pick` (a wall face, a column side), else its location line
 pub struct ElementMoveEnd
 ```
 
-Move one end of a wall, beam or grid (joined wall ends follow).
+Move one end of a wall, beam or grid. The ends of walls joined there
+follow, unless `joined` is false.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -9507,6 +13486,10 @@ Move one end of a wall, beam or grid (joined wall ends follow).
 - `point: Point`
 
   New position of that end.
+
+- `joined: bool`
+
+  Whether the ends of walls joined with that end move with it (default true).
 
 
 <a id="cc_engine-commands-modify-gridsalignends"></a>
@@ -9549,8 +13532,11 @@ pub struct ElementsTurn
 ```
 
 Turn elements a quarter: components and columns rotate 90° about their
-insertion point; doors and windows flip to the other side of their wall
-(the Space key on a selection). Others and pinned elements are left alone.
+insertion point; doors and windows flip to the other side of their wall;
+walls swap their exterior and interior sides as `wall_flip` does, their
+doors, windows and niches going with them, selected or not (the Space
+key on a selection), in the same undo step. Others, pinned elements and
+walls that cannot be flipped (`not_flipped`) are left alone.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -9592,7 +13578,8 @@ pub struct ElementsPaste
 
 Paste a set from `elements_export` moved by `delta`, on `level` when
 given (else on their own levels). Elements whose type, level, view or
-wall does not exist here are skipped. Returns the new ids.
+wall does not exist here are skipped, and rooms keep only the finishes
+and finish scheme this project has. Returns the new ids.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -9676,7 +13663,18 @@ and windows. A niche type is a component of `ComponentKind::Niche` whose
 opening has a depth (`cc_core::openings::niche_def`); the wall's geometry
 recesses its face there (`cc_geom::Recess`).
 
-**Items:** [`NicheTypeCreate`](#cc_engine-commands-niche-nichetypecreate) · [`NicheCreate`](#cc_engine-commands-niche-nichecreate)
+**Items:** [`SILL`](#cc_engine-commands-niche-sill) · [`NicheTypeCreate`](#cc_engine-commands-niche-nichetypecreate) · [`NicheCreate`](#cc_engine-commands-niche-nichecreate)
+
+<a id="cc_engine-commands-niche-sill"></a>
+
+### const `SILL`
+
+```rust
+pub const SILL: (f64, f64)
+```
+
+Sills a niche type may have, meters (the app's tools keep the sills they
+place in this range too).
 
 <a id="cc_engine-commands-niche-nichetypecreate"></a>
 
@@ -9730,8 +13728,9 @@ pub struct NicheCreate
 Place a niche in a wall: a recess in one of its faces, centered on the
 wall unless `offset` or `point` is given. It is in the wall's left face
 (seen from its start to its end), in the right one with `flip_facing`,
-and with `point` in the face on the point's side. A project with no niche
-type gets a default one (see `niche_type_create`) in the same undo step.
+and with `point` in the face on the point's side. New projects carry a
+niche type; a project with none (an older file) gets the same default one
+(see `niche_type_create`) in the same undo step.
 The wall keeps standing behind the niche: it is not split, and rooms,
 joins and framing ignore it. A niche that would overlap a door, a window
 or another niche of its wall cuts nothing; `element_get` then shows no
@@ -9993,6 +13992,243 @@ when no face is turned like it any more).
 - `element: Option<u64>`
 
   Element id (default: every element with paints).
+
+
+<a id="mod-cc_engine-commands-parameters"></a>
+
+## `cc_engine::commands::parameters`
+
+<sub>`crates/cc_engine/src/commands/parameters.rs`</sub>
+
+Project parameters (see `cc_core::parameter`): defining them, and the
+values elements and types hold for them.
+
+**Items:** [`parameter`](#cc_engine-commands-parameters-parameter) · [`value_json`](#cc_engine-commands-parameters-value_json) · [`value_from_json`](#cc_engine-commands-parameters-value_from_json) · [`patch_values`](#cc_engine-commands-parameters-patch_values) · [`values_json`](#cc_engine-commands-parameters-values_json) · [`ParametersList`](#cc_engine-commands-parameters-parameterslist) · [`ParameterCreate`](#cc_engine-commands-parameters-parametercreate) · [`ParameterSet`](#cc_engine-commands-parameters-parameterset) · [`ParameterDelete`](#cc_engine-commands-parameters-parameterdelete) · [`ParametersExport`](#cc_engine-commands-parameters-parametersexport) · [`ParametersImport`](#cc_engine-commands-parameters-parametersimport)
+
+<a id="cc_engine-commands-parameters-parameter"></a>
+
+### fn `parameter`
+
+```rust
+pub fn parameter(p: &Project, r: &Ref) -> Result<ParameterId>
+```
+
+A project parameter by id or name.
+
+<a id="cc_engine-commands-parameters-value_json"></a>
+
+### fn `value_json`
+
+```rust
+pub fn value_json(v: &ParamValue) -> Value
+```
+
+A parameter's value as JSON: text, integer, number (SI units) or boolean.
+
+<a id="cc_engine-commands-parameters-value_from_json"></a>
+
+### fn `value_from_json`
+
+```rust
+pub fn value_from_json(param: &ProjectParameter, v: &Value) -> Result<Option<ParamValue>>
+```
+
+A JSON value for parameter `param`: `None` for `null` (no value).
+
+<a id="cc_engine-commands-parameters-patch_values"></a>
+
+### fn `patch_values`
+
+```rust
+pub fn patch_values(p: &Project, category: Category, by_type: bool, values: &ParamValues, patch: &Map<String, Value>) -> Result<ParamValues>
+```
+
+`values` with `patch` (parameter name or id → value, `null` removing
+it) applied, for an element (`by_type` false) or a type of `category`.
+
+<a id="cc_engine-commands-parameters-values_json"></a>
+
+### fn `values_json`
+
+```rust
+pub fn values_json(p: &Project, category: Category, by_type: bool, values: &ParamValues) -> Value
+```
+
+The parameters elements (or types, `by_type`) of `category` have, by
+name, with `values`' value or null.
+
+<a id="cc_engine-commands-parameters-parameterslist"></a>
+
+### struct `ParametersList`
+
+```rust
+pub struct ParametersList
+```
+
+The project's parameters: id, name, `kind` (`text`, `integer`,
+`number`, `length`, `area`, `volume`, `angle`, `yes_no`), the
+categories that have it, whether it is a type parameter, its group, the
+IFC property set it is exported in and its description.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-parameters-parametercreate"></a>
+
+### struct `ParameterCreate`
+
+```rust
+pub struct ParameterCreate
+```
+
+Add a project parameter: a field every element of the given categories
+has (or, with `by_type`, every type of them), set with `element_set`,
+`elements_set` or `type_set` (`parameters`), shown in the properties,
+schedules and tags, and exported to IFC. Returns the parameter.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `name: String`
+
+  Its name, unique in the project (case ignored).
+
+- `kind: Option<String>`
+
+  What it holds: `text` (the default), `integer`, `number`, `length`
+  (meters), `area` (m²), `volume` (m³), `angle` (degrees) or `yes_no`.
+
+- `categories: Vec<String>`
+
+  The categories that have it (`wall`, `door`, `room`…), at least one.
+
+- `by_type: bool`
+
+  A type parameter: one value per type instead of per element.
+
+- `group: String`
+
+  The heading the properties show it under (empty: *Other*).
+
+- `pset: String`
+
+  The IFC property set it is exported in (default `CC_ProjectParameters`).
+
+- `description: String`
+
+  What it is for.
+
+
+<a id="cc_engine-commands-parameters-parameterset"></a>
+
+### struct `ParameterSet`
+
+```rust
+pub struct ParameterSet
+```
+
+Change a project parameter: its name, categories (values on elements or
+types of categories taken away are removed, and their schedules stop
+showing it), group, property set or
+description. Its kind and whether it is a type parameter stay: delete
+it and create another to change them. Returns the parameter.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `parameter: Ref`
+
+  The parameter (id or name).
+
+- `name: Option<String>`
+
+  New name (unique in the project).
+
+- `categories: Option<Vec<String>>`
+
+  The categories that have it, replacing the ones it has.
+
+- `group: Option<String>`
+
+  New group.
+
+- `pset: Option<String>`
+
+  New IFC property set.
+
+- `description: Option<String>`
+
+  New description.
+
+
+<a id="cc_engine-commands-parameters-parameterdelete"></a>
+
+### struct `ParameterDelete`
+
+```rust
+pub struct ParameterDelete
+```
+
+Delete a project parameter and every value of it; schedules stop
+showing, filtering and sorting by it. Returns how many elements and
+types held one.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `parameter: Ref`
+
+  The parameter (id or name).
+
+
+<a id="cc_engine-commands-parameters-parametersexport"></a>
+
+### struct `ParametersExport`
+
+```rust
+pub struct ParametersExport
+```
+
+Write the project's parameters (or those named) to a JSON file other
+projects import with `parameters_import`, so the same parameters (by
+their unique id) are shared between projects. Returns the path and how
+many it wrote.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `path: PathBuf`
+
+  Path of the file to write (.json).
+
+- `parameters: Option<Vec<Ref>>`
+
+  The parameters to write, by name or id (default: all).
+
+
+<a id="cc_engine-commands-parameters-parametersimport"></a>
+
+### struct `ParametersImport`
+
+```rust
+pub struct ParametersImport
+```
+
+Add the parameters of a file `parameters_export` wrote. A parameter the
+project already has (the same unique id, or the same name) is skipped,
+as is one whose kind or categories are not known. One undo step.
+Returns the names added and skipped.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `path: PathBuf`
+
+  Path of the file to read.
 
 
 <a id="mod-cc_engine-commands-phases"></a>
@@ -10391,6 +14627,316 @@ current ones (`null` resets an attribute; see `view_graphics_get`),
   Clear the status overrides before merging.
 
 
+<a id="mod-cc_engine-commands-pile_rebar"></a>
+
+## `cc_engine::commands::pile_rebar`
+
+<sub>`crates/cc_engine/src/commands/pile_rebar.rs`</sub>
+
+Reinforcement of pile caps and piles: a cap's bottom bars over its
+piles, its top mesh, its side bars and its stirrups; a pile's bars around
+its section projecting into the cap, and a spiral or ties around them.
+
+**Items:** [`CapBottomBars`](#cc_engine-commands-pile_rebar-capbottombars) · [`CapTopBars`](#cc_engine-commands-pile_rebar-captopbars) · [`CapLoops`](#cc_engine-commands-pile_rebar-caploops) · [`PileCapRebarCreate`](#cc_engine-commands-pile_rebar-pilecaprebarcreate) · [`PileRebarCreate`](#cc_engine-commands-pile_rebar-pilerebarcreate)
+
+<a id="cc_engine-commands-pile_rebar-capbottombars"></a>
+
+### struct `CapBottomBars`
+
+```rust
+pub struct CapBottomBars
+```
+
+The bottom bars of a pile cap.
+
+**Traits:** `Debug`, `Clone`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`
+
+**Fields**
+
+- `type_ref: Option<Ref>`
+
+  Bar type id or name (default: the command's `type`).
+
+- `count: Option<u32>`
+
+  Bars in each band over two piles (caps of three and four piles), or along the line of the
+  piles (caps of two piles and of a line), 1 to 50 (default 4).
+
+- `spacing: Option<f64>`
+
+  Distance between the bars of the mesh of the other caps (one pile, round and ring caps),
+  meters (default 0.15; 6" in imperial projects).
+
+- `diagonals: Option<bool>`
+
+  Caps of four piles: also a band across each diagonal of the square (default false).
+
+- `bend: Option<f64>`
+
+  The legs the bars' ends turn up the side faces by, meters, at most to the top less the
+  cover (default: 20 bar diameters; 0 for straight bars).
+
+
+<a id="cc_engine-commands-pile_rebar-captopbars"></a>
+
+### struct `CapTopBars`
+
+```rust
+pub struct CapTopBars
+```
+
+The top mesh of a pile cap.
+
+**Traits:** `Debug`, `Clone`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`
+
+**Fields**
+
+- `type_ref: Option<Ref>`
+
+  Bar type id or name (default: the type nearest 8 mm; 3/8" in imperial projects).
+
+- `spacing: Option<f64>`
+
+  Distance between the bars, both ways, meters (default 0.15; 6" in imperial projects).
+
+- `bend: Option<f64>`
+
+  The legs the bars' ends turn down the side faces by, meters, at most to the bottom bars
+  (default 0: straight bars).
+
+
+<a id="cc_engine-commands-pile_rebar-caploops"></a>
+
+### struct `CapLoops`
+
+```rust
+pub struct CapLoops
+```
+
+Closed bars around a pile cap or a pile: side loops, stirrups or ties.
+
+**Traits:** `Debug`, `Clone`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`
+
+**Fields**
+
+- `type_ref: Option<Ref>`
+
+  Bar type id or name (default: the type nearest 8 mm for side bars, 5 mm for stirrups;
+  3/8" in imperial projects).
+
+- `spacing: Option<f64>`
+
+  Their spacing, meters (default 0.15; 6" in imperial projects): side loops at most this far
+  apart over the height, stirrups along the cap.
+
+- `hook: Option<f64>`
+
+  The angle the two hooks that close each loop are bent by, degrees, 90 to 180 (default
+  135); 0 for none.
+
+- `tail: Option<f64>`
+
+  The straight end of each hook, in bar diameters (default 10; at least 5 cm).
+
+
+<a id="cc_engine-commands-pile_rebar-pilecaprebarcreate"></a>
+
+### struct `PileCapRebarCreate`
+
+```rust
+pub struct PileCapRebarCreate
+```
+
+Reinforce pile caps (`caps`, or those of `level` or of the project that
+have no reinforcement yet), one set per family, in one undo step. The
+sets are laid out from each cap's layout and outline whenever the model
+changes, so they follow its type: change a cap type's layout and its
+caps' bars are laid out for the new one.
+
+- `bottom` bars over the piles: in a cap of three piles a band of
+  `count` bars between each two piles (along the sides of the triangle),
+  in a cap of four a band along each side of the square (and with
+  `diagonals` one across each diagonal), each band as wide as a pile and
+  centered on the line through the two piles; in a cap of two piles or of
+  a line, `count` bars along the line of the piles across the cap's width;
+  in a cap of one pile, a round cap and a ring cap, a mesh `spacing` apart
+  both ways. They lie on the piles' heads (the embedment, at least the
+  cover, above the cap's bottom), crossing bands one on the other, and
+  their ends turn up the side faces by `bend`.
+- `top`: a mesh both ways under the top, its ends turned down by `bend`.
+- `sides`: horizontal closed loops around the cap's outline (both faces of
+  a ring) at most `spacing` apart between the bottom and the top bars,
+  closed by two hooks at a corner as stirrups are.
+- `stirrups`: vertical closed stirrups across a cap of two piles or of a
+  line, every `spacing` along it, as a beam's; other caps have no simple
+  conventional stirrups and get none.
+Each family is its values or `false` for none (all four by default;
+stirrups only in caps of two piles or a line). Bars lie `cover` inside
+the faces: the stirrups outermost, the side loops inside them, the bottom
+and top bars inside both. Bottom and top bars longer than `max_length` are
+lap spliced. Returns the sets created, the caps reinforced and those
+`skipped` (`{cap, reason}`: already reinforced when chosen by level or
+project, or too small for the cover).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `caps: Vec<u64>`
+
+  Pile cap ids (default: the caps of `level`, or of the project, that have no
+  reinforcement).
+
+- `level: Option<Ref>`
+
+  Level id or name, when no caps are given.
+
+- `type_ref: Option<Ref>`
+
+  Bar type id or name of the bottom bars (default: the type nearest 10 mm; 1/2" in
+  imperial projects).
+
+- `bottom: Option<Value>`
+
+  The bottom bars: their values, or `false` for none.
+
+- `top: Option<Value>`
+
+  The top mesh: its values, or `false` for none.
+
+- `sides: Option<Value>`
+
+  The side loops: their values, or `false` for none.
+
+- `stirrups: Option<Value>`
+
+  The stirrups of caps of two piles or of a line: their values, or `false` for none.
+
+- `cover: Option<f64>`
+
+  Concrete cover, meters (default 0.025; 1 1/2" in imperial projects).
+
+- `max_length: Option<f64>`
+
+  Longest bottom or top bar, meters (default: the stock length, 12 m, or 40' in imperial
+  projects): longer bars are lap spliced. 0 keeps whole bars.
+
+- `lap: Option<f64>`
+
+  Lap length of the splices, meters (default: 40 bar diameters).
+
+- `partition: Option<String>`
+
+  The part of the structure the sets belong to (e.g. "FOUNDATION"), which schedules filter
+  and group by (default: none).
+
+
+<a id="cc_engine-commands-pile_rebar-pilerebarcreate"></a>
+
+### struct `PileRebarCreate`
+
+```rust
+pub struct PileRebarCreate
+```
+
+Reinforce piles (`piles`, the piles of `caps`, or else the piles of
+`level` or of the project that have no reinforcement yet), in one undo
+step: longitudinal bars around the section (`count`, or as many as keep
+them at most `spacing` apart; in a square pile at its corners and between
+them) from `length` below the head (0: the whole pile, to the cover above
+the toe) up to `projection` above it, into the cap; under a cap they
+reach at most the cap's top less the cover. Around them, over the same
+length, a spiral (a helix rising `pitch` a turn, drawn in chords with the
+coil's exact length, `sqrt((2πr)² + pitch²)` a turn; in a square pile on
+the circle inside its sides) or closed ties every `pitch`, closed by two
+hooks (`hook`, `tail`). Bars longer than `max_length` are lap spliced in
+lifts. The sets follow their piles: the piles of a cap whose type changes
+keep theirs, and a pile the change adds takes the sets of the cap's first
+reinforced pile. Returns the sets created, the piles reinforced and those
+`skipped` (`{pile, reason}`: already reinforced when chosen by level or
+project).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `piles: Vec<u64>`
+
+  Pile ids.
+
+- `caps: Vec<u64>`
+
+  Pile cap ids whose piles are reinforced.
+
+- `level: Option<Ref>`
+
+  Level id or name, when no piles or caps are given (default: the whole project).
+
+- `type_ref: Option<Ref>`
+
+  Bar type id or name of the longitudinal bars (default: the type nearest 10 mm; 1/2" in
+  imperial projects).
+
+- `count: Option<u32>`
+
+  Longitudinal bars around the section, 1 to 200 (default: 6 in round piles, 4 in square
+  ones, unless `spacing` is given; 0 for none).
+
+- `spacing: Option<f64>`
+
+  Instead of `count`, the largest distance between the bars around the section, meters.
+
+- `length: Option<f64>`
+
+  The length reinforced below the head, meters (default 0: the whole pile).
+
+- `projection: Option<f64>`
+
+  How far the longitudinal bars run on above the head into the cap, meters (default: 40
+  bar diameters); under a cap, at most to its top less the cover.
+
+- `transverse: Option<String>`
+
+  `spiral` (default in round piles), `ties` (default in square piles) or `none`.
+
+- `transverse_type: Option<Ref>`
+
+  Bar type id or name of the spiral or ties (default: the type nearest 5 mm; 3/8" in
+  imperial projects).
+
+- `pitch: Option<f64>`
+
+  The spiral's rise per turn, or the ties' spacing, meters (default 0.15; 6" in imperial
+  projects).
+
+- `hook: Option<f64>`
+
+  Ties: the angle the two hooks that close each tie are bent by, degrees, 90 to 180
+  (default 135); 0 for none.
+
+- `tail: Option<f64>`
+
+  Ties: the straight end of each hook, in bar diameters (default 10; at least 5 cm).
+
+- `cover: Option<f64>`
+
+  Concrete cover, meters (default 0.025; 1 1/2" in imperial projects).
+
+- `max_length: Option<f64>`
+
+  Longest longitudinal bar, meters (default: the stock length, 12 m, or 40' in imperial
+  projects): longer bars are cut in lifts that lap. 0 keeps whole bars.
+
+- `lap: Option<f64>`
+
+  Lap length of the splices, meters (default: 40 bar diameters).
+
+- `partition: Option<String>`
+
+  The part of the structure the sets belong to (e.g. "FOUNDATION"), which schedules filter
+  and group by (default: none).
+
+
 <a id="mod-cc_engine-commands-piles"></a>
 
 ## `cc_engine::commands::piles`
@@ -10761,6 +15307,804 @@ pub(crate) fn owned_piles(p: &Project, ids: &[ElementId]) -> Vec<ElementId>
 ```
 
 Element ids of piles in `ids` that belong to a cap not in `ids` (they go with their cap only).
+
+<a id="mod-cc_engine-commands-pipe_supports"></a>
+
+## `cc_engine::commands::pipe_supports`
+
+<sub>`crates/cc_engine/src/commands/pipe_supports.rs`</sub>
+
+Supports along pipes (issue #697): a component on each pipe every so
+often, as far apart as its series says for its size (see
+`cc_core::pipe_support`).
+
+**Items:** [`PipeSupportsCreate`](#cc_engine-commands-pipe_supports-pipesupportscreate) · [`remove_from`](#cc_engine-commands-pipe_supports-remove_from) · [`takeoff`](#cc_engine-commands-pipe_supports-takeoff) · [`SupportSpacing`](#cc_engine-commands-pipe_supports-supportspacing) · [`PipeSeriesSupportsSet`](#cc_engine-commands-pipe_supports-pipeseriessupportsset)
+
+<a id="cc_engine-commands-pipe_supports-pipesupportscreate"></a>
+
+### struct `PipeSupportsCreate`
+
+```rust
+pub struct PipeSupportsCreate
+```
+
+Set supports along pipes: one near each end (a fitting, a change of
+direction), one on each side of a valve and one past each branch,
+`end_distance` away, and the others shared evenly between them, no
+farther apart than the pipe's size allows. That distance is its series'
+(`pipe_series_supports_set`), else an indicative one for its material
+and diameter, which the maker's figures should replace. Buried pipes,
+and the parts of a pipe inside a floor slab, take none. Supports are
+components: they follow their pipe, go with it, and hang from the slab
+over them when there is one within `max_hanger`. Run again, the command
+replaces the supports the pipes had, keeping their type.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `pipes: Vec<u64>`
+
+  Pipe element ids; or `system`, or `level`.
+
+- `system: Option<Ref>`
+
+  Every pipe of this system: id or name.
+
+- `level: Option<Ref>`
+
+  Every pipe of this level: id or name.
+
+- `type_ref: Option<Ref>`
+
+  Component type of the supports, id or name; one whose service data is
+  `PipeSupport` (default: the type the pipe's supports have, else the
+  project's first, else a new clamp).
+
+- `horizontal: Option<f64>`
+
+  Greatest distance between supports of horizontal and sloped pipes, meters (default: by size).
+
+- `vertical: Option<f64>`
+
+  Greatest distance between supports of risers, meters (default: by size).
+
+- `end_distance: Option<f64>`
+
+  Distance from a fitting or valve to its support, meters (default 0.15; at most half the spacing).
+
+- `temperature: Option<f64>`
+
+  Temperature of the fluid, °C (default 60 for hot water systems, 20 for the rest).
+
+- `max_hanger: Option<f64>`
+
+  Longest hanger to a slab over the pipe, meters (default 2; 0 for no hangers).
+
+
+<a id="cc_engine-commands-pipe_supports-remove_from"></a>
+
+### fn `remove_from`
+
+```rust
+pub(crate) fn remove_from(e: &mut EditCtx, pipe: ElementId) -> usize
+```
+
+Take away the supports of `pipe` (one that was buried).
+
+<a id="cc_engine-commands-pipe_supports-takeoff"></a>
+
+### fn `takeoff`
+
+```rust
+pub(crate) fn takeoff(p: &Project, level: Option<cc_core::LevelId>) -> Vec<Value>
+```
+
+How many supports of each type hold pipes of each size, for
+`pipe_takeoff`.
+
+<a id="cc_engine-commands-pipe_supports-supportspacing"></a>
+
+### struct `SupportSpacing`
+
+```rust
+pub struct SupportSpacing
+```
+
+The support spacing of one size of a series.
+
+**Traits:** `Debug`, `Clone`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Fields**
+
+- `size: String`
+
+  The size's label (`25`, `3/4"`…).
+
+- `horizontal: f64`
+
+  Greatest distance between supports along horizontal pipes, meters (0.05 to 20).
+
+- `vertical: f64`
+
+  Greatest distance between supports along risers, meters (0.05 to 20).
+
+- `temperature: Option<f64>`
+
+  The highest temperature this holds for, °C (default: any). A size may have a row for each.
+
+
+<a id="cc_engine-commands-pipe_supports-pipeseriessupportsset"></a>
+
+### struct `PipeSeriesSupportsSet`
+
+```rust
+pub struct PipeSeriesSupportsSet
+```
+
+Set how far apart the supports of the pipes of a project series stand,
+by size and temperature, as its maker gives them:
+`pipe_supports_create` follows them. The rows replace those the series
+had; none go back to the indicative distances. They are kept in exported
+series files. Supports already made stay until that command is run again.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `series: Ref`
+
+  The series' id, code or name.
+
+- `rows: Vec<SupportSpacing>`
+
+  The whole table.
+
+
+<a id="mod-cc_engine-commands-pipe_takeoff"></a>
+
+## `cc_engine::commands::pipe_takeoff`
+
+<sub>`crates/cc_engine/src/commands/pipe_takeoff.rs`</sub>
+
+The pipe takeoff (issue #696): what to buy for the pipes of the model.
+Cut lengths are packed into the lengths pipes are sold in, runs longer
+than one get couplings, and these are counted with the fittings where
+runs meet. The list goes to CSV, a line per item.
+
+**Items:** [`pack`](#cc_engine-commands-pipe_takeoff-pack) · [`PipeTakeoff`](#cc_engine-commands-pipe_takeoff-pipetakeoff) · [`PipeTakeoffExport`](#cc_engine-commands-pipe_takeoff-pipetakeoffexport) · [`PipeSeriesSet`](#cc_engine-commands-pipe_takeoff-pipeseriesset)
+
+<a id="cc_engine-commands-pipe_takeoff-pack"></a>
+
+### fn `pack`
+
+```rust
+pub(crate) fn pack(pieces: impl IntoIterator<Item = f64>, stock: f64) -> (u64, u64)
+```
+
+How many stock lengths `pieces` are cut from, and how many couplings
+join the pieces longer than one. Long pieces take whole lengths first;
+what is left of them and the others go, longest first, each into the
+fullest length it still fits (best fit decreasing).
+
+<a id="cc_engine-commands-pipe_takeoff-pipetakeoff"></a>
+
+### struct `PipeTakeoff`
+
+```rust
+pub struct PipeTakeoff
+```
+
+What to buy for the pipes of the model. For each pipe type: its `runs`,
+their `length` and `cut_length` (less the laying lengths of the
+fittings), the `cuts` (pieces between fittings), the `bars` of
+`stock_length` they are cut from (longest piece first, each in the
+fullest bar it still fits), `bars_to_buy` with the series' waste, and the
+`couplings` that join pieces longer than a bar. The stock length is the
+size's, else the series' (`pipe_series_set`), else the one given here
+(`stock_assumed` is then true). `fittings` counts those couplings with
+the fittings where pipes meet, by catalog item (composites by their
+pieces); `missing` ones are not sold in the series. `supports` counts
+those set on pipes (`pipe_supports_create`) by their type and the pipe's
+size. Lengths in meters.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `level: Option<Ref>`
+
+  Level id or name (default: every level).
+
+- `stock_length: Option<f64>`
+
+  Stock length of pipes whose series gives none, meters (0.1 to 1000; default 6).
+
+
+<a id="cc_engine-commands-pipe_takeoff-pipetakeoffexport"></a>
+
+### struct `PipeTakeoffExport`
+
+```rust
+pub struct PipeTakeoffExport
+```
+
+Write the pipe takeoff (`pipe_takeoff`) as CSV, a line per item to buy:
+series code, item, size, second size, quantity, unit (bars or pieces)
+and, for pipes, their cut length and stock length in meters; supports
+come last. Semicolons separate the columns when the decimal comma is used.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `path: PathBuf`
+
+  Path of the .csv file to write.
+
+- `level: Option<Ref>`
+
+  Level id or name (default: every level).
+
+- `stock_length: Option<f64>`
+
+  Stock length of pipes whose series gives none, meters (0.1 to 1000; default 6).
+
+
+<a id="cc_engine-commands-pipe_takeoff-pipeseriesset"></a>
+
+### struct `PipeSeriesSet`
+
+```rust
+pub struct PipeSeriesSet
+```
+
+Set what pipes of a series of the project are bought in: the stock
+length of its bars or coils, for the series and for single sizes, and
+the waste added to their number. They are kept in the project and in
+exported series files. One undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `series: Ref`
+
+  The series' id, code or name.
+
+- `stock_length: Option<f64>`
+
+  Stock length of every size without one of its own, meters (0.1 to 1000; 0 for none).
+
+- `sizes: BTreeMap<String, f64>`
+
+  Stock lengths of single sizes, meters, by the size's label (0 goes back to the series').
+
+- `waste_percent: Option<f64>`
+
+  Percentage added to the number of bars for waste (0 to 100).
+
+
+<a id="mod-cc_engine-commands-pipe_transition"></a>
+
+## `cc_engine::commands::pipe_transition`
+
+<sub>`crates/cc_engine/src/commands/pipe_transition.rs`</sub>
+
+Transitions between pipe series (issue #688): the adapters that join
+pipes of one series to the fittings of another, declared on the series
+the fittings are of (see `cc_core::Transition`). Where pipes of two
+series meet without one, `mep_fittings` reports the fitting as missing.
+
+**Items:** [`SizePair`](#cc_engine-commands-pipe_transition-sizepair) · [`PipeTransitionSet`](#cc_engine-commands-pipe_transition-pipetransitionset) · [`PipeTransitionDelete`](#cc_engine-commands-pipe_transition-pipetransitiondelete)
+
+<a id="cc_engine-commands-pipe_transition-sizepair"></a>
+
+### struct `SizePair`
+
+```rust
+pub struct SizePair
+```
+
+One size of a series joined to one of another.
+
+**Traits:** `Debug`, `Clone`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Fields**
+
+- `from: String`
+
+  The size of `series`: a row's label (`d32`, `25 mm`, `3/4"`…).
+
+- `to: String`
+
+  The size of `to` it is joined to.
+
+
+<a id="cc_engine-commands-pipe_transition-pipetransitionset"></a>
+
+### struct `PipeTransitionSet`
+
+```rust
+pub struct PipeTransitionSet
+```
+
+Declare the adapter between a project pipe series and another one (PVC
+sockets to PE compression, say), or change it. Where pipes of both meet,
+the fitting is then one of `series`, and an adapter joins it to each
+pipe of `to`: `mep_fittings`, `pipe_takeoff`, labels and IFC list it as a
+piece of kind `transition`. Two pipes in line take the adapter alone. One
+undo step; `pipe_series_get` lists a series' `transitions`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `series: Ref`
+
+  The series the fittings are of: a project series' id, code or name.
+
+- `to: Ref`
+
+  The series of the pipes to adapt: a project series' id, code or name, or a built-in series' code.
+
+- `name: Option<String>`
+
+  The adapter's name in lists, its sizes follow it (default: a generic one with both series).
+
+- `length: Option<f64>`
+
+  Distance between the two pipe ends in the adapter, meters (default: half the larger outside diameter).
+
+- `sizes: Vec<SizePair>`
+
+  The sizes the adapter comes in; other sizes are then missing. Default: every size, each joined to
+  the size of the same label or of the nearest outside diameter (within 10%).
+
+
+<a id="cc_engine-commands-pipe_transition-pipetransitiondelete"></a>
+
+### struct `PipeTransitionDelete`
+
+```rust
+pub struct PipeTransitionDelete
+```
+
+Remove the adapter between two pipe series (see `pipe_transition_set`):
+fittings where their pipes meet are missing again. One undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `series: Ref`
+
+  The series that has the transition: its id, code or name.
+
+- `to: Ref`
+
+  The code of the series it goes to (or its id or name, when the project has it).
+
+
+<a id="mod-cc_engine-commands-pipes"></a>
+
+## `cc_engine::commands::pipes`
+
+<sub>`crates/cc_engine/src/commands/pipes.rs`</sub>
+
+Pipe series (see `cc_core::pipe_series`): the built-in catalog, the
+project's series, their files and the pipe types that are sizes of a
+series. Series are project settings; each edit is one undo step.
+A pipe type that is a size of a series keeps its outside diameter at its
+row's (`EditCtx::finish` re-syncs it), so `type_set` takes `series` (a
+code or name, null for a free type) and `size` (a row's label) in place
+of a diameter.
+
+**Items:** [`Found`](#cc_engine-commands-pipes-found) · [`type_name`](#cc_engine-commands-pipes-type_name) · [`type_of_row`](#cc_engine-commands-pipes-type_of_row) · [`default_material`](#cc_engine-commands-pipes-default_material) · [`series_type`](#cc_engine-commands-pipes-series_type) · [`type_derived`](#cc_engine-commands-pipes-type_derived) · [`pipe_patch`](#cc_engine-commands-pipes-pipe_patch) · [`check_size`](#cc_engine-commands-pipes-check_size) · [`PipeCatalog`](#cc_engine-commands-pipes-pipecatalog) · [`PipeSeriesList`](#cc_engine-commands-pipes-pipeserieslist) · [`PipeSeriesGet`](#cc_engine-commands-pipes-pipeseriesget) · [`SeriesClash`](#cc_engine-commands-pipes-seriesclash) · [`PipeSeriesImport`](#cc_engine-commands-pipes-pipeseriesimport) · [`PipeSeriesExport`](#cc_engine-commands-pipes-pipeseriesexport) · [`PipeSeriesDelete`](#cc_engine-commands-pipes-pipeseriesdelete) · [`PipeTypeCreate`](#cc_engine-commands-pipes-pipetypecreate)
+
+<a id="cc_engine-commands-pipes-found"></a>
+
+### enum `Found`
+
+```rust
+pub(crate) enum Found
+```
+
+How `series_type` found a pipe type.
+
+**Traits:** `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`
+
+**Variants**
+
+- `Existing`
+
+  A type of that series and size.
+
+- `Linked`
+
+  A free pipe type of that name, now a size of the series.
+
+- `Created`
+
+  A new type.
+
+
+<a id="cc_engine-commands-pipes-type_name"></a>
+
+### fn `type_name`
+
+```rust
+pub(crate) fn type_name(series: &PipeSeries, size: &str) -> String
+```
+
+The name of the type of row `size` of `series`: `"{name} {size}"`.
+
+<a id="cc_engine-commands-pipes-type_of_row"></a>
+
+### fn `type_of_row`
+
+```rust
+pub(crate) fn type_of_row(p: &Project, sid: PipeSeriesId, size: &str) -> Option<ElementTypeId>
+```
+
+The project's pipe type of series `sid` and row `size`.
+
+<a id="cc_engine-commands-pipes-default_material"></a>
+
+### fn `default_material`
+
+```rust
+pub(crate) fn default_material(p: &Project, sid: PipeSeriesId) -> String
+```
+
+The material a new type of series `sid` gets: another type's of that
+series, else any pipe type's, else the project's first material.
+
+<a id="cc_engine-commands-pipes-series_type"></a>
+
+### fn `series_type`
+
+```rust
+pub(crate) fn series_type(e: &mut EditCtx, sid: PipeSeriesId, size: &str, material: Option<String>) -> Option<(ElementTypeId, Found)>
+```
+
+The pipe type of row `size` of series `sid`: the project's type of that
+row; else a free pipe type named `"{series} {size}"`, which becomes that
+row; else a new type of that name in `material` (default
+`default_material`). The diameter follows the row when the edit
+finishes. `None` when the series or the row is missing.
+
+<a id="cc_engine-commands-pipes-type_derived"></a>
+
+### fn `type_derived`
+
+```rust
+pub(crate) fn type_derived(p: &Project, t: &ElementType, out: &mut serde_json::Map<String, Value>)
+```
+
+What `element_get` and `type_get` add for a pipe type: its
+`inside_diameter` and `wall` (m; null when unknown), and the code of its
+series and its size (null for a free type).
+
+<a id="cc_engine-commands-pipes-pipe_patch"></a>
+
+### fn `pipe_patch`
+
+```rust
+pub(crate) fn pipe_patch(p: &Project, data: &TypeData, patch: Value) -> Result<Value>
+```
+
+A pipe type's params patch with its `series` (a code, name or id, as
+`type_get` shows it; null for a free type) turned into the series' id;
+a type with no series loses its size.
+
+<a id="cc_engine-commands-pipes-check_size"></a>
+
+### fn `check_size`
+
+```rust
+pub(crate) fn check_size(p: &Project, data: &TypeData) -> Result<()>
+```
+
+Refuse a pipe type whose series has no row of its size.
+
+<a id="cc_engine-commands-pipes-pipecatalog"></a>
+
+### struct `PipeCatalog`
+
+```rust
+pub struct PipeCatalog
+```
+
+The built-in pipe series (Brazilian, European and US product lines):
+each one's `code`, translated `name`, `region`, `material`, `use`
+(supply, drain or any), `joint`, `pressure`, `standard`, its `sizes`
+(labels) and its number of `fittings`. With `series`, that series alone,
+with its `pipes` and `fittings` rows in millimeters.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `series: Option<String>`
+
+  A built-in series' code (ignoring case): list its rows.
+
+
+<a id="cc_engine-commands-pipes-pipeserieslist"></a>
+
+### struct `PipeSeriesList`
+
+```rust
+pub struct PipeSeriesList
+```
+
+The project's pipe series: id, code, name, standard, material, use,
+joint, pressure, the size labels, the number of fittings and the pipe
+types that are sizes of it.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-pipes-pipeseriesget"></a>
+
+### struct `PipeSeriesGet`
+
+```rust
+pub struct PipeSeriesGet
+```
+
+One pipe series of the project in the file form (lengths in
+millimeters: `pipes` with `de`, `e`, `di`; `fittings` with their
+sockets and laying lengths), plus its `id` and the pipe `types` that are
+sizes of it.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `series: Ref`
+
+  The series' id, code or name.
+
+
+<a id="cc_engine-commands-pipes-seriesclash"></a>
+
+### enum `SeriesClash`
+
+```rust
+pub enum SeriesClash
+```
+
+What to do with an imported series whose code the project already has.
+
+**Traits:** `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Default`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Variants**
+
+- `Skip`
+
+  Keep the project's series (types are still made from it).
+
+- `Replace`
+
+  Put the imported rows in place of the project's, keeping its id: its
+  types follow their rows (a type whose size is gone becomes free).
+
+- `Rename`
+
+  Import it under the code with a number (`-2`, `-3`…).
+
+
+<a id="cc_engine-commands-pipes-pipeseriesimport"></a>
+
+### struct `PipeSeriesImport`
+
+```rust
+pub struct PipeSeriesImport
+```
+
+Import a pipe series into the project: a built-in one by `code` (see
+`pipe_catalog`), or a series file (JSON, millimeters, the format
+`pipe_series_export` writes) by `path` or `text`. With `sizes`, also
+make the pipe types of those sizes, named `"{series} {size}"`: a type of
+that row is reused, and a free pipe type of that name becomes the row.
+One undo step; returns the `series` id and the types `created` and
+`linked`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `code: Option<String>`
+
+  A built-in series' code (or give `path` or `text`).
+
+- `path: Option<PathBuf>`
+
+  Path of a series file.
+
+- `text: Option<String>`
+
+  A series file's text.
+
+- `on_clash: SeriesClash`
+
+  When the project has a series of the same code: `skip` (default),
+  `replace` or `rename`.
+
+- `sizes: Option<Vec<String>>`
+
+  Sizes to make pipe types of: labels of the series' rows, or `["all"]`
+  (default: none).
+
+
+<a id="cc_engine-commands-pipes-pipeseriesexport"></a>
+
+### struct `PipeSeriesExport`
+
+```rust
+pub struct PipeSeriesExport
+```
+
+Write a project pipe series as a series file (JSON, millimeters): to
+`path` when given; the `text` is returned either way.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `series: Ref`
+
+  The series' id, code or name.
+
+- `path: Option<PathBuf>`
+
+  Path of the file to write.
+
+
+<a id="cc_engine-commands-pipes-pipeseriesdelete"></a>
+
+### struct `PipeSeriesDelete`
+
+```rust
+pub struct PipeSeriesDelete
+```
+
+Delete a pipe series from the project. Refused while pipe types are
+sizes of it, unless `detach`: they then become free types keeping their
+outside and inside diameters. One undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `series: Ref`
+
+  The series' id, code or name.
+
+- `detach: bool`
+
+  Turn the pipe types of the series into free types instead of refusing.
+
+
+<a id="cc_engine-commands-pipes-pipetypecreate"></a>
+
+### struct `PipeTypeCreate`
+
+```rust
+pub struct PipeTypeCreate
+```
+
+Make a pipe type that is a size of a pipe series: `series` is a project
+series (id, code or name) or a built-in code, which is then imported in
+the same undo step. The type is named `name` (default `"{series}
+{size}"`, numbered when taken) and its outside diameter is the row's.
+Returns the type's `id` and the `series` id.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `series: Ref`
+
+  A project series' id, code or name, or a built-in series' code.
+
+- `size: String`
+
+  The size: a row's label (`25 mm`, `DN 100`, `d63`, `3/4"`…).
+
+- `name: Option<String>`
+
+  The type's name (default: the series' name and the size).
+
+- `material: Option<Ref>`
+
+  Material name or index (default: another pipe type's).
+
+
+<a id="mod-cc_engine-commands-plugin_data"></a>
+
+## `cc_engine::commands::plugin_data`
+
+<sub>`crates/cc_engine/src/commands/plugin_data.rs`</sub>
+
+Data plugins keep in the project, per element and per project, namespaced
+by plugin id (see `cc_core::plugin_data`).
+
+**Items:** [`PluginDataGet`](#cc_engine-commands-plugin_data-plugindataget) · [`PluginDataSet`](#cc_engine-commands-plugin_data-plugindataset) · [`PluginDataList`](#cc_engine-commands-plugin_data-plugindatalist)
+
+<a id="cc_engine-commands-plugin_data-plugindataget"></a>
+
+### struct `PluginDataGet`
+
+```rust
+pub struct PluginDataGet
+```
+
+The JSON value a plugin keeps on an element or on the project, or `null`
+when it keeps none.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `plugin: String`
+
+  Plugin id (lowercase letters, digits and single underscores, starting with a letter; at most 32).
+
+- `element: Option<u64>`
+
+  Element id (default: the project's own data).
+
+
+<a id="cc_engine-commands-plugin_data-plugindataset"></a>
+
+### struct `PluginDataSet`
+
+```rust
+pub struct PluginDataSet
+```
+
+Keep a JSON value for a plugin on an element or on the project, replacing
+what that plugin kept there (`data: null` removes it). Saved in the
+project file; one undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `plugin: String`
+
+  Plugin id (lowercase letters, digits and single underscores, starting with a letter; at most 32).
+
+- `element: Option<u64>`
+
+  Element id (default: the project's own data).
+
+- `data: Value`
+
+  The value to keep (any JSON, at most 256 KiB as compact JSON text and nested at most 64 deep); `null` removes the plugin's data.
+
+
+<a id="cc_engine-commands-plugin_data-plugindatalist"></a>
+
+### struct `PluginDataList`
+
+```rust
+pub struct PluginDataList
+```
+
+Where a plugin keeps data: whether the project has some (`project`) and
+the ids of the elements that do (`elements`, ascending).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `plugin: String`
+
+  Plugin id (lowercase letters, digits and single underscores, starting with a letter; at most 32).
+
 
 <a id="mod-cc_engine-commands-profiles"></a>
 
@@ -11148,6 +16492,11 @@ Start a new project from a template (unsaved changes are discarded).
   The template: `metric` (the default; meters, metric sizes) or
   `imperial` (feet and inches, round imperial sizes).
 
+- `file: Option<PathBuf>`
+
+  Instead of `template`: the path of a template file (.cctpl, see `project_template_save`) or of a
+  project to start from. The new project has no file yet; that one is left as it is.
+
 
 <a id="cc_engine-commands-project-projectopen"></a>
 
@@ -11158,7 +16507,9 @@ pub struct ProjectOpen
 ```
 
 Open a ConstructCraft project (.ccad), replacing the session's project.
-Damaged files are repaired and the number of repairs reported.
+Damaged files are repaired and the number of repairs reported. Fonts the
+project uses that this computer lacks are listed in `missing_fonts`:
+their texts are drawn in Inter, and the file keeps their names.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -11249,7 +16600,16 @@ pub struct Undo
 
 Undo the last edit.
 
-**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `step: Option<u64>`
+
+  Undo only if the last edit is this one: the `undo_step` a `macro_run`
+  returned. Refused when something else changed the model since, so an
+  agent never undoes the work of the user or of another agent.
+
 
 <a id="cc_engine-commands-project-redo"></a>
 
@@ -11287,7 +16647,9 @@ Change the project units: `values` is merged into the object `units_get`
 returns (only the fields given change), after `preset` when given.
 Length units are `Millimeter`, `Centimeter`, `Meter`, `Foot`, `Inch`,
 `FeetInches` (`12'-6 1/2"`) and `FractionalInch`; for the last two,
-`decimals` is the precision, 1/2^decimals of an inch.
+`decimals` is the precision, 1/2^decimals of an inch, and
+`suppress_zero_feet` writes feet and inches under a foot without the
+feet (`5"` instead of `0'-5"`).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -11310,7 +16672,7 @@ Length units are `Millimeter`, `Centimeter`, `Meter`, `Foot`, `Inch`,
 pub struct LanguageSet
 ```
 
-Language of default names, messages and sheet labels (`en`, `pt-BR`, `es`, `fr`, `de`, `it`, `lo`, `pl`, `uk-UA`, `zh-TW`, `zh-CN` or `ja`).
+Language of default names, messages and sheet labels (`en`, `pt-BR`, `es`, `fr`, `de`, `it`, `lo`, `pl`, `uk-UA`, `ru`, `zh-TW`, `zh-CN` or `ja`).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -11318,8 +16680,342 @@ Language of default names, messages and sheet labels (`en`, `pt-BR`, `es`, `fr`,
 
 - `language: String`
 
-  Language code: `en`, `pt-BR`, `es`, `fr`, `de`, `it`, `lo`, `pl`, `uk-UA`, `zh-TW`, `zh-CN` or `ja`.
+  Language code: `en`, `pt-BR`, `es`, `fr`, `de`, `it`, `lo`, `pl`, `uk-UA`, `ru`, `zh-TW`, `zh-CN` or `ja`.
 
+
+<a id="mod-cc_engine-commands-project_template"></a>
+
+## `cc_engine::commands::project_template`
+
+<sub>`crates/cc_engine/src/commands/project_template.rs`</sub>
+
+Project templates of the user (issue #633): a project's setup kept in a
+file of its own (`.cctpl`, the project format) that new projects start
+from. Starting one never opens the file itself, so saving the new project
+cannot overwrite it.
+
+**Items:** [`EXTENSION`](#cc_engine-commands-project_template-extension) · [`template_of`](#cc_engine-commands-project_template-template_of) · [`project_from_template`](#cc_engine-commands-project_template-project_from_template) · [`templates_in`](#cc_engine-commands-project_template-templates_in) · [`ProjectTemplateSave`](#cc_engine-commands-project_template-projecttemplatesave)
+
+<a id="cc_engine-commands-project_template-extension"></a>
+
+### const `EXTENSION`
+
+```rust
+pub const EXTENSION: &str
+```
+
+The extension of template files.
+
+<a id="cc_engine-commands-project_template-template_of"></a>
+
+### fn `template_of`
+
+```rust
+pub fn template_of(project: &Project, elements: bool) -> Project
+```
+
+The template `project` makes: its setup (units, levels, materials, types,
+views, sheets, styles), without its name, number, client, address and
+place, and without the model's elements unless `elements`.
+
+<a id="cc_engine-commands-project_template-project_from_template"></a>
+
+### fn `project_from_template`
+
+```rust
+pub fn project_from_template(path: &Path) -> Result<(Project, usize)>
+```
+
+A new project from the template file `path` (a project file does too):
+with ids of its own, so it is another project for the programs it is
+exported to, and the number of repairs the file needed.
+
+<a id="cc_engine-commands-project_template-templates_in"></a>
+
+### fn `templates_in`
+
+```rust
+pub fn templates_in(folder: &Path) -> Vec<PathBuf>
+```
+
+The template files of `folder`, by name; empty when it cannot be read.
+
+<a id="cc_engine-commands-project_template-projecttemplatesave"></a>
+
+### struct `ProjectTemplateSave`
+
+```rust
+pub struct ProjectTemplateSave
+```
+
+Save the project's setup as a template for new projects (`project_new`
+with `file`): its units, levels, materials, types, views and view
+templates, schedules, sheets and title blocks, styles, filters, phases
+and author; not its name, number, client, address or place, nor the
+model's elements. The open project, its file and its unsaved changes
+stay as they are.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `path: PathBuf`
+
+  Path of the template file to write (.cctpl; the extension is added when there is none).
+
+- `elements: bool`
+
+  Keep the model's elements too: grids, a base building (default: only the setup).
+
+
+<a id="mod-cc_engine-commands-property_line"></a>
+
+## `cc_engine::commands::property_line`
+
+<sub>`crates/cc_engine/src/commands/property_line.rs`</sub>
+
+Property lines: the boundaries of lots on the site, sketched or entered
+as a table of courses (see `cc_core::property_line`).
+
+**Items:** [`BearingArg`](#cc_engine-commands-property_line-bearingarg) · [`TurnArg`](#cc_engine-commands-property_line-turnarg) · [`CourseArg`](#cc_engine-commands-property_line-coursearg) · [`PropertyLineCreate`](#cc_engine-commands-property_line-propertylinecreate) · [`PropertyLineTypeCreate`](#cc_engine-commands-property_line-propertylinetypecreate) · [`PropertyLineSet`](#cc_engine-commands-property_line-propertylineset) · [`PropertyLineGet`](#cc_engine-commands-property_line-propertylineget) · [`report`](#cc_engine-commands-property_line-report)
+
+<a id="cc_engine-commands-property_line-bearingarg"></a>
+
+### enum `BearingArg`
+
+```rust
+pub enum BearingArg
+```
+
+A bearing: a quadrant bearing or an azimuth.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Clone`, `PartialEq`
+
+**Variants**
+
+- `Azimuth(f64)`
+
+  Azimuth in degrees, clockwise from north.
+
+- `Text(String)`
+
+  A quadrant bearing (`N 45°30'00" E`, `S 12 15 30 W`, `N45.5E`) or an
+  azimuth as text (`225°30'`).
+
+
+<a id="cc_engine-commands-property_line-turnarg"></a>
+
+### enum `TurnArg`
+
+```rust
+pub enum TurnArg
+```
+
+Which way a curve turns, seen travelling along the line.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Default`
+
+**Variants**
+
+- `Left`
+
+  Counter-clockwise.
+
+- `Right`
+
+  Clockwise.
+
+
+<a id="cc_engine-commands-property_line-coursearg"></a>
+
+### struct `CourseArg`
+
+```rust
+pub struct CourseArg
+```
+
+A course of a traverse: a distance on a bearing, straight or curved.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Clone`, `PartialEq`
+
+**Fields**
+
+- `distance: f64`
+
+  Length of the course, meters; of its chord, for a curve.
+
+- `bearing: BearingArg`
+
+  Bearing from true north (Site Location; the project's north without
+  a site): a quadrant bearing such as `"N 45°30'00\" E"`, `"S 12 15 30 W"`
+  or `"N45.5E"`, or an azimuth in degrees clockwise from north (`45.5`,
+  `"225°30'"`). For a curve, the bearing of its chord.
+
+- `radius: Option<f64>`
+
+  Radius of a curve, meters (the shorter arc between the course's
+  ends, at least half the distance); none for a straight course.
+
+- `turn: Option<TurnArg>`
+
+  The way a curve turns, seen along the line: `left` or `right` (default).
+
+- `long: Option<bool>`
+
+  A curve longer than a half circle: the longer of the two arcs of
+  `radius` between the course's ends (default false, the shorter).
+
+- `azimuth: Option<f64>`
+
+  Given back by `property_line_get` (azimuth in degrees); ignored here,
+  `bearing` gives the direction, so a course read can be sent back.
+
+- `length: Option<f64>`
+
+  Given back by `property_line_get` (length along a curve, meters);
+  ignored here, `distance` is the chord.
+
+
+<a id="cc_engine-commands-property_line-propertylinecreate"></a>
+
+### struct `PropertyLineCreate`
+
+```rust
+pub struct PropertyLineCreate
+```
+
+Create a property line, the boundary of a lot on the site: either drawn
+with `curves` (lines and arcs chained end to end, open or closed), or
+entered as a table of `courses` from `start`, each a distance on a
+bearing measured from true north (as Site Location sets it; the
+project's north without a site), a curve by its chord's bearing and
+distance, its radius and turn. The line keeps its place in plan. A
+traverse is kept as entered: when its end does not come back to its
+start the answer's `property_line.misclosure` gives the gap (distance,
+bearing from the end back to the start, precision 1:N) and plans draw
+it open; it is closed, with an area, when the gap is at most 0.01 m.
+Plans of its level draw it in a dash-dot-dot line with each segment's
+bearing and distance. A project without a property line type gets one.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `curves: Option<Vec<CurveArg>>`
+
+  The line drawn with curves (lines and arcs; rectangles and polygons as lines); or `courses`.
+
+- `start: Option<Point>`
+
+  Where the first course starts `[x, y]` (default `[0, 0]`).
+
+- `courses: Option<Vec<CourseArg>>`
+
+  The table of courses, in order; or `curves`.
+
+- `level: Option<Ref>`
+
+  Level id or name (default: the lowest level).
+
+- `labels: Option<bool>`
+
+  Write each segment's bearing and distance along it in plans (default true).
+
+
+<a id="cc_engine-commands-property_line-propertylinetypecreate"></a>
+
+### struct `PropertyLineTypeCreate`
+
+```rust
+pub struct PropertyLineTypeCreate
+```
+
+Create a property line type (they have no parameters; the type groups
+lines in schedules). `property_line_create` makes one when the project
+has none.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `name: Option<String>`
+
+  Type name (default: the template's property line name).
+
+
+<a id="cc_engine-commands-property_line-propertylineset"></a>
+
+### struct `PropertyLineSet`
+
+```rust
+pub struct PropertyLineSet
+```
+
+Change a property line: redraw it with `curves`, or enter its table of
+`courses` again (from `start`, else from its current start); `start`
+alone moves it; `labels` shows or hides its bearings and distances in
+plans. One undo step. The answer is the line as `property_line_get` reads it.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `id: u64`
+
+  Property line element id.
+
+- `curves: Option<Vec<CurveArg>>`
+
+  The line drawn with curves (lines and arcs); or `courses`.
+
+- `start: Option<Point>`
+
+  New start `[x, y]`: of the courses given, or where the line moves.
+
+- `courses: Option<Vec<CourseArg>>`
+
+  The table of courses, replacing the line's segments.
+
+- `labels: Option<bool>`
+
+  Write each segment's bearing and distance along it in plans.
+
+
+<a id="cc_engine-commands-property_line-propertylineget"></a>
+
+### struct `PropertyLineGet`
+
+```rust
+pub struct PropertyLineGet
+```
+
+Read a property line as a surveyor's table: its `start`, each course
+(`distance` and `bearing` of the chord, `azimuth` in degrees, `length`
+along it, a curve's `radius` and `turn`), the bearings from `true_north`
+(degrees counter-clockwise from the project's north); whether it is
+`closed`, its `area` (closed only), `perimeter`, and `misclosure`: the
+gap from its end back to its start (`distance`, `bearing`, `azimuth`,
+`precision` as perimeter over the gap, 1:N).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `id: u64`
+
+  Property line element id.
+
+
+<a id="cc_engine-commands-property_line-report"></a>
+
+### fn `report`
+
+```rust
+pub(crate) fn report(p: &Project, line: &PropertyLine) -> Value
+```
+
+The figures of a property line, as `property_line_get` and `element_get`
+(`derived.property_line`) give them.
 
 <a id="mod-cc_engine-commands-query"></a>
 
@@ -11462,8 +17158,6 @@ with a short summary each.
 pub(crate) fn element_json(s: &mut Session, id: ElementId) -> Option<Value>
 ```
 
-Full description of an element: everything `element_set` can change, plus derived values.
-
 <a id="cc_engine-commands-query-elementget"></a>
 
 ### struct `ElementGet`
@@ -11600,7 +17294,9 @@ formatted with the project units.
 pub struct GroupsList
 ```
 
-The project's groups with their members.
+The project's groups, by name: id, name, members, the group each was
+placed from (`source`, or null) and its base point (`base`, the low
+corner of its members' plan extents, where `group_place` puts `position`).
 
 **Traits:** `Debug`, `Default`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -11826,7 +17522,7 @@ and 1.20 m landings).
 
 Reinforcement: sets of bars in beams and columns, and copying a host's sets to others.
 
-**Items:** [`bar_type`](#cc_engine-commands-rebar-bar_type) · [`partition_arg`](#cc_engine-commands-rebar-partition_arg) · [`splice`](#cc_engine-commands-rebar-splice) · [`RebarCreate`](#cc_engine-commands-rebar-rebarcreate) · [`RebarTypical`](#cc_engine-commands-rebar-rebartypical) · [`RebarCopy`](#cc_engine-commands-rebar-rebarcopy)
+**Items:** [`bar_type`](#cc_engine-commands-rebar-bar_type) · [`AnchorArg`](#cc_engine-commands-rebar-anchorarg) · [`anchorage`](#cc_engine-commands-rebar-anchorage) · [`FaceRef`](#cc_engine-commands-rebar-faceref) · [`check_tie_faces`](#cc_engine-commands-rebar-check_tie_faces) · [`stirrup_hooks`](#cc_engine-commands-rebar-stirrup_hooks) · [`partition_arg`](#cc_engine-commands-rebar-partition_arg) · [`StaggerArg`](#cc_engine-commands-rebar-staggerarg) · [`check_stagger`](#cc_engine-commands-rebar-check_stagger) · [`splice`](#cc_engine-commands-rebar-splice) · [`RebarCreate`](#cc_engine-commands-rebar-rebarcreate) · [`RebarTypical`](#cc_engine-commands-rebar-rebartypical) · [`RebarCopy`](#cc_engine-commands-rebar-rebarcopy)
 
 <a id="cc_engine-commands-rebar-bar_type"></a>
 
@@ -11838,6 +17534,81 @@ pub(crate) fn bar_type(p: &Project, diameter: f64) -> Result<ElementTypeId>
 
 The bar type nearest `diameter`.
 
+<a id="cc_engine-commands-rebar-anchorarg"></a>
+
+### enum `AnchorArg`
+
+```rust
+pub enum AnchorArg
+```
+
+The anchorage of a beam's bars as commands take it.
+
+**Traits:** `Debug`, `Clone`, `PartialEq`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Variants**
+
+- `On(bool)`
+
+  `true` for the default anchorage (40 bar diameters), `false` for none.
+
+- `Diameters(f64)`
+
+  The anchorage length, bar diameters.
+
+
+<a id="cc_engine-commands-rebar-anchorage"></a>
+
+### fn `anchorage`
+
+```rust
+pub(crate) fn anchorage(anchor: Option<&AnchorArg>, hook: Option<&str>) -> Result<Option<Anchorage>>
+```
+
+The anchorage `anchor` asks for (none for none or `false`), its bars
+bending as `hook` says (`auto` by default).
+
+<a id="cc_engine-commands-rebar-faceref"></a>
+
+### enum `FaceRef`
+
+```rust
+pub enum FaceRef
+```
+
+A face of a column's section: its index or its name in the column's
+`derived.faces`.
+
+**Traits:** `Debug`, `Clone`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Variants**
+
+- `Index(u32)`
+- `Name(String)`
+
+<a id="cc_engine-commands-rebar-check_tie_faces"></a>
+
+### fn `check_tie_faces`
+
+```rust
+pub(crate) fn check_tie_faces(p: &Project, host: ElementId, faces: &[u32]) -> Result<()>
+```
+
+Check the faces a column's ties are limited to (`RebarLayout::Ties`'
+`faces`): a column with a section, at least one face, each within its
+section's faces (`rebar_create` and `element_set` alike).
+
+<a id="cc_engine-commands-rebar-stirrup_hooks"></a>
+
+### fn `stirrup_hooks`
+
+```rust
+pub(crate) fn stirrup_hooks(hook: Option<f64>, tail: Option<f64>) -> Result<Option<StirrupHooks>>
+```
+
+The hooks of new stirrups: bent by `hook` degrees (default 135; 0 for
+none), with straight ends of `tail` bar diameters (default 10).
+
 <a id="cc_engine-commands-rebar-partition_arg"></a>
 
 ### fn `partition_arg`
@@ -11846,10 +17617,40 @@ The bar type nearest `diameter`.
 pub(crate) fn partition_arg(text: Option<&str>) -> Result<String>
 ```
 
-The lap splices of bars of `type_id` running along a beam: `max_length`
-(default: the stock length; 0 for whole bars) and `lap` (default: 40 bar
-diameters).
 A partition as it is kept: trimmed, at most `cc_core::bar_marks::MAX_MARK_TEXT` characters.
+
+<a id="cc_engine-commands-rebar-staggerarg"></a>
+
+### enum `StaggerArg`
+
+```rust
+pub enum StaggerArg
+```
+
+A stagger of a column's splices as commands take it.
+
+**Traits:** `Debug`, `Clone`, `PartialEq`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Variants**
+
+- `Offset(f64)`
+
+  An offset, meters.
+
+- `Name(String)`
+
+  `none` or `half_lap`.
+
+
+<a id="cc_engine-commands-rebar-check_stagger"></a>
+
+### fn `check_stagger`
+
+```rust
+pub(crate) fn check_stagger(splice: &Splice) -> Result<()>
+```
+
+A stagger offset is above zero and at most half of what a piece holds past its lap.
 
 <a id="cc_engine-commands-rebar-splice"></a>
 
@@ -11858,6 +17659,10 @@ A partition as it is kept: trimmed, at most `cc_core::bar_marks::MAX_MARK_TEXT` 
 ```rust
 pub(crate) fn splice(p: &Project, type_id: ElementTypeId, max_length: Option<f64>, lap: Option<f64>) -> Result<Option<Splice>>
 ```
+
+The lap splices of bars of `type_id` running along a beam: `max_length`
+(default: the stock length; 0 for whole bars) and `lap` (default: 40 bar
+diameters).
 
 <a id="cc_engine-commands-rebar-rebarcreate"></a>
 
@@ -11884,9 +17689,25 @@ faces; the column's `derived.faces` lists the faces in order) or
 `face_spacing`; on a curved face they stand at even angles. Its
 `stirrups` follow the section's outline, and `ties` adds cross-ties every
 `spacing`: a hooked bar from each bar between the corners to the bar
-opposite. With `max_length` a column's vertical bars are cut in lifts
-that lap by `lap`. `same_type` gives the set to every column (or beam) of
-the host's type.
+opposite, or only from the bars on the faces listed in `tie_faces`.
+With `max_length` a column's vertical bars are cut in lifts
+that lap by `lap`, all at the same heights unless `stagger` moves the
+splices of every other bar around the section up (half a lap, or an
+offset). `same_type` gives the set to every column (or beam) of the
+host's type.
+Stirrups are closed by two hooks at one corner, bent into the section
+by `hook` degrees with straight ends of `tail` bar diameters (at least
+5 cm), counted in their length and weight.
+With `anchor`, a beam's top, bottom and side bars run on into the
+columns and pile caps its ends frame into (along an arc beam, on their
+own circles): up to the support's far face less the cover, at most the
+anchorage length past its near face. Where that does not fit, top and
+bottom bars end in a 90° hook (`anchor_hook`) whose leg makes up the
+anchorage (at least 8 bar diameters, inside the support's height less
+the cover). Where another beam carries on in line from the other side of
+the support, the bars of both run half a lap past its middle, so they lap
+inside it (or reach its far face less the cover when it is not that
+deep). The anchorage counts in the bars' length before they are spliced.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -11935,11 +17756,38 @@ the host's type.
   two lap there (default false: they stop the cover short of the end). The lap is `lap`,
   or 40 bar diameters where bars are kept whole (`max_length` 0).
 
+- `anchor: Option<AnchorArg>`
+
+  Beams, `top`, `bottom` and `sides`: anchor the bars into the columns and pile caps the
+  beam's ends frame into: `true` for 40 bar diameters past the support's near face, or the
+  anchorage length in bar diameters, 10 to 100 (default false: the bars stop the cover short
+  of the ends). Where another beam carries on in line beyond the support, the bars of the
+  two lap inside it by `lap` (40 bar diameters where bars are kept whole). At an end joined to
+  another beam, `lap_at_joins` applies instead.
+
+- `anchor_hook: Option<String>`
+
+  With `anchor`: how top and bottom bars bend where the support is too shallow for the
+  straight anchorage: `auto` (default: top bars down, bottom bars up), `down`, `up` or
+  `none` (straight to the far face less the cover). Side bars never bend.
+
 - `overlapping: Option<bool>`
 
   Columns, `stirrups`: several closed stirrups that overlap, one around each of the
   rectangles the section is made of (two in an L or a T, three in a U), instead of one
   following the whole outline. The section must have only square corners.
+
+- `legs: Option<u32>`
+
+  Beams, `stirrups`: the vertical legs of each stirrup, an even number, 2 (default) to 20:
+  the outer loop has two and each closed loop inside it two more, around the beam's inner
+  bottom bars (spread evenly across the beam where it has none).
+
+- `tie_bars: Option<Vec<u32>>`
+
+  Beams, `ties`: the bars of the bottom set's lowest layer that get a tie up to the top bar
+  above, 0 at the left of the beam's axis (default: all but the two in the stirrup's
+  corners).
 
 - `partition: Option<String>`
 
@@ -11952,6 +17800,16 @@ the host's type.
   cut, rising (the construction joints): the bars of each lift run `lap` past the next
   height. Instead of the equal lifts of `max_length`.
 
+- `stagger: Option<StaggerArg>`
+
+  Columns, `perimeter` cut in lifts (`max_length` or `lifts`): splice every other bar
+  around the section higher, so neighbouring bars do not lap at the same heights:
+  `none` (default), `half_lap` (half the lap length) or an offset in meters, above 0 and
+  at most `(max_length - lap) / 2`. A staggered bar still runs from the base to the top:
+  its first piece is longer by the offset and its last shorter (a splice moved to less
+  than a lap below the top is left out); with `max_length` the lifts are made shorter
+  where needed so the longer first piece stays within it.
+
 - `faces: Option<Vec<u32>>`
 
   Columns, `perimeter`: the number of bars on each face of the section, in the order of
@@ -11962,9 +17820,27 @@ the host's type.
   Columns, `perimeter`: instead of `faces`, the largest distance between bars on every
   face, meters.
 
+- `tie_faces: Option<Vec<FaceRef>>`
+
+  Columns, `ties`: tie only the bars on these faces of the section, by their name or
+  index in the column's `derived.faces` (an annular sector's `outer_arc`, `end_side`,
+  `inner_arc` and `start_side`, 0 to 3; a rectangle's `x_max`, `y_max`, `x_min`, `y_min`),
+  e.g. the two arcs of an annular sector `["outer_arc", "inner_arc"]`. Default: every
+  face, as before (so a sector's radial sides are tied too). Each tie still runs to the
+  bar opposite.
+
 - `same_type: Option<bool>`
 
   Also give the set to every other column (or beam) of the host's type (default false).
+
+- `hook: Option<f64>`
+
+  `stirrups`: the angle the two hooks that close each stirrup are bent by, degrees, 90 to
+  180 (default 135); 0 for none (the closed outline alone).
+
+- `tail: Option<f64>`
+
+  `stirrups`: the straight end of each hook, in bar diameters (default 10; at least 5 cm).
 
 
 <a id="cc_engine-commands-rebar-rebartypical"></a>
@@ -11978,8 +17854,10 @@ pub struct RebarTypical
 Give beams and columns without reinforcement a typical one: beams two
 (three when 20 cm wide or more) 10 mm bars at the bottom, two 8 mm at the
 top (both lap spliced past the stock length) and 5 mm stirrups every 15 cm; columns four 10 mm bars (six in round
-ones) and 5 mm ties every 15 cm. Default: every beam and column of
-`level` (or of the project).
+ones) and 5 mm ties every 15 cm. The stirrups are closed by two hooks
+(`hook`, `tail`). With `anchor`, the beams' top and bottom bars run into
+the columns and pile caps their ends frame into, as `rebar_create`'s.
+Default: every beam and column of `level` (or of the project).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -11993,6 +17871,26 @@ ones) and 5 mm ties every 15 cm. Default: every beam and column of
 
   Level id or name, when no elements are given.
 
+- `hook: Option<f64>`
+
+  The angle the two hooks that close each stirrup are bent by, degrees, 90 to 180
+  (default 135); 0 for none.
+
+- `tail: Option<f64>`
+
+  The straight end of each hook, in bar diameters (default 10; at least 5 cm).
+
+- `anchor: Option<AnchorArg>`
+
+  Anchor the beams' top and bottom bars into the columns and pile caps their ends frame
+  into: `true` for 40 bar diameters, or the anchorage length in bar diameters, 10 to 100
+  (default false). Columns are not affected.
+
+- `anchor_hook: Option<String>`
+
+  With `anchor`: how the bars bend where a support is too shallow for the straight
+  anchorage: `auto` (default: top bars down, bottom bars up), `down`, `up` or `none`.
+
 
 <a id="cc_engine-commands-rebar-rebarcopy"></a>
 
@@ -12004,8 +17902,8 @@ pub struct RebarCopy
 
 Copy the reinforcement sets of one host (all, or those of `sets`) to other
 hosts of the same kind and section in one step: columns and beams of the
-same type or of types with the same section, walls and strip footings of
-the same type. Each copy keeps its bar type, layout, cover, splices,
+same type or of types with the same section, walls, strip footings, pile
+caps and piles of the same type. Each copy keeps its bar type, layout, cover, splices,
 partition and hand-given mark. Floors and slab foundations, whose sets keep
 plan points, are not copied. With `replace`, each target's own sets go
 first. Nothing is changed when a target does not match. Returns the
@@ -12017,7 +17915,7 @@ created set ids and those replaced.
 
 - `from: u64`
 
-  The host whose sets are copied: a column, beam, wall or strip footing.
+  The host whose sets are copied: a column, beam, wall, strip footing, pile cap or pile.
 
 - `to: Vec<u64>`
 
@@ -12046,7 +17944,18 @@ read and redraw the boundary; `element_set` changes the boundary style
 (`"boundary": "<style>"` or `"none"`) and `element_set`'s `type` (or
 `type_set` on the type) the fill.
 
-**Items:** [`FilledRegionCreate`](#cc_engine-commands-region-filledregioncreate) · [`MaskingRegionCreate`](#cc_engine-commands-region-maskingregioncreate) · [`FilledRegionTypeCreate`](#cc_engine-commands-region-filledregiontypecreate) · [`normalize_patch`](#cc_engine-commands-region-normalize_patch) · [`check`](#cc_engine-commands-region-check) · [`redraw`](#cc_engine-commands-region-redraw)
+**Items:** [`region_view`](#cc_engine-commands-region-region_view) · [`FilledRegionCreate`](#cc_engine-commands-region-filledregioncreate) · [`MaskingRegionCreate`](#cc_engine-commands-region-maskingregioncreate) · [`FilledRegionTypeCreate`](#cc_engine-commands-region-filledregiontypecreate) · [`normalize_patch`](#cc_engine-commands-region-normalize_patch) · [`check`](#cc_engine-commands-region-check) · [`redraw`](#cc_engine-commands-region-redraw)
+
+<a id="cc_engine-commands-region-region_view"></a>
+
+### fn `region_view`
+
+```rust
+pub(crate) fn region_view(p: &Project, r: &Ref) -> Result<(cc_core::ViewId, cc_core::LevelId)>
+```
+
+The view (and its level) regions go in: a plan, ceiling plan,
+elevation, section, legend or drafting view.
 
 <a id="cc_engine-commands-region-filledregioncreate"></a>
 
@@ -12243,6 +18152,360 @@ seconds spent and the triangles rendered.
   black.
 
 
+<a id="mod-cc_engine-commands-revisions"></a>
+
+## `cc_engine::commands::revisions`
+
+<sub>`crates/cc_engine/src/commands/revisions.rs`</sub>
+
+Revisions and revision clouds (see `cc_core::revision`): the project's
+sequence of revisions, the clouds that mark a revision's changes in a
+view, and the revisions of each sheet.
+
+**Items:** [`revision`](#cc_engine-commands-revisions-revision) · [`revision_json`](#cc_engine-commands-revisions-revision_json) · [`RevisionTexts`](#cc_engine-commands-revisions-revisiontexts) · [`RevisionsList`](#cc_engine-commands-revisions-revisionslist) · [`RevisionCreate`](#cc_engine-commands-revisions-revisioncreate) · [`RevisionSet`](#cc_engine-commands-revisions-revisionset) · [`RevisionDelete`](#cc_engine-commands-revisions-revisiondelete) · [`check_open`](#cc_engine-commands-revisions-check_open) · [`Clouds`](#cc_engine-commands-revisions-clouds) · [`issued_clouds`](#cc_engine-commands-revisions-issued_clouds) · [`check_issued`](#cc_engine-commands-revisions-check_issued) · [`RevisionCloudCreate`](#cc_engine-commands-revisions-revisioncloudcreate) · [`sheet_revisions_json`](#cc_engine-commands-revisions-sheet_revisions_json) · [`revision_list`](#cc_engine-commands-revisions-revision_list) · [`normalize_patch`](#cc_engine-commands-revisions-normalize_patch)
+
+<a id="cc_engine-commands-revisions-revision"></a>
+
+### fn `revision`
+
+```rust
+pub(crate) fn revision(p: &Project, r: &Ref) -> Result<RevisionId>
+```
+
+A revision by id, or by its number as written (`"B"`, `"3"`) or its description.
+
+<a id="cc_engine-commands-revisions-revision_json"></a>
+
+### fn `revision_json`
+
+```rust
+pub(crate) fn revision_json(p: &Project, r: &Revision) -> Value
+```
+
+A revision as the commands show it.
+
+<a id="cc_engine-commands-revisions-revisiontexts"></a>
+
+### struct `RevisionTexts`
+
+```rust
+pub struct RevisionTexts
+```
+
+The texts a revision command may change, checked.
+
+**Traits:** `Debug`, `Default`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Fields**
+
+- `date: Option<String>`
+
+  Date, `YYYY-MM-DD`; empty to clear.
+
+- `description: Option<String>`
+
+  What the revision changes.
+
+- `issued_to: Option<String>`
+
+  Who it is issued to.
+
+- `issued_by: Option<String>`
+
+  Who issues it.
+
+
+<a id="cc_engine-commands-revisions-revisionslist"></a>
+
+### struct `RevisionsList`
+
+```rust
+pub struct RevisionsList
+```
+
+The project's revisions in sequence, each with its number as written,
+date, description, who it is issued to and by, whether it is issued,
+how many clouds mark it and the sheets that list it; and how revisions
+are numbered.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-revisions-revisioncreate"></a>
+
+### struct `RevisionCreate`
+
+```rust
+pub struct RevisionCreate
+```
+
+Add a revision at the end of the sequence (its number is the next one).
+Revision clouds drawn after it mark it by default.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `texts: RevisionTexts`
+
+<a id="cc_engine-commands-revisions-revisionset"></a>
+
+### struct `RevisionSet`
+
+```rust
+pub struct RevisionSet
+```
+
+Change a revision: its texts, whether it is issued (the clouds of an
+issued revision cannot be changed, moved or deleted until it is
+reopened), or its place in the sequence (`index`, from 1; the numbers
+follow). `numbering` sets how all revisions are numbered.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `revision: Option<Ref>`
+
+  The revision: id, number as written, or description.
+
+- `texts: RevisionTexts`
+- `issued: Option<bool>`
+
+  Issued: its clouds are kept as they are.
+
+- `index: Option<usize>`
+
+  Move it to this place in the sequence (1 is the first).
+
+- `numbering: Option<String>`
+
+  How revisions are numbered: `numeric` (1, 2…) or `alphabetic` (A, B…).
+
+
+<a id="cc_engine-commands-revisions-revisiondelete"></a>
+
+### struct `RevisionDelete`
+
+```rust
+pub struct RevisionDelete
+```
+
+Delete a revision. Refused while clouds mark it, unless they are
+deleted too (`delete_clouds`) or given to another revision (`move_to`).
+Sheets stop listing it; the numbers of the later ones go down by one.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `revision: Ref`
+
+  The revision: id, number as written, or description.
+
+- `delete_clouds: bool`
+
+  Delete its clouds too.
+
+- `move_to: Option<Ref>`
+
+  Give its clouds to this revision instead.
+
+
+<a id="cc_engine-commands-revisions-check_open"></a>
+
+### fn `check_open`
+
+```rust
+pub(crate) fn check_open(p: &Project, revision: Option<RevisionId>) -> Result<()>
+```
+
+Refuse a change to a cloud of an issued revision.
+
+<a id="cc_engine-commands-revisions-clouds"></a>
+
+### struct `Clouds`
+
+```rust
+pub(crate) struct Clouds
+```
+
+The revision clouds before an edit: copies of those of issued
+revisions, and the revision of each.
+
+**Traits:** `Default`
+
+*Some fields are private.*
+
+<a id="cc_engine-commands-revisions-issued_clouds"></a>
+
+### fn `issued_clouds`
+
+```rust
+pub(crate) fn issued_clouds(p: &Project) -> Clouds
+```
+
+The revision clouds of `p`, to compare after an edit.
+
+<a id="cc_engine-commands-revisions-check_issued"></a>
+
+### fn `check_issued`
+
+```rust
+pub(crate) fn check_issued(before: &Clouds, p: &Project) -> Result<()>
+```
+
+Refuse an edit that changed, moved or deleted a cloud of a revision
+still issued after it, or put a cloud into an issued revision.
+
+<a id="cc_engine-commands-revisions-revisioncloudcreate"></a>
+
+### struct `RevisionCloudCreate`
+
+```rust
+pub struct RevisionCloudCreate
+```
+
+Draw a revision cloud in a 2D view (plan, ceiling plan, elevation,
+section, legend or drafting view) around what a revision changes: the
+closed loops of `curves` in the view's drawing coordinates (meters),
+drawn with scalloped edges and the revision's number in a triangle.
+Sheets list the revisions of the clouds in the views placed on them.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `view: Ref`
+
+  View id or name.
+
+- `curves: Vec<CurveArg>`
+
+  The curves, closed into loops, as for sketches (`line`, `arc`,
+  `circle`, `ellipse`, `rectangle`, `polygon`).
+
+- `revision: Option<Ref>`
+
+  The revision it marks: id, number as written, or description
+  (default: the last revision not issued). A project with no
+  revision gets one.
+
+
+<a id="cc_engine-commands-revisions-sheet_revisions_json"></a>
+
+### fn `sheet_revisions_json`
+
+```rust
+pub(crate) fn sheet_revisions_json(p: &Project, sheet: cc_core::ViewId) -> Value
+```
+
+The revisions a sheet lists: those of the clouds in the views placed
+on it, then the ones set on it by hand; `sheet_set { revisions }` sets
+the latter.
+
+<a id="cc_engine-commands-revisions-revision_list"></a>
+
+### fn `revision_list`
+
+```rust
+pub(crate) fn revision_list(p: &Project, refs_: &[Ref]) -> Result<Vec<RevisionId>>
+```
+
+Revisions by reference, each once.
+
+<a id="cc_engine-commands-revisions-normalize_patch"></a>
+
+### fn `normalize_patch`
+
+```rust
+pub(crate) fn normalize_patch(p: &Project, patch: &Value) -> Result<Value>
+```
+
+A `params` patch for a revision cloud with its revision given by id,
+number as written or description turned into the model's form.
+
+<a id="mod-cc_engine-commands-roof_join"></a>
+
+## `cc_engine::commands::roof_join`
+
+<sub>`crates/cc_engine/src/commands/roof_join.rs`</sub>
+
+Roof joins: a cross wing or bay joined to the roof it meets (see
+`cc_geom::roof_join`, which works out what each roof keeps).
+
+**Items:** [`check`](#cc_engine-commands-roof_join-check) · [`RoofJoin`](#cc_engine-commands-roof_join-roofjoin) · [`RoofUnjoin`](#cc_engine-commands-roof_join-roofunjoin) · [`join_json`](#cc_engine-commands-roof_join-join_json)
+
+<a id="cc_engine-commands-roof_join-check"></a>
+
+### fn `check`
+
+```rust
+pub(crate) fn check(p: &Project, roof: ElementId, to: ElementId) -> Result<()>
+```
+
+Whether roof `roof` may be joined to `to`: both roofs, distinct, and no
+loop of joins (`to` is not joined to `roof`, directly or through others).
+
+<a id="cc_engine-commands-roof_join-roofjoin"></a>
+
+### struct `RoofJoin`
+
+```rust
+pub struct RoofJoin
+```
+
+Join a roof to another it meets (a cross wing or bay against a main
+roof): its end runs on into the other roof, or is cut, until it meets
+that roof's surface, forming valleys, and the other roof is cut away
+under it. They stay joined when either changes; walls attached to either
+follow; areas, tiles, framing, schedules and IFC count each part once.
+Joining it again replaces the join.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `roof: u64`
+
+  The roof whose end runs into the other (the wing or bay).
+
+- `to: u64`
+
+  The roof it meets (the main roof), cut away under it.
+
+
+<a id="cc_engine-commands-roof_join-roofunjoin"></a>
+
+### struct `RoofUnjoin`
+
+```rust
+pub struct RoofUnjoin
+```
+
+Unjoin a roof from the roof it was joined to: both are built as drawn again.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `roof: u64`
+
+  Roof id.
+
+
+<a id="cc_engine-commands-roof_join-join_json"></a>
+
+### fn `join_json`
+
+```rust
+pub(crate) fn join_json(j: &RoofJoinGeom) -> Value
+```
+
+A roof's joins as JSON (`element_get`'s `derived.join`): the roof it is
+joined to, whether the join is built (`active`), why not (`issue`: the
+state), the valleys (3D, on the tops) and their length, and the roofs
+joined to it that cut it.
+
 <a id="mod-cc_engine-commands-roofing"></a>
 
 ## `cc_engine::commands::roofing`
@@ -12265,7 +18528,8 @@ Check a roof against its covering: the least slope its tiles take and
 the roof's slopes, the area covered, the number of tiles and their
 weight, and its framing (purlins, rafters, battens and truss members:
 lengths, the number of trusses and the volume). The covering and framing are set on the roof's type
-(`type_set` with `covering` and `framing`).
+(`type_set` with `covering` and `framing`). A roof joined to another
+(`roof_join`) that does not meet it is an issue; `join` gives its join.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -12286,6 +18550,92 @@ pub fn roof_json(covering: Option<TileKind>, system: FramingSystem, g: &RoofFram
 
 A roof's covering and framing figures as JSON, with the rules it breaks.
 
+<a id="mod-cc_engine-commands-room_colors"></a>
+
+## `cc_engine::commands::room_colors`
+
+<sub>`crates/cc_engine/src/commands/room_colors.rs`</sub>
+
+Rooms colored by a value in floor plans, with a legend (see
+`cc_core::room_colors`).
+
+**Items:** [`RoomColorsSet`](#cc_engine-commands-room_colors-roomcolorsset) · [`RoomColorsGet`](#cc_engine-commands-room_colors-roomcolorsget)
+
+<a id="cc_engine-commands-room_colors-roomcolorsset"></a>
+
+### struct `RoomColorsSet`
+
+```rust
+pub struct RoomColorsSet
+```
+
+Color the rooms of a floor plan by a value of theirs, with a legend: by
+`name`, `number`, `comments` or `area` (ranges of `area_step` square
+meters). Rooms of one value share a color: one picked for the value, or
+one given in `colors` (by the value's `key`, as `room_colors_get` lists
+them, or by its text; `null` gives a value its picked color back).
+`remove` stops coloring the plan. One undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `view: Ref`
+
+  The floor plan (id or name).
+
+- `by: Option<String>`
+
+  The value that picks the color: `name`, `number`, `comments` or `area`
+  (needed when the plan colors no rooms yet; changing it keeps the colors given).
+
+- `colors: Option<BTreeMap<String, Option<String>>>`
+
+  Colors of values, `#rrggbb` (or `null` to drop one), by key or text.
+
+- `area_step: Option<f64>`
+
+  Size of each range of areas, square meters (0.1 to 100000; default 10).
+
+- `legend: Option<bool>`
+
+  Draw the legend (default true).
+
+- `legend_at: Option<Option<Point>>`
+
+  The legend's top left corner in the plan (`[x, y]`, meters), or `null` for beside the rooms.
+
+- `title: Option<String>`
+
+  The legend's title (empty: the value's name).
+
+- `remove: bool`
+
+  Stop coloring the plan's rooms.
+
+
+<a id="cc_engine-commands-room_colors-roomcolorsget"></a>
+
+### struct `RoomColorsGet`
+
+```rust
+pub struct RoomColorsGet
+```
+
+How a floor plan colors its rooms (`room_colors`, `null` when it does
+not) and the values of its rooms, in the legend's order: each with its
+`key`, the `label` the legend writes, its `color`, whether the color was
+given (`own_color`), and the number of `rooms` and their `area`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `view: Ref`
+
+  The floor plan (id or name).
+
+
 <a id="mod-cc_engine-commands-schedule"></a>
 
 ## `cc_engine::commands::schedule`
@@ -12296,7 +18646,7 @@ Schedule definitions (see `cc_core::schedule`): the fields a schedule
 shows, its filters, its sorting and grouping, how each column is written
 and how the table looks on paper.
 
-**Items:** [`ScheduleGet`](#cc_engine-commands-schedule-scheduleget) · [`ScheduleSet`](#cc_engine-commands-schedule-scheduleset)
+**Items:** [`ScheduleGet`](#cc_engine-commands-schedule-scheduleget) · [`ScheduleSet`](#cc_engine-commands-schedule-scheduleset) · [`RoomFinishingScheduleCreate`](#cc_engine-commands-schedule-roomfinishingschedulecreate)
 
 <a id="cc_engine-commands-schedule-scheduleget"></a>
 
@@ -12337,21 +18687,29 @@ in order. `filters` keep the rows that pass every one: each compares a
 `field` with a `value` by `op` (`equals`, `not_equals`, `contains`,
 `not_contains`, `begins_with`, `not_begins_with`, `greater`,
 `greater_or_equal`, `less`, `less_or_equal`, `has_value`,
-`has_no_value`); numbers compare as numbers in SI units (lengths in
-meters), texts without case. `sorting` orders the rows by up to four
+`has_no_value`); numbers compare as numbers in SI units (lengths and
+diameters in meters, slopes as rise over run), also when the column
+writes them otherwise (`Ø 12.5`), texts without case; a `value` may be
+a JSON number or a text. `sorting` orders the rows by up to four
 levels, the first outermost; a level with `header`, `footer` or
 `blank_line` groups the rows alike in it under a heading, over a footer
 (the group's count and totals) or apart by a blank line. With `itemize`
-false, the elements alike in every sorting level share one row: values
-that differ among them read as varying and totaled columns add up (the
-`Count` field says how many). `columns` formats the columns of the fields
+false, the elements alike in every sorting level share one row (with no
+sorting, those alike in every column shown but `Count` and the totaled
+ones): values that differ among them read as varying and totaled columns
+add up (the `Count` field says how many). `columns` formats the columns of the fields
 named (`heading`, `align`: `Auto`, `Left`, `Center`, `Right`; `hidden`: a
 hidden field still sorts and filters; `total`: add the column up in
 footers and totals), `totals` shows or hides the totals row, and
 `appearance` is how the table is drawn on sheets and exports
 (`grid_lines`, `outline`, `show_title`, `show_headers`, and the
-`title_size`, `header_size` and `text_size` in millimeters). One undo
-step; returns the definition as `schedule_get` does.
+`title_size`, `header_size` and `text_size` in millimeters, and the
+`font` of its texts, `{"family", "bold", "italic"}`). A bending
+schedule's `bending` options change by a patch too (`partitions`,
+`group_by_partition`, `waste_percent`, `row_height`: the height of every
+row with a sketch in millimeters, 4 to 50, `null` for each row as its
+sketch needs). One undo step; returns the definition as `schedule_get`
+does.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -12367,7 +18725,8 @@ step; returns the definition as `schedule_get` does.
 
 - `filters: Option<Value>`
 
-  The filters, `[{"field": "Level", "op": "equals", "value": "Térreo"}, …]` (at most 8; `[]` for none).
+  The filters, `[{"field": "Level", "op": "equals", "value": "Térreo"}, {"field": "Diameter", "op":
+  "greater_or_equal", "value": 0.008}, …]` (at most 8; `[]` for none).
 
 - `sorting: Option<Value>`
 
@@ -12375,7 +18734,8 @@ step; returns the definition as `schedule_get` does.
 
 - `itemize: Option<bool>`
 
-  One row per element (default true); false gathers the elements alike in every sorting level in one row.
+  One row per element (default true); false gathers the elements alike in every sorting level in one row
+  (with no sorting, those alike in every column shown but the count and the totaled ones).
 
 - `totals: Option<bool>`
 
@@ -12387,8 +18747,115 @@ step; returns the definition as `schedule_get` does.
 
 - `appearance: Option<Value>`
 
-  How the table looks on paper: a patch over `{grid_lines, outline, show_title, show_headers, title_size, header_size, text_size}`.
+  How the table looks on paper: a patch over `{grid_lines, outline, show_title, show_headers, title_size, header_size, text_size, font}`.
 
+- `bending: Option<Value>`
+
+  A bending schedule's options: a patch over `{partitions, group_by_partition, waste_percent, row_height}`
+  (`row_height`: millimeters, 4 to 50, or `null` for each row as its sketch needs).
+
+
+<a id="cc_engine-commands-schedule-roomfinishingschedulecreate"></a>
+
+### struct `RoomFinishingScheduleCreate`
+
+```rust
+pub struct RoomFinishingScheduleCreate
+```
+
+Create the ready-made Room Finishing Schedule: a Room schedule with the
+room number, name and level, then each surface's finish name and measured
+quantity (floor, wall, ceiling areas and base length), with the finish
+measurement note. Like any schedule it is placed on sheets, exported and
+written to CSV; `schedule_set` changes its fields, grouping, sorting,
+totals and formatting later. Returns the new view.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `name: Option<String>`
+
+  View name (default: the language's).
+
+
+<a id="mod-cc_engine-commands-section_box"></a>
+
+## `cc_engine::commands::section_box`
+
+<sub>`crates/cc_engine/src/commands/section_box.rs`</sub>
+
+The section box of 3D views (see `cc_core::section_box`).
+
+**Items:** [`SectionBoxSet`](#cc_engine-commands-section_box-sectionboxset) · [`box_side`](#cc_engine-commands-section_box-box_side)
+
+<a id="cc_engine-commands-section_box-sectionboxset"></a>
+
+### struct `SectionBoxSet`
+
+```rust
+pub struct SectionBoxSet
+```
+
+Set a 3D view's section box: the box the view shows the model inside
+of, everything outside it cut away (in the view, its renders, its
+exports and on sheets). Give `corners` for a new box, `elements` to fit
+one around them (0.3 m past them on every side), or neither to fit one
+around the whole model when the view has none; `side` and `offset` move
+one side of the box; `rotation` turns it about the vertical through its
+middle; `active` turns the cut on or off, keeping the box; `remove`
+takes it away. One undo step. Returns the view, its `section_box` among
+its `params`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `view: Ref`
+
+  The 3D view (id or name).
+
+- `corners: Option<[[f64; 3]; 2]>`
+
+  Two opposite corners `[x, y, z]` of a new box square to the project's
+  axes (unless `rotation` turns it), meters; each side at least 0.1 m long.
+
+- `elements: Option<Vec<u64>>`
+
+  Element ids to fit a new box around.
+
+- `side: Option<String>`
+
+  The side of the box to move: `left`, `right` (along the box's X),
+  `front`, `back` (along its Y), `bottom` or `top`.
+
+- `offset: Option<f64>`
+
+  How far to move `side` out of the box (negative: into it), meters;
+  the opposite side stays and the box keeps at least 0.1 m.
+
+- `rotation: Option<f64>`
+
+  The box's turn about the vertical, degrees counter-clockwise (-180 to 180).
+
+- `active: Option<bool>`
+
+  Cut the model by the box (`true`) or show it whole, keeping the box (`false`).
+
+- `remove: bool`
+
+  Take the box away.
+
+
+<a id="cc_engine-commands-section_box-box_side"></a>
+
+### fn `box_side`
+
+```rust
+pub fn box_side(name: &str) -> Result<BoxSide>
+```
+
+A side of a section box by its name.
 
 <a id="mod-cc_engine-commands-shaft"></a>
 
@@ -12491,7 +18958,7 @@ Create a shaft type (shafts have no properties of their own; types name them).
 Sheets and their title blocks: paper, title block, fields and issue
 date of a sheet; title block components and their 2D pieces.
 
-**Items:** [`SizeArg`](#cc_engine-commands-sheets-sizearg) · [`rename_sheet_fields`](#cc_engine-commands-sheets-rename_sheet_fields) · [`SheetSet`](#cc_engine-commands-sheets-sheetset) · [`SheetFields`](#cc_engine-commands-sheets-sheetfields) · [`TitleBlockCreate`](#cc_engine-commands-sheets-titleblockcreate) · [`SheetPieceArg`](#cc_engine-commands-sheets-sheetpiecearg) · [`pattern_arg`](#cc_engine-commands-sheets-pattern_arg) · [`def_json`](#cc_engine-commands-sheets-def_json) · [`push_pieces`](#cc_engine-commands-sheets-push_pieces) · [`ComponentSheetPieceAdd`](#cc_engine-commands-sheets-componentsheetpieceadd) · [`check_nested`](#cc_engine-commands-sheets-check_nested) · [`check_nested_in`](#cc_engine-commands-sheets-check_nested_in) · [`ComponentSheetPieceSet`](#cc_engine-commands-sheets-componentsheetpieceset) · [`ComponentSheetPieceDelete`](#cc_engine-commands-sheets-componentsheetpiecedelete)
+**Items:** [`SizeArg`](#cc_engine-commands-sheets-sizearg) · [`title_block_type`](#cc_engine-commands-sheets-title_block_type) · [`rename_sheet_fields`](#cc_engine-commands-sheets-rename_sheet_fields) · [`SheetSet`](#cc_engine-commands-sheets-sheetset) · [`SheetFields`](#cc_engine-commands-sheets-sheetfields) · [`TitleBlockCreate`](#cc_engine-commands-sheets-titleblockcreate) · [`SheetPieceArg`](#cc_engine-commands-sheets-sheetpiecearg) · [`pattern_arg`](#cc_engine-commands-sheets-pattern_arg) · [`def_json`](#cc_engine-commands-sheets-def_json) · [`push_pieces`](#cc_engine-commands-sheets-push_pieces) · [`ComponentSheetPieceAdd`](#cc_engine-commands-sheets-componentsheetpieceadd) · [`check_nested`](#cc_engine-commands-sheets-check_nested) · [`check_nested_in`](#cc_engine-commands-sheets-check_nested_in) · [`ComponentSheetPieceSet`](#cc_engine-commands-sheets-componentsheetpieceset) · [`ComponentSheetPieceDelete`](#cc_engine-commands-sheets-componentsheetpiecedelete)
 
 <a id="cc_engine-commands-sheets-sizearg"></a>
 
@@ -12517,6 +18984,20 @@ A paper size by name (`"A0"`…`"A4"`, `"ANSI A"`…`"ANSI E"`,
 
   A custom paper, millimeters.
 
+
+**Methods**
+
+- `pub(crate) fn size(&self) -> Result<SheetSize>`
+
+<a id="cc_engine-commands-sheets-title_block_type"></a>
+
+### fn `title_block_type`
+
+```rust
+pub(crate) fn title_block_type(p: &Project, r: &Ref) -> Result<ElementTypeId>
+```
+
+A title block type by id or name.
 
 <a id="cc_engine-commands-sheets-rename_sheet_fields"></a>
 
@@ -12572,6 +19053,11 @@ per-sheet field values and issue date.
 - `issue_date: Option<String>`
 
   Issue date, `YYYY-MM-DD`; empty to clear.
+
+- `revisions: Option<Vec<Ref>>`
+
+  The revisions set on the sheet by hand (id, number as written or
+  description), besides those of the clouds in its views; `[]` clears them.
 
 
 <a id="cc_engine-commands-sheets-sheetfields"></a>
@@ -12763,7 +19249,8 @@ pub struct ComponentSheetPieceSet
 ```
 
 Change a 2D piece of a title block or detail component: `piece` is a merge patch over its
-form in `component_get` `def.sheet` (e.g. `{"Text": {"size": "4"}}`);
+form in `component_get` `def.sheet` (e.g. `{"Text": {"size": "4"}}`, or
+`{"Text": {"font": {"family": "Inter", "bold": true}}}`);
 an image piece's picture is replaced with `image_path` or `image`, not
 by the patch.
 
@@ -13107,7 +19594,12 @@ pub struct SketchGet
 
 The curves an element's outline is drawn with: its sketch, or lines along
 its outline and openings when it has none (floors, ceilings, roofs,
-masses and the other sketched elements, regions among them).
+masses and the other sketched elements, regions among them). For a wall,
+its elevation profile in the wall's elevation frame (`[u, z]`: meters
+along its location line from its start and above its base; `frame` is
+`wall_elevation`), or the rectangle of its length and height when it has
+none (`profile` false). For a property line, its segments in order
+(lines and arcs, open or closed).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -13130,7 +19622,9 @@ Draw an element's outline again from curves (edit its boundary): floors,
 roofs and regions take the loops inside the outline as their openings; ceilings
 and masses take one loop. The element keeps the curves, so `sketch_get`
 gives them back. A terrain's measured points can change in the same
-step (`points`).
+step (`points`). A wall takes the curves as its elevation profile, in its
+elevation frame (as `wall_profile_set` does). A property line takes
+the curves as its chain of segments, open or closed.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -13138,8 +19632,8 @@ step (`points`).
 
 - `id: u64`
 
-  Element id (a floor, ceiling, roof, mass, shaft, terrain, pad, or a
-  filled or masking region).
+  Element id (a floor, ceiling, roof, mass, shaft, terrain, pad, a
+  filled or masking region, a property line, or a wall).
 
 - `curves: Vec<CurveArg>`
 
@@ -13763,6 +20257,15 @@ of a strip without one).
   Stirrup spacing along the strip, meters (default 0.15; 6" in imperial projects; 0 for
   none). The stirrups run over the full height of the section, in the width of the beam.
 
+- `hook: Option<f64>`
+
+  The angle the two hooks that close each stirrup are bent by, degrees, 90 to 180
+  (default 135); 0 for none.
+
+- `tail: Option<f64>`
+
+  The straight end of each stirrup hook, in bar diameters (default 10; at least 5 cm).
+
 
 <a id="cc_engine-commands-strip_rebar-striprebarcreate"></a>
 
@@ -13780,7 +20283,8 @@ top `layers`. A top bar across the footing follows its top, up the
 slopes of a haunched section and flat between the faces of its beam, and
 its ends turn down to the bottom layer, closing the edges. The bars
 along a haunched footing follow the slopes, and leave the beam to its
-own: `beam` gives it stirrups over the full height of the section, top,
+own: `beam` gives it stirrups over the full height of the section
+(closed by two hooks, `hook` and `tail`), top,
 bottom and side bars (a haunched strip gets stirrups and two top bars
 by default; `false` for none). Bars along the strip longer than
 `max_length` are lap spliced, neighbouring splices staggered. One set
@@ -14586,8 +21090,13 @@ pub struct SweepCreate
 Create a swept profile: the profile of its type carried along `path` in
 plan, `base_offset` above the level, on the left of the path walking
 along it (`flip` puts it on the right); `closed` runs the path back to
-its first point (around a room). A project without a sweep type gets
-one (a baseboard).
+its first point (around a room). Instead of points, the path may be
+drawn with `curves` (lines and arcs chained end to end, or one circle),
+as `floor_create` takes them: arcs stay arcs (the profile follows them
+square to the path, and the volume is exact), the path runs the way the
+first curve runs and is closed when the chain closes; a circle runs
+counter-clockwise, so the profile is inside it unless flipped. A
+project without a sweep type gets one (a baseboard).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -14595,11 +21104,16 @@ one (a baseboard).
 
 - `path: Vec<Point>`
 
-  Points of the path in plan (at least 2; 3 when closed).
+  Points of the path in plan (at least 2; 3 when closed). Give these or `curves`.
+
+- `curves: Option<Vec<CurveArg>>`
+
+  The path drawn with curves instead of points: lines, arcs (`bulge` or `through`) and
+  circles (alone), as in `floor_create`; rectangles and polygons make closed paths of lines.
 
 - `closed: bool`
 
-  Run the path back to its first point.
+  Run the path back to its first point (with `curves`: the curves must close).
 
 - `level: Option<Ref>`
 
@@ -14681,6 +21195,290 @@ them as its `sketch`), so arcs stay arcs when the profile is edited again.
   The profile drawn with curves instead of points.
 
 
+<a id="mod-cc_engine-commands-tags"></a>
+
+## `cc_engine::commands::tags`
+
+<sub>`crates/cc_engine/src/commands/tags.rs`</sub>
+
+Tags of elements in plans (see `cc_core::tag`): tag types, and how each
+floor or ceiling plan adjusts the tag of an element (moved, turned,
+another type, hidden, its leader).
+
+**Items:** [`target`](#cc_engine-commands-tags-target) · [`tag_type`](#cc_engine-commands-tags-tag_type) · [`TagTypeCreate`](#cc_engine-commands-tags-tagtypecreate) · [`TagSet`](#cc_engine-commands-tags-tagset) · [`TagGet`](#cc_engine-commands-tags-tagget) · [`view_tag_types_json`](#cc_engine-commands-tags-view_tag_types_json) · [`apply_view_tag_types`](#cc_engine-commands-tags-apply_view_tag_types) · [`FittingTagSet`](#cc_engine-commands-tags-fittingtagset) · [`FittingTags`](#cc_engine-commands-tags-fittingtags)
+
+<a id="cc_engine-commands-tags-target"></a>
+
+### fn `target`
+
+```rust
+pub(crate) fn target(name: &str) -> Result<TagTarget>
+```
+
+A tag target by name: `door`, `window`, `room`, `column`, `beam`,
+`foundation` (pad footings and pile caps), `pipe`, `conduit` or `cable_tray`.
+
+<a id="cc_engine-commands-tags-tag_type"></a>
+
+### fn `tag_type`
+
+```rust
+pub(crate) fn tag_type(p: &Project, target: TagTarget, r: &Ref) -> Result<ElementTypeId>
+```
+
+A tag type of `target`, by id or name.
+
+<a id="cc_engine-commands-tags-tagtypecreate"></a>
+
+### struct `TagTypeCreate`
+
+```rust
+pub struct TagTypeCreate
+```
+
+Create a tag type: what plans write by the elements of `target` and
+how. `style` changes the target's default style (the tags plans have
+always drawn), shaped like `params.style` in `type_get`: `lines` (up to
+8 of `{text, size}`: text with `{Field}` placeholders, a schedule field
+by name such as `{Width}`, `{Height}` or `{Comments}`, or `{Mark}`,
+`{TypeName}`, `{Name}`, `{Number}`, `{Area}`, `{Section}`, `{Level}`,
+and for pipes, conduits and cable trays `{Systems}` (the systems'
+codes), `{Circuits}` (the codes in parentheses), `{DiameterMark}`
+(`Ø25`), `{SlopeMark}` (`i = 1 %`, sloped pipes) and `{TraySize}`
+(`300×100`); two spaces between words are kept;
+`{{` and `}}` write braces; size in paper mm), `symbol` (`None`,
+`Circle`, `Hexagon`, `Rectangle`, `RoundedRectangle`, `Ellipse`,
+`Diamond`, `Triangle`, `Underline`, or `{"Component": id}` of a detail
+component drawn at paper size, a component meter being 1000 paper mm,
+with its texts' fields filled in), `width` and `height` (paper mm; 0 fits
+the text plus `padding`), `pen` (mm), `color` and `text_color` ([r, g, b]),
+`fill` (a white box under the text), `leader` (`Auto`, `Always`, `Never`),
+`leader_end` (a leader symbol), `orientation` (`Horizontal`, `AlongHost`)
+and `crossed_when_unplaced`. A plan tags a target with its own choice
+(`view_set` `tag_types`), else the project's first tag type of it, else
+the default style; `type_set` changes a tag type.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `target: String`
+
+  What the type tags: `door`, `window`, `room`, `column`, `beam`,
+  `foundation` (pad footings and pile caps), `pipe`, `conduit` or `cable_tray`.
+
+- `name: Option<String>`
+
+  Type name (default: the language's name for the target's tag).
+
+- `style: Option<Value>`
+
+  Fields of the style to change from the target's default.
+
+
+<a id="cc_engine-commands-tags-tagset"></a>
+
+### struct `TagSet`
+
+```rust
+pub struct TagSet
+```
+
+Adjust the tags of elements in a floor or ceiling plan, in one undo
+step: move them (`offset` from the default spot or `delta` from where
+they are, meters in plan), turn them (`rotation`, degrees
+counter-clockwise, instead of the style's orientation), tag them with
+another tag type of their target (`type`), hide them (`hidden`) or set
+when they get a leader to their element (`leader`: `auto`, when moved;
+`always`; `never`). `null` clears a field (`offset` back home); `reset`
+clears everything first. Each plan keeps its own adjustments.
+Grids take part too, in plans and in the elevations and sections that
+show them: `offset` and `delta` move a grid's end bubble (the top one in
+elevations and sections) and `start_offset` its start bubble (the bottom
+one), each with an elbow leader back to the line; `hidden` hides the
+bubbles (the line stays). Grids take no `rotation`, `type` or `leader`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `view: Ref`
+
+  Plan id or name (or an elevation or a section, for grids only).
+
+- `ids: Vec<u64>`
+
+  Ids of the tagged elements (doors, windows, rooms, columns, beams,
+  pad footings, pile caps, pipes, conduits and cable trays) or of grids.
+
+- `offset: Option<Option<Point>>`
+
+  Place the tags `[dx, dy]` meters from their default spot (`null`: back there).
+
+- `delta: Option<Point>`
+
+  Move the tags by `[dx, dy]` meters from where they are.
+
+- `start_offset: Option<Option<Point>>`
+
+  Grids only: place the start bubble `[dx, dy]` meters (in the view's
+  drawing coordinates) from where it sits (`null`: back there).
+
+- `rotation: Option<Option<f64>>`
+
+  The tags' angle, degrees counter-clockwise (`null`: as their style orients them).
+
+- `type_ref: Option<Option<Ref>>`
+
+  Tag type id or name, of the elements' target (`null`: the plan's for the target).
+
+- `hidden: Option<bool>`
+
+  Hide the tags, or show them again.
+
+- `leader: Option<Option<String>>`
+
+  `auto`, `always` or `never` (`null`: as the style says).
+
+- `reset: bool`
+
+  Put the tags back as the plan draws them by default, before the other fields apply.
+
+
+<a id="cc_engine-commands-tags-tagget"></a>
+
+### struct `TagGet`
+
+```rust
+pub struct TagGet
+```
+
+The tag of an element in a floor or ceiling plan: the plan's
+adjustments (`placement`, see `tag_set`), the tag type it is drawn with
+(`type`: null when the project has no tag type of the target and the
+default style applies), its `target`, the `texts` its lines write
+(empty lines included), whether it is `drawn` (hidden tags and tags
+writing nothing are not), and, when drawn, its box (`center`, `half` its
+size along and across the tag, meters in plan, and `rotation`,
+degrees). For a grid (in a plan, an elevation or a section): its
+`placement`, the `ends` with a bubble and the `bubbles` drawn (`start`,
+`center`, `radius`).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `view: Ref`
+
+  Plan id or name (or an elevation or a section, for a grid).
+
+- `id: u64`
+
+  Id of the tagged element or of a grid.
+
+
+<a id="cc_engine-commands-tags-view_tag_types_json"></a>
+
+### fn `view_tag_types_json`
+
+```rust
+pub(crate) fn view_tag_types_json(p: &Project, v: &View) -> Value
+```
+
+A view's tag type per target, as `view_get` shows them.
+
+<a id="cc_engine-commands-tags-apply_view_tag_types"></a>
+
+### fn `apply_view_tag_types`
+
+```rust
+pub(crate) fn apply_view_tag_types(p: &Project, v: &View, patch: &BTreeMap<String, Option<Ref>>) -> Result<BTreeMap<TagTarget, ElementTypeId>>
+```
+
+The tag types `patch` (target name → type id or name, or `null` to
+follow the project's first) makes of a plan's.
+
+<a id="cc_engine-commands-tags-fittingtagset"></a>
+
+### struct `FittingTagSet`
+
+```rust
+pub struct FittingTagSet
+```
+
+Adjust the labels of fittings in a services floor plan (shown with
+`view_set` `fitting_tags`), in one undo step: move them (`offset` from
+their default spot or `delta` from where they are, meters in plan; a
+label moved off its fitting gets a leader to it), turn them
+(`rotation`), hide them (`hidden`) or set when they get a leader
+(`leader`: `auto`, `always`, `never`); `reset` clears everything first.
+Fittings are not elements: a fitting is named by its `key`, the ids of
+the runs meeting at it joined by `-` (`fitting_tags` lists them), and
+its label keeps its adjustments while those runs meet there (they go
+when one of the runs is deleted).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `view: Ref`
+
+  Services plan id or name.
+
+- `keys: Vec<String>`
+
+  Keys of the fittings (`"12-15"`), of the plan's level and discipline.
+
+- `offset: Option<Option<Point>>`
+
+  Place the labels `[dx, dy]` meters from their default spot (`null`: back there).
+
+- `delta: Option<Point>`
+
+  Move the labels by `[dx, dy]` meters from where they are.
+
+- `rotation: Option<Option<f64>>`
+
+  The labels' angle, degrees counter-clockwise (`null`: level).
+
+- `hidden: Option<bool>`
+
+  Hide the labels, or show them again.
+
+- `leader: Option<Option<String>>`
+
+  `auto`, `always` or `never` (`null`: auto).
+
+- `reset: bool`
+
+  Put the labels back as the plan draws them by default, before the other fields apply.
+
+
+<a id="cc_engine-commands-tags-fittingtags"></a>
+
+### struct `FittingTags`
+
+```rust
+pub struct FittingTags
+```
+
+The fittings of a services floor plan (its level's fittings of its
+discipline) and their labels: each fitting's `key` (the runs meeting
+there, as `fitting_tag_set` takes it), `runs`, `kind`, `point`, the
+label's `texts` (the catalog pieces' names, else the kind and sizes;
+a `missing` fitting adds why), the plan's `placement`, and whether the
+label is `drawn` (the plan's `fitting_tags` is on and it is not hidden)
+with its box (`center`, `half`, `rotation` degrees).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `view: Ref`
+
+  Services plan id or name.
+
+
 <a id="mod-cc_engine-commands-topography"></a>
 
 ## `cc_engine::commands::topography`
@@ -14690,7 +21488,7 @@ them as its `sketch`), so arcs stay arcs when the profile is edited again.
 Terrain: topography surfaces from measured points inside a boundary
 (see `cc_core::topography`).
 
-**Items:** [`Point3`](#cc_engine-commands-topography-point3) · [`checked_points`](#cc_engine-commands-topography-checked_points) · [`new_topography_type`](#cc_engine-commands-topography-new_topography_type) · [`TopographyCreate`](#cc_engine-commands-topography-topographycreate) · [`PointElevation`](#cc_engine-commands-topography-pointelevation) · [`TopographyPointsSet`](#cc_engine-commands-topography-topographypointsset) · [`TopographyTypeCreate`](#cc_engine-commands-topography-topographytypecreate) · [`derived`](#cc_engine-commands-topography-derived)
+**Items:** [`Point3`](#cc_engine-commands-topography-point3) · [`checked_points`](#cc_engine-commands-topography-checked_points) · [`new_topography_type`](#cc_engine-commands-topography-new_topography_type) · [`ensure_earth`](#cc_engine-commands-topography-ensure_earth) · [`TopographyCreate`](#cc_engine-commands-topography-topographycreate) · [`PointElevation`](#cc_engine-commands-topography-pointelevation) · [`TopographyPointsSet`](#cc_engine-commands-topography-topographypointsset) · [`TopographyTypeCreate`](#cc_engine-commands-topography-topographytypecreate) · [`derived`](#cc_engine-commands-topography-derived)
 
 <a id="cc_engine-commands-topography-point3"></a>
 
@@ -14723,6 +21521,16 @@ pub fn new_topography_type(id: ElementTypeId, material: String, system: cc_core:
 
 A terrain type for a project of `system` that has none, in `material`
 (contours every meter, every foot in imperial projects).
+
+<a id="cc_engine-commands-topography-ensure_earth"></a>
+
+### fn `ensure_earth`
+
+```rust
+pub(crate) fn ensure_earth(e: &mut cc_core::EditCtx) -> String
+```
+
+The earth material for a new terrain type, added to the project when it has none.
 
 <a id="cc_engine-commands-topography-topographycreate"></a>
 
@@ -14877,6 +21685,164 @@ pub(crate) fn derived(g: &cc_geom::topography::TopoGeom, derived: &mut serde_jso
 
 The figures `element_get` shows for a terrain surface, as `topography`.
 
+<a id="mod-cc_engine-commands-trench"></a>
+
+## `cc_engine::commands::trench`
+
+<sub>`crates/cc_engine/src/commands/trench.rs`</sub>
+
+Trenches along buried pipes, or along a path (issue #690): their width,
+layers and depth come from their type, their quantities from the pipes
+and the ground (see `cc_geom::trench`).
+
+**Items:** [`check_spec`](#cc_engine-commands-trench-check_spec) · [`TrenchCreate`](#cc_engine-commands-trench-trenchcreate) · [`TrenchTypeCreate`](#cc_engine-commands-trench-trenchtypecreate) · [`derived`](#cc_engine-commands-trench-derived) · [`TrenchTakeoff`](#cc_engine-commands-trench-trenchtakeoff)
+
+<a id="cc_engine-commands-trench-check_spec"></a>
+
+### fn `check_spec`
+
+```rust
+pub(crate) fn check_spec(spec: &TrenchSpec) -> Result<()>
+```
+
+<a id="cc_engine-commands-trench-trenchcreate"></a>
+
+### struct `TrenchCreate`
+
+```rust
+pub struct TrenchCreate
+```
+
+Dig a trench for `pipes`, or along a `path` at a `depth`. Pipes that run
+side by side, near enough for their trenches to overlap, share it. Its
+width, bedding, cover and sides are its type's (`trench_type_create`,
+`type_set`); it is measured to the terrain over it, else to its level,
+and follows the pipes and the terrain. Vertical pipes take no trench, and
+a pipe is in one trench at most. `element_get` gives its quantities,
+`trench_takeoff` those of all. A project without a trench type gets one.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `pipes: Vec<u64>`
+
+  Pipe element ids; or `path`.
+
+- `path: Vec<Point>`
+
+  Center line `[[x, y], …]` in plan of a trench without pipes.
+
+- `depth: Option<f64>`
+
+  With `path`: meters from the ground to the bottom.
+
+- `level: Option<Ref>`
+
+  With `path`: level id or name (default: the first).
+
+- `type_ref: Option<Ref>`
+
+  Type id or name (default: the category's default type).
+
+
+<a id="cc_engine-commands-trench-trenchtypecreate"></a>
+
+### struct `TrenchTypeCreate`
+
+```rust
+pub struct TrenchTypeCreate
+```
+
+Create a trench type. Lengths in meters.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `name: Option<String>`
+
+  Type name (default: the template's trench name).
+
+- `width: Option<f64>`
+
+  Width of the bottom (default: from the pipes and the clearances).
+
+- `side_clearance: Option<f64>`
+
+  Free width on each side of the pipes (default 0.15).
+
+- `min_width: Option<f64>`
+
+  Least width, when it is taken from the pipes (default 0.4).
+
+- `pipe_spacing: Option<f64>`
+
+  Least free width between pipes sharing the trench (default 0.1).
+
+- `bedding: Option<f64>`
+
+  Thickness of the bedding under the pipes (default 0.1).
+
+- `bedding_material: Option<Ref>`
+
+  Material of the bedding (default: sand).
+
+- `surround: Option<f64>`
+
+  Thickness of the selected fill over the pipes (default 0.15).
+
+- `surround_material: Option<Ref>`
+
+  Material of the selected fill (default: sand).
+
+- `backfill_material: Option<Ref>`
+
+  Material of the backfill (default: earth).
+
+- `min_cover: Option<f64>`
+
+  Dig at least to where the top of the pipes would lie this deep under
+  the ground (default: to the bedding under the pipes where they are).
+
+- `side_angle: Option<f64>`
+
+  Lean of the sides from the vertical, degrees (default 0, vertical; up to 80).
+
+
+<a id="cc_engine-commands-trench-derived"></a>
+
+### fn `derived`
+
+```rust
+pub(crate) fn derived(g: &TrenchGeom, derived: &mut serde_json::Map<String, Value>)
+```
+
+The figures `element_get` shows for a trench, as `trench`, with its legs.
+
+<a id="cc_engine-commands-trench-trenchtakeoff"></a>
+
+### struct `TrenchTakeoff`
+
+```rust
+pub struct TrenchTakeoff
+```
+
+The quantities of the trenches: for each its `length`, greatest `width`
+and `depth`, and the volumes of the `excavation` (up to the terrain, or
+the level where there is none), of the `bedding`, of the `surround` (the
+selected fill, without the pipes), of the `backfill` over it and of the
+`pipes`; then the `total`. Meters and cubic meters, as dug: no bulking.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `level: Option<Ref>`
+
+  Level id or name (default: every level).
+
+
 <a id="mod-cc_engine-commands-types"></a>
 
 ## `cc_engine::commands::types`
@@ -14885,7 +21851,7 @@ The figures `element_get` shows for a terrain surface, as `topography`.
 
 Types and components: change, duplicate, delete, create components.
 
-**Items:** [`validate`](#cc_engine-commands-types-validate) · [`type_out`](#cc_engine-commands-types-type_out) · [`TypeSet`](#cc_engine-commands-types-typeset) · [`TypeDuplicate`](#cc_engine-commands-types-typeduplicate) · [`TypeDelete`](#cc_engine-commands-types-typedelete) · [`ComponentCreate`](#cc_engine-commands-types-componentcreate) · [`starter_def`](#cc_engine-commands-types-starter_def)
+**Items:** [`validate`](#cc_engine-commands-types-validate) · [`type_out`](#cc_engine-commands-types-type_out) · [`TypeSet`](#cc_engine-commands-types-typeset) · [`CoarseFill`](#cc_engine-commands-types-coarsefill) · [`TypeDuplicate`](#cc_engine-commands-types-typeduplicate) · [`TypeDelete`](#cc_engine-commands-types-typedelete) · [`ComponentCreate`](#cc_engine-commands-types-componentcreate) · [`starter_def`](#cc_engine-commands-types-starter_def)
 
 <a id="cc_engine-commands-types-validate"></a>
 
@@ -14925,8 +21891,34 @@ null is refused: these types always point to a profile),
 `profile_rotation_deg` and `profile_mirror`. `width`/`height` are the box of
 the turned profile; changing them alone re-points the type to a profile of
 that section, unturned and unmirrored.
+A pipe type takes `series` (a pipe series' code, name or id; null makes
+it a free type) and `size` (a row of the series), its diameter then
+following the row; a size the series lacks is refused (`unknown_size`).
+A wall type's `layers` (the whole list, exterior first) each take
+`material`, `thickness`, `function` and their own vertical extent:
+`base_offset` (meters from the wall's bottom: positive starts higher,
+negative runs below; within ±100 m; 0 when left out) and `height` (meters
+from the layer's own bottom, 0.001 to 1000, never past the wall's top;
+null or left out: up to the wall's top). Floors and roofs take neither.
+A text type takes `size` (paper mm), `symbol` (of new leaders) and `color`
+(`[r, g, b]`, 0–255; null: the annotation ink), and its notes follow.
+Every type that writes text takes `font`, `{"family": "Arial", "bold":
+true, "italic": false}`: the family by the name programs list it by
+(bundled: `Inter`, `IBM Plex Sans`, `IBM Plex Sans Condensed`, `Liberation
+Sans`, `Architects Daughter`, `Source Serif 4`, `IBM Plex Mono`; else one
+installed); `{"family": ""}` goes back to the default font, which has no
+bold or italic. It is in `params` of text, level mark and bar tag types
+and in `style` of dimension, tag, grid, view mark and level head types.
+A dimension type's `style` takes `color` (its lines and marks) and
+`text_color` (its text), each `[r, g, b]` or null for the annotation ink.
+A view mark type's `style` takes what `view_mark_type_create` does, its
+`line_style` by code or name.
 Changing a component's definition updates every type of that component,
 each keeping its own parameter values.
+A wall (not curtain), floor, ceiling or roof type takes `coarse_fill`:
+how its cut is filled at the coarse detail level, where its layers are
+not drawn (plans and sections); `{"pattern": "none"}` brings back the
+neutral poche.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -14949,6 +21941,49 @@ each keeping its own parameter values.
 
   Component parameters renamed by a new `def`, as `[old, new]` pairs in
   order, so the component's other types keep their values.
+
+- `coarse_fill: Option<CoarseFill>`
+
+  The fill of the cut at the coarse detail level (layered types only):
+  `pattern` (a built-in code or a project fill pattern's name; `none`
+  clears it), `color` and `background` (`[r, g, b]`, 0–255).
+
+- `parameters: Option<serde_json::Map<String, Value>>`
+
+  Values of project parameters to change, by parameter name or id
+  (`null` removes a value; see `parameters_list`): text, a whole number,
+  a number (meters, m², m³ or degrees for measures) or true/false.
+
+
+<a id="cc_engine-commands-types-coarsefill"></a>
+
+### struct `CoarseFill`
+
+```rust
+pub struct CoarseFill
+```
+
+How the cut of a layered type is filled at the coarse detail level.
+
+**Traits:** `Debug`, `Default`, `Deserialize`, `Serialize`, `JsonSchema`
+
+**Fields**
+
+- `pattern: Option<String>`
+
+  The pattern: a built-in code (`solid`, `diagonal`, `crosshatch`,
+  `brick`, `concrete`…) or a project fill pattern's name; `none` clears
+  the coarse fill (the neutral poche). Left out: unchanged.
+
+- `color: Option<[u8; 3]>`
+
+  The pattern's color, `[r, g, b]` (0–255); for `solid`, the region's
+  color. Left out: unchanged.
+
+- `background: Option<[u8; 3]>`
+
+  A solid color under the pattern's lines, `[r, g, b]` (0–255). Left
+  out: unchanged; with no background the lines are drawn over white.
 
 
 <a id="cc_engine-commands-types-typeduplicate"></a>
@@ -15017,7 +22052,9 @@ is an expression over the parameters (meters, degrees). A piece with
 `plan_only: true` is a plan symbol (a door's swing), drawn in plans and
 not a solid. A `kind` of
 `Door` or `Window` with an `opening` {width, height, sill, own_symbol,
-operation, door_operation} (expressions, then a window's `operation`:
+own_swing, operation, door_operation} (expressions, then `own_symbol:
+true` for plans that draw its `in_plan` pieces instead of the usual
+symbol, with the swing arcs too with `own_swing: true`, a window's `operation`:
 `Fixed`, `SideHungLeft`, `SideHungRight` or `DoubleSideHung`, drawn as
 swings in plans and written as IFC panel properties, and a door's
 `door_operation`: `SingleSwingLeft` (default), `SingleSwingRight` or
@@ -15110,9 +22147,11 @@ plan, within 0.5 m) or `distance` meters along the pipe from its start
 (default: its middle). `type` picks a valve type; else `kind` (`gate`,
 `ball`, `check` or `globe`) picks the first type of that kind, created
 when the project has none; else the first valve type (a gate valve type
-is created when there is none). The valve takes the pipe's diameter and
-system and splits its network there; it moves, is copied and is deleted
-with the pipe.
+is created when there is none). `rotation` turns the stem and handle
+about the pipe, to face a room or a wall (`element_set` changes it later,
+as `rotation_deg`). The valve takes the pipe's diameter and system and
+splits its network there; it moves, is copied and is deleted with the
+pipe.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -15137,6 +22176,12 @@ with the pipe.
 - `type_ref: Option<Ref>`
 
   Valve type id or name.
+
+- `rotation: Option<f64>`
+
+  Turn of the stem about the pipe, degrees, counterclockwise seen from
+  the pipe's end looking back to its start (default 0: the stem points
+  up, or to +Y on a vertical pipe).
 
 
 <a id="cc_engine-commands-valve-valvetypecreate"></a>
@@ -15168,6 +22213,149 @@ one kind), in `material` (default: the project's first metal).
   Material name.
 
 
+<a id="mod-cc_engine-commands-view_marks"></a>
+
+## `cc_engine::commands::view_marks`
+
+<sub>`crates/cc_engine/src/commands/view_marks.rs`</sub>
+
+Marks of sections and elevations in plans (see `cc_core::view_mark`):
+view mark types, the type a section or an elevation is marked with, and
+where each floor plan puts the marker of an elevation.
+
+**Items:** [`resolve_line_style`](#cc_engine-commands-view_marks-resolve_line_style) · [`check_style`](#cc_engine-commands-view_marks-check_style) · [`ViewMarkTypeCreate`](#cc_engine-commands-view_marks-viewmarktypecreate) · [`view_mark_type_json`](#cc_engine-commands-view_marks-view_mark_type_json) · [`apply_view_mark_type`](#cc_engine-commands-view_marks-apply_view_mark_type) · [`MarkMove`](#cc_engine-commands-view_marks-markmove)
+
+<a id="cc_engine-commands-view_marks-resolve_line_style"></a>
+
+### fn `resolve_line_style`
+
+```rust
+pub(crate) fn resolve_line_style(p: &Project, patch: &Value) -> Result<Value>
+```
+
+`patch` (a style's fields) with a `line_style` given by code (a built-in
+line style's code or a project line style's name, as detail lines take
+them) and a `line_pattern` by code turned into what the style holds.
+
+<a id="cc_engine-commands-view_marks-check_style"></a>
+
+### fn `check_style`
+
+```rust
+pub(crate) fn check_style(p: &Project, style: &MarkStyle) -> Result<()>
+```
+
+The style is within its limits, a component symbol is a detail
+component and a line style exists.
+
+<a id="cc_engine-commands-view_marks-viewmarktypecreate"></a>
+
+### struct `ViewMarkTypeCreate`
+
+```rust
+pub struct ViewMarkTypeCreate
+```
+
+Create a view mark type: how plans mark sections (`kind: "section"`)
+or elevations (`"elevation"`). `style` changes the kind's default style
+(the marks plans have always drawn), shaped like `params.style` in
+`type_get`: `head` (diameter, paper mm; 0 draws it 0.5 m across in the
+model, as elevation markers always were), `symbol` (`Circle`, `Hexagon`,
+`Rectangle`, `RoundedRectangle`, `Ellipse`, `Diamond`, `Triangle`,
+`Underline`, `None`, or `{"Component": id}` of a detail component drawn
+at paper size, a component meter being 1000 paper mm, its texts' fields
+filled in), `split` (a line across the head), `top`, `bottom` (the texts
+in the head's halves) and `label` (beside it), each `{text, size}` with
+`{Number}` (the drawing's number on its sheet, else a dash),
+`{Sheet}` (its sheet's number, else a dash), `{Name}` and `{Letter}`
+(the last word of the name), `arrow` (`Filled`, `Narrow`, `Open`,
+`None`), `heads` (the ends of a section line with a head: `End`,
+`Start`, `Both`, `None`), `line_weight` (mm), `line_pattern` (the
+section line's dashes: `solid`, `dash`, `short_dash`, `dot`, `dash_dot`,
+the default), `line_style` (a line style the section line is drawn with,
+its weight, color and pattern taking the place of the type's: a built-in
+code such as `dashed` or a project line style's name; null for the
+type's own pen), `color` and `arrow_color` ([r, g, b]). A section or an elevation is marked with its own type
+(`view_set` `mark_type`), else the project's first of its kind, else the
+default style; `type_set` changes a mark type.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `kind: String`
+
+  What the type marks: `section` or `elevation`.
+
+- `name: Option<String>`
+
+  Type name (default: the language's name for the kind's mark).
+
+- `style: Option<Value>`
+
+  Fields of the style to change from the kind's default.
+
+
+<a id="cc_engine-commands-view_marks-view_mark_type_json"></a>
+
+### fn `view_mark_type_json`
+
+```rust
+pub(crate) fn view_mark_type_json(p: &Project, v: &View) -> Value
+```
+
+A section's or an elevation's own mark type, as `view_get` shows it
+(null for other views and for one marked with the project's first).
+
+<a id="cc_engine-commands-view_marks-apply_view_mark_type"></a>
+
+### fn `apply_view_mark_type`
+
+```rust
+pub(crate) fn apply_view_mark_type(p: &Project, v: &View, r: Option<&Ref>) -> Result<Option<ElementTypeId>>
+```
+
+The mark type `r` (a type id or name, or `None` for the project's first
+of the kind) makes of a section's or an elevation's.
+
+<a id="cc_engine-commands-view_marks-markmove"></a>
+
+### struct `MarkMove`
+
+```rust
+pub struct MarkMove
+```
+
+Move the marker of an elevation in a floor plan: by `delta` from where
+it is, to `offset` from where it sits by default (outside the model,
+looking at it), or back there with `reset`. Each plan keeps its own
+positions, in one undo step.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `plan: Ref`
+
+  Floor plan id or name.
+
+- `view: Ref`
+
+  The elevation view (id or name) whose marker moves.
+
+- `delta: Option<Point>`
+
+  Move by `[dx, dy]` meters in plan.
+
+- `offset: Option<Point>`
+
+  Place the marker `[dx, dy]` meters from where it sits by default.
+
+- `reset: bool`
+
+  Put the marker back where it sits by default.
+
+
 <a id="mod-cc_engine-commands-views"></a>
 
 ## `cc_engine::commands::views`
@@ -15176,7 +22364,7 @@ one kind), in `material` (default: the project's first metal).
 
 Views and sheets: create, change, duplicate, delete, place on sheets.
 
-**Items:** [`view_out`](#cc_engine-commands-views-view_out) · [`ViewCreate`](#cc_engine-commands-views-viewcreate) · [`ViewSet`](#cc_engine-commands-views-viewset) · [`apply_render`](#cc_engine-commands-views-apply_render) · [`apply_shading`](#cc_engine-commands-views-apply_shading) · [`ViewDuplicate`](#cc_engine-commands-views-viewduplicate) · [`ViewDelete`](#cc_engine-commands-views-viewdelete) · [`sheet_of`](#cc_engine-commands-views-sheet_of) · [`sheet`](#cc_engine-commands-views-sheet) · [`SheetPlaceView`](#cc_engine-commands-views-sheetplaceview) · [`SheetRemoveViewport`](#cc_engine-commands-views-sheetremoveviewport)
+**Items:** [`view_out`](#cc_engine-commands-views-view_out) · [`ViewCreate`](#cc_engine-commands-views-viewcreate) · [`next_sheet_number`](#cc_engine-commands-views-next_sheet_number) · [`ViewSet`](#cc_engine-commands-views-viewset) · [`apply_render`](#cc_engine-commands-views-apply_render) · [`crop_settings_arg`](#cc_engine-commands-views-crop_settings_arg) · [`apply_crop_settings`](#cc_engine-commands-views-apply_crop_settings) · [`apply_shading`](#cc_engine-commands-views-apply_shading) · [`ViewDuplicate`](#cc_engine-commands-views-viewduplicate) · [`ViewDelete`](#cc_engine-commands-views-viewdelete) · [`sheet_of`](#cc_engine-commands-views-sheet_of) · [`sheet`](#cc_engine-commands-views-sheet) · [`SheetPlaceView`](#cc_engine-commands-views-sheetplaceview) · [`SheetViewportSet`](#cc_engine-commands-views-sheetviewportset) · [`SheetRemoveViewport`](#cc_engine-commands-views-sheetremoveviewport)
 
 <a id="cc_engine-commands-views-view_out"></a>
 
@@ -15197,7 +22385,8 @@ pub struct ViewCreate
 Create a view. `kind` is `floor_plan` or `ceiling_plan` (with `level`),
 `section` (with `start`, `end` and optional `depth`), `elevation` (with
 `direction`: north, south, east or west), `structural_plan` (with `level`:
-a formwork plan of the structure, tagged), `plumbing_plan`,
+a formwork plan of the structure, tagged), `roof_plan` (with `level`: the model
+seen from above, uncut, roofs hiding what is under them), `plumbing_plan`,
 `electrical_plan`, `communications_plan` and `lightning_plan` (with
 `level`: the pipes, the conduits and devices, the structured cabling, or
 the lightning protection, over the architecture, tagged), `three_d`, `analytical` (a 3D
@@ -15205,8 +22394,10 @@ view of the analytical model), `rebar` (a 3D view of the reinforcement), `legend
 `drafting` (a 2D view independent of the model, showing only the text,
 dimensions and imported drawings placed in it; 1:10 by default), `schedule` (with `category`), `panel_diagram` (with `panel`: the
 single-line diagram and load schedule of a distribution board; default
-the only board) or `sheet` (A3, ANSI B in imperial projects, numbered after the others, with
-the first title block type).
+the only board) or `sheet` (with the paper and title block of the last sheet created and
+the next number in its numbering, `E-01` → `E-02`; the first sheet is A3, ANSI B in
+imperial projects, numbered `A101`, with the first title block type; `size`, `number`
+and `title_block` choose them).
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -15214,7 +22405,7 @@ the first title block type).
 
 - `kind: String`
 
-  `floor_plan`, `ceiling_plan`, `structural_plan`, `plumbing_plan`, `electrical_plan`,
+  `floor_plan`, `ceiling_plan`, `structural_plan`, `roof_plan`, `plumbing_plan`, `electrical_plan`,
   `communications_plan`, `lightning_plan`, `section`, `elevation`, `three_d`, `analytical`, `rebar`, `legend`, `drafting`, `schedule`, `panel_diagram` or `sheet`.
 
 - `name: Option<String>`
@@ -15254,6 +22445,34 @@ the first title block type).
 
   Distribution board element id, for a panel diagram.
 
+- `size: Option<super::sheets::SizeArg>`
+
+  Sheets: paper, `"A0"`…`"A4"`, `"ANSI A"`…`"ANSI E"`, `"ARCH A"`…`"ARCH E1"`, `"ARCH E"`,
+  or `{width, height}` in millimeters (50 to 5000) (default: that of the last sheet created).
+
+- `number: Option<String>`
+
+  Sheets: the sheet number, not used by another sheet (default: the next in the
+  numbering of the last sheet created).
+
+- `title_block: Option<Option<Ref>>`
+
+  Sheets: the title block type (id or name), or `null` for none (default: that of
+  the last sheet created).
+
+
+<a id="cc_engine-commands-views-next_sheet_number"></a>
+
+### fn `next_sheet_number`
+
+```rust
+pub(crate) fn next_sheet_number(p: &Project) -> String
+```
+
+The number of a new sheet: the one after the last sheet created's
+(`E-01` → `E-02`, `A099` → `A100`: its prefix and its trailing number plus
+one, as many digits at least), skipping numbers in use. Without a last
+sheet, or when its number does not end in digits, `A101` onward.
 
 <a id="cc_engine-commands-views-viewset"></a>
 
@@ -15264,7 +22483,10 @@ pub struct ViewSet
 ```
 
 Change a view: name, scale, phase and phase filter, and its `params` as
-`view_get` shows them (merged: cut height, section depth, legend types,
+`view_get` shows them (merged: cut height, a floor plan's `view_depth`
+(meters below its level, more than 0 and at most 100, or `null` for none:
+what lies under the level's floor down to it is drawn dashed, as seen
+beyond, in services plans), section depth, legend types,
 schedule fields, sort, filter and totals, sheet number and size,
 viewport positions…), the crop, the sun, the render settings and the shading.
 
@@ -15286,6 +22508,9 @@ viewport positions…), the crop, the sun, the render settings and the shading.
 - `params: Option<Value>`
 
   Fields of the view's parameters to change, shaped like `params` in `view_get`.
+  A 3D view's `camera` takes `projection`: `Perspective` or `Orthographic` (parallel,
+  seeing at its target the height the perspective sees there); its `home` is the camera
+  the view cube's home goes back to (`null`: the default view, framing the model).
 
 - `phase: Option<Ref>`
 
@@ -15312,9 +22537,36 @@ viewport positions…), the crop, the sun, the render settings and the shading.
 
   Crop rectangle: two opposite corners in the view's drawing
   coordinates (plans, sections and elevations draw nothing of the model
-  outside it), or `null` to show everything. For a detail view this is
+  outside it), or `null` to show everything. A 3D view's crop goes with
+  its camera: meters across and up the screen about the camera's target,
+  so it stays put as the view orbits and pans. For a detail view this is
   its callout in the parent; for a drafting view a callout points to,
   it moves that callout.
+
+- `crop_settings: Option<Value>`
+
+  How the view uses its crop (plans, sections and elevations): the
+  fields to change, shaped like `crop_settings` in `view_get`:
+  `active` (Clip to Crop: the crop clips the model; off, it is kept but
+  clips nothing), `visible` (Show Crop Outline: its boundary shows in
+  the view, never on sheets or exports unless `printed`), `annotation`
+  (Annotation Margin: annotations are kept within a second boundary
+  `offsets` outside the crop, and dropped whole beyond it, instead of
+  being cut at the crop), `offsets` (`left`, `bottom`, `right`, `top`,
+  paper millimeters, 0 to 200; default 10), `printed`, `rotation` (turns
+  the view: the crop turns this far counter-clockwise about its center
+  on the model and the view is drawn turned back, so the crop stays
+  upright and the model shows turned; degrees, -180 to 180; its breaks
+  stay where they were on the crop), `shape` (Edit
+  Crop Shape: a simple polygon `[[x, y], …]` of 3 to 256 points the view is
+  clipped to instead, its bounds becoming the crop; `null` goes back to
+  the rectangle; moving the crop moves it, resizing it drops it),
+  `breaks` (view breaks, at most 8: `{"axis": "vertical" | "horizontal",
+  "start", "end"}` in meters of the turned view, strips left out where the view is
+  placed on sheets, the parts on either side drawn 6 mm apart) and
+  `far_clip` (elevations: nothing farther than this from the marker in
+  plan, meters, 0.1 to 10000; `null` draws all). None of it moves
+  the view's marks in other views.
 
 - `sun: Option<Option<super::sun::SunArg>>`
 
@@ -15350,6 +22602,33 @@ viewport positions…), the crop, the sun, the render settings and the shading.
   are, 0 (none) to 1 (black; default 0.55, a shaded shadow's grey
   being `1 - shadow`).
 
+- `tag_types: Option<std::collections::BTreeMap<String, Option<Ref>>>`
+
+  Floor and ceiling plans: the tag type the plan tags each target
+  with, by target (`door`, `window`, `room`, `column`, `beam`,
+  `foundation`): a tag type id or name, or `null` to use the
+  project's first tag type of the target. Targets left out keep theirs.
+
+- `mark_type: Option<Option<Ref>>`
+
+  Sections and elevations: the view mark type (id or name, of the
+  view's kind) their mark in plans is drawn with, or `null` for the
+  project's first of the kind (see `view_mark_type_create`).
+
+- `rebar: Option<bool>`
+
+  Show the reinforcement: in a floor plan, elevation or section, every bar within the
+  view's range drawn over the model (bars the cut plane crosses as dots as wide as the
+  bar, the rest as thin lines, up to the plan's level below or the section's depth); in a
+  3D view, its own reinforcement switch (its `rebar` parameter).
+
+- `fitting_tags: Option<bool>`
+
+  Services floor plans: label each fitting of the plan's discipline
+  with its catalog piece's name (else its kind and size; a fitting the
+  catalog has no piece for in red, circled, with why). `fitting_tags`
+  lists them and `fitting_tag_set` moves, turns or hides them.
+
 
 <a id="cc_engine-commands-views-apply_render"></a>
 
@@ -15362,6 +22641,30 @@ pub(crate) fn apply_render(current: Option<&RenderSettings>, patch: &Value) -> R
 The render settings `patch` makes of `current` (the defaults when none):
 a merge patch over their serde form, refused when it names an unknown
 field or leaves a value out of range.
+
+<a id="cc_engine-commands-views-crop_settings_arg"></a>
+
+### fn `crop_settings_arg`
+
+```rust
+pub fn crop_settings_arg(settings: &CropSettings) -> Value
+```
+
+Crop settings as `view_set` takes them, every field written out (those
+the saved form leaves out at their default too), so that as a patch
+they also set a rotation back to 0 or take away a shape, far clip or
+the last break.
+
+<a id="cc_engine-commands-views-apply_crop_settings"></a>
+
+### fn `apply_crop_settings`
+
+```rust
+pub(crate) fn apply_crop_settings(current: &CropSettings, patch: &Value) -> Result<CropSettings>
+```
+
+The crop settings `patch` makes of `current`: a merge patch over their
+serde form, refused when it names an unknown field or leaves an offset out of range.
 
 <a id="cc_engine-commands-views-apply_shading"></a>
 
@@ -15444,7 +22747,8 @@ pub struct SheetPlaceView
 ```
 
 Place a view on a sheet at `center` (paper millimeters; default left of
-center). A view can be on only one sheet; sheets cannot be placed.
+center). A view can be on only one sheet; sheets cannot be placed. With
+`move_from_sheet`, a view already on another sheet is moved here.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
 
@@ -15455,6 +22759,66 @@ center). A view can be on only one sheet; sheets cannot be placed.
 - `center: Option<Point>`
 
   Center of the viewport on the sheet, paper millimeters.
+
+- `move_from_sheet: bool`
+
+  Move the view here when it is already on another sheet (one undo
+  step), instead of refusing.
+
+- `show_title: Option<bool>`
+
+  Draw the viewport's title: the view's name and scale over a line
+  (default true; schedules have none).
+
+
+<a id="cc_engine-commands-views-sheetviewportset"></a>
+
+### struct `SheetViewportSet`
+
+```rust
+pub struct SheetViewportSet
+```
+
+Change a view's viewport on a sheet: move it (`center`), show or hide
+its title (`show_title`), and split a
+schedule into columns side by side (`max_height`, `columns`): the rows
+that do not fit a column continue at the top of the next one to the
+right, each column with the schedule's title and headers, the totals
+and a bending schedule's summary only at the end of the last; a group
+heading stays with the row after it, and each column holds at least one
+row. The viewport's extent on the sheet is all its columns. One undo
+step; returns the sheet.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `sheet: Ref`
+
+  The sheet: id or name.
+
+- `view: Ref`
+
+  The view placed on it: id or name.
+
+- `center: Option<Point>`
+
+  Center of the viewport on the sheet, paper millimeters.
+
+- `show_title: Option<bool>`
+
+  Draw the viewport's title: the view's name and scale over a line
+  (schedules have none).
+
+- `max_height: Option<Option<f64>>`
+
+  Schedules: the tallest column, paper millimeters with the title and
+  headers (10 to 5000), or `null` for no limit.
+
+- `columns: Option<Option<u32>>`
+
+  Schedules: the rows balanced over this many columns (1 to 50; more
+  when a column would be taller than `max_height`), or `null` for one.
 
 
 <a id="cc_engine-commands-views-sheetremoveviewport"></a>
@@ -15473,6 +22837,191 @@ Remove a view from a sheet.
 
 - `sheet: Ref`
 - `view: Ref`
+
+<a id="mod-cc_engine-commands-wall_draw"></a>
+
+## `cc_engine::commands::wall_draw`
+
+<sub>`crates/cc_engine/src/commands/wall_draw.rs`</sub>
+
+Walls drawn as shapes (issue #497): the wall tool's lines, rectangles,
+polygons, circles, arcs, ellipses, splines and picked lines become
+walls joined end to end, in one undo step. The shape is the location
+line of the walls; a `radius` rounds the corners between joined lines
+and an `offset` moves the whole chain sideways. Walls are straight, arcs
+or splines, so a circle becomes two half-circle walls, an arc of more
+than half a turn two walls, an ellipse spline walls of up to a quarter
+turn each, and a closed spline two walls.
+
+**Items:** [`MAX_WALLS`](#cc_engine-commands-wall_draw-max_walls) · [`WallsCreate`](#cc_engine-commands-wall_draw-wallscreate) · [`WallFillet`](#cc_engine-commands-wall_draw-wallfillet) · [`RoundedCorner`](#cc_engine-commands-wall_draw-roundedcorner) · [`round_corner`](#cc_engine-commands-wall_draw-round_corner) · [`location_curves`](#cc_engine-commands-wall_draw-location_curves)
+
+<a id="cc_engine-commands-wall_draw-max_walls"></a>
+
+### const `MAX_WALLS`
+
+```rust
+pub const MAX_WALLS: usize
+```
+
+Most walls one command makes.
+
+<a id="cc_engine-commands-wall_draw-wallscreate"></a>
+
+### struct `WallsCreate`
+
+```rust
+pub struct WallsCreate
+```
+
+Create walls along curves on a level: lines, arcs, circles, ellipses,
+rectangles, polygons and splines, the walls' location line. Curves
+joined end to end make walls joined end to end; `radius` rounds the
+corners between joined straight lines with arcs, and `offset` moves each
+chain of curves sideways (its corners meeting again). A circle becomes
+two half-circle walls, an arc of more than half a turn two arc walls, an
+ellipse spline walls of a quarter turn at most, a closed spline two
+spline walls. All the walls are one undo step; their ids come back in
+the order made.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `curves: Vec<CurveArg>`
+
+  The curves the walls' location line follows (as `floor_create` takes them).
+
+- `offset: Option<f64>`
+
+  Distance in meters the walls lie from the curves: to the left of an open chain
+  (looking from its start), outside a closed one; negative the other way (default 0).
+
+- `radius: Option<f64>`
+
+  Radius in meters of the arcs that round the corners between joined straight
+  lines (default 0: sharp corners).
+
+- `level: Option<Ref>`
+
+  Level id or name (default: the lowest level).
+
+- `type_ref: Option<Ref>`
+
+  Wall type id or name (default: the default wall type).
+
+- `height: Option<f64>`
+
+  Unconnected height in meters (default 3; 10'-0" in imperial projects).
+
+- `top_level: Option<Ref>`
+
+  Level the tops are attached to, instead of a height.
+
+- `top_offset: Option<f64>`
+
+  Offset of the tops from `top_level`, meters.
+
+- `base_offset: Option<f64>`
+
+  Base offset from the level, meters.
+
+- `location_line: Option<String>`
+
+  Which line of the walls the curves are: `Centerline` (default), `CoreCenter`,
+  `FinishExterior`, `FinishInterior`, `CoreExterior` or `CoreInterior`.
+
+- `structural: Option<bool>`
+
+  Structural walls (default: as the wall type says).
+
+- `join: Option<bool>`
+
+  The walls' ends may join other walls (default true); false keeps them square.
+
+
+<a id="cc_engine-commands-wall_draw-wallfillet"></a>
+
+### struct `WallFillet`
+
+```rust
+pub struct WallFillet
+```
+
+Round the corner between two straight walls with an arc wall of
+`radius`: both walls are trimmed or extended to meet (keeping the part
+each pick point is on, as `trim_corner` does), then cut back to where an
+arc of `radius` tangent to both leaves them, and the arc, a wall like
+the first, fills the gap. One undo step; returns the arc wall.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `a: u64`
+
+  First wall id.
+
+- `pick_a: Point`
+
+  A point on the part of `a` to keep.
+
+- `b: u64`
+
+  Second wall id.
+
+- `pick_b: Point`
+
+  A point on the part of `b` to keep.
+
+- `radius: f64`
+
+  Radius of the arc's location line, meters.
+
+
+<a id="cc_engine-commands-wall_draw-roundedcorner"></a>
+
+### struct `RoundedCorner`
+
+```rust
+pub(crate) struct RoundedCorner
+```
+
+Where an arc of `radius` rounds the corner between two straight
+segments that meet at an end: which end of each is at the corner, the
+points the arc leaves them (from `a` to `b`) and its bulge.
+
+**Fields**
+
+- `a_start: bool`
+- `b_start: bool`
+- `ta: DVec2`
+- `tb: DVec2`
+- `bulge: f64`
+
+<a id="cc_engine-commands-wall_draw-round_corner"></a>
+
+### fn `round_corner`
+
+```rust
+pub(crate) fn round_corner(a: (DVec2, DVec2), b: (DVec2, DVec2), radius: f64, what: &str) -> Result<RoundedCorner>
+```
+
+The arc of `radius` between segments `a` and `b` (their two ends) that
+meet at a corner; `what` names them in errors ("walls", "lines").
+
+<a id="cc_engine-commands-wall_draw-location_curves"></a>
+
+### fn `location_curves`
+
+```rust
+pub fn location_curves(curves: &[SketchCurve], offset: f64, radius: f64) -> Result<Vec<SketchCurve>>
+```
+
+The location lines of the walls drawn along `curves`: ellipses as
+splines, the corners between joined lines rounded to `radius`, and each
+chain moved `offset` to its left (outward when closed). What the wall
+tool previews and `WallsCreate` builds on, and the shapes
+`detail_line_create` draws with an offset or a radius.
 
 <a id="mod-cc_engine-commands-wall_framing"></a>
 
@@ -15606,6 +23155,338 @@ pub(crate) fn derived(p: &cc_core::Project, f: &WallFraming, out: &mut serde_jso
 `element_get`'s derived values of a framing: its member ids by role
 kind, how many roles are detached, its wall's length and whether the
 layout would pass the member limit, so it has no members (`at_limit`).
+
+<a id="mod-cc_engine-commands-wall_opening"></a>
+
+## `cc_engine::commands::wall_opening`
+
+<sub>`crates/cc_engine/src/commands/wall_opening.rs`</sub>
+
+Wall openings (issue #567): plain rectangular holes through a wall (a
+passage with no door leaf or frame), hosted like doors and windows. A
+wall opening type is a component of `ComponentKind::WallOpening` with an
+opening and no pieces (`cc_core::openings::wall_opening_def`); the wall's
+geometry opens through there as it does for a door (`cc_geom::Opening`).
+A wall opening's size is its type's: `wall_opening_create` and
+`wall_opening_set` given a width or a height pick the wall opening type
+of that size, or make one in the same undo step.
+
+**Items:** [`SILL`](#cc_engine-commands-wall_opening-sill) · [`WallOpeningTypeCreate`](#cc_engine-commands-wall_opening-wallopeningtypecreate) · [`WallOpeningCreate`](#cc_engine-commands-wall_opening-wallopeningcreate) · [`WallOpeningSet`](#cc_engine-commands-wall_opening-wallopeningset)
+
+<a id="cc_engine-commands-wall_opening-sill"></a>
+
+### const `SILL`
+
+```rust
+pub const SILL: (f64, f64)
+```
+
+Sills a wall opening may have, meters.
+
+<a id="cc_engine-commands-wall_opening-wallopeningtypecreate"></a>
+
+### struct `WallOpeningTypeCreate`
+
+```rust
+pub struct WallOpeningTypeCreate
+```
+
+Create a wall opening type: a plain hole `width` wide and `height` tall
+through a wall, with no door, window or frame in it, its bottom `sill`
+above the wall's base by default. Place wall openings with
+`wall_opening_create`.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `name: Option<String>`
+
+  Type name, unique among wall opening types (default: the component's name and its width and height, in
+  centimeters; in feet and inches in imperial projects).
+
+- `width: Option<f64>`
+
+  Width along the wall, meters (default 0.9; 3'-0" in imperial projects).
+
+- `height: Option<f64>`
+
+  Height, meters (default 2.1; 7'-0" in imperial projects).
+
+- `sill: Option<f64>`
+
+  Height of its bottom above the wall's base in new wall openings, meters (default 0: from the floor).
+
+
+<a id="cc_engine-commands-wall_opening-wallopeningcreate"></a>
+
+### struct `WallOpeningCreate`
+
+```rust
+pub struct WallOpeningCreate
+```
+
+Place a wall opening in a wall: a plain rectangular hole through it (a
+passage with no door leaf or frame), centered on the wall unless `offset`
+or `point` is given. Its size is its type's: given `width` or `height`,
+it takes the wall opening type of that size (the other one from `type`,
+or the first wall opening type), made in the same undo step when the
+project has none. A project with no wall opening type gets a default one
+(90 x 210 cm from the floor; 3'-0" x 7'-0" in imperial projects). The
+wall opens through as it does for a door: plans show a gap where the cut
+passes through the opening, 3D views, elevations and sections a hole.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `wall: Option<u64>`
+
+  Id of the host wall; omit it to use the wall nearest `point`.
+
+- `offset: Option<f64>`
+
+  Distance along the wall from its start to the opening's center, meters.
+
+- `point: Option<crate::refs::Point>`
+
+  A point near the wall: the opening is centered at its projection.
+
+- `sill: Option<f64>`
+
+  Height of its bottom above the wall's base, meters (default: the type's; 0 from the floor).
+
+- `width: Option<f64>`
+
+  Width along the wall, meters (default: the type's).
+
+- `height: Option<f64>`
+
+  Height, meters (default: the type's).
+
+- `type_ref: Option<Ref>`
+
+  Wall opening type id or name (default: the first wall opening type; one is made when the project has
+  none).
+
+
+<a id="cc_engine-commands-wall_opening-wallopeningset"></a>
+
+### struct `WallOpeningSet`
+
+```rust
+pub struct WallOpeningSet
+```
+
+Change the size or the sill of wall openings. A new `width` or `height`
+gives each opening the wall opening type of its new size (its type when
+that is the size already, else the first of that size, else a new one
+made in the same undo step), so the other openings of its old type keep
+theirs. `sill` moves the openings up or down in their walls, `offset`
+along them: with a new `width` it says where the resized opening's
+center goes, so one jamb can move while the other stays (one undo step
+for a jamb dragged in a view). An opening is never put past an end of
+its wall.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `ids: Vec<u64>`
+
+  Ids of the wall openings.
+
+- `width: Option<f64>`
+
+  New width along the wall, meters.
+
+- `height: Option<f64>`
+
+  New height, meters.
+
+- `sill: Option<f64>`
+
+  New height of the bottom above the wall's base, meters.
+
+- `offset: Option<f64>`
+
+  New distance from the wall's start to the opening's center, along
+  the wall, meters; the opening must lie wholly inside its wall.
+
+
+<a id="mod-cc_engine-commands-wall_profile"></a>
+
+## `cc_engine::commands::wall_profile`
+
+<sub>`crates/cc_engine/src/commands/wall_profile.rs`</sub>
+
+Wall elevation profiles (see `cc_core::wall_profile`): the outline of a
+wall's face in its own elevation plane, `u` meters along its location
+line from its start and `z` meters above its base, so its base and top
+need not be level. `wall_profile_set` draws it (also `sketch_set` on a
+wall, and `wall_create`'s `profile`), `wall_profile_slope` sets a base and
+a top running straight from one end to the other, `wall_profile_remove`
+takes it off; `sketch_get` gives its curves back.
+
+**Items:** [`profile_error`](#cc_engine-commands-wall_profile-profile_error) · [`check_takes_profile`](#cc_engine-commands-wall_profile-check_takes_profile) · [`set_profile`](#cc_engine-commands-wall_profile-set_profile) · [`profile_of`](#cc_engine-commands-wall_profile-profile_of) · [`derived`](#cc_engine-commands-wall_profile-derived) · [`WallProfileSet`](#cc_engine-commands-wall_profile-wallprofileset) · [`WallProfileSlope`](#cc_engine-commands-wall_profile-wallprofileslope) · [`WallProfileRemove`](#cc_engine-commands-wall_profile-wallprofileremove)
+
+<a id="cc_engine-commands-wall_profile-profile_error"></a>
+
+### fn `profile_error`
+
+```rust
+pub(crate) fn profile_error(e: ProfileError) -> EngineError
+```
+
+A profile's error as a command error.
+
+<a id="cc_engine-commands-wall_profile-check_takes_profile"></a>
+
+### fn `check_takes_profile`
+
+```rust
+pub(crate) fn check_takes_profile(p: &Project, e: &Element, wall: &Wall) -> Result<()>
+```
+
+Whether `wall` (of `e`) may take a profile: straight, not a curtain wall
+(`curtain`: its type is one), not attached to a roof.
+
+<a id="cc_engine-commands-wall_profile-set_profile"></a>
+
+### fn `set_profile`
+
+```rust
+pub(crate) fn set_profile(s: &mut Session, id: ElementId, profile: Option<WallProfile>) -> Result<()>
+```
+
+Give a wall the profile, in one undo step.
+
+<a id="cc_engine-commands-wall_profile-profile_of"></a>
+
+### fn `profile_of`
+
+```rust
+pub(crate) fn profile_of(wall: &Wall, curves: Option<&[CurveArg]>, pts: Option<&[Point]>) -> Result<WallProfile>
+```
+
+The profile `curves` or `points` draw for `wall`.
+
+<a id="cc_engine-commands-wall_profile-derived"></a>
+
+### fn `derived`
+
+```rust
+pub(crate) fn derived(profile: &WallProfile) -> Value
+```
+
+What `element_get` shows of a wall's profile: the area of its face, its
+lowest and highest points above the wall's base (`min_z`, `max_z`), and
+where it starts and ends along the wall.
+
+<a id="cc_engine-commands-wall_profile-wallprofileset"></a>
+
+### struct `WallProfileSet`
+
+```rust
+pub struct WallProfileSet
+```
+
+Give a wall an elevation profile: the outline of its face drawn in its
+own elevation plane, `u` meters along its location line from its start
+and `z` meters above its base (`[u, z]` points), so its base and top need
+not be level (a top following sloping ground, a stepped base, a gable, an
+arched top). The outline is one closed loop that does not cross itself
+and that every vertical line crosses at most twice (a bottom and a top
+line along the wall, vertical ends and steps allowed), with no holes, at
+most 100 m below and 1000 m above its base. It may stop short of the
+wall's ends or run on past them, at most 100 m (`u` below 0 or above the
+wall's length): the body runs along the wall's line as far as the
+outline does, and an end it stops short of or runs on past joins no other
+wall. Straight walls only, not curtain walls, framed walls or walls whose
+top is attached to a roof. The wall's body is the outline across its
+thickness; its height, length and top constraint stay its nominal box.
+Doors and windows that do not lie inside the outline cut nothing. When
+the wall's length changes the profile stays where it is along the wall,
+is cut at the wall's ends and follows an end it reached when the wall
+grows there; what runs on past an end goes with that end.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `wall: u64`
+
+  Wall id.
+
+- `curves: Option<Vec<CurveArg>>`
+
+  The outline as curves in the wall's elevation frame (`[u, z]`
+  coordinates; lines, arcs, splines, rectangles and polygons), kept
+  so `sketch_get` gives them back.
+
+- `points: Option<Vec<Point>>`
+
+  The outline as points `[[u, z], …]`, instead of `curves`.
+
+
+<a id="cc_engine-commands-wall_profile-wallprofileslope"></a>
+
+### struct `WallProfileSlope`
+
+```rust
+pub struct WallProfileSlope
+```
+
+Give a wall a base and a top running straight from one end to the other
+(an elevation profile, see `wall_profile_set`): heights above the wall's
+base at its start and at its end. The base defaults to 0 and the top to
+the wall's height at both ends, so `{"wall": 5, "top_end": 1.2}` slopes
+the top down to 1.2 m at the end (a wall along sloping ground).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `wall: u64`
+
+  Wall id.
+
+- `top_start: Option<f64>`
+
+  Height of the top at the wall's start, meters above its base (default: its height).
+
+- `top_end: Option<f64>`
+
+  Height of the top at the wall's end, meters above its base (default: its height).
+
+- `base_start: Option<f64>`
+
+  Height of the base at the wall's start, meters above its base (default 0).
+
+- `base_end: Option<f64>`
+
+  Height of the base at the wall's end, meters above its base (default 0).
+
+
+<a id="cc_engine-commands-wall_profile-wallprofileremove"></a>
+
+### struct `WallProfileRemove`
+
+```rust
+pub struct WallProfileRemove
+```
+
+Take a wall's elevation profile off: its base and top are level again,
+at its base and its height.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Command`
+
+**Fields**
+
+- `wall: u64`
+
+  Wall id.
+
 
 <a id="mod-cc_engine-commands-wall_rebar"></a>
 
@@ -15793,7 +23674,9 @@ staggered. Horizontal bars may close up towards the base (`zones`);
 vertical bars may cover part of the height, start between those of
 another set (`offset`) and have bent ends. Each call adds sets, so a
 second call makes the additional bars of a zone. One set per family and
-face, in one undo step; the bars follow the wall.
+face, in one undo step; the bars follow the wall. Without `walls`, only
+structural walls are reinforced: the others that could take bars are
+listed in `not_structural`, with a `warning` when no wall was reinforced.
 
 **Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
 
@@ -15861,6 +23744,302 @@ face, in one undo step; the bars follow the wall.
   The part of the structure the sets belong to (e.g. "FOUNDATION", "WALL"), which
   schedules filter and group by (default: none).
 
+
+<a id="mod-cc_engine-commands-wall_slant"></a>
+
+## `cc_engine::commands::wall_slant`
+
+<sub>`crates/cc_engine/src/commands/wall_slant.rs`</sub>
+
+Slanted walls (see `cc_core::wall_slant`): a wall whose whole body
+leans by an angle from the vertical about its base. `wall_create` takes
+`cross_section` and `slant_angle`, `element_set` patches the same fields
+of `params`, and `element_get` shows the lean in `derived.slant`.
+Only straight walls that are not curtain walls lean, with no elevation
+profile and no attached top; a slanted wall takes no reinforcement and
+no framing yet. The commands that would give it one say so, through the
+checks here.
+
+**Items:** [`cross_section_arg`](#cc_engine-commands-wall_slant-cross_section_arg) · [`check_wall`](#cc_engine-commands-wall_slant-check_wall) · [`refuse`](#cc_engine-commands-wall_slant-refuse) · [`derived`](#cc_engine-commands-wall_slant-derived)
+
+<a id="cc_engine-commands-wall_slant-cross_section_arg"></a>
+
+### fn `cross_section_arg`
+
+```rust
+pub(crate) fn cross_section_arg(name: &str) -> Result<CrossSection>
+```
+
+The cross-section named (`Vertical` or `Slanted`, any case).
+
+<a id="cc_engine-commands-wall_slant-check_wall"></a>
+
+### fn `check_wall`
+
+```rust
+pub(crate) fn check_wall(p: &Project, id: Option<ElementId>, type_id: ElementTypeId, wall: &Wall) -> Result<()>
+```
+
+Whether `wall` of type `type_id` may stand as it says: its angle within
+the limit, and, slanted, a straight wall that is no curtain wall, with
+no profile or attached top and (`id`: the wall it already is) no
+reinforcement or framing.
+
+<a id="cc_engine-commands-wall_slant-refuse"></a>
+
+### fn `refuse`
+
+```rust
+pub(crate) fn refuse(p: &Project, id: ElementId, what: &str) -> Result<()>
+```
+
+Refuse `what` (a sentence fragment: what slanted walls do not take)
+when `id` is a slanted wall.
+
+<a id="cc_engine-commands-wall_slant-derived"></a>
+
+### fn `derived`
+
+```rust
+pub(crate) fn derived(p: &Project, e: &cc_core::Element, w: &Wall) -> Option<Value>
+```
+
+`derived.slant` of `element_get` for a slanted wall: its `angle` from
+the vertical (degrees), how far its top stands out from its base along
+its exterior normal (`offset`, meters), and its thickness square to
+its faces (`normal_thickness`).
+
+<a id="mod-cc_engine-commands-wall_spline"></a>
+
+## `cc_engine::commands::wall_spline`
+
+<sub>`crates/cc_engine/src/commands/wall_spline.rs`</sub>
+
+Spline walls (see `cc_core::wall_spline`): a wall whose location line
+is a smooth free-form curve, a chain of cubic Bézier segments.
+`wall_create` draws one from `start` `through` points to `end`, or by its `control` points,
+`element_get` shows the control points in `params.spline` (and the
+curve's figures in `derived.spline`) and `element_set` patches them.
+First stage: a spline wall takes no doors, windows or niches, no
+attached top, no elevation profile, no curtain wall type, no
+reinforcement and no framing, and is not trimmed, extended or aligned;
+the commands that would give it one say so, through the checks here.
+
+**Items:** [`spline_error`](#cc_engine-commands-wall_spline-spline_error) · [`spline_arg`](#cc_engine-commands-wall_spline-spline_arg) · [`check_wall`](#cc_engine-commands-wall_spline-check_wall) · [`refuse`](#cc_engine-commands-wall_spline-refuse) · [`derived`](#cc_engine-commands-wall_spline-derived)
+
+<a id="cc_engine-commands-wall_spline-spline_error"></a>
+
+### fn `spline_error`
+
+```rust
+pub(crate) fn spline_error(e: SplineError) -> EngineError
+```
+
+A spline's error as a command error.
+
+<a id="cc_engine-commands-wall_spline-spline_arg"></a>
+
+### fn `spline_arg`
+
+```rust
+pub(crate) fn spline_arg(start: DVec2, end: DVec2, through: Option<&[Point]>, control: Option<&[Point]>) -> Result<Option<WallSpline>>
+```
+
+The spline from `start` to `end` that the `through` points between them
+or the `control` points draw, when either is given. The ends may be
+repeated among the points through (points repeated in a row count
+once); the control points start at `start` and end at `end`.
+
+<a id="cc_engine-commands-wall_spline-check_wall"></a>
+
+### fn `check_wall`
+
+```rust
+pub(crate) fn check_wall(p: &Project, id: Option<ElementId>, type_id: ElementTypeId, wall: &Wall) -> Result<()>
+```
+
+Whether `wall` of type `type_id` may be the spline wall it says (any
+other wall passes): its type is no curtain wall, it has no bulge,
+profile or attached top, its curve fits its thickness, and (`id`: the
+wall it already is) it hosts nothing spline walls do not take yet.
+
+<a id="cc_engine-commands-wall_spline-refuse"></a>
+
+### fn `refuse`
+
+```rust
+pub(crate) fn refuse(p: &Project, id: ElementId, what: &str) -> Result<()>
+```
+
+Refuse `what` (a sentence fragment: what spline walls do not take yet)
+when `id` is a spline wall.
+
+<a id="cc_engine-commands-wall_spline-derived"></a>
+
+### fn `derived`
+
+```rust
+pub(crate) fn derived(p: &Project, e: &Element, w: &Wall) -> Option<Value>
+```
+
+`derived.spline` of `element_get`: the number of segments, the least
+radius of curvature of the location line (`min_radius`) and the least
+radius left to a face inside a bend (`face_radius`; both null for a
+straight curve), and the points the segments join at (`knots`).
+
+<a id="mod-cc_engine-commands-zones"></a>
+
+## `cc_engine::commands::zones`
+
+<sub>`crates/cc_engine/src/commands/zones.rs`</sub>
+
+Zones of rooms (see `cc_core::zone`): named groups of rooms with a
+number, a color and a description, and their area and volume.
+
+**Items:** [`zone`](#cc_engine-commands-zones-zone) · [`zone_json`](#cc_engine-commands-zones-zone_json) · [`ZonesList`](#cc_engine-commands-zones-zoneslist) · [`ZoneCreate`](#cc_engine-commands-zones-zonecreate) · [`ZoneSet`](#cc_engine-commands-zones-zoneset) · [`ZoneDelete`](#cc_engine-commands-zones-zonedelete) · [`normalize_patch`](#cc_engine-commands-zones-normalize_patch)
+
+<a id="cc_engine-commands-zones-zone"></a>
+
+### fn `zone`
+
+```rust
+pub(crate) fn zone(p: &Project, r: &Ref) -> Result<ZoneId>
+```
+
+A zone by id, or by its name or number.
+
+<a id="cc_engine-commands-zones-zone_json"></a>
+
+### fn `zone_json`
+
+```rust
+pub(crate) fn zone_json(s: &mut Session, id: ZoneId) -> Value
+```
+
+A zone as the commands show it, with its rooms, area and volume.
+
+<a id="cc_engine-commands-zones-zoneslist"></a>
+
+### struct `ZonesList`
+
+```rust
+pub struct ZonesList
+```
+
+The project's zones, each with its rooms (number, name, area) and its
+area and volume (the sum of its rooms').
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+<a id="cc_engine-commands-zones-zonecreate"></a>
+
+### struct `ZoneCreate`
+
+```rust
+pub struct ZoneCreate
+```
+
+Create a zone of rooms. A room leaves its old zone for this one.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `name: String`
+
+  Name (unique).
+
+- `number: Option<String>`
+
+  Number.
+
+- `color: Option<[u8; 3]>`
+
+  Color `[r, g, b]` (default: the next of a palette).
+
+- `description: Option<String>`
+
+  Description.
+
+- `rooms: Vec<u64>`
+
+  Room ids to put in it.
+
+
+<a id="cc_engine-commands-zones-zoneset"></a>
+
+### struct `ZoneSet`
+
+```rust
+pub struct ZoneSet
+```
+
+Change a zone: its name, number, color or description, and which rooms
+it holds (`add` moves rooms into it from their zones; `remove` leaves
+them in none).
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `zone: Ref`
+
+  The zone: id, name or number.
+
+- `name: Option<String>`
+
+  New name (unique).
+
+- `number: Option<String>`
+
+  Number.
+
+- `color: Option<[u8; 3]>`
+
+  Color `[r, g, b]`.
+
+- `description: Option<String>`
+
+  Description.
+
+- `add: Vec<u64>`
+
+  Room ids to put in it.
+
+- `remove: Vec<u64>`
+
+  Room ids to take out of it.
+
+
+<a id="cc_engine-commands-zones-zonedelete"></a>
+
+### struct `ZoneDelete`
+
+```rust
+pub struct ZoneDelete
+```
+
+Delete a zone; its rooms stay, in no zone.
+
+**Traits:** `Debug`, `Deserialize`, `Serialize`, `JsonSchema`, `Default`, `Command`
+
+**Fields**
+
+- `zone: Ref`
+
+  The zone: id, name or number.
+
+
+<a id="cc_engine-commands-zones-normalize_patch"></a>
+
+### fn `normalize_patch`
+
+```rust
+pub(crate) fn normalize_patch(p: &Project, patch: &Value) -> Result<Value>
+```
+
+A `params` patch for a room with its zone given by id, name or number
+turned into the model's form.
 
 <a id="mod-cc_engine-defaults"></a>
 
@@ -16053,6 +24232,215 @@ pub fn set_value(s: &mut Session, id: ElementId, value: f64) -> Result<()>
 Give dimension `id` the measured `value` (meters, or radians for angles),
 moving what its moving end touches (see the module docs). One undo step.
 
+<a id="mod-cc_engine-draco"></a>
+
+## `cc_engine::draco`
+
+<sub>`crates/cc_engine/src/draco.rs`</sub>
+
+Draco mesh compression (Google's open bitstream, the glTF extension
+`KHR_draco_mesh_compression`) over the pure Rust `draco-core` crate:
+`encode` compresses a triangle mesh with positions, normals and
+texture coordinates, `decode` reads one back.
+Streams are hostile input: the decoder's counts are bounded
+(`MAX_POINTS`, `MAX_FACES`, `MAX_DECODED_BYTES`) and both
+directions run behind `catch_unwind`, so a crafted stream or a bug in the
+codec is an error, never a crash.
+Decoded meshes can be kept in a local cache folder (`set_cache_dir`;
+the app uses `draco-cache` in its data folder): each entry is named by
+the SHA-256 of its stream and holds that hash and the SHA-256 of its own
+contents, checked before it is used, so a damaged or stale entry is
+never read; it is decoded again and rewritten. The folder is trimmed to
+`CACHE_MAX_BYTES`, oldest entries first. The hashes guard against
+damage, not against someone who can write the folder: entries are read
+with the same bounds as streams.
+
+**Items:** [`MAX_POINTS`](#cc_engine-draco-max_points) · [`MAX_FACES`](#cc_engine-draco-max_faces) · [`MAX_DECODED_BYTES`](#cc_engine-draco-max_decoded_bytes) · [`POSITION_BITS`](#cc_engine-draco-position_bits) · [`NORMAL_BITS`](#cc_engine-draco-normal_bits) · [`UV_BITS`](#cc_engine-draco-uv_bits) · [`Decoded`](#cc_engine-draco-decoded) · [`decode`](#cc_engine-draco-decode) · [`CACHE_MAX_BYTES`](#cc_engine-draco-cache_max_bytes) · [`set_cache_dir`](#cc_engine-draco-set_cache_dir) · [`decode_cached`](#cc_engine-draco-decode_cached) · [`Encoded`](#cc_engine-draco-encoded) · [`encode`](#cc_engine-draco-encode)
+
+<a id="cc_engine-draco-max_points"></a>
+
+### const `MAX_POINTS`
+
+```rust
+pub const MAX_POINTS: u64
+```
+
+Most points a decoded stream may have.
+
+<a id="cc_engine-draco-max_faces"></a>
+
+### const `MAX_FACES`
+
+```rust
+pub const MAX_FACES: u64
+```
+
+Most triangles a decoded stream may have.
+
+<a id="cc_engine-draco-max_decoded_bytes"></a>
+
+### const `MAX_DECODED_BYTES`
+
+```rust
+pub const MAX_DECODED_BYTES: u64
+```
+
+Most bytes of decoded attribute values.
+
+<a id="cc_engine-draco-position_bits"></a>
+
+### const `POSITION_BITS`
+
+```rust
+pub const POSITION_BITS: i32
+```
+
+Quantization bits of positions: over each mesh's extent, so a 100 m
+element keeps positions to about 1.5 mm.
+
+<a id="cc_engine-draco-normal_bits"></a>
+
+### const `NORMAL_BITS`
+
+```rust
+pub const NORMAL_BITS: i32
+```
+
+Quantization bits of normals (octahedral).
+
+<a id="cc_engine-draco-uv_bits"></a>
+
+### const `UV_BITS`
+
+```rust
+pub const UV_BITS: i32
+```
+
+Quantization bits of texture coordinates.
+
+<a id="cc_engine-draco-decoded"></a>
+
+### struct `Decoded`
+
+```rust
+pub struct Decoded
+```
+
+A mesh read from a stream.
+
+**Traits:** `Debug`, `Clone`, `PartialEq`
+
+*Some fields are private.*
+
+**Methods**
+
+- `pub fn points(&self) -> usize`
+
+  Points (vertices) of the mesh; attributes have one value per point.
+
+- `pub fn triangles(&self) -> Vec<[usize; 3]>`
+
+  The triangles, as point indices.
+
+- `pub fn attribute(&self, unique_id: u32, width: usize) -> Option<Vec<f64>>`
+
+  The values of the attribute with the stream's `unique_id`, `width`
+  per point (normalized integers mapped to 0..1 or -1..1); `None` when
+  the stream has no such attribute or it has another width.
+
+
+<a id="cc_engine-draco-decode"></a>
+
+### fn `decode`
+
+```rust
+pub fn decode(bytes: &[u8]) -> Option<Decoded>
+```
+
+Decode a Draco mesh stream; `None` when it is broken, not a triangle
+mesh or past the limits. With a cache folder set (`set_cache_dir`),
+a stream decoded before is read back from it (see `decode_cached`).
+
+<a id="cc_engine-draco-cache_max_bytes"></a>
+
+### const `CACHE_MAX_BYTES`
+
+```rust
+pub const CACHE_MAX_BYTES: u64
+```
+
+Total size the cache folder is trimmed to, oldest entries first.
+
+<a id="cc_engine-draco-set_cache_dir"></a>
+
+### fn `set_cache_dir`
+
+```rust
+pub fn set_cache_dir(dir: Option<PathBuf>)
+```
+
+Keep decoded meshes in `dir` (created when needed), or keep none.
+Process-wide, so imports running on other threads use it too.
+
+<a id="cc_engine-draco-decode_cached"></a>
+
+### fn `decode_cached`
+
+```rust
+pub fn decode_cached(bytes: &[u8], dir: &Path) -> Option<Decoded>
+```
+
+Decode `bytes` through the cache in `dir`: the entry is named by the
+SHA-256 of the stream and holds that hash again and the SHA-256 of its
+contents; it is used only when both match and its contents read whole
+and in bounds. Otherwise the stream is decoded and the entry (re)written.
+The cache is best effort: a folder that cannot be written only means
+decoding every time.
+
+<a id="cc_engine-draco-encoded"></a>
+
+### struct `Encoded`
+
+```rust
+pub struct Encoded
+```
+
+A compressed mesh: the stream and what a container needs to describe it.
+
+**Traits:** `Debug`, `Clone`, `PartialEq`
+
+**Fields**
+
+- `bytes: Vec<u8>`
+- `points: usize`
+
+  Points the decoder gives back (the accessors' count).
+
+- `faces: usize`
+
+  Triangles the decoder gives back.
+
+- `position: u32`
+
+  The stream's unique ids of the position, normal and texture
+  coordinate attributes (those that were given).
+
+- `normal: Option<u32>`
+- `uv: Option<u32>`
+
+<a id="cc_engine-draco-encode"></a>
+
+### fn `encode`
+
+```rust
+pub fn encode(positions: &[[f32; 3]], normals: &[[f32; 3]], uvs: &[[f32; 2]], indices: &[u32]) -> Result<Encoded, String>
+```
+
+Compress a triangle mesh: `positions` (and `normals`, `uvs` when not
+empty, one per position) and `indices`, three per triangle. Positions,
+normals and texture coordinates are quantized (`POSITION_BITS`,
+`NORMAL_BITS`, `UV_BITS`); the same mesh always gives the same bytes.
+
 <a id="mod-cc_engine-error"></a>
 
 ## `cc_engine::error`
@@ -16104,6 +24492,17 @@ What kind of failure a command met.
   A Lua script or plugin failed: a syntax or run-time error, or one of
   its limits (instructions, memory) reached.
 
+- `Pending`
+
+  A plugin command waits for an external program and goes on in the
+  background: the session is not blocking, and
+  [`Session::poll_job`](crate::Session::poll_job) gives its result.
+
+- `Cancelled`
+
+  The command was cancelled while it waited (see
+  [`Session::cancel_job`](crate::Session::cancel_job)).
+
 
 <a id="cc_engine-error-engineerror"></a>
 
@@ -16115,7 +24514,7 @@ pub struct EngineError
 
 A command failure: a code for programs and a message for people.
 
-**Traits:** `Debug`, `Clone`, `PartialEq`, `Eq`, `Serialize`, `fmt::Display`, `std::error::Error`, `From<cc_core::PersistError>`, `From<cc_core::component_file::ComponentFileError>`, `From<cc_ifc::ImportError>`, `From<std::io::Error>`, `From<cc_core::wall_ops::EditError>`
+**Traits:** `Debug`, `Clone`, `PartialEq`, `Eq`, `Serialize`, `fmt::Display`, `std::error::Error`, `From<cc_core::PersistError>`, `From<cc_core::component_file::ComponentFileError>`, `From<cc_ifc::ImportError>`, `From<cc_rvt::RvtError>`, `From<std::io::Error>`, `From<cc_core::wall_ops::EditError>`
 
 **Fields**
 
@@ -16151,8 +24550,37 @@ commands reach the GUI, the command line and the MCP server like the
 built-in ones.
 A command of an extension is one undo step however many commands it
 runs, and a failed one leaves nothing behind.
+An extension also hears `Event`s (`Extension::on_event`), which the
+session fires itself, so every caller (GUI, `ccad`, scripts, MCP) gets
+them:
 
-**Items:** [`SEPARATOR`](#cc_engine-extension-separator) · [`Extension`](#cc_engine-extension-extension) · [`is_extension_name`](#cc_engine-extension-is_extension_name)
+- `Event::ProjectOpened` after `project_new`, `project_open` or any
+  other command that replaces the document (an import), and once when the
+  extension is set (`Session::set_extension`);
+- `Event::ProjectSaving` before `project_save` writes, and
+  `Event::ProjectSaved` after it wrote;
+- `Event::ModelChanged` after each command that changed the document
+  (`undo` and `redo` included), with the elements added, modified and
+  removed, from the document's journal (`cc_core::Document::start_journal`),
+  kept only while the extension listens to it.
+Events fire only for top-level commands: never while an extension's
+command or an event handler runs (what those run is part of them), so a
+handler cannot start a loop. Each step of a script or macro run by
+`ccad script`, `ccad lua` or the macro editor is a top-level command: it
+is its own undo step, and fires its own events. Handlers run in
+`Session::with_event_scope`: queries, plus `plugin_data_set` for their
+own plugin (none after `undo`/`redo`), no files. Their edits after
+`model_changed` join the undo step of the command that fired it (a
+dragged value stays one merged step); after the other events they are one
+undo step of their own. They are never recorded in a macro.
+A command of an extension may also wait for work outside the session (a
+plugin running an external program): `Extension::start` reports
+`Outcome::Pending` and the session keeps the command open (its undo
+step, its journal) until `Extension::resume` reports it done; see
+`Session::poll_job`. Meanwhile the session runs only queries, and no
+event fires.
+
+**Items:** [`SEPARATOR`](#cc_engine-extension-separator) · [`MAX_EVENT_IDS`](#cc_engine-extension-max_event_ids) · [`EventKind`](#cc_engine-extension-eventkind) · [`ModelChange`](#cc_engine-extension-modelchange) · [`Event`](#cc_engine-extension-event) · [`Outcome`](#cc_engine-extension-outcome) · [`JobInfo`](#cc_engine-extension-jobinfo) · [`Extension`](#cc_engine-extension-extension) · [`is_extension_name`](#cc_engine-extension-is_extension_name)
 
 <a id="cc_engine-extension-separator"></a>
 
@@ -16164,6 +24592,192 @@ pub const SEPARATOR: &str
 
 Separates an extension's id from its command's name in the full name
 (`<id>__<name>`). Built-in names never contain it.
+
+<a id="cc_engine-extension-max_event_ids"></a>
+
+### const `MAX_EVENT_IDS`
+
+```rust
+pub const MAX_EVENT_IDS: usize
+```
+
+Most ids in each list of a `ModelChange`; longer lists are cut and
+marked `truncated`.
+
+<a id="cc_engine-extension-eventkind"></a>
+
+### enum `EventKind`
+
+```rust
+pub enum EventKind
+```
+
+The kinds of `Event`, by the names plugins use.
+
+**Traits:** `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Hash`
+
+**Variants**
+
+- `ProjectOpened`
+- `ProjectSaving`
+- `ProjectSaved`
+- `ModelChanged`
+
+**Methods**
+
+- `pub const ALL: [EventKind; 4]`
+- `pub fn name(self) -> &'static str`
+
+  Its name (`model_changed`…).
+
+- `pub fn from_name(name: &str) -> Option<EventKind>`
+
+  The kind named `name`.
+
+
+<a id="cc_engine-extension-modelchange"></a>
+
+### struct `ModelChange`
+
+```rust
+pub struct ModelChange
+```
+
+What changed in the document during one command.
+
+**Traits:** `Debug`, `Clone`, `Default`, `PartialEq`, `Eq`
+
+**Fields**
+
+- `command: String`
+
+  The command's name (`undo`, `redo`, a plugin's `<id>__<name>`…).
+
+- `added: Vec<ElementId>`
+
+  Elements added, modified and removed, each list in ascending order and
+  at most `MAX_EVENT_IDS` long.
+
+- `modified: Vec<ElementId>`
+- `removed: Vec<ElementId>`
+- `truncated: bool`
+
+  A list was cut at `MAX_EVENT_IDS`.
+
+- `other: bool`
+
+  Something other than elements changed (types, views, levels,
+  settings, the project's plugin data).
+
+
+**Methods**
+
+- `pub fn new(command: &str, changes: cc_core::ElementChanges) -> ModelChange`
+
+  The change of `command` from the document's journal, its lists cut at
+  `MAX_EVENT_IDS`.
+
+- `pub fn is_history(&self) -> bool`
+
+  Whether it is an `undo` or a `redo`.
+
+
+<a id="cc_engine-extension-event"></a>
+
+### enum `Event`
+
+```rust
+pub enum Event
+```
+
+Something that happened to the session's project.
+
+**Traits:** `Debug`, `Clone`, `PartialEq`, `Eq`
+
+**Variants**
+
+- `ProjectOpened { path: Option<PathBuf>, new: bool }`
+
+  A project was opened or started (`new`: it has no file yet).
+
+- `ProjectSaving { path: PathBuf }`
+
+  The project is about to be written to `path`.
+
+- `ProjectSaved { path: PathBuf }`
+
+  The project was written to `path`.
+
+- `ModelChanged(ModelChange)`
+
+  A command changed the document.
+
+
+**Methods**
+
+- `pub fn kind(&self) -> EventKind`
+- `pub fn payload(&self) -> Value`
+
+  What a handler gets, as JSON: `{ path?, new }`, `{ path }`, or
+  `{ command, added, modified, removed, truncated?, other? }` (ids as
+  numbers; `path`, `truncated` and `other` only when set).
+
+
+<a id="cc_engine-extension-outcome"></a>
+
+### enum `Outcome`
+
+```rust
+pub enum Outcome
+```
+
+What starting or resuming an extension's command gives.
+
+**Traits:** `Debug`, `Clone`, `PartialEq`
+
+**Variants**
+
+- `Done(Result<Value>)`
+
+  The command ended, with its result.
+
+- `Pending`
+
+  The command waits for work outside the session (an external
+  program); the session goes on with it through `Extension::resume`.
+
+
+<a id="cc_engine-extension-jobinfo"></a>
+
+### struct `JobInfo`
+
+```rust
+pub struct JobInfo
+```
+
+A command left waiting, as its extension describes it (see
+`Session::job`).
+
+**Traits:** `Debug`, `Clone`, `Default`, `PartialEq`, `Eq`
+
+**Fields**
+
+- `plugin: String`
+
+  The plugin's id.
+
+- `plugin_name: String`
+
+  The plugin's name, in the current language.
+
+- `tool: String`
+
+  What it waits for (a program's name), in the current language.
+
+- `last_line: String`
+
+  The last line that work wrote (empty when none yet).
+
 
 <a id="cc_engine-extension-extension"></a>
 
@@ -16190,9 +24804,46 @@ A source of commands beyond the built-in catalog.
   out of the session while it runs, so commands it runs through
   `Session::execute` reach the built-in catalog only.
 
+- `fn start(&mut self, session: &mut Session, name: &str, args: Value) -> Option<Outcome>`
+
+  Start the command `name`, like `Extension::run`, except that it may
+  leave the command waiting for work outside the session
+  (`Outcome::Pending`); the session then calls `Extension::resume`
+  until it is done, or `Extension::cancel`. The default runs it at
+  once.
+
+- `fn resume(&mut self, _session: &mut Session, _wait: Duration) -> Outcome`
+
+  Go on with the command left waiting: wait at most `wait` for what it
+  waits for, and when that is done, run the command on (in its scope
+  again) until it ends or waits again. The extension is taken out of
+  the session meanwhile, as in `Extension::run`.
+
+- `fn cancel(&mut self, _session: &mut Session)`
+
+  Stop the command left waiting and what it waits for; the session
+  fails it as cancelled and undoes what it did.
+
+- `fn job(&self) -> Option<JobInfo>`
+
+  The command left waiting, if any.
+
 - `fn take_messages(&mut self) -> Vec<String>`
 
   Messages for the user since the last call (what plugins printed).
+
+- `fn listens(&self, _kind: EventKind) -> bool`
+
+  Whether it handles events of `kind`: the session fires only those
+  (and keeps the document's journal for `Event::ModelChanged` only
+  then).
+
+- `fn on_event(&mut self, _session: &mut Session, _event: &Event)`
+
+  Handle `event`, after the command that caused it finished (before
+  `project_save` writes, for `Event::ProjectSaving`). The extension is
+  taken out of the session meanwhile, and nothing it does fails that
+  command. Run handlers in `Session::with_event_scope`.
 
 
 <a id="cc_engine-extension-is_extension_name"></a>
@@ -16204,6 +24855,225 @@ pub fn is_extension_name(name: &str) -> bool
 ```
 
 Whether `name` could be the full name of an extension command.
+
+<a id="mod-cc_engine-files"></a>
+
+## `cc_engine::files`
+
+<sub>`crates/cc_engine/src/files.rs`</sub>
+
+What files the commands running may read and write (`FileAccess`), and
+the scope a plugin command or event handler runs in (`PluginScope`).
+A [`Session`](crate::Session) keeps the access of the commands running:
+everything for the user's own commands; nothing inside a graph run
+without `allow_files` (see [`Session::with_files`](crate::Session::with_files));
+and, inside a plugin command whose plugin was not granted the `files`
+permission, only the paths its arguments grant (`Grants`), the ones the
+user named in its `save_path` (write) and `open_path` (read) parameters.
+Every command that reads or writes a path checks it with
+[`Session::require_read`](crate::Session::require_read) or
+[`Session::require_write`](crate::Session::require_write).
+Paths are compared by a key: the canonical path of a file to read (it
+must exist), and the canonical folder plus the file name of a file to
+write (the canonical path when it exists), so `a/../b.idf`, `./b.idf` and
+an absolute spelling are the same file.
+
+**Items:** [`Grants`](#cc_engine-files-grants) · [`FileAccess`](#cc_engine-files-fileaccess) · [`PluginScope`](#cc_engine-files-pluginscope) · [`ScopeEdits`](#cc_engine-files-scopeedits) · [`lexical`](#cc_engine-files-lexical) · [`read_key`](#cc_engine-files-read_key) · [`write_key`](#cc_engine-files-write_key) · [`extension_of`](#cc_engine-files-extension_of)
+
+<a id="cc_engine-files-grants"></a>
+
+### struct `Grants`
+
+```rust
+pub struct Grants
+```
+
+Paths a run may read and paths it may write, by their keys
+(`read_key`, `write_key`).
+
+**Traits:** `Debug`, `Clone`, `Default`, `PartialEq`, `Eq`
+
+*Some fields are private.*
+
+**Methods**
+
+- `pub fn new() -> Grants`
+- `pub fn grant_read(&mut self, path: &Path) -> Result<PathBuf, String>`
+
+  Grant reading `path` (an existing file); returns its key.
+
+- `pub fn grant_read_dir(&mut self, dir: &Path) -> Result<PathBuf, String>`
+
+  Grant reading any existing file inside `dir` (for example, a plugin's
+  own isolated download cache).
+
+- `pub fn grant_write(&mut self, path: &Path) -> Result<PathBuf, String>`
+
+  Grant writing `path` (a file in an existing folder); returns its key.
+
+- `pub fn may_read(&self, path: &Path) -> bool`
+
+  Whether `path` may be read.
+
+- `pub fn may_write(&self, path: &Path) -> bool`
+
+  Whether `path` may be written.
+
+- `pub fn reads(&self) -> impl Iterator<Item = &Path>`
+
+  The keys of the paths that may be read.
+
+- `pub fn writes(&self) -> impl Iterator<Item = &Path>`
+
+  The keys of the paths that may be written.
+
+
+<a id="cc_engine-files-fileaccess"></a>
+
+### enum `FileAccess`
+
+```rust
+pub enum FileAccess
+```
+
+What files the commands running may read and write.
+
+**Traits:** `Debug`, `Clone`, `Default`, `PartialEq`, `Eq`
+
+**Variants**
+
+- `All`
+
+  Any file (the user's own commands, plugins with the `files` permission).
+
+- `None`
+
+  No file (a graph run without `allow_files`).
+
+- `Granted(Grants)`
+
+  Only these paths, each in its direction (a plugin command without the
+  `files` permission: the paths of its `save_path` and `open_path`
+  arguments).
+
+
+**Methods**
+
+- `pub fn is_all(&self) -> bool`
+
+  Whether any file may be read and written.
+
+- `pub fn narrow(&self, other: &FileAccess) -> FileAccess`
+
+  What both allow (access is only ever narrowed).
+
+- `pub fn may_read(&self, path: &Path) -> bool`
+
+  Whether `path` may be read.
+
+- `pub fn may_write(&self, path: &Path) -> bool`
+
+  Whether `path` may be written.
+
+
+<a id="cc_engine-files-pluginscope"></a>
+
+### struct `PluginScope`
+
+```rust
+pub struct PluginScope
+```
+
+What a plugin command (or event handler) may do while it runs: every
+command run during it (also by graphs, scripts or macros it starts) is
+checked against this by [`Session::execute`](crate::Session::execute).
+
+**Traits:** `Debug`, `Clone`, `PartialEq`, `Eq`
+
+**Fields**
+
+- `plugin: String`
+
+  The plugin's id: its `plugin_data_*` calls must name it.
+
+- `edits: ScopeEdits`
+
+  Which commands that change the model may run.
+
+- `files: FileAccess`
+
+  The files it may read and write.
+
+
+<a id="cc_engine-files-scopeedits"></a>
+
+### enum `ScopeEdits`
+
+```rust
+pub enum ScopeEdits
+```
+
+Which commands that change the model a `PluginScope` lets run.
+
+**Traits:** `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`
+
+**Variants**
+
+- `None`
+
+  None (a query command).
+
+- `OwnData`
+
+  Only `plugin_data_set` for the scope's own plugin (an event handler
+  keeping its data up to date).
+
+- `All`
+
+  Any (an edit or file command).
+
+
+<a id="cc_engine-files-lexical"></a>
+
+### fn `lexical`
+
+```rust
+pub fn lexical(path: &Path) -> Result<PathBuf, String>
+```
+
+`path` made absolute (from the current folder) with `.` and `..` resolved
+by name.
+
+<a id="cc_engine-files-read_key"></a>
+
+### fn `read_key`
+
+```rust
+pub fn read_key(path: &Path) -> Result<PathBuf, String>
+```
+
+The key of a file to read: its canonical path (it must be a file).
+
+<a id="cc_engine-files-write_key"></a>
+
+### fn `write_key`
+
+```rust
+pub fn write_key(path: &Path) -> Result<PathBuf, String>
+```
+
+The key of a file to write: its canonical folder plus its name (its
+canonical path when it exists, which must not be a folder).
+
+<a id="cc_engine-files-extension_of"></a>
+
+### fn `extension_of`
+
+```rust
+pub fn extension_of(path: &Path) -> String
+```
+
+The extension of `path`, lowercase (empty when it has none).
 
 <a id="mod-cc_engine-gltf"></a>
 
@@ -16222,7 +25092,9 @@ repeating as the texture coordinates say (see `crate::import_material`),
 and their opacity when blended.
 Files are hostile input: every index, offset and count is checked, the
 node graph is walked with a depth limit and a visited set, and the sizes
-read are bounded. Compressed meshes (Draco, meshopt) are not read.
+read are bounded. Meshes compressed with Draco
+(`KHR_draco_mesh_compression`) are decoded (see `crate::draco`);
+meshopt-compressed ones are refused.
 
 **Items:** [`MAX_BYTES`](#cc_engine-gltf-max_bytes) · [`GltfError`](#cc_engine-gltf-gltferror) · [`convert`](#cc_engine-gltf-convert)
 
@@ -16276,6 +25148,98 @@ pub fn convert(bytes: &[u8], dir: Option<&Path>, name: &str, merge: bool) -> Res
 Convert the glTF file `bytes` (external buffers looked for in `dir`) to
 types and placements; `merge` makes the whole scene one type at the
 file's origin, named `name`.
+
+<a id="mod-cc_engine-gltf_export"></a>
+
+## `cc_engine::gltf_export`
+
+<sub>`crates/cc_engine/src/gltf_export.rs`</sub>
+
+glTF 2.0 export (binary `.glb`) of what a 3D view shows, for
+visualization programs (real-time renderers such as Twinmotion, game
+engines, web viewers).
+The file is laid out so that exporting the same model again gives the
+same names: the scene holds one node per level (named after it), and
+under it one node per element, named `<type> [<id>]`, with the element's
+id, unique id, category, type, mark and level in its `extras`. Each
+element's mesh has one primitive per material, and materials are named
+after the project's (faces of no project material are named by their
+color), so a program that reimports the file can keep the materials it
+replaced. glTF is in meters with Y up: the model's (x, y, z) becomes
+(x, z, -y).
+Materials are metallic-roughness from the material's appearance: its
+color, its finish as roughness (the path tracer's table), metal for
+class `Metal`, blended opacity for transparent ones, and its texture
+(PNG and JPEG as they are, other pictures re-encoded as PNG). Every face
+has texture coordinates: in repeats of the texture where it has one, in
+meters along the face otherwise, so materials applied later are laid at
+their real size.
+On request the meshes are compressed with Draco
+(`KHR_draco_mesh_compression`): files several times smaller, read by web
+viewers and most engines, at the precision `crate::draco` keeps.
+
+**Items:** [`MAX_TRIANGLES`](#cc_engine-gltf_export-max_triangles) · [`MAX_TEXTURES`](#cc_engine-gltf_export-max_textures) · [`Exported`](#cc_engine-gltf_export-exported) · [`export`](#cc_engine-gltf_export-export)
+
+<a id="cc_engine-gltf_export-max_triangles"></a>
+
+### const `MAX_TRIANGLES`
+
+```rust
+pub const MAX_TRIANGLES: usize
+```
+
+The most triangles a file takes; a view showing more is refused.
+
+<a id="cc_engine-gltf_export-max_textures"></a>
+
+### const `MAX_TEXTURES`
+
+```rust
+pub const MAX_TEXTURES: usize
+```
+
+The most textures embedded; materials past them keep their color.
+
+<a id="cc_engine-gltf_export-exported"></a>
+
+### struct `Exported`
+
+```rust
+pub struct Exported
+```
+
+What `export` wrote.
+
+**Traits:** `Debug`, `Clone`, `Default`, `PartialEq`
+
+**Fields**
+
+- `bytes: Vec<u8>`
+
+  The `.glb` file.
+
+- `elements: usize`
+
+  Element nodes written.
+
+- `materials: usize`
+- `textures: usize`
+- `triangles: usize`
+
+<a id="cc_engine-gltf_export-export"></a>
+
+### fn `export`
+
+```rust
+pub fn export(project: &Project, geom: &ModelGeometry, view: &View, draco: bool) -> Result<Exported, String>
+```
+
+The `.glb` of what `view` shows of the model: `geom` is the geometry of
+the view (its phase and design options), and the elements its graphics
+hide are left out, as are conceptual masses and pieces not shown at its
+detail level. `draco` compresses every mesh with Draco
+(`KHR_draco_mesh_compression`, then required to read the file; see
+`crate::draco` for the precision kept). Errors past `MAX_TRIANGLES`.
 
 <a id="mod-cc_engine-graph"></a>
 
@@ -17194,7 +26158,7 @@ Localization: a Fluent-compatible subset (`key = value` messages with
 `{ $var }` placeholders). All languages are embedded at build time and the
 active one can be switched at runtime.
 
-**Items:** [`Language`](#cc_engine-i18n-language) · [`language`](#cc_engine-i18n-language) · [`set_language`](#cc_engine-i18n-set_language) · [`parse_messages`](#cc_engine-i18n-parse_messages) · [`try_tr`](#cc_engine-i18n-try_tr) · [`tr`](#cc_engine-i18n-tr) · [`tr_args`](#cc_engine-i18n-tr_args) · [`format_date`](#cc_engine-i18n-format_date) · [`today`](#cc_engine-i18n-today) · [`civil_from_days`](#cc_engine-i18n-civil_from_days) · [`t`](#cc_engine-i18n-t)
+**Items:** [`Language`](#cc_engine-i18n-language) · [`language`](#cc_engine-i18n-language) · [`set_language`](#cc_engine-i18n-set_language) · [`parse_messages`](#cc_engine-i18n-parse_messages) · [`try_tr`](#cc_engine-i18n-try_tr) · [`tr`](#cc_engine-i18n-tr) · [`tr_args`](#cc_engine-i18n-tr_args) · [`finish_measurement_note`](#cc_engine-i18n-finish_measurement_note) · [`table_note_text`](#cc_engine-i18n-table_note_text) · [`format_date`](#cc_engine-i18n-format_date) · [`today`](#cc_engine-i18n-today) · [`civil_from_days`](#cc_engine-i18n-civil_from_days) · [`t`](#cc_engine-i18n-t)
 
 <a id="cc_engine-i18n-language"></a>
 
@@ -17217,13 +26181,14 @@ pub enum Language
 - `Lo`
 - `Pl`
 - `Uk`
+- `Ru`
 - `ZhTw`
 - `ZhCn`
 - `Ja`
 
 **Methods**
 
-- `pub const ALL: [Language; 12]`
+- `pub const ALL: [Language; 13]`
 - `pub fn code(self) -> &'static str`
 
   BCP 47 code, used for persistence.
@@ -17262,7 +26227,7 @@ pub fn language() -> Language
 pub fn set_language(lang: Language)
 ```
 
-Switch the active language (also sets the number format).
+Switch the active language (also sets decimal and unit symbols).
 
 <a id="cc_engine-i18n-parse_messages"></a>
 
@@ -17303,6 +26268,27 @@ pub fn tr_args(key: &str, args: &[(&str, String)]) -> String
 ```
 
 Translate `key`, substituting `{ $name }` placeholders.
+
+<a id="cc_engine-i18n-finish_measurement_note"></a>
+
+### fn `finish_measurement_note`
+
+```rust
+pub fn finish_measurement_note(m: &cc_core::finish::FinishMeasurement, units: &cc_core::Units, comma: bool) -> String
+```
+
+The room-finish measurement convention as a schedule note in the active
+language, with its opening threshold in `units` and their decimals.
+
+<a id="cc_engine-i18n-table_note_text"></a>
+
+### fn `table_note_text`
+
+```rust
+pub fn table_note_text(note: &cc_views::TableNote, units: &cc_core::Units, comma: bool) -> String
+```
+
+Render a structured schedule note in the active language and project units.
 
 <a id="cc_engine-i18n-format_date"></a>
 
@@ -17475,6 +26461,191 @@ v, averaged over triangles by their area.
 - `pub fn repeat(&self) -> Option<(f64, f64)>`
 
   The repeat (width, height) in meters, when any triangle had coordinates.
+
+
+<a id="mod-cc_engine-live"></a>
+
+## `cc_engine::live`
+
+<sub>`crates/cc_engine/src/live.rs`</sub>
+
+The live link between the running app and `ccad mcp`: the app listens on
+a local TCP port and writes the port and a random token to a discovery
+file in its data folder (`default_dir`); a client that can read the file
+(the same user) connects and asks the app to run commands in its open
+session, so the user sees the changes as they are made.
+The protocol is JSON, one message per line. A request is
+`{"id": n, "token": "…", "method": "…", "params": {…}}`; the reply is
+`{"id": n, "result": …}` or `{"id": n, "error": {"code": "…", "message": "…"}}`.
+What the methods are is up to the server's owner: the server only checks
+the token and hands each request over as a `Request`.
+
+**Items:** [`FILE_NAME`](#cc_engine-live-file_name) · [`MAX_LINE`](#cc_engine-live-max_line) · [`default_dir`](#cc_engine-live-default_dir) · [`Discovery`](#cc_engine-live-discovery) · [`Request`](#cc_engine-live-request) · [`Waker`](#cc_engine-live-waker) · [`Server`](#cc_engine-live-server) · [`Client`](#cc_engine-live-client)
+
+<a id="cc_engine-live-file_name"></a>
+
+### const `FILE_NAME`
+
+```rust
+pub const FILE_NAME: &str
+```
+
+Name of the discovery file in the data folder.
+
+<a id="cc_engine-live-max_line"></a>
+
+### const `MAX_LINE`
+
+```rust
+pub const MAX_LINE: usize
+```
+
+Longest message line read, in bytes.
+
+<a id="cc_engine-live-default_dir"></a>
+
+### fn `default_dir`
+
+```rust
+pub fn default_dir() -> Option<PathBuf>
+```
+
+The app's data folder, where the discovery file lives: the folder the app
+keeps its preferences in (`%APPDATA%\ConstructCAD\data` on Windows,
+`~/Library/Application Support/ConstructCAD` on macOS,
+`$XDG_DATA_HOME/constructcad` or `~/.local/share/constructcad` elsewhere).
+
+<a id="cc_engine-live-discovery"></a>
+
+### struct `Discovery`
+
+```rust
+pub struct Discovery
+```
+
+What the discovery file holds.
+
+**Traits:** `Debug`, `Clone`, `PartialEq`, `Eq`, `Serialize`, `Deserialize`
+
+**Fields**
+
+- `port: u16`
+- `token: String`
+- `pid: u32`
+
+  The app's process id.
+
+- `version: String`
+
+**Methods**
+
+- `pub fn read(dir: &Path) -> Option<Discovery>`
+
+  The discovery file in `dir`, when there is a readable one.
+
+
+<a id="cc_engine-live-request"></a>
+
+### struct `Request`
+
+```rust
+pub struct Request
+```
+
+One request a client sent, to be answered with `Request::answer` (a
+request dropped unanswered gets an error).
+
+**Traits:** `Debug`
+
+**Fields**
+
+- `method: String`
+- `params: Value`
+
+*Some fields are private.*
+
+**Methods**
+
+- `pub fn is_abandoned(&self) -> bool`
+
+  Whether the client closed the connection while it waited: nobody
+  reads the answer, so a request not started yet should not run.
+
+- `pub fn answer(self, result: Result<Value, EngineError>)`
+
+<a id="cc_engine-live-waker"></a>
+
+### type alias `Waker`
+
+```rust
+pub type Waker = Arc<dyn Fn() + Send + Sync>
+```
+
+Called when a request arrives (the app asks for a frame).
+
+<a id="cc_engine-live-server"></a>
+
+### struct `Server`
+
+```rust
+pub struct Server
+```
+
+The listening side, in the app: requests arrive on `Server::try_recv`.
+Dropping it stops listening and removes the discovery file.
+
+**Traits:** `Drop`
+
+*Some fields are private.*
+
+**Methods**
+
+- `pub fn start(dir: &Path, waker: Waker) -> std::io::Result<Server>`
+
+  Listen on a free local port and write the discovery file in `dir`
+  (made if missing); `waker` is called for each request.
+
+- `pub fn try_recv(&self) -> Option<Request>`
+
+  The next request waiting, if any.
+
+- `pub fn clients(&self) -> usize`
+
+  How many clients are connected (those that sent a valid message).
+
+- `pub fn port(&self) -> u16`
+
+<a id="cc_engine-live-client"></a>
+
+### struct `Client`
+
+```rust
+pub struct Client
+```
+
+The connecting side, in `ccad mcp`.
+
+**Fields**
+
+- `discovery: Discovery`
+
+  The app's process id and version, from the discovery file.
+
+
+*Some fields are private.*
+
+**Methods**
+
+- `pub fn connect(dir: &Path) -> Option<Client>`
+
+  Connect to the app whose discovery file is in `dir`; `None` when no
+  app is listening (no file, or a stale one) or it refuses the token.
+
+- `pub fn call(&mut self, method: &str, params: Value) -> std::io::Result<Result<Value, Value>>`
+
+  Send one request and wait for its reply: `Err` when the connection
+  failed, otherwise the result or the error (`{"code", "message"}`) the
+  app answered.
 
 
 <a id="mod-cc_engine-obj"></a>
@@ -17863,7 +27034,7 @@ The Markdown reference of every command.
 Naming model objects in commands: levels, types, views, materials and
 systems by numeric id or by name; elements by id.
 
-**Items:** [`Ref`](#cc_engine-refs-ref) · [`ScaleArg`](#cc_engine-refs-scalearg) · [`Point`](#cc_engine-refs-point) · [`point`](#cc_engine-refs-point) · [`points`](#cc_engine-refs-points) · [`finite`](#cc_engine-refs-finite) · [`positive`](#cc_engine-refs-positive) · [`level`](#cc_engine-refs-level) · [`browser_scheme`](#cc_engine-refs-browser_scheme) · [`level_or_first`](#cc_engine-refs-level_or_first) · [`element_type`](#cc_engine-refs-element_type) · [`type_of`](#cc_engine-refs-type_of) · [`view`](#cc_engine-refs-view) · [`material`](#cc_engine-refs-material) · [`system`](#cc_engine-refs-system) · [`element`](#cc_engine-refs-element) · [`elements`](#cc_engine-refs-elements) · [`category`](#cc_engine-refs-category) · [`view_category`](#cc_engine-refs-view_category) · [`category_name`](#cc_engine-refs-category_name) · [`filter`](#cc_engine-refs-filter) · [`template`](#cc_engine-refs-template) · [`phase`](#cc_engine-refs-phase) · [`option_set`](#cc_engine-refs-option_set) · [`design_option`](#cc_engine-refs-design_option) · [`line_style`](#cc_engine-refs-line_style) · [`fill_pattern`](#cc_engine-refs-fill_pattern) · [`profile`](#cc_engine-refs-profile) · [`phase_filter`](#cc_engine-refs-phase_filter) · [`nullable`](#cc_engine-refs-nullable) · [`detail_level`](#cc_engine-refs-detail_level) · [`visual_style`](#cc_engine-refs-visual_style)
+**Items:** [`Ref`](#cc_engine-refs-ref) · [`ScaleArg`](#cc_engine-refs-scalearg) · [`Point`](#cc_engine-refs-point) · [`point`](#cc_engine-refs-point) · [`points`](#cc_engine-refs-points) · [`finite`](#cc_engine-refs-finite) · [`positive`](#cc_engine-refs-positive) · [`level`](#cc_engine-refs-level) · [`browser_scheme`](#cc_engine-refs-browser_scheme) · [`level_or_first`](#cc_engine-refs-level_or_first) · [`element_type`](#cc_engine-refs-element_type) · [`type_of`](#cc_engine-refs-type_of) · [`view`](#cc_engine-refs-view) · [`material`](#cc_engine-refs-material) · [`system`](#cc_engine-refs-system) · [`element`](#cc_engine-refs-element) · [`elements`](#cc_engine-refs-elements) · [`category`](#cc_engine-refs-category) · [`view_category`](#cc_engine-refs-view_category) · [`category_name`](#cc_engine-refs-category_name) · [`filter`](#cc_engine-refs-filter) · [`template`](#cc_engine-refs-template) · [`phase`](#cc_engine-refs-phase) · [`option_set`](#cc_engine-refs-option_set) · [`design_option`](#cc_engine-refs-design_option) · [`line_style`](#cc_engine-refs-line_style) · [`fill_pattern`](#cc_engine-refs-fill_pattern) · [`pipe_series`](#cc_engine-refs-pipe_series) · [`profile`](#cc_engine-refs-profile) · [`phase_filter`](#cc_engine-refs-phase_filter) · [`nullable`](#cc_engine-refs-nullable) · [`detail_level`](#cc_engine-refs-detail_level) · [`visual_style`](#cc_engine-refs-visual_style)
 
 <a id="cc_engine-refs-ref"></a>
 
@@ -18143,6 +27314,16 @@ pub fn fill_pattern(p: &Project, r: &Ref) -> Result<cc_core::FillPatternId>
 
 A custom fill pattern by id or name.
 
+<a id="cc_engine-refs-pipe_series"></a>
+
+### fn `pipe_series`
+
+```rust
+pub fn pipe_series(p: &Project, r: &Ref) -> Result<cc_core::PipeSeriesId>
+```
+
+A pipe series of the project by id, code or name.
+
 <a id="cc_engine-refs-profile"></a>
 
 ### fn `profile`
@@ -18243,7 +27424,7 @@ A command: typed parameters and what running it does. The type's doc
 comment is its description; its fields' doc comments describe the
 parameters in the generated schema.
 
-**Implemented by (344):** [`cc_engine::commands::analytical::AnalyticalExport`](cc_engine.md#cc_engine-commands-analytical-analyticalexport), [`cc_engine::commands::analytical::AnalyticalModelGet`](cc_engine.md#cc_engine-commands-analytical-analyticalmodelget), [`cc_engine::commands::annotate::DimensionChainCreate`](cc_engine.md#cc_engine-commands-annotate-dimensionchaincreate), [`cc_engine::commands::annotate::DimensionCreate`](cc_engine.md#cc_engine-commands-annotate-dimensioncreate), [`cc_engine::commands::annotate::DimensionOrdinateCreate`](cc_engine.md#cc_engine-commands-annotate-dimensionordinatecreate), [`cc_engine::commands::annotate::DimensionSetValue`](cc_engine.md#cc_engine-commands-annotate-dimensionsetvalue), [`cc_engine::commands::annotate::TagMove`](cc_engine.md#cc_engine-commands-annotate-tagmove), [`cc_engine::commands::annotate::TextAddLeader`](cc_engine.md#cc_engine-commands-annotate-textaddleader), [`cc_engine::commands::annotate::TextCreate`](cc_engine.md#cc_engine-commands-annotate-textcreate), [`cc_engine::commands::annotate::TextRemoveLeader`](cc_engine.md#cc_engine-commands-annotate-textremoveleader), [`cc_engine::commands::bar_marks::BarLengthCheck`](cc_engine.md#cc_engine-commands-bar_marks-barlengthcheck), [`cc_engine::commands::bar_marks::BarMarkingSet`](cc_engine.md#cc_engine-commands-bar_marks-barmarkingset), [`cc_engine::commands::bar_marks::BarMarksList`](cc_engine.md#cc_engine-commands-bar_marks-barmarkslist), [`cc_engine::commands::bar_marks::BarMarksRenumber`](cc_engine.md#cc_engine-commands-bar_marks-barmarksrenumber), [`cc_engine::commands::bar_marks::BarMarksUpdate`](cc_engine.md#cc_engine-commands-bar_marks-barmarksupdate), [`cc_engine::commands::bar_marks::BarTagCreate`](cc_engine.md#cc_engine-commands-bar_marks-bartagcreate), [`cc_engine::commands::bar_marks::BendingScheduleCreate`](cc_engine.md#cc_engine-commands-bar_marks-bendingschedulecreate), [`cc_engine::commands::bracing::BracingCreate`](cc_engine.md#cc_engine-commands-bracing-bracingcreate), [`cc_engine::commands::browser::BrowserSchemeCreate`](cc_engine.md#cc_engine-commands-browser-browserschemecreate), [`cc_engine::commands::browser::BrowserSchemeDelete`](cc_engine.md#cc_engine-commands-browser-browserschemedelete), [`cc_engine::commands::browser::BrowserSchemeSet`](cc_engine.md#cc_engine-commands-browser-browserschemeset), [`cc_engine::commands::browser::BrowserSchemeUse`](cc_engine.md#cc_engine-commands-browser-browserschemeuse), [`cc_engine::commands::browser::BrowserSchemesList`](cc_engine.md#cc_engine-commands-browser-browserschemeslist), [`cc_engine::commands::browser::BrowserTree`](cc_engine.md#cc_engine-commands-browser-browsertree), [`cc_engine::commands::cable_tray::CableTrayCreate`](cc_engine.md#cc_engine-commands-cable_tray-cabletraycreate), [`cc_engine::commands::cable_tray::CableTrayTypeCreate`](cc_engine.md#cc_engine-commands-cable_tray-cabletraytypecreate), [`cc_engine::commands::cabling::CablingList`](cc_engine.md#cc_engine-commands-cabling-cablinglist), [`cc_engine::commands::cabling::DataOutletPlace`](cc_engine.md#cc_engine-commands-cabling-dataoutletplace), [`cc_engine::commands::cabling::RackPlace`](cc_engine.md#cc_engine-commands-cabling-rackplace), [`cc_engine::commands::cad::CadImportFile`](cc_engine.md#cc_engine-commands-cad-cadimportfile), [`cc_engine::commands::cad::CadLayersSet`](cc_engine.md#cc_engine-commands-cad-cadlayersset), [`cc_engine::commands::cad::CadLayers`](cc_engine.md#cc_engine-commands-cad-cadlayers), [`cc_engine::commands::cad::ImageImport`](cc_engine.md#cc_engine-commands-cad-imageimport), [`cc_engine::commands::cad_explode::CadExplode`](cc_engine.md#cc_engine-commands-cad_explode-cadexplode), [`cc_engine::commands::callout::CalloutCreate`](cc_engine.md#cc_engine-commands-callout-calloutcreate), [`cc_engine::commands::callout::CalloutRemove`](cc_engine.md#cc_engine-commands-callout-calloutremove), [`cc_engine::commands::callout::CalloutsList`](cc_engine.md#cc_engine-commands-callout-calloutslist), [`cc_engine::commands::component::ComponentDimensionAdd`](cc_engine.md#cc_engine-commands-component-componentdimensionadd), [`cc_engine::commands::component::ComponentDimensionDelete`](cc_engine.md#cc_engine-commands-component-componentdimensiondelete), [`cc_engine::commands::component::ComponentDimensionSet`](cc_engine.md#cc_engine-commands-component-componentdimensionset), [`cc_engine::commands::component::ComponentEqualAdd`](cc_engine.md#cc_engine-commands-component-componentequaladd), [`cc_engine::commands::component::ComponentEqualDelete`](cc_engine.md#cc_engine-commands-component-componentequaldelete), [`cc_engine::commands::component::ComponentGet`](cc_engine.md#cc_engine-commands-component-componentget), [`cc_engine::commands::component::ComponentParamAdd`](cc_engine.md#cc_engine-commands-component-componentparamadd), [`cc_engine::commands::component::ComponentParamDelete`](cc_engine.md#cc_engine-commands-component-componentparamdelete), [`cc_engine::commands::component::ComponentParamSet`](cc_engine.md#cc_engine-commands-component-componentparamset), [`cc_engine::commands::component::ComponentRefLineAdd`](cc_engine.md#cc_engine-commands-component-componentreflineadd), [`cc_engine::commands::component::ComponentRefLineDelete`](cc_engine.md#cc_engine-commands-component-componentreflinedelete), [`cc_engine::commands::component::ComponentRefPlaneAdd`](cc_engine.md#cc_engine-commands-component-componentrefplaneadd), [`cc_engine::commands::component::ComponentRefPlaneDelete`](cc_engine.md#cc_engine-commands-component-componentrefplanedelete), [`cc_engine::commands::component::ComponentRefPlaneSet`](cc_engine.md#cc_engine-commands-component-componentrefplaneset), [`cc_engine::commands::component_connector::ComponentConnectorAdd`](cc_engine.md#cc_engine-commands-component_connector-componentconnectoradd), [`cc_engine::commands::component_connector::ComponentConnectorDelete`](cc_engine.md#cc_engine-commands-component_connector-componentconnectordelete), [`cc_engine::commands::component_connector::ComponentConnectorSet`](cc_engine.md#cc_engine-commands-component_connector-componentconnectorset), [`cc_engine::commands::component_piece::ComponentPieceAdd`](cc_engine.md#cc_engine-commands-component_piece-componentpieceadd), [`cc_engine::commands::component_piece::ComponentPieceDelete`](cc_engine.md#cc_engine-commands-component_piece-componentpiecedelete), [`cc_engine::commands::component_piece::ComponentPieceSet`](cc_engine.md#cc_engine-commands-component_piece-componentpieceset), [`cc_engine::commands::component_script::ComponentHotspotMove`](cc_engine.md#cc_engine-commands-component_script-componenthotspotmove), [`cc_engine::commands::component_script::ComponentParamsGet`](cc_engine.md#cc_engine-commands-component_script-componentparamsget), [`cc_engine::commands::component_script::ComponentParamsSet`](cc_engine.md#cc_engine-commands-component_script-componentparamsset), [`cc_engine::commands::component_script::ComponentScriptSet`](cc_engine.md#cc_engine-commands-component_script-componentscriptset), [`cc_engine::commands::connection::ConnectionsCreate`](cc_engine.md#cc_engine-commands-connection-connectionscreate), [`cc_engine::commands::create::BeamCreate`](cc_engine.md#cc_engine-commands-create-beamcreate), [`cc_engine::commands::create::CeilingCreate`](cc_engine.md#cc_engine-commands-create-ceilingcreate), [`cc_engine::commands::create::ColumnCreate`](cc_engine.md#cc_engine-commands-create-columncreate), [`cc_engine::commands::create::ComponentPlace`](cc_engine.md#cc_engine-commands-create-componentplace), [`cc_engine::commands::create::DoorCreate`](cc_engine.md#cc_engine-commands-create-doorcreate), [`cc_engine::commands::create::FloorCreate`](cc_engine.md#cc_engine-commands-create-floorcreate), [`cc_engine::commands::create::FloorOpeningAdd`](cc_engine.md#cc_engine-commands-create-flooropeningadd), [`cc_engine::commands::create::FloorOpeningRemove`](cc_engine.md#cc_engine-commands-create-flooropeningremove), [`cc_engine::commands::create::GridCreate`](cc_engine.md#cc_engine-commands-create-gridcreate), [`cc_engine::commands::create::RailingCreate`](cc_engine.md#cc_engine-commands-create-railingcreate), [`cc_engine::commands::create::RoofCreate`](cc_engine.md#cc_engine-commands-create-roofcreate), [`cc_engine::commands::create::RoofEdgeSet`](cc_engine.md#cc_engine-commands-create-roofedgeset), [`cc_engine::commands::create::RoofOpeningRemove`](cc_engine.md#cc_engine-commands-create-roofopeningremove), [`cc_engine::commands::create::RoomCreate`](cc_engine.md#cc_engine-commands-create-roomcreate), [`cc_engine::commands::create::WallCreate`](cc_engine.md#cc_engine-commands-create-wallcreate), [`cc_engine::commands::create::WindowCreate`](cc_engine.md#cc_engine-commands-create-windowcreate), [`cc_engine::commands::curtain::CurtainGet`](cc_engine.md#cc_engine-commands-curtain-curtainget), [`cc_engine::commands::curtain::CurtainGridSet`](cc_engine.md#cc_engine-commands-curtain-curtaingridset), [`cc_engine::commands::curtain::CurtainPanelSet`](cc_engine.md#cc_engine-commands-curtain-curtainpanelset), [`cc_engine::commands::curtain::CurtainTypeCreate`](cc_engine.md#cc_engine-commands-curtain-curtaintypecreate), [`cc_engine::commands::design_options::ElementsOptionSet`](cc_engine.md#cc_engine-commands-design_options-elementsoptionset), [`cc_engine::commands::design_options::OptionAcceptPrimary`](cc_engine.md#cc_engine-commands-design_options-optionacceptprimary), [`cc_engine::commands::design_options::OptionActiveSet`](cc_engine.md#cc_engine-commands-design_options-optionactiveset), [`cc_engine::commands::design_options::OptionCreate`](cc_engine.md#cc_engine-commands-design_options-optioncreate), [`cc_engine::commands::design_options::OptionDelete`](cc_engine.md#cc_engine-commands-design_options-optiondelete), [`cc_engine::commands::design_options::OptionSetCreate`](cc_engine.md#cc_engine-commands-design_options-optionsetcreate), [`cc_engine::commands::design_options::OptionSetDelete`](cc_engine.md#cc_engine-commands-design_options-optionsetdelete), [`cc_engine::commands::design_options::OptionSetProps`](cc_engine.md#cc_engine-commands-design_options-optionsetprops), [`cc_engine::commands::design_options::OptionSetRename`](cc_engine.md#cc_engine-commands-design_options-optionsetrename), [`cc_engine::commands::design_options::OptionsList`](cc_engine.md#cc_engine-commands-design_options-optionslist), [`cc_engine::commands::design_options::ViewOptionsSet`](cc_engine.md#cc_engine-commands-design_options-viewoptionsset), [`cc_engine::commands::detail::DetailLineCreate`](cc_engine.md#cc_engine-commands-detail-detaillinecreate), [`cc_engine::commands::detail_component::DetailComponentCreate`](cc_engine.md#cc_engine-commands-detail_component-detailcomponentcreate), [`cc_engine::commands::detail_component::DetailComponentPlace`](cc_engine.md#cc_engine-commands-detail_component-detailcomponentplace), [`cc_engine::commands::devices::DeviceTypeCreate`](cc_engine.md#cc_engine-commands-devices-devicetypecreate), [`cc_engine::commands::doors::DoorTypeCreate`](cc_engine.md#cc_engine-commands-doors-doortypecreate), [`cc_engine::commands::edit::ElementSet`](cc_engine.md#cc_engine-commands-edit-elementset), [`cc_engine::commands::edit::ElementsSetType`](cc_engine.md#cc_engine-commands-edit-elementssettype), [`cc_engine::commands::edit::ElementsSet`](cc_engine.md#cc_engine-commands-edit-elementsset), [`cc_engine::commands::fill_patterns::FillPatternCreate`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatterncreate), [`cc_engine::commands::fill_patterns::FillPatternDelete`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatterndelete), [`cc_engine::commands::fill_patterns::FillPatternDuplicate`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternduplicate), [`cc_engine::commands::fill_patterns::FillPatternExport`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternexport), [`cc_engine::commands::fill_patterns::FillPatternGet`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternget), [`cc_engine::commands::fill_patterns::FillPatternImport`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternimport), [`cc_engine::commands::fill_patterns::FillPatternSet`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternset), [`cc_engine::commands::fill_patterns::FillPatternsList`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternslist), [`cc_engine::commands::foundation::FootingCreate`](cc_engine.md#cc_engine-commands-foundation-footingcreate), [`cc_engine::commands::foundation::FootingsUnderColumns`](cc_engine.md#cc_engine-commands-foundation-footingsundercolumns), [`cc_engine::commands::foundation::FoundationSlabCreate`](cc_engine.md#cc_engine-commands-foundation-foundationslabcreate), [`cc_engine::commands::foundation::StripFootingCreate`](cc_engine.md#cc_engine-commands-foundation-stripfootingcreate), [`cc_engine::commands::foundation::StripFootingsUnderWalls`](cc_engine.md#cc_engine-commands-foundation-stripfootingsunderwalls), [`cc_engine::commands::framing::BraceCreate`](cc_engine.md#cc_engine-commands-framing-bracecreate), [`cc_engine::commands::framing::BracesBetweenColumns`](cc_engine.md#cc_engine-commands-framing-bracesbetweencolumns), [`cc_engine::commands::framing::TrussCreate`](cc_engine.md#cc_engine-commands-framing-trusscreate), [`cc_engine::commands::graph::GraphCheck`](cc_engine.md#cc_engine-commands-graph-graphcheck), [`cc_engine::commands::graph::GraphElements`](cc_engine.md#cc_engine-commands-graph-graphelements), [`cc_engine::commands::graph::GraphNodes`](cc_engine.md#cc_engine-commands-graph-graphnodes), [`cc_engine::commands::graph::GraphRelease`](cc_engine.md#cc_engine-commands-graph-graphrelease), [`cc_engine::commands::graph::GraphRun`](cc_engine.md#cc_engine-commands-graph-graphrun), [`cc_engine::commands::graphics::ElementHideInView`](cc_engine.md#cc_engine-commands-graphics-elementhideinview), [`cc_engine::commands::graphics::ElementOverrideSet`](cc_engine.md#cc_engine-commands-graphics-elementoverrideset), [`cc_engine::commands::graphics::FilterCreate`](cc_engine.md#cc_engine-commands-graphics-filtercreate), [`cc_engine::commands::graphics::FilterDelete`](cc_engine.md#cc_engine-commands-graphics-filterdelete), [`cc_engine::commands::graphics::FilterElements`](cc_engine.md#cc_engine-commands-graphics-filterelements), [`cc_engine::commands::graphics::FilterSet`](cc_engine.md#cc_engine-commands-graphics-filterset), [`cc_engine::commands::graphics::FiltersList`](cc_engine.md#cc_engine-commands-graphics-filterslist), [`cc_engine::commands::graphics::TemplateCreate`](cc_engine.md#cc_engine-commands-graphics-templatecreate), [`cc_engine::commands::graphics::TemplateDelete`](cc_engine.md#cc_engine-commands-graphics-templatedelete), [`cc_engine::commands::graphics::TemplateSet`](cc_engine.md#cc_engine-commands-graphics-templateset), [`cc_engine::commands::graphics::TemplatesList`](cc_engine.md#cc_engine-commands-graphics-templateslist), [`cc_engine::commands::graphics::ViewFilterAdd`](cc_engine.md#cc_engine-commands-graphics-viewfilteradd), [`cc_engine::commands::graphics::ViewFilterMove`](cc_engine.md#cc_engine-commands-graphics-viewfiltermove), [`cc_engine::commands::graphics::ViewFilterRemove`](cc_engine.md#cc_engine-commands-graphics-viewfilterremove), [`cc_engine::commands::graphics::ViewFilterSet`](cc_engine.md#cc_engine-commands-graphics-viewfilterset), [`cc_engine::commands::graphics::ViewGraphicsGet`](cc_engine.md#cc_engine-commands-graphics-viewgraphicsget), [`cc_engine::commands::graphics::ViewGraphicsSet`](cc_engine.md#cc_engine-commands-graphics-viewgraphicsset), [`cc_engine::commands::graphics::ViewTemplateApply`](cc_engine.md#cc_engine-commands-graphics-viewtemplateapply), [`cc_engine::commands::graphics::ViewTemplateAssign`](cc_engine.md#cc_engine-commands-graphics-viewtemplateassign), [`cc_engine::commands::graphics::ViewTemporaryApply`](cc_engine.md#cc_engine-commands-graphics-viewtemporaryapply), [`cc_engine::commands::graphics::ViewTemporary`](cc_engine.md#cc_engine-commands-graphics-viewtemporary), [`cc_engine::commands::grid_frame::GridFrameCreate`](cc_engine.md#cc_engine-commands-grid_frame-gridframecreate), [`cc_engine::commands::io::ComponentLibraryList`](cc_engine.md#cc_engine-commands-io-componentlibrarylist), [`cc_engine::commands::io::ComponentLoad`](cc_engine.md#cc_engine-commands-io-componentload), [`cc_engine::commands::io::ComponentSave`](cc_engine.md#cc_engine-commands-io-componentsave), [`cc_engine::commands::io::GltfImport`](cc_engine.md#cc_engine-commands-io-gltfimport), [`cc_engine::commands::io::IfcExport`](cc_engine.md#cc_engine-commands-io-ifcexport), [`cc_engine::commands::io::IfcImport`](cc_engine.md#cc_engine-commands-io-ifcimport), [`cc_engine::commands::io::ObjImport`](cc_engine.md#cc_engine-commands-io-objimport), [`cc_engine::commands::io::ScheduleExportCsv`](cc_engine.md#cc_engine-commands-io-scheduleexportcsv), [`cc_engine::commands::io::SheetExport`](cc_engine.md#cc_engine-commands-io-sheetexport), [`cc_engine::commands::io::SkpComponentLoad`](cc_engine.md#cc_engine-commands-io-skpcomponentload), [`cc_engine::commands::io::SkpImport`](cc_engine.md#cc_engine-commands-io-skpimport), [`cc_engine::commands::io::ViewExport`](cc_engine.md#cc_engine-commands-io-viewexport), [`cc_engine::commands::level_mark::LevelMarkCreate`](cc_engine.md#cc_engine-commands-level_mark-levelmarkcreate), [`cc_engine::commands::level_mark::LevelMarkTypeCreate`](cc_engine.md#cc_engine-commands-level_mark-levelmarktypecreate), [`cc_engine::commands::levels::LevelCreate`](cc_engine.md#cc_engine-commands-levels-levelcreate), [`cc_engine::commands::levels::LevelDelete`](cc_engine.md#cc_engine-commands-levels-leveldelete), [`cc_engine::commands::levels::LevelSet`](cc_engine.md#cc_engine-commands-levels-levelset), [`cc_engine::commands::lightning::AirTerminalPlace`](cc_engine.md#cc_engine-commands-lightning-airterminalplace), [`cc_engine::commands::lightning::EarthElectrodePlace`](cc_engine.md#cc_engine-commands-lightning-earthelectrodeplace), [`cc_engine::commands::lightning::EarthRingCreate`](cc_engine.md#cc_engine-commands-lightning-earthringcreate), [`cc_engine::commands::lightning::LpsCheck`](cc_engine.md#cc_engine-commands-lightning-lpscheck), [`cc_engine::commands::lightning::LpsConductorCreate`](cc_engine.md#cc_engine-commands-lightning-lpsconductorcreate), [`cc_engine::commands::lightning::LpsConductorTypeCreate`](cc_engine.md#cc_engine-commands-lightning-lpsconductortypecreate), [`cc_engine::commands::line_style::LineStyleCreate`](cc_engine.md#cc_engine-commands-line_style-linestylecreate), [`cc_engine::commands::line_style::LineStyleDelete`](cc_engine.md#cc_engine-commands-line_style-linestyledelete), [`cc_engine::commands::line_style::LineStyleSet`](cc_engine.md#cc_engine-commands-line_style-linestyleset), [`cc_engine::commands::line_style::LineStylesList`](cc_engine.md#cc_engine-commands-line_style-linestyleslist), [`cc_engine::commands::mass::MassCreate`](cc_engine.md#cc_engine-commands-mass-masscreate), [`cc_engine::commands::mass::MassFaceMove`](cc_engine.md#cc_engine-commands-mass-massfacemove), [`cc_engine::commands::mass::MassFloorsSet`](cc_engine.md#cc_engine-commands-mass-massfloorsset), [`cc_engine::commands::mass::MassFloors`](cc_engine.md#cc_engine-commands-mass-massfloors), [`cc_engine::commands::mass::MassRoofCreate`](cc_engine.md#cc_engine-commands-mass-massroofcreate), [`cc_engine::commands::mass::MassSlabsCreate`](cc_engine.md#cc_engine-commands-mass-massslabscreate), [`cc_engine::commands::mass::MassTypeCreate`](cc_engine.md#cc_engine-commands-mass-masstypecreate), [`cc_engine::commands::mass::MassWallsCreate`](cc_engine.md#cc_engine-commands-mass-masswallscreate), [`cc_engine::commands::materials::MaterialCreate`](cc_engine.md#cc_engine-commands-materials-materialcreate), [`cc_engine::commands::materials::MaterialDelete`](cc_engine.md#cc_engine-commands-materials-materialdelete), [`cc_engine::commands::materials::MaterialDuplicate`](cc_engine.md#cc_engine-commands-materials-materialduplicate), [`cc_engine::commands::materials::MaterialRename`](cc_engine.md#cc_engine-commands-materials-materialrename), [`cc_engine::commands::materials::MaterialSet`](cc_engine.md#cc_engine-commands-materials-materialset), [`cc_engine::commands::materials::MaterialTextureClear`](cc_engine.md#cc_engine-commands-materials-materialtextureclear), [`cc_engine::commands::materials::MaterialTextureSet`](cc_engine.md#cc_engine-commands-materials-materialtextureset), [`cc_engine::commands::mep::CircuitLoads`](cc_engine.md#cc_engine-commands-mep-circuitloads), [`cc_engine::commands::mep::ConduitCreate`](cc_engine.md#cc_engine-commands-mep-conduitcreate), [`cc_engine::commands::mep::MepConnect`](cc_engine.md#cc_engine-commands-mep-mepconnect), [`cc_engine::commands::mep::MepFittings`](cc_engine.md#cc_engine-commands-mep-mepfittings), [`cc_engine::commands::mep::MepSizeApply`](cc_engine.md#cc_engine-commands-mep-mepsizeapply), [`cc_engine::commands::mep::MepSizing`](cc_engine.md#cc_engine-commands-mep-mepsizing), [`cc_engine::commands::mep::PipeCreate`](cc_engine.md#cc_engine-commands-mep-pipecreate), [`cc_engine::commands::mep::SystemAssign`](cc_engine.md#cc_engine-commands-mep-systemassign), [`cc_engine::commands::mep::SystemCreate`](cc_engine.md#cc_engine-commands-mep-systemcreate), [`cc_engine::commands::mep::SystemDelete`](cc_engine.md#cc_engine-commands-mep-systemdelete), [`cc_engine::commands::mep::SystemSet`](cc_engine.md#cc_engine-commands-mep-systemset), [`cc_engine::commands::mep::SystemsList`](cc_engine.md#cc_engine-commands-mep-systemslist), [`cc_engine::commands::modify::ElementAlign`](cc_engine.md#cc_engine-commands-modify-elementalign), [`cc_engine::commands::modify::ElementFlip`](cc_engine.md#cc_engine-commands-modify-elementflip), [`cc_engine::commands::modify::ElementMoveEnd`](cc_engine.md#cc_engine-commands-modify-elementmoveend), [`cc_engine::commands::modify::ElementOffset`](cc_engine.md#cc_engine-commands-modify-elementoffset), [`cc_engine::commands::modify::ElementSplit`](cc_engine.md#cc_engine-commands-modify-elementsplit), [`cc_engine::commands::modify::ElementsCopy`](cc_engine.md#cc_engine-commands-modify-elementscopy), [`cc_engine::commands::modify::ElementsDelete`](cc_engine.md#cc_engine-commands-modify-elementsdelete), [`cc_engine::commands::modify::ElementsExport`](cc_engine.md#cc_engine-commands-modify-elementsexport), [`cc_engine::commands::modify::ElementsMirror`](cc_engine.md#cc_engine-commands-modify-elementsmirror), [`cc_engine::commands::modify::ElementsMove`](cc_engine.md#cc_engine-commands-modify-elementsmove), [`cc_engine::commands::modify::ElementsPaste`](cc_engine.md#cc_engine-commands-modify-elementspaste), [`cc_engine::commands::modify::ElementsPin`](cc_engine.md#cc_engine-commands-modify-elementspin), [`cc_engine::commands::modify::ElementsRotate`](cc_engine.md#cc_engine-commands-modify-elementsrotate), [`cc_engine::commands::modify::ElementsTurn`](cc_engine.md#cc_engine-commands-modify-elementsturn), [`cc_engine::commands::modify::GeometryJoin`](cc_engine.md#cc_engine-commands-modify-geometryjoin), [`cc_engine::commands::modify::GeometryUnjoin`](cc_engine.md#cc_engine-commands-modify-geometryunjoin), [`cc_engine::commands::modify::GridsAlignEnds`](cc_engine.md#cc_engine-commands-modify-gridsalignends), [`cc_engine::commands::modify::GroupCreate`](cc_engine.md#cc_engine-commands-modify-groupcreate), [`cc_engine::commands::modify::GroupUngroup`](cc_engine.md#cc_engine-commands-modify-groupungroup), [`cc_engine::commands::modify::TrimCorner`](cc_engine.md#cc_engine-commands-modify-trimcorner), [`cc_engine::commands::modify::TrimExtend`](cc_engine.md#cc_engine-commands-modify-trimextend), [`cc_engine::commands::modify::WallAttach`](cc_engine.md#cc_engine-commands-modify-wallattach), [`cc_engine::commands::modify::WallJoin`](cc_engine.md#cc_engine-commands-modify-walljoin), [`cc_engine::commands::niche::NicheCreate`](cc_engine.md#cc_engine-commands-niche-nichecreate), [`cc_engine::commands::niche::NicheTypeCreate`](cc_engine.md#cc_engine-commands-niche-nichetypecreate), [`cc_engine::commands::pad::PadCreate`](cc_engine.md#cc_engine-commands-pad-padcreate), [`cc_engine::commands::pad::PadTypeCreate`](cc_engine.md#cc_engine-commands-pad-padtypecreate), [`cc_engine::commands::paint::PaintRemove`](cc_engine.md#cc_engine-commands-paint-paintremove), [`cc_engine::commands::paint::Paint`](cc_engine.md#cc_engine-commands-paint-paint), [`cc_engine::commands::paint::PaintsList`](cc_engine.md#cc_engine-commands-paint-paintslist), [`cc_engine::commands::phases::ElementsDemolish`](cc_engine.md#cc_engine-commands-phases-elementsdemolish), [`cc_engine::commands::phases::ElementsPhaseSet`](cc_engine.md#cc_engine-commands-phases-elementsphaseset), [`cc_engine::commands::phases::PhaseCreate`](cc_engine.md#cc_engine-commands-phases-phasecreate), [`cc_engine::commands::phases::PhaseCreationSet`](cc_engine.md#cc_engine-commands-phases-phasecreationset), [`cc_engine::commands::phases::PhaseDelete`](cc_engine.md#cc_engine-commands-phases-phasedelete), [`cc_engine::commands::phases::PhaseFilterCreate`](cc_engine.md#cc_engine-commands-phases-phasefiltercreate), [`cc_engine::commands::phases::PhaseFilterDelete`](cc_engine.md#cc_engine-commands-phases-phasefilterdelete), [`cc_engine::commands::phases::PhaseFilterSet`](cc_engine.md#cc_engine-commands-phases-phasefilterset), [`cc_engine::commands::phases::PhaseFiltersList`](cc_engine.md#cc_engine-commands-phases-phasefilterslist), [`cc_engine::commands::phases::PhaseGraphicsGet`](cc_engine.md#cc_engine-commands-phases-phasegraphicsget), [`cc_engine::commands::phases::PhaseGraphicsSet`](cc_engine.md#cc_engine-commands-phases-phasegraphicsset), [`cc_engine::commands::phases::PhaseSet`](cc_engine.md#cc_engine-commands-phases-phaseset), [`cc_engine::commands::phases::PhasesList`](cc_engine.md#cc_engine-commands-phases-phaseslist), [`cc_engine::commands::piles::PileCapCreate`](cc_engine.md#cc_engine-commands-piles-pilecapcreate), [`cc_engine::commands::piles::PileCapTypeCreate`](cc_engine.md#cc_engine-commands-piles-pilecaptypecreate), [`cc_engine::commands::piles::PileCapsUnderColumns`](cc_engine.md#cc_engine-commands-piles-pilecapsundercolumns), [`cc_engine::commands::piles::PileCreate`](cc_engine.md#cc_engine-commands-piles-pilecreate), [`cc_engine::commands::piles::PileTypeCreate`](cc_engine.md#cc_engine-commands-piles-piletypecreate), [`cc_engine::commands::piles::TieBeamsCreate`](cc_engine.md#cc_engine-commands-piles-tiebeamscreate), [`cc_engine::commands::profiles::ProfileCatalog`](cc_engine.md#cc_engine-commands-profiles-profilecatalog), [`cc_engine::commands::profiles::ProfileCreate`](cc_engine.md#cc_engine-commands-profiles-profilecreate), [`cc_engine::commands::profiles::ProfileDelete`](cc_engine.md#cc_engine-commands-profiles-profiledelete), [`cc_engine::commands::profiles::ProfileDuplicate`](cc_engine.md#cc_engine-commands-profiles-profileduplicate), [`cc_engine::commands::profiles::ProfileGet`](cc_engine.md#cc_engine-commands-profiles-profileget), [`cc_engine::commands::profiles::ProfileImport`](cc_engine.md#cc_engine-commands-profiles-profileimport), [`cc_engine::commands::profiles::ProfileSet`](cc_engine.md#cc_engine-commands-profiles-profileset), [`cc_engine::commands::profiles::ProfileTypeCreate`](cc_engine.md#cc_engine-commands-profiles-profiletypecreate), [`cc_engine::commands::profiles::ProfilesList`](cc_engine.md#cc_engine-commands-profiles-profileslist), [`cc_engine::commands::project::LanguageSet`](cc_engine.md#cc_engine-commands-project-languageset), [`cc_engine::commands::project::ProjectInfoGet`](cc_engine.md#cc_engine-commands-project-projectinfoget), [`cc_engine::commands::project::ProjectInfoSet`](cc_engine.md#cc_engine-commands-project-projectinfoset), [`cc_engine::commands::project::ProjectNew`](cc_engine.md#cc_engine-commands-project-projectnew), [`cc_engine::commands::project::ProjectOpen`](cc_engine.md#cc_engine-commands-project-projectopen), [`cc_engine::commands::project::ProjectSave`](cc_engine.md#cc_engine-commands-project-projectsave), [`cc_engine::commands::project::Redo`](cc_engine.md#cc_engine-commands-project-redo), [`cc_engine::commands::project::Undo`](cc_engine.md#cc_engine-commands-project-undo), [`cc_engine::commands::project::UnitsGet`](cc_engine.md#cc_engine-commands-project-unitsget), [`cc_engine::commands::project::UnitsSet`](cc_engine.md#cc_engine-commands-project-unitsset), [`cc_engine::commands::query::CategoriesList`](cc_engine.md#cc_engine-commands-query-categorieslist), [`cc_engine::commands::query::ElementGet`](cc_engine.md#cc_engine-commands-query-elementget), [`cc_engine::commands::query::ElementsList`](cc_engine.md#cc_engine-commands-query-elementslist), [`cc_engine::commands::query::GroupsList`](cc_engine.md#cc_engine-commands-query-groupslist), [`cc_engine::commands::query::LevelsList`](cc_engine.md#cc_engine-commands-query-levelslist), [`cc_engine::commands::query::MaterialGet`](cc_engine.md#cc_engine-commands-query-materialget), [`cc_engine::commands::query::MaterialsList`](cc_engine.md#cc_engine-commands-query-materialslist), [`cc_engine::commands::query::Measure`](cc_engine.md#cc_engine-commands-query-measure), [`cc_engine::commands::query::ScheduleTable`](cc_engine.md#cc_engine-commands-query-scheduletable), [`cc_engine::commands::query::TypeGet`](cc_engine.md#cc_engine-commands-query-typeget), [`cc_engine::commands::query::TypesList`](cc_engine.md#cc_engine-commands-query-typeslist), [`cc_engine::commands::query::ViewGet`](cc_engine.md#cc_engine-commands-query-viewget), [`cc_engine::commands::query::ViewsList`](cc_engine.md#cc_engine-commands-query-viewslist), [`cc_engine::commands::ramp::RampCheck`](cc_engine.md#cc_engine-commands-ramp-rampcheck), [`cc_engine::commands::ramp::RampCreate`](cc_engine.md#cc_engine-commands-ramp-rampcreate), [`cc_engine::commands::ramp::RampTypeCreate`](cc_engine.md#cc_engine-commands-ramp-ramptypecreate), [`cc_engine::commands::rebar::RebarCopy`](cc_engine.md#cc_engine-commands-rebar-rebarcopy), [`cc_engine::commands::rebar::RebarCreate`](cc_engine.md#cc_engine-commands-rebar-rebarcreate), [`cc_engine::commands::rebar::RebarTypical`](cc_engine.md#cc_engine-commands-rebar-rebartypical), [`cc_engine::commands::region::FilledRegionCreate`](cc_engine.md#cc_engine-commands-region-filledregioncreate), [`cc_engine::commands::region::FilledRegionTypeCreate`](cc_engine.md#cc_engine-commands-region-filledregiontypecreate), [`cc_engine::commands::region::MaskingRegionCreate`](cc_engine.md#cc_engine-commands-region-maskingregioncreate), [`cc_engine::commands::render::ViewRender`](cc_engine.md#cc_engine-commands-render-viewrender), [`cc_engine::commands::roofing::RoofCheck`](cc_engine.md#cc_engine-commands-roofing-roofcheck), [`cc_engine::commands::schedule::ScheduleGet`](cc_engine.md#cc_engine-commands-schedule-scheduleget), [`cc_engine::commands::schedule::ScheduleSet`](cc_engine.md#cc_engine-commands-schedule-scheduleset), [`cc_engine::commands::shaft::ShaftCreate`](cc_engine.md#cc_engine-commands-shaft-shaftcreate), [`cc_engine::commands::shaft::ShaftTypeCreate`](cc_engine.md#cc_engine-commands-shaft-shafttypecreate), [`cc_engine::commands::sheets::ComponentSheetPieceAdd`](cc_engine.md#cc_engine-commands-sheets-componentsheetpieceadd), [`cc_engine::commands::sheets::ComponentSheetPieceDelete`](cc_engine.md#cc_engine-commands-sheets-componentsheetpiecedelete), [`cc_engine::commands::sheets::ComponentSheetPieceSet`](cc_engine.md#cc_engine-commands-sheets-componentsheetpieceset), [`cc_engine::commands::sheets::SheetFields`](cc_engine.md#cc_engine-commands-sheets-sheetfields), [`cc_engine::commands::sheets::SheetSet`](cc_engine.md#cc_engine-commands-sheets-sheetset), [`cc_engine::commands::sheets::TitleBlockCreate`](cc_engine.md#cc_engine-commands-sheets-titleblockcreate), [`cc_engine::commands::site::SiteContextImport`](cc_engine.md#cc_engine-commands-site-sitecontextimport), [`cc_engine::commands::site::SiteGet`](cc_engine.md#cc_engine-commands-site-siteget), [`cc_engine::commands::site::SiteSet`](cc_engine.md#cc_engine-commands-site-siteset), [`cc_engine::commands::sketch::SketchGet`](cc_engine.md#cc_engine-commands-sketch-sketchget), [`cc_engine::commands::sketch::SketchSet`](cc_engine.md#cc_engine-commands-sketch-sketchset), [`cc_engine::commands::slab_rebar::SlabRebarCreate`](cc_engine.md#cc_engine-commands-slab_rebar-slabrebarcreate), [`cc_engine::commands::stair::RailingHostSet`](cc_engine.md#cc_engine-commands-stair-railinghostset), [`cc_engine::commands::stair::StairCheck`](cc_engine.md#cc_engine-commands-stair-staircheck), [`cc_engine::commands::stair::StairCreate`](cc_engine.md#cc_engine-commands-stair-staircreate), [`cc_engine::commands::stair::StairRailingsAdd`](cc_engine.md#cc_engine-commands-stair-stairrailingsadd), [`cc_engine::commands::steel_building::SteelBuildingCreate`](cc_engine.md#cc_engine-commands-steel_building-steelbuildingcreate), [`cc_engine::commands::strip_rebar::StripRebarCreate`](cc_engine.md#cc_engine-commands-strip_rebar-striprebarcreate), [`cc_engine::commands::structure::BeamsBetweenColumns`](cc_engine.md#cc_engine-commands-structure-beamsbetweencolumns), [`cc_engine::commands::structure::BeamsOnGrids`](cc_engine.md#cc_engine-commands-structure-beamsongrids), [`cc_engine::commands::structure::ColumnsAtGrids`](cc_engine.md#cc_engine-commands-structure-columnsatgrids), [`cc_engine::commands::structure::SlabJoinSupports`](cc_engine.md#cc_engine-commands-structure-slabjoinsupports), [`cc_engine::commands::structure::StructureNumber`](cc_engine.md#cc_engine-commands-structure-structurenumber), [`cc_engine::commands::structure_material::StructuralTypeFor`](cc_engine.md#cc_engine-commands-structure_material-structuraltypefor), [`cc_engine::commands::sun::SunFrames`](cc_engine.md#cc_engine-commands-sun-sunframes), [`cc_engine::commands::sun::SunPosition`](cc_engine.md#cc_engine-commands-sun-sunposition), [`cc_engine::commands::sun::SunPresetDelete`](cc_engine.md#cc_engine-commands-sun-sunpresetdelete), [`cc_engine::commands::sun::SunPresetRename`](cc_engine.md#cc_engine-commands-sun-sunpresetrename), [`cc_engine::commands::sun::SunPresetSave`](cc_engine.md#cc_engine-commands-sun-sunpresetsave), [`cc_engine::commands::sun::SunPresetsList`](cc_engine.md#cc_engine-commands-sun-sunpresetslist), [`cc_engine::commands::sweep::SweepCreate`](cc_engine.md#cc_engine-commands-sweep-sweepcreate), [`cc_engine::commands::sweep::SweepProfileSet`](cc_engine.md#cc_engine-commands-sweep-sweepprofileset), [`cc_engine::commands::sweep::SweepTypeCreate`](cc_engine.md#cc_engine-commands-sweep-sweeptypecreate), [`cc_engine::commands::topography::TopographyCreate`](cc_engine.md#cc_engine-commands-topography-topographycreate), [`cc_engine::commands::topography::TopographyPointsSet`](cc_engine.md#cc_engine-commands-topography-topographypointsset), [`cc_engine::commands::topography::TopographyTypeCreate`](cc_engine.md#cc_engine-commands-topography-topographytypecreate), [`cc_engine::commands::types::ComponentCreate`](cc_engine.md#cc_engine-commands-types-componentcreate), [`cc_engine::commands::types::TypeDelete`](cc_engine.md#cc_engine-commands-types-typedelete), [`cc_engine::commands::types::TypeDuplicate`](cc_engine.md#cc_engine-commands-types-typeduplicate), [`cc_engine::commands::types::TypeSet`](cc_engine.md#cc_engine-commands-types-typeset), [`cc_engine::commands::valve::ValvePlace`](cc_engine.md#cc_engine-commands-valve-valveplace), [`cc_engine::commands::valve::ValveTypeCreate`](cc_engine.md#cc_engine-commands-valve-valvetypecreate), [`cc_engine::commands::views::SheetPlaceView`](cc_engine.md#cc_engine-commands-views-sheetplaceview), [`cc_engine::commands::views::SheetRemoveViewport`](cc_engine.md#cc_engine-commands-views-sheetremoveviewport), [`cc_engine::commands::views::ViewCreate`](cc_engine.md#cc_engine-commands-views-viewcreate), [`cc_engine::commands::views::ViewDelete`](cc_engine.md#cc_engine-commands-views-viewdelete), [`cc_engine::commands::views::ViewDuplicate`](cc_engine.md#cc_engine-commands-views-viewduplicate), [`cc_engine::commands::views::ViewSet`](cc_engine.md#cc_engine-commands-views-viewset), [`cc_engine::commands::wall_framing::WallFramingCreate`](cc_engine.md#cc_engine-commands-wall_framing-wallframingcreate), [`cc_engine::commands::wall_rebar::WallRebarCreate`](cc_engine.md#cc_engine-commands-wall_rebar-wallrebarcreate)
+**Implemented by (491):** [`cc_engine::commands::analytical::AnalyticalExport`](cc_engine.md#cc_engine-commands-analytical-analyticalexport), [`cc_engine::commands::analytical::AnalyticalModelGet`](cc_engine.md#cc_engine-commands-analytical-analyticalmodelget), [`cc_engine::commands::annotate::DimensionChainCreate`](cc_engine.md#cc_engine-commands-annotate-dimensionchaincreate), [`cc_engine::commands::annotate::DimensionCreate`](cc_engine.md#cc_engine-commands-annotate-dimensioncreate), [`cc_engine::commands::annotate::DimensionLock`](cc_engine.md#cc_engine-commands-annotate-dimensionlock), [`cc_engine::commands::annotate::DimensionOrdinateCreate`](cc_engine.md#cc_engine-commands-annotate-dimensionordinatecreate), [`cc_engine::commands::annotate::DimensionSetValue`](cc_engine.md#cc_engine-commands-annotate-dimensionsetvalue), [`cc_engine::commands::annotate::TagMove`](cc_engine.md#cc_engine-commands-annotate-tagmove), [`cc_engine::commands::annotate::TextAddLeader`](cc_engine.md#cc_engine-commands-annotate-textaddleader), [`cc_engine::commands::annotate::TextCreate`](cc_engine.md#cc_engine-commands-annotate-textcreate), [`cc_engine::commands::annotate::TextRemoveLeader`](cc_engine.md#cc_engine-commands-annotate-textremoveleader), [`cc_engine::commands::areas::AreaBoundaryCreate`](cc_engine.md#cc_engine-commands-areas-areaboundarycreate), [`cc_engine::commands::areas::AreaCreate`](cc_engine.md#cc_engine-commands-areas-areacreate), [`cc_engine::commands::areas::AreaPlanCreate`](cc_engine.md#cc_engine-commands-areas-areaplancreate), [`cc_engine::commands::areas::AreaSchemeCreate`](cc_engine.md#cc_engine-commands-areas-areaschemecreate), [`cc_engine::commands::areas::AreaSchemeDelete`](cc_engine.md#cc_engine-commands-areas-areaschemedelete), [`cc_engine::commands::areas::AreaSchemeSet`](cc_engine.md#cc_engine-commands-areas-areaschemeset), [`cc_engine::commands::areas::AreaSchemesList`](cc_engine.md#cc_engine-commands-areas-areaschemeslist), [`cc_engine::commands::auto_dimension::DimensionAuto`](cc_engine.md#cc_engine-commands-auto_dimension-dimensionauto), [`cc_engine::commands::auto_dimension::DimensionLineMove`](cc_engine.md#cc_engine-commands-auto_dimension-dimensionlinemove), [`cc_engine::commands::auto_dimension::DimensionTextOnly`](cc_engine.md#cc_engine-commands-auto_dimension-dimensiontextonly), [`cc_engine::commands::bar_marks::BarLengthCheck`](cc_engine.md#cc_engine-commands-bar_marks-barlengthcheck), [`cc_engine::commands::bar_marks::BarMarkingSet`](cc_engine.md#cc_engine-commands-bar_marks-barmarkingset), [`cc_engine::commands::bar_marks::BarMarksList`](cc_engine.md#cc_engine-commands-bar_marks-barmarkslist), [`cc_engine::commands::bar_marks::BarMarksRenumber`](cc_engine.md#cc_engine-commands-bar_marks-barmarksrenumber), [`cc_engine::commands::bar_marks::BarMarksUpdate`](cc_engine.md#cc_engine-commands-bar_marks-barmarksupdate), [`cc_engine::commands::bar_marks::BarTagCreate`](cc_engine.md#cc_engine-commands-bar_marks-bartagcreate), [`cc_engine::commands::bar_marks::BendingScheduleCreate`](cc_engine.md#cc_engine-commands-bar_marks-bendingschedulecreate), [`cc_engine::commands::bracing::BracingCreate`](cc_engine.md#cc_engine-commands-bracing-bracingcreate), [`cc_engine::commands::browser::BrowserSchemeCreate`](cc_engine.md#cc_engine-commands-browser-browserschemecreate), [`cc_engine::commands::browser::BrowserSchemeDelete`](cc_engine.md#cc_engine-commands-browser-browserschemedelete), [`cc_engine::commands::browser::BrowserSchemeSet`](cc_engine.md#cc_engine-commands-browser-browserschemeset), [`cc_engine::commands::browser::BrowserSchemeUse`](cc_engine.md#cc_engine-commands-browser-browserschemeuse), [`cc_engine::commands::browser::BrowserSchemesList`](cc_engine.md#cc_engine-commands-browser-browserschemeslist), [`cc_engine::commands::browser::BrowserTree`](cc_engine.md#cc_engine-commands-browser-browsertree), [`cc_engine::commands::buried::PipeBury`](cc_engine.md#cc_engine-commands-buried-pipebury), [`cc_engine::commands::cable_tray::CableTrayCreate`](cc_engine.md#cc_engine-commands-cable_tray-cabletraycreate), [`cc_engine::commands::cable_tray::CableTrayTypeCreate`](cc_engine.md#cc_engine-commands-cable_tray-cabletraytypecreate), [`cc_engine::commands::cabling::CablingList`](cc_engine.md#cc_engine-commands-cabling-cablinglist), [`cc_engine::commands::cabling::DataOutletPlace`](cc_engine.md#cc_engine-commands-cabling-dataoutletplace), [`cc_engine::commands::cabling::RackPlace`](cc_engine.md#cc_engine-commands-cabling-rackplace), [`cc_engine::commands::cad::CadImportFile`](cc_engine.md#cc_engine-commands-cad-cadimportfile), [`cc_engine::commands::cad::CadLayersSet`](cc_engine.md#cc_engine-commands-cad-cadlayersset), [`cc_engine::commands::cad::CadLayers`](cc_engine.md#cc_engine-commands-cad-cadlayers), [`cc_engine::commands::cad::ImageImport`](cc_engine.md#cc_engine-commands-cad-imageimport), [`cc_engine::commands::cad_explode::CadExplode`](cc_engine.md#cc_engine-commands-cad_explode-cadexplode), [`cc_engine::commands::callout::CalloutCreate`](cc_engine.md#cc_engine-commands-callout-calloutcreate), [`cc_engine::commands::callout::CalloutRemove`](cc_engine.md#cc_engine-commands-callout-calloutremove), [`cc_engine::commands::callout::CalloutsList`](cc_engine.md#cc_engine-commands-callout-calloutslist), [`cc_engine::commands::clash::BcfExport`](cc_engine.md#cc_engine-commands-clash-bcfexport), [`cc_engine::commands::clash::BcfRead`](cc_engine.md#cc_engine-commands-clash-bcfread), [`cc_engine::commands::clash::ClashTestCreate`](cc_engine.md#cc_engine-commands-clash-clashtestcreate), [`cc_engine::commands::clash::ClashTestDelete`](cc_engine.md#cc_engine-commands-clash-clashtestdelete), [`cc_engine::commands::clash::ClashTestGet`](cc_engine.md#cc_engine-commands-clash-clashtestget), [`cc_engine::commands::clash::ClashTestRun`](cc_engine.md#cc_engine-commands-clash-clashtestrun), [`cc_engine::commands::clash::ClashTestSet`](cc_engine.md#cc_engine-commands-clash-clashtestset), [`cc_engine::commands::clash::ClashTestsList`](cc_engine.md#cc_engine-commands-clash-clashtestslist), [`cc_engine::commands::clash::ClashUpdate`](cc_engine.md#cc_engine-commands-clash-clashupdate), [`cc_engine::commands::component::ComponentDimensionAdd`](cc_engine.md#cc_engine-commands-component-componentdimensionadd), [`cc_engine::commands::component::ComponentDimensionDelete`](cc_engine.md#cc_engine-commands-component-componentdimensiondelete), [`cc_engine::commands::component::ComponentDimensionSet`](cc_engine.md#cc_engine-commands-component-componentdimensionset), [`cc_engine::commands::component::ComponentEqualAdd`](cc_engine.md#cc_engine-commands-component-componentequaladd), [`cc_engine::commands::component::ComponentEqualDelete`](cc_engine.md#cc_engine-commands-component-componentequaldelete), [`cc_engine::commands::component::ComponentGet`](cc_engine.md#cc_engine-commands-component-componentget), [`cc_engine::commands::component::ComponentParamAdd`](cc_engine.md#cc_engine-commands-component-componentparamadd), [`cc_engine::commands::component::ComponentParamDelete`](cc_engine.md#cc_engine-commands-component-componentparamdelete), [`cc_engine::commands::component::ComponentParamSet`](cc_engine.md#cc_engine-commands-component-componentparamset), [`cc_engine::commands::component::ComponentRefLineAdd`](cc_engine.md#cc_engine-commands-component-componentreflineadd), [`cc_engine::commands::component::ComponentRefLineDelete`](cc_engine.md#cc_engine-commands-component-componentreflinedelete), [`cc_engine::commands::component::ComponentRefPlaneAdd`](cc_engine.md#cc_engine-commands-component-componentrefplaneadd), [`cc_engine::commands::component::ComponentRefPlaneDelete`](cc_engine.md#cc_engine-commands-component-componentrefplanedelete), [`cc_engine::commands::component::ComponentRefPlaneSet`](cc_engine.md#cc_engine-commands-component-componentrefplaneset), [`cc_engine::commands::component_connector::ComponentConnectorAdd`](cc_engine.md#cc_engine-commands-component_connector-componentconnectoradd), [`cc_engine::commands::component_connector::ComponentConnectorDelete`](cc_engine.md#cc_engine-commands-component_connector-componentconnectordelete), [`cc_engine::commands::component_connector::ComponentConnectorSet`](cc_engine.md#cc_engine-commands-component_connector-componentconnectorset), [`cc_engine::commands::component_host::ComponentHostSet`](cc_engine.md#cc_engine-commands-component_host-componenthostset), [`cc_engine::commands::component_host::ComponentHostingSet`](cc_engine.md#cc_engine-commands-component_host-componenthostingset), [`cc_engine::commands::component_piece::ComponentPieceAdd`](cc_engine.md#cc_engine-commands-component_piece-componentpieceadd), [`cc_engine::commands::component_piece::ComponentPieceArray`](cc_engine.md#cc_engine-commands-component_piece-componentpiecearray), [`cc_engine::commands::component_piece::ComponentPieceDelete`](cc_engine.md#cc_engine-commands-component_piece-componentpiecedelete), [`cc_engine::commands::component_piece::ComponentPieceNest`](cc_engine.md#cc_engine-commands-component_piece-componentpiecenest), [`cc_engine::commands::component_piece::ComponentPieceSet`](cc_engine.md#cc_engine-commands-component_piece-componentpieceset), [`cc_engine::commands::component_script::ComponentActionAdd`](cc_engine.md#cc_engine-commands-component_script-componentactionadd), [`cc_engine::commands::component_script::ComponentActionDelete`](cc_engine.md#cc_engine-commands-component_script-componentactiondelete), [`cc_engine::commands::component_script::ComponentActionSet`](cc_engine.md#cc_engine-commands-component_script-componentactionset), [`cc_engine::commands::component_script::ComponentHotspotMove`](cc_engine.md#cc_engine-commands-component_script-componenthotspotmove), [`cc_engine::commands::component_script::ComponentInteract`](cc_engine.md#cc_engine-commands-component_script-componentinteract), [`cc_engine::commands::component_script::ComponentParamsGet`](cc_engine.md#cc_engine-commands-component_script-componentparamsget), [`cc_engine::commands::component_script::ComponentParamsSet`](cc_engine.md#cc_engine-commands-component_script-componentparamsset), [`cc_engine::commands::component_script::ComponentScriptSet`](cc_engine.md#cc_engine-commands-component_script-componentscriptset), [`cc_engine::commands::connection::ConnectionsCreate`](cc_engine.md#cc_engine-commands-connection-connectionscreate), [`cc_engine::commands::create::BeamCreate`](cc_engine.md#cc_engine-commands-create-beamcreate), [`cc_engine::commands::create::CeilingCreate`](cc_engine.md#cc_engine-commands-create-ceilingcreate), [`cc_engine::commands::create::ColumnCreate`](cc_engine.md#cc_engine-commands-create-columncreate), [`cc_engine::commands::create::ComponentPlace`](cc_engine.md#cc_engine-commands-create-componentplace), [`cc_engine::commands::create::DoorCreate`](cc_engine.md#cc_engine-commands-create-doorcreate), [`cc_engine::commands::create::FloorCreate`](cc_engine.md#cc_engine-commands-create-floorcreate), [`cc_engine::commands::create::FloorOpeningAdd`](cc_engine.md#cc_engine-commands-create-flooropeningadd), [`cc_engine::commands::create::FloorOpeningRemove`](cc_engine.md#cc_engine-commands-create-flooropeningremove), [`cc_engine::commands::create::GridCreate`](cc_engine.md#cc_engine-commands-create-gridcreate), [`cc_engine::commands::create::GridFromWalls`](cc_engine.md#cc_engine-commands-create-gridfromwalls), [`cc_engine::commands::create::RailingCreate`](cc_engine.md#cc_engine-commands-create-railingcreate), [`cc_engine::commands::create::RoofCreate`](cc_engine.md#cc_engine-commands-create-roofcreate), [`cc_engine::commands::create::RoofEdgeSet`](cc_engine.md#cc_engine-commands-create-roofedgeset), [`cc_engine::commands::create::RoofOpeningRemove`](cc_engine.md#cc_engine-commands-create-roofopeningremove), [`cc_engine::commands::create::RoomCreate`](cc_engine.md#cc_engine-commands-create-roomcreate), [`cc_engine::commands::create::RoomSeparatorCreate`](cc_engine.md#cc_engine-commands-create-roomseparatorcreate), [`cc_engine::commands::create::WallCreate`](cc_engine.md#cc_engine-commands-create-wallcreate), [`cc_engine::commands::create::WindowCreate`](cc_engine.md#cc_engine-commands-create-windowcreate), [`cc_engine::commands::curtain::CurtainGet`](cc_engine.md#cc_engine-commands-curtain-curtainget), [`cc_engine::commands::curtain::CurtainGridSet`](cc_engine.md#cc_engine-commands-curtain-curtaingridset), [`cc_engine::commands::curtain::CurtainPanelSet`](cc_engine.md#cc_engine-commands-curtain-curtainpanelset), [`cc_engine::commands::curtain::CurtainTypeCreate`](cc_engine.md#cc_engine-commands-curtain-curtaintypecreate), [`cc_engine::commands::design_options::ElementsOptionSet`](cc_engine.md#cc_engine-commands-design_options-elementsoptionset), [`cc_engine::commands::design_options::OptionAcceptPrimary`](cc_engine.md#cc_engine-commands-design_options-optionacceptprimary), [`cc_engine::commands::design_options::OptionActiveSet`](cc_engine.md#cc_engine-commands-design_options-optionactiveset), [`cc_engine::commands::design_options::OptionCreate`](cc_engine.md#cc_engine-commands-design_options-optioncreate), [`cc_engine::commands::design_options::OptionDelete`](cc_engine.md#cc_engine-commands-design_options-optiondelete), [`cc_engine::commands::design_options::OptionSetCreate`](cc_engine.md#cc_engine-commands-design_options-optionsetcreate), [`cc_engine::commands::design_options::OptionSetDelete`](cc_engine.md#cc_engine-commands-design_options-optionsetdelete), [`cc_engine::commands::design_options::OptionSetProps`](cc_engine.md#cc_engine-commands-design_options-optionsetprops), [`cc_engine::commands::design_options::OptionSetRename`](cc_engine.md#cc_engine-commands-design_options-optionsetrename), [`cc_engine::commands::design_options::OptionsList`](cc_engine.md#cc_engine-commands-design_options-optionslist), [`cc_engine::commands::design_options::ViewOptionsSet`](cc_engine.md#cc_engine-commands-design_options-viewoptionsset), [`cc_engine::commands::detail::DetailLineCreate`](cc_engine.md#cc_engine-commands-detail-detaillinecreate), [`cc_engine::commands::detail::DetailLineFillet`](cc_engine.md#cc_engine-commands-detail-detaillinefillet), [`cc_engine::commands::detail_component::DetailComponentCreate`](cc_engine.md#cc_engine-commands-detail_component-detailcomponentcreate), [`cc_engine::commands::detail_component::DetailComponentPlace`](cc_engine.md#cc_engine-commands-detail_component-detailcomponentplace), [`cc_engine::commands::devices::DeviceTypeCreate`](cc_engine.md#cc_engine-commands-devices-devicetypecreate), [`cc_engine::commands::doors::DoorTypeCreate`](cc_engine.md#cc_engine-commands-doors-doortypecreate), [`cc_engine::commands::edit::ElementSet`](cc_engine.md#cc_engine-commands-edit-elementset), [`cc_engine::commands::edit::ElementsSetType`](cc_engine.md#cc_engine-commands-edit-elementssettype), [`cc_engine::commands::edit::ElementsSet`](cc_engine.md#cc_engine-commands-edit-elementsset), [`cc_engine::commands::fill_patterns::FillPatternCreate`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatterncreate), [`cc_engine::commands::fill_patterns::FillPatternDelete`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatterndelete), [`cc_engine::commands::fill_patterns::FillPatternDuplicate`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternduplicate), [`cc_engine::commands::fill_patterns::FillPatternExport`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternexport), [`cc_engine::commands::fill_patterns::FillPatternGet`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternget), [`cc_engine::commands::fill_patterns::FillPatternImport`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternimport), [`cc_engine::commands::fill_patterns::FillPatternSet`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternset), [`cc_engine::commands::fill_patterns::FillPatternsList`](cc_engine.md#cc_engine-commands-fill_patterns-fillpatternslist), [`cc_engine::commands::finishes::FinishCreate`](cc_engine.md#cc_engine-commands-finishes-finishcreate), [`cc_engine::commands::finishes::FinishDelete`](cc_engine.md#cc_engine-commands-finishes-finishdelete), [`cc_engine::commands::finishes::FinishDuplicate`](cc_engine.md#cc_engine-commands-finishes-finishduplicate), [`cc_engine::commands::finishes::FinishGet`](cc_engine.md#cc_engine-commands-finishes-finishget), [`cc_engine::commands::finishes::FinishIndex`](cc_engine.md#cc_engine-commands-finishes-finishindex), [`cc_engine::commands::finishes::FinishList`](cc_engine.md#cc_engine-commands-finishes-finishlist), [`cc_engine::commands::finishes::FinishMeasurementGet`](cc_engine.md#cc_engine-commands-finishes-finishmeasurementget), [`cc_engine::commands::finishes::FinishMeasurementSet`](cc_engine.md#cc_engine-commands-finishes-finishmeasurementset), [`cc_engine::commands::finishes::FinishSchemeCreate`](cc_engine.md#cc_engine-commands-finishes-finishschemecreate), [`cc_engine::commands::finishes::FinishSchemeDelete`](cc_engine.md#cc_engine-commands-finishes-finishschemedelete), [`cc_engine::commands::finishes::FinishSchemeDuplicate`](cc_engine.md#cc_engine-commands-finishes-finishschemeduplicate), [`cc_engine::commands::finishes::FinishSchemeList`](cc_engine.md#cc_engine-commands-finishes-finishschemelist), [`cc_engine::commands::finishes::FinishSchemeSet`](cc_engine.md#cc_engine-commands-finishes-finishschemeset), [`cc_engine::commands::finishes::FinishSet`](cc_engine.md#cc_engine-commands-finishes-finishset), [`cc_engine::commands::finishes::RoomFinishClear`](cc_engine.md#cc_engine-commands-finishes-roomfinishclear), [`cc_engine::commands::finishes::RoomFinishSet`](cc_engine.md#cc_engine-commands-finishes-roomfinishset), [`cc_engine::commands::foundation::FootingCreate`](cc_engine.md#cc_engine-commands-foundation-footingcreate), [`cc_engine::commands::foundation::FootingsUnderColumns`](cc_engine.md#cc_engine-commands-foundation-footingsundercolumns), [`cc_engine::commands::foundation::FoundationSlabCreate`](cc_engine.md#cc_engine-commands-foundation-foundationslabcreate), [`cc_engine::commands::foundation::StripFootingCreate`](cc_engine.md#cc_engine-commands-foundation-stripfootingcreate), [`cc_engine::commands::foundation::StripFootingsUnderWalls`](cc_engine.md#cc_engine-commands-foundation-stripfootingsunderwalls), [`cc_engine::commands::framing::BraceCreate`](cc_engine.md#cc_engine-commands-framing-bracecreate), [`cc_engine::commands::framing::BracesBetweenColumns`](cc_engine.md#cc_engine-commands-framing-bracesbetweencolumns), [`cc_engine::commands::framing::TrussCreate`](cc_engine.md#cc_engine-commands-framing-trusscreate), [`cc_engine::commands::global_params::GlobalParamBind`](cc_engine.md#cc_engine-commands-global_params-globalparambind), [`cc_engine::commands::global_params::GlobalParamCreate`](cc_engine.md#cc_engine-commands-global_params-globalparamcreate), [`cc_engine::commands::global_params::GlobalParamDelete`](cc_engine.md#cc_engine-commands-global_params-globalparamdelete), [`cc_engine::commands::global_params::GlobalParamList`](cc_engine.md#cc_engine-commands-global_params-globalparamlist), [`cc_engine::commands::global_params::GlobalParamSet`](cc_engine.md#cc_engine-commands-global_params-globalparamset), [`cc_engine::commands::global_params::GlobalParamUnbind`](cc_engine.md#cc_engine-commands-global_params-globalparamunbind), [`cc_engine::commands::graph::GraphCheck`](cc_engine.md#cc_engine-commands-graph-graphcheck), [`cc_engine::commands::graph::GraphElements`](cc_engine.md#cc_engine-commands-graph-graphelements), [`cc_engine::commands::graph::GraphNodes`](cc_engine.md#cc_engine-commands-graph-graphnodes), [`cc_engine::commands::graph::GraphRelease`](cc_engine.md#cc_engine-commands-graph-graphrelease), [`cc_engine::commands::graph::GraphRun`](cc_engine.md#cc_engine-commands-graph-graphrun), [`cc_engine::commands::graphics::ElementHideInView`](cc_engine.md#cc_engine-commands-graphics-elementhideinview), [`cc_engine::commands::graphics::ElementOverrideSet`](cc_engine.md#cc_engine-commands-graphics-elementoverrideset), [`cc_engine::commands::graphics::FilterCreate`](cc_engine.md#cc_engine-commands-graphics-filtercreate), [`cc_engine::commands::graphics::FilterDelete`](cc_engine.md#cc_engine-commands-graphics-filterdelete), [`cc_engine::commands::graphics::FilterElements`](cc_engine.md#cc_engine-commands-graphics-filterelements), [`cc_engine::commands::graphics::FilterSet`](cc_engine.md#cc_engine-commands-graphics-filterset), [`cc_engine::commands::graphics::FiltersList`](cc_engine.md#cc_engine-commands-graphics-filterslist), [`cc_engine::commands::graphics::TemplateCreate`](cc_engine.md#cc_engine-commands-graphics-templatecreate), [`cc_engine::commands::graphics::TemplateDelete`](cc_engine.md#cc_engine-commands-graphics-templatedelete), [`cc_engine::commands::graphics::TemplateSet`](cc_engine.md#cc_engine-commands-graphics-templateset), [`cc_engine::commands::graphics::TemplatesList`](cc_engine.md#cc_engine-commands-graphics-templateslist), [`cc_engine::commands::graphics::ViewFilterAdd`](cc_engine.md#cc_engine-commands-graphics-viewfilteradd), [`cc_engine::commands::graphics::ViewFilterMove`](cc_engine.md#cc_engine-commands-graphics-viewfiltermove), [`cc_engine::commands::graphics::ViewFilterRemove`](cc_engine.md#cc_engine-commands-graphics-viewfilterremove), [`cc_engine::commands::graphics::ViewFilterSet`](cc_engine.md#cc_engine-commands-graphics-viewfilterset), [`cc_engine::commands::graphics::ViewGraphicsGet`](cc_engine.md#cc_engine-commands-graphics-viewgraphicsget), [`cc_engine::commands::graphics::ViewGraphicsSet`](cc_engine.md#cc_engine-commands-graphics-viewgraphicsset), [`cc_engine::commands::graphics::ViewTemplateApply`](cc_engine.md#cc_engine-commands-graphics-viewtemplateapply), [`cc_engine::commands::graphics::ViewTemplateAssign`](cc_engine.md#cc_engine-commands-graphics-viewtemplateassign), [`cc_engine::commands::graphics::ViewTemporaryApply`](cc_engine.md#cc_engine-commands-graphics-viewtemporaryapply), [`cc_engine::commands::graphics::ViewTemporary`](cc_engine.md#cc_engine-commands-graphics-viewtemporary), [`cc_engine::commands::grid_frame::GridFrameCreate`](cc_engine.md#cc_engine-commands-grid_frame-gridframecreate), [`cc_engine::commands::hydraulics::PipeHydraulics`](cc_engine.md#cc_engine-commands-hydraulics-pipehydraulics), [`cc_engine::commands::interior::InteriorElevationFacesSet`](cc_engine.md#cc_engine-commands-interior-interiorelevationfacesset), [`cc_engine::commands::interior::InteriorElevationModeSet`](cc_engine.md#cc_engine-commands-interior-interiorelevationmodeset), [`cc_engine::commands::interior::InteriorElevationsCreate`](cc_engine.md#cc_engine-commands-interior-interiorelevationscreate), [`cc_engine::commands::io::ComponentLibraryList`](cc_engine.md#cc_engine-commands-io-componentlibrarylist), [`cc_engine::commands::io::ComponentLoad`](cc_engine.md#cc_engine-commands-io-componentload), [`cc_engine::commands::io::ComponentSave`](cc_engine.md#cc_engine-commands-io-componentsave), [`cc_engine::commands::io::GltfComponentLoad`](cc_engine.md#cc_engine-commands-io-gltfcomponentload), [`cc_engine::commands::io::GltfExport`](cc_engine.md#cc_engine-commands-io-gltfexport), [`cc_engine::commands::io::GltfImport`](cc_engine.md#cc_engine-commands-io-gltfimport), [`cc_engine::commands::io::IfcExport`](cc_engine.md#cc_engine-commands-io-ifcexport), [`cc_engine::commands::io::IfcImport`](cc_engine.md#cc_engine-commands-io-ifcimport), [`cc_engine::commands::io::ObjImport`](cc_engine.md#cc_engine-commands-io-objimport), [`cc_engine::commands::io::RvtImport`](cc_engine.md#cc_engine-commands-io-rvtimport), [`cc_engine::commands::io::ScheduleExportCsv`](cc_engine.md#cc_engine-commands-io-scheduleexportcsv), [`cc_engine::commands::io::SheetExport`](cc_engine.md#cc_engine-commands-io-sheetexport), [`cc_engine::commands::io::SkpComponentLoad`](cc_engine.md#cc_engine-commands-io-skpcomponentload), [`cc_engine::commands::io::SkpImport`](cc_engine.md#cc_engine-commands-io-skpimport), [`cc_engine::commands::io::StepComponentLoad`](cc_engine.md#cc_engine-commands-io-stepcomponentload), [`cc_engine::commands::io::ViewExport`](cc_engine.md#cc_engine-commands-io-viewexport), [`cc_engine::commands::level_heads::LevelHeadSet`](cc_engine.md#cc_engine-commands-level_heads-levelheadset), [`cc_engine::commands::level_heads::LevelHeadTypeCreate`](cc_engine.md#cc_engine-commands-level_heads-levelheadtypecreate), [`cc_engine::commands::level_mark::LevelMarkCreate`](cc_engine.md#cc_engine-commands-level_mark-levelmarkcreate), [`cc_engine::commands::level_mark::LevelMarkTypeCreate`](cc_engine.md#cc_engine-commands-level_mark-levelmarktypecreate), [`cc_engine::commands::levels::LevelCreate`](cc_engine.md#cc_engine-commands-levels-levelcreate), [`cc_engine::commands::levels::LevelDelete`](cc_engine.md#cc_engine-commands-levels-leveldelete), [`cc_engine::commands::levels::LevelSet`](cc_engine.md#cc_engine-commands-levels-levelset), [`cc_engine::commands::lightning::AirTerminalPlace`](cc_engine.md#cc_engine-commands-lightning-airterminalplace), [`cc_engine::commands::lightning::EarthElectrodePlace`](cc_engine.md#cc_engine-commands-lightning-earthelectrodeplace), [`cc_engine::commands::lightning::EarthRingCreate`](cc_engine.md#cc_engine-commands-lightning-earthringcreate), [`cc_engine::commands::lightning::LpsCheck`](cc_engine.md#cc_engine-commands-lightning-lpscheck), [`cc_engine::commands::lightning::LpsConductorCreate`](cc_engine.md#cc_engine-commands-lightning-lpsconductorcreate), [`cc_engine::commands::lightning::LpsConductorTypeCreate`](cc_engine.md#cc_engine-commands-lightning-lpsconductortypecreate), [`cc_engine::commands::line_style::LineStyleCreate`](cc_engine.md#cc_engine-commands-line_style-linestylecreate), [`cc_engine::commands::line_style::LineStyleDelete`](cc_engine.md#cc_engine-commands-line_style-linestyledelete), [`cc_engine::commands::line_style::LineStyleSet`](cc_engine.md#cc_engine-commands-line_style-linestyleset), [`cc_engine::commands::line_style::LineStylesList`](cc_engine.md#cc_engine-commands-line_style-linestyleslist), [`cc_engine::commands::links::LinkAdd`](cc_engine.md#cc_engine-commands-links-linkadd), [`cc_engine::commands::links::LinkReload`](cc_engine.md#cc_engine-commands-links-linkreload), [`cc_engine::commands::links::LinkRemove`](cc_engine.md#cc_engine-commands-links-linkremove), [`cc_engine::commands::links::LinkSet`](cc_engine.md#cc_engine-commands-links-linkset), [`cc_engine::commands::links::LinksList`](cc_engine.md#cc_engine-commands-links-linkslist), [`cc_engine::commands::macros::MacroCheck`](cc_engine.md#cc_engine-commands-macros-macrocheck), [`cc_engine::commands::macros::MacroFormat`](cc_engine.md#cc_engine-commands-macros-macroformat), [`cc_engine::commands::macros::MacroRun`](cc_engine.md#cc_engine-commands-macros-macrorun), [`cc_engine::commands::mass::MassCreate`](cc_engine.md#cc_engine-commands-mass-masscreate), [`cc_engine::commands::mass::MassFaceMove`](cc_engine.md#cc_engine-commands-mass-massfacemove), [`cc_engine::commands::mass::MassFloorsSet`](cc_engine.md#cc_engine-commands-mass-massfloorsset), [`cc_engine::commands::mass::MassFloors`](cc_engine.md#cc_engine-commands-mass-massfloors), [`cc_engine::commands::mass::MassRoofCreate`](cc_engine.md#cc_engine-commands-mass-massroofcreate), [`cc_engine::commands::mass::MassSlabsCreate`](cc_engine.md#cc_engine-commands-mass-massslabscreate), [`cc_engine::commands::mass::MassTypeCreate`](cc_engine.md#cc_engine-commands-mass-masstypecreate), [`cc_engine::commands::mass::MassWallsCreate`](cc_engine.md#cc_engine-commands-mass-masswallscreate), [`cc_engine::commands::materials::MaterialCatalog`](cc_engine.md#cc_engine-commands-materials-materialcatalog), [`cc_engine::commands::materials::MaterialCreate`](cc_engine.md#cc_engine-commands-materials-materialcreate), [`cc_engine::commands::materials::MaterialDelete`](cc_engine.md#cc_engine-commands-materials-materialdelete), [`cc_engine::commands::materials::MaterialDuplicate`](cc_engine.md#cc_engine-commands-materials-materialduplicate), [`cc_engine::commands::materials::MaterialLibraryExport`](cc_engine.md#cc_engine-commands-materials-materiallibraryexport), [`cc_engine::commands::materials::MaterialLibraryImport`](cc_engine.md#cc_engine-commands-materials-materiallibraryimport), [`cc_engine::commands::materials::MaterialRename`](cc_engine.md#cc_engine-commands-materials-materialrename), [`cc_engine::commands::materials::MaterialSet`](cc_engine.md#cc_engine-commands-materials-materialset), [`cc_engine::commands::materials::MaterialTextureClear`](cc_engine.md#cc_engine-commands-materials-materialtextureclear), [`cc_engine::commands::materials::MaterialTextureSet`](cc_engine.md#cc_engine-commands-materials-materialtextureset), [`cc_engine::commands::mep::CircuitLoads`](cc_engine.md#cc_engine-commands-mep-circuitloads), [`cc_engine::commands::mep::ConduitCreate`](cc_engine.md#cc_engine-commands-mep-conduitcreate), [`cc_engine::commands::mep::MepConnect`](cc_engine.md#cc_engine-commands-mep-mepconnect), [`cc_engine::commands::mep::MepFittings`](cc_engine.md#cc_engine-commands-mep-mepfittings), [`cc_engine::commands::mep::MepSizeApply`](cc_engine.md#cc_engine-commands-mep-mepsizeapply), [`cc_engine::commands::mep::MepSizing`](cc_engine.md#cc_engine-commands-mep-mepsizing), [`cc_engine::commands::mep::PipeCreate`](cc_engine.md#cc_engine-commands-mep-pipecreate), [`cc_engine::commands::mep::SystemAssign`](cc_engine.md#cc_engine-commands-mep-systemassign), [`cc_engine::commands::mep::SystemCreate`](cc_engine.md#cc_engine-commands-mep-systemcreate), [`cc_engine::commands::mep::SystemDelete`](cc_engine.md#cc_engine-commands-mep-systemdelete), [`cc_engine::commands::mep::SystemSet`](cc_engine.md#cc_engine-commands-mep-systemset), [`cc_engine::commands::mep::SystemsList`](cc_engine.md#cc_engine-commands-mep-systemslist), [`cc_engine::commands::modify::ElementAlign`](cc_engine.md#cc_engine-commands-modify-elementalign), [`cc_engine::commands::modify::ElementFlip`](cc_engine.md#cc_engine-commands-modify-elementflip), [`cc_engine::commands::modify::ElementMoveEnd`](cc_engine.md#cc_engine-commands-modify-elementmoveend), [`cc_engine::commands::modify::ElementOffset`](cc_engine.md#cc_engine-commands-modify-elementoffset), [`cc_engine::commands::modify::ElementSplit`](cc_engine.md#cc_engine-commands-modify-elementsplit), [`cc_engine::commands::modify::ElementsCopy`](cc_engine.md#cc_engine-commands-modify-elementscopy), [`cc_engine::commands::modify::ElementsDelete`](cc_engine.md#cc_engine-commands-modify-elementsdelete), [`cc_engine::commands::modify::ElementsExport`](cc_engine.md#cc_engine-commands-modify-elementsexport), [`cc_engine::commands::modify::ElementsMirror`](cc_engine.md#cc_engine-commands-modify-elementsmirror), [`cc_engine::commands::modify::ElementsMove`](cc_engine.md#cc_engine-commands-modify-elementsmove), [`cc_engine::commands::modify::ElementsNudge`](cc_engine.md#cc_engine-commands-modify-elementsnudge), [`cc_engine::commands::modify::ElementsPaste`](cc_engine.md#cc_engine-commands-modify-elementspaste), [`cc_engine::commands::modify::ElementsPin`](cc_engine.md#cc_engine-commands-modify-elementspin), [`cc_engine::commands::modify::ElementsRotate`](cc_engine.md#cc_engine-commands-modify-elementsrotate), [`cc_engine::commands::modify::ElementsTurn`](cc_engine.md#cc_engine-commands-modify-elementsturn), [`cc_engine::commands::modify::GeometryJoin`](cc_engine.md#cc_engine-commands-modify-geometryjoin), [`cc_engine::commands::modify::GeometryUnjoin`](cc_engine.md#cc_engine-commands-modify-geometryunjoin), [`cc_engine::commands::modify::GridsAlignEnds`](cc_engine.md#cc_engine-commands-modify-gridsalignends), [`cc_engine::commands::modify::GroupAdd`](cc_engine.md#cc_engine-commands-modify-groupadd), [`cc_engine::commands::modify::GroupCreate`](cc_engine.md#cc_engine-commands-modify-groupcreate), [`cc_engine::commands::modify::GroupDelete`](cc_engine.md#cc_engine-commands-modify-groupdelete), [`cc_engine::commands::modify::GroupPlace`](cc_engine.md#cc_engine-commands-modify-groupplace), [`cc_engine::commands::modify::GroupRemove`](cc_engine.md#cc_engine-commands-modify-groupremove), [`cc_engine::commands::modify::GroupRename`](cc_engine.md#cc_engine-commands-modify-grouprename), [`cc_engine::commands::modify::GroupUngroup`](cc_engine.md#cc_engine-commands-modify-groupungroup), [`cc_engine::commands::modify::SectionAlign`](cc_engine.md#cc_engine-commands-modify-sectionalign), [`cc_engine::commands::modify::TrimCorner`](cc_engine.md#cc_engine-commands-modify-trimcorner), [`cc_engine::commands::modify::TrimExtend`](cc_engine.md#cc_engine-commands-modify-trimextend), [`cc_engine::commands::modify::WallAttach`](cc_engine.md#cc_engine-commands-modify-wallattach), [`cc_engine::commands::modify::WallFlip`](cc_engine.md#cc_engine-commands-modify-wallflip), [`cc_engine::commands::modify::WallJoin`](cc_engine.md#cc_engine-commands-modify-walljoin), [`cc_engine::commands::niche::NicheCreate`](cc_engine.md#cc_engine-commands-niche-nichecreate), [`cc_engine::commands::niche::NicheTypeCreate`](cc_engine.md#cc_engine-commands-niche-nichetypecreate), [`cc_engine::commands::pad::PadCreate`](cc_engine.md#cc_engine-commands-pad-padcreate), [`cc_engine::commands::pad::PadTypeCreate`](cc_engine.md#cc_engine-commands-pad-padtypecreate), [`cc_engine::commands::paint::PaintRemove`](cc_engine.md#cc_engine-commands-paint-paintremove), [`cc_engine::commands::paint::Paint`](cc_engine.md#cc_engine-commands-paint-paint), [`cc_engine::commands::paint::PaintsList`](cc_engine.md#cc_engine-commands-paint-paintslist), [`cc_engine::commands::parameters::ParameterCreate`](cc_engine.md#cc_engine-commands-parameters-parametercreate), [`cc_engine::commands::parameters::ParameterDelete`](cc_engine.md#cc_engine-commands-parameters-parameterdelete), [`cc_engine::commands::parameters::ParameterSet`](cc_engine.md#cc_engine-commands-parameters-parameterset), [`cc_engine::commands::parameters::ParametersExport`](cc_engine.md#cc_engine-commands-parameters-parametersexport), [`cc_engine::commands::parameters::ParametersImport`](cc_engine.md#cc_engine-commands-parameters-parametersimport), [`cc_engine::commands::parameters::ParametersList`](cc_engine.md#cc_engine-commands-parameters-parameterslist), [`cc_engine::commands::phases::ElementsDemolish`](cc_engine.md#cc_engine-commands-phases-elementsdemolish), [`cc_engine::commands::phases::ElementsPhaseSet`](cc_engine.md#cc_engine-commands-phases-elementsphaseset), [`cc_engine::commands::phases::PhaseCreate`](cc_engine.md#cc_engine-commands-phases-phasecreate), [`cc_engine::commands::phases::PhaseCreationSet`](cc_engine.md#cc_engine-commands-phases-phasecreationset), [`cc_engine::commands::phases::PhaseDelete`](cc_engine.md#cc_engine-commands-phases-phasedelete), [`cc_engine::commands::phases::PhaseFilterCreate`](cc_engine.md#cc_engine-commands-phases-phasefiltercreate), [`cc_engine::commands::phases::PhaseFilterDelete`](cc_engine.md#cc_engine-commands-phases-phasefilterdelete), [`cc_engine::commands::phases::PhaseFilterSet`](cc_engine.md#cc_engine-commands-phases-phasefilterset), [`cc_engine::commands::phases::PhaseFiltersList`](cc_engine.md#cc_engine-commands-phases-phasefilterslist), [`cc_engine::commands::phases::PhaseGraphicsGet`](cc_engine.md#cc_engine-commands-phases-phasegraphicsget), [`cc_engine::commands::phases::PhaseGraphicsSet`](cc_engine.md#cc_engine-commands-phases-phasegraphicsset), [`cc_engine::commands::phases::PhaseSet`](cc_engine.md#cc_engine-commands-phases-phaseset), [`cc_engine::commands::phases::PhasesList`](cc_engine.md#cc_engine-commands-phases-phaseslist), [`cc_engine::commands::pile_rebar::PileCapRebarCreate`](cc_engine.md#cc_engine-commands-pile_rebar-pilecaprebarcreate), [`cc_engine::commands::pile_rebar::PileRebarCreate`](cc_engine.md#cc_engine-commands-pile_rebar-pilerebarcreate), [`cc_engine::commands::piles::PileCapCreate`](cc_engine.md#cc_engine-commands-piles-pilecapcreate), [`cc_engine::commands::piles::PileCapTypeCreate`](cc_engine.md#cc_engine-commands-piles-pilecaptypecreate), [`cc_engine::commands::piles::PileCapsUnderColumns`](cc_engine.md#cc_engine-commands-piles-pilecapsundercolumns), [`cc_engine::commands::piles::PileCreate`](cc_engine.md#cc_engine-commands-piles-pilecreate), [`cc_engine::commands::piles::PileTypeCreate`](cc_engine.md#cc_engine-commands-piles-piletypecreate), [`cc_engine::commands::piles::TieBeamsCreate`](cc_engine.md#cc_engine-commands-piles-tiebeamscreate), [`cc_engine::commands::pipe_supports::PipeSeriesSupportsSet`](cc_engine.md#cc_engine-commands-pipe_supports-pipeseriessupportsset), [`cc_engine::commands::pipe_supports::PipeSupportsCreate`](cc_engine.md#cc_engine-commands-pipe_supports-pipesupportscreate), [`cc_engine::commands::pipe_takeoff::PipeSeriesSet`](cc_engine.md#cc_engine-commands-pipe_takeoff-pipeseriesset), [`cc_engine::commands::pipe_takeoff::PipeTakeoffExport`](cc_engine.md#cc_engine-commands-pipe_takeoff-pipetakeoffexport), [`cc_engine::commands::pipe_takeoff::PipeTakeoff`](cc_engine.md#cc_engine-commands-pipe_takeoff-pipetakeoff), [`cc_engine::commands::pipe_transition::PipeTransitionDelete`](cc_engine.md#cc_engine-commands-pipe_transition-pipetransitiondelete), [`cc_engine::commands::pipe_transition::PipeTransitionSet`](cc_engine.md#cc_engine-commands-pipe_transition-pipetransitionset), [`cc_engine::commands::pipes::PipeCatalog`](cc_engine.md#cc_engine-commands-pipes-pipecatalog), [`cc_engine::commands::pipes::PipeSeriesDelete`](cc_engine.md#cc_engine-commands-pipes-pipeseriesdelete), [`cc_engine::commands::pipes::PipeSeriesExport`](cc_engine.md#cc_engine-commands-pipes-pipeseriesexport), [`cc_engine::commands::pipes::PipeSeriesGet`](cc_engine.md#cc_engine-commands-pipes-pipeseriesget), [`cc_engine::commands::pipes::PipeSeriesImport`](cc_engine.md#cc_engine-commands-pipes-pipeseriesimport), [`cc_engine::commands::pipes::PipeSeriesList`](cc_engine.md#cc_engine-commands-pipes-pipeserieslist), [`cc_engine::commands::pipes::PipeTypeCreate`](cc_engine.md#cc_engine-commands-pipes-pipetypecreate), [`cc_engine::commands::plugin_data::PluginDataGet`](cc_engine.md#cc_engine-commands-plugin_data-plugindataget), [`cc_engine::commands::plugin_data::PluginDataList`](cc_engine.md#cc_engine-commands-plugin_data-plugindatalist), [`cc_engine::commands::plugin_data::PluginDataSet`](cc_engine.md#cc_engine-commands-plugin_data-plugindataset), [`cc_engine::commands::profiles::ProfileCatalog`](cc_engine.md#cc_engine-commands-profiles-profilecatalog), [`cc_engine::commands::profiles::ProfileCreate`](cc_engine.md#cc_engine-commands-profiles-profilecreate), [`cc_engine::commands::profiles::ProfileDelete`](cc_engine.md#cc_engine-commands-profiles-profiledelete), [`cc_engine::commands::profiles::ProfileDuplicate`](cc_engine.md#cc_engine-commands-profiles-profileduplicate), [`cc_engine::commands::profiles::ProfileGet`](cc_engine.md#cc_engine-commands-profiles-profileget), [`cc_engine::commands::profiles::ProfileImport`](cc_engine.md#cc_engine-commands-profiles-profileimport), [`cc_engine::commands::profiles::ProfileSet`](cc_engine.md#cc_engine-commands-profiles-profileset), [`cc_engine::commands::profiles::ProfileTypeCreate`](cc_engine.md#cc_engine-commands-profiles-profiletypecreate), [`cc_engine::commands::profiles::ProfilesList`](cc_engine.md#cc_engine-commands-profiles-profileslist), [`cc_engine::commands::project::LanguageSet`](cc_engine.md#cc_engine-commands-project-languageset), [`cc_engine::commands::project::ProjectInfoGet`](cc_engine.md#cc_engine-commands-project-projectinfoget), [`cc_engine::commands::project::ProjectInfoSet`](cc_engine.md#cc_engine-commands-project-projectinfoset), [`cc_engine::commands::project::ProjectNew`](cc_engine.md#cc_engine-commands-project-projectnew), [`cc_engine::commands::project::ProjectOpen`](cc_engine.md#cc_engine-commands-project-projectopen), [`cc_engine::commands::project::ProjectSave`](cc_engine.md#cc_engine-commands-project-projectsave), [`cc_engine::commands::project::Redo`](cc_engine.md#cc_engine-commands-project-redo), [`cc_engine::commands::project::Undo`](cc_engine.md#cc_engine-commands-project-undo), [`cc_engine::commands::project::UnitsGet`](cc_engine.md#cc_engine-commands-project-unitsget), [`cc_engine::commands::project::UnitsSet`](cc_engine.md#cc_engine-commands-project-unitsset), [`cc_engine::commands::project_template::ProjectTemplateSave`](cc_engine.md#cc_engine-commands-project_template-projecttemplatesave), [`cc_engine::commands::property_line::PropertyLineCreate`](cc_engine.md#cc_engine-commands-property_line-propertylinecreate), [`cc_engine::commands::property_line::PropertyLineGet`](cc_engine.md#cc_engine-commands-property_line-propertylineget), [`cc_engine::commands::property_line::PropertyLineSet`](cc_engine.md#cc_engine-commands-property_line-propertylineset), [`cc_engine::commands::property_line::PropertyLineTypeCreate`](cc_engine.md#cc_engine-commands-property_line-propertylinetypecreate), [`cc_engine::commands::query::CategoriesList`](cc_engine.md#cc_engine-commands-query-categorieslist), [`cc_engine::commands::query::ElementGet`](cc_engine.md#cc_engine-commands-query-elementget), [`cc_engine::commands::query::ElementsList`](cc_engine.md#cc_engine-commands-query-elementslist), [`cc_engine::commands::query::GroupsList`](cc_engine.md#cc_engine-commands-query-groupslist), [`cc_engine::commands::query::LevelsList`](cc_engine.md#cc_engine-commands-query-levelslist), [`cc_engine::commands::query::MaterialGet`](cc_engine.md#cc_engine-commands-query-materialget), [`cc_engine::commands::query::MaterialsList`](cc_engine.md#cc_engine-commands-query-materialslist), [`cc_engine::commands::query::Measure`](cc_engine.md#cc_engine-commands-query-measure), [`cc_engine::commands::query::ScheduleTable`](cc_engine.md#cc_engine-commands-query-scheduletable), [`cc_engine::commands::query::TypeGet`](cc_engine.md#cc_engine-commands-query-typeget), [`cc_engine::commands::query::TypesList`](cc_engine.md#cc_engine-commands-query-typeslist), [`cc_engine::commands::query::ViewGet`](cc_engine.md#cc_engine-commands-query-viewget), [`cc_engine::commands::query::ViewsList`](cc_engine.md#cc_engine-commands-query-viewslist), [`cc_engine::commands::ramp::RampCheck`](cc_engine.md#cc_engine-commands-ramp-rampcheck), [`cc_engine::commands::ramp::RampCreate`](cc_engine.md#cc_engine-commands-ramp-rampcreate), [`cc_engine::commands::ramp::RampTypeCreate`](cc_engine.md#cc_engine-commands-ramp-ramptypecreate), [`cc_engine::commands::rebar::RebarCopy`](cc_engine.md#cc_engine-commands-rebar-rebarcopy), [`cc_engine::commands::rebar::RebarCreate`](cc_engine.md#cc_engine-commands-rebar-rebarcreate), [`cc_engine::commands::rebar::RebarTypical`](cc_engine.md#cc_engine-commands-rebar-rebartypical), [`cc_engine::commands::region::FilledRegionCreate`](cc_engine.md#cc_engine-commands-region-filledregioncreate), [`cc_engine::commands::region::FilledRegionTypeCreate`](cc_engine.md#cc_engine-commands-region-filledregiontypecreate), [`cc_engine::commands::region::MaskingRegionCreate`](cc_engine.md#cc_engine-commands-region-maskingregioncreate), [`cc_engine::commands::render::ViewRender`](cc_engine.md#cc_engine-commands-render-viewrender), [`cc_engine::commands::revisions::RevisionCloudCreate`](cc_engine.md#cc_engine-commands-revisions-revisioncloudcreate), [`cc_engine::commands::revisions::RevisionCreate`](cc_engine.md#cc_engine-commands-revisions-revisioncreate), [`cc_engine::commands::revisions::RevisionDelete`](cc_engine.md#cc_engine-commands-revisions-revisiondelete), [`cc_engine::commands::revisions::RevisionSet`](cc_engine.md#cc_engine-commands-revisions-revisionset), [`cc_engine::commands::revisions::RevisionsList`](cc_engine.md#cc_engine-commands-revisions-revisionslist), [`cc_engine::commands::roof_join::RoofJoin`](cc_engine.md#cc_engine-commands-roof_join-roofjoin), [`cc_engine::commands::roof_join::RoofUnjoin`](cc_engine.md#cc_engine-commands-roof_join-roofunjoin), [`cc_engine::commands::roofing::RoofCheck`](cc_engine.md#cc_engine-commands-roofing-roofcheck), [`cc_engine::commands::room_colors::RoomColorsGet`](cc_engine.md#cc_engine-commands-room_colors-roomcolorsget), [`cc_engine::commands::room_colors::RoomColorsSet`](cc_engine.md#cc_engine-commands-room_colors-roomcolorsset), [`cc_engine::commands::schedule::RoomFinishingScheduleCreate`](cc_engine.md#cc_engine-commands-schedule-roomfinishingschedulecreate), [`cc_engine::commands::schedule::ScheduleGet`](cc_engine.md#cc_engine-commands-schedule-scheduleget), [`cc_engine::commands::schedule::ScheduleSet`](cc_engine.md#cc_engine-commands-schedule-scheduleset), [`cc_engine::commands::section_box::SectionBoxSet`](cc_engine.md#cc_engine-commands-section_box-sectionboxset), [`cc_engine::commands::shaft::ShaftCreate`](cc_engine.md#cc_engine-commands-shaft-shaftcreate), [`cc_engine::commands::shaft::ShaftTypeCreate`](cc_engine.md#cc_engine-commands-shaft-shafttypecreate), [`cc_engine::commands::sheets::ComponentSheetPieceAdd`](cc_engine.md#cc_engine-commands-sheets-componentsheetpieceadd), [`cc_engine::commands::sheets::ComponentSheetPieceDelete`](cc_engine.md#cc_engine-commands-sheets-componentsheetpiecedelete), [`cc_engine::commands::sheets::ComponentSheetPieceSet`](cc_engine.md#cc_engine-commands-sheets-componentsheetpieceset), [`cc_engine::commands::sheets::SheetFields`](cc_engine.md#cc_engine-commands-sheets-sheetfields), [`cc_engine::commands::sheets::SheetSet`](cc_engine.md#cc_engine-commands-sheets-sheetset), [`cc_engine::commands::sheets::TitleBlockCreate`](cc_engine.md#cc_engine-commands-sheets-titleblockcreate), [`cc_engine::commands::site::SiteContextImport`](cc_engine.md#cc_engine-commands-site-sitecontextimport), [`cc_engine::commands::site::SiteGet`](cc_engine.md#cc_engine-commands-site-siteget), [`cc_engine::commands::site::SiteSet`](cc_engine.md#cc_engine-commands-site-siteset), [`cc_engine::commands::sketch::SketchGet`](cc_engine.md#cc_engine-commands-sketch-sketchget), [`cc_engine::commands::sketch::SketchSet`](cc_engine.md#cc_engine-commands-sketch-sketchset), [`cc_engine::commands::slab_rebar::SlabRebarCreate`](cc_engine.md#cc_engine-commands-slab_rebar-slabrebarcreate), [`cc_engine::commands::stair::RailingHostSet`](cc_engine.md#cc_engine-commands-stair-railinghostset), [`cc_engine::commands::stair::StairCheck`](cc_engine.md#cc_engine-commands-stair-staircheck), [`cc_engine::commands::stair::StairCreate`](cc_engine.md#cc_engine-commands-stair-staircreate), [`cc_engine::commands::stair::StairRailingsAdd`](cc_engine.md#cc_engine-commands-stair-stairrailingsadd), [`cc_engine::commands::steel_building::SteelBuildingCreate`](cc_engine.md#cc_engine-commands-steel_building-steelbuildingcreate), [`cc_engine::commands::strip_rebar::StripRebarCreate`](cc_engine.md#cc_engine-commands-strip_rebar-striprebarcreate), [`cc_engine::commands::structure::BeamsBetweenColumns`](cc_engine.md#cc_engine-commands-structure-beamsbetweencolumns), [`cc_engine::commands::structure::BeamsOnGrids`](cc_engine.md#cc_engine-commands-structure-beamsongrids), [`cc_engine::commands::structure::ColumnsAtGrids`](cc_engine.md#cc_engine-commands-structure-columnsatgrids), [`cc_engine::commands::structure::SlabJoinSupports`](cc_engine.md#cc_engine-commands-structure-slabjoinsupports), [`cc_engine::commands::structure::StructureNumber`](cc_engine.md#cc_engine-commands-structure-structurenumber), [`cc_engine::commands::structure_material::StructuralTypeFor`](cc_engine.md#cc_engine-commands-structure_material-structuraltypefor), [`cc_engine::commands::sun::SunFrames`](cc_engine.md#cc_engine-commands-sun-sunframes), [`cc_engine::commands::sun::SunPosition`](cc_engine.md#cc_engine-commands-sun-sunposition), [`cc_engine::commands::sun::SunPresetDelete`](cc_engine.md#cc_engine-commands-sun-sunpresetdelete), [`cc_engine::commands::sun::SunPresetRename`](cc_engine.md#cc_engine-commands-sun-sunpresetrename), [`cc_engine::commands::sun::SunPresetSave`](cc_engine.md#cc_engine-commands-sun-sunpresetsave), [`cc_engine::commands::sun::SunPresetsList`](cc_engine.md#cc_engine-commands-sun-sunpresetslist), [`cc_engine::commands::sweep::SweepCreate`](cc_engine.md#cc_engine-commands-sweep-sweepcreate), [`cc_engine::commands::sweep::SweepProfileSet`](cc_engine.md#cc_engine-commands-sweep-sweepprofileset), [`cc_engine::commands::sweep::SweepTypeCreate`](cc_engine.md#cc_engine-commands-sweep-sweeptypecreate), [`cc_engine::commands::tags::FittingTagSet`](cc_engine.md#cc_engine-commands-tags-fittingtagset), [`cc_engine::commands::tags::FittingTags`](cc_engine.md#cc_engine-commands-tags-fittingtags), [`cc_engine::commands::tags::TagGet`](cc_engine.md#cc_engine-commands-tags-tagget), [`cc_engine::commands::tags::TagSet`](cc_engine.md#cc_engine-commands-tags-tagset), [`cc_engine::commands::tags::TagTypeCreate`](cc_engine.md#cc_engine-commands-tags-tagtypecreate), [`cc_engine::commands::topography::TopographyCreate`](cc_engine.md#cc_engine-commands-topography-topographycreate), [`cc_engine::commands::topography::TopographyPointsSet`](cc_engine.md#cc_engine-commands-topography-topographypointsset), [`cc_engine::commands::topography::TopographyTypeCreate`](cc_engine.md#cc_engine-commands-topography-topographytypecreate), [`cc_engine::commands::trench::TrenchCreate`](cc_engine.md#cc_engine-commands-trench-trenchcreate), [`cc_engine::commands::trench::TrenchTakeoff`](cc_engine.md#cc_engine-commands-trench-trenchtakeoff), [`cc_engine::commands::trench::TrenchTypeCreate`](cc_engine.md#cc_engine-commands-trench-trenchtypecreate), [`cc_engine::commands::types::ComponentCreate`](cc_engine.md#cc_engine-commands-types-componentcreate), [`cc_engine::commands::types::TypeDelete`](cc_engine.md#cc_engine-commands-types-typedelete), [`cc_engine::commands::types::TypeDuplicate`](cc_engine.md#cc_engine-commands-types-typeduplicate), [`cc_engine::commands::types::TypeSet`](cc_engine.md#cc_engine-commands-types-typeset), [`cc_engine::commands::valve::ValvePlace`](cc_engine.md#cc_engine-commands-valve-valveplace), [`cc_engine::commands::valve::ValveTypeCreate`](cc_engine.md#cc_engine-commands-valve-valvetypecreate), [`cc_engine::commands::view_marks::MarkMove`](cc_engine.md#cc_engine-commands-view_marks-markmove), [`cc_engine::commands::view_marks::ViewMarkTypeCreate`](cc_engine.md#cc_engine-commands-view_marks-viewmarktypecreate), [`cc_engine::commands::views::SheetPlaceView`](cc_engine.md#cc_engine-commands-views-sheetplaceview), [`cc_engine::commands::views::SheetRemoveViewport`](cc_engine.md#cc_engine-commands-views-sheetremoveviewport), [`cc_engine::commands::views::SheetViewportSet`](cc_engine.md#cc_engine-commands-views-sheetviewportset), [`cc_engine::commands::views::ViewCreate`](cc_engine.md#cc_engine-commands-views-viewcreate), [`cc_engine::commands::views::ViewDelete`](cc_engine.md#cc_engine-commands-views-viewdelete), [`cc_engine::commands::views::ViewDuplicate`](cc_engine.md#cc_engine-commands-views-viewduplicate), [`cc_engine::commands::views::ViewSet`](cc_engine.md#cc_engine-commands-views-viewset), [`cc_engine::commands::wall_draw::WallFillet`](cc_engine.md#cc_engine-commands-wall_draw-wallfillet), [`cc_engine::commands::wall_draw::WallsCreate`](cc_engine.md#cc_engine-commands-wall_draw-wallscreate), [`cc_engine::commands::wall_framing::WallFramingCreate`](cc_engine.md#cc_engine-commands-wall_framing-wallframingcreate), [`cc_engine::commands::wall_opening::WallOpeningCreate`](cc_engine.md#cc_engine-commands-wall_opening-wallopeningcreate), [`cc_engine::commands::wall_opening::WallOpeningSet`](cc_engine.md#cc_engine-commands-wall_opening-wallopeningset), [`cc_engine::commands::wall_opening::WallOpeningTypeCreate`](cc_engine.md#cc_engine-commands-wall_opening-wallopeningtypecreate), [`cc_engine::commands::wall_profile::WallProfileRemove`](cc_engine.md#cc_engine-commands-wall_profile-wallprofileremove), [`cc_engine::commands::wall_profile::WallProfileSet`](cc_engine.md#cc_engine-commands-wall_profile-wallprofileset), [`cc_engine::commands::wall_profile::WallProfileSlope`](cc_engine.md#cc_engine-commands-wall_profile-wallprofileslope), [`cc_engine::commands::wall_rebar::WallRebarCreate`](cc_engine.md#cc_engine-commands-wall_rebar-wallrebarcreate), [`cc_engine::commands::zones::ZoneCreate`](cc_engine.md#cc_engine-commands-zones-zonecreate), [`cc_engine::commands::zones::ZoneDelete`](cc_engine.md#cc_engine-commands-zones-zonedelete), [`cc_engine::commands::zones::ZoneSet`](cc_engine.md#cc_engine-commands-zones-zoneset), [`cc_engine::commands::zones::ZonesList`](cc_engine.md#cc_engine-commands-zones-zoneslist)
 
 **Required and provided items**
 
@@ -18253,7 +27434,14 @@ parameters in the generated schema.
 
   Whether it may read a file named by one of its parameters (an import
   of an edit or query command); it then refuses the path when the run
-  may not work with files (`Session::require_files`).
+  may not read it (`Session::require_read`).
+
+- `const CHECKS_PATHS: bool`
+
+  Whether every file it reads or writes is named by a parameter that it
+  checks with `Session::require_read` or `Session::require_write`:
+  then a run limited to granted paths (a plugin command without the
+  `files` permission) may call it, though it is a `File` command.
 
 - `fn run(self, session: &mut Session) -> Result<Value>`
 
@@ -18298,6 +27486,44 @@ pub fn describe(name: &str) -> Option<CommandInfo>
 
 The catalog entry of one command.
 
+<a id="mod-cc_engine-rvt"></a>
+
+## `cc_engine::rvt`
+
+<sub>`crates/cc_engine/src/rvt.rs`</sub>
+
+The Revit converter that `rvt_import` runs in a child process (feature
+`rvt`). By default it is this program started again with `SUBCOMMAND`,
+so a program that runs `rvt_import` calls `child_main` when its first
+argument is `SUBCOMMAND` (`ccad` and the app do).
+
+**Re-exports**
+
+- `pub use cc_rvt::{Converter, SUBCOMMAND, child_main}`
+
+**Items:** [`set_converter`](#cc_engine-rvt-set_converter) · [`converter`](#cc_engine-rvt-converter)
+
+<a id="cc_engine-rvt-set_converter"></a>
+
+### fn `set_converter`
+
+```rust
+pub fn set_converter(converter: Option<Converter>)
+```
+
+Set the program `rvt_import` runs to convert a file; `None` (the default)
+runs this program again with `SUBCOMMAND`.
+
+<a id="cc_engine-rvt-converter"></a>
+
+### fn `converter`
+
+```rust
+pub(crate) fn converter() -> Result<Converter, cc_rvt::RvtError>
+```
+
+The converter `rvt_import` runs.
+
 <a id="mod-cc_engine-script"></a>
 
 ## `cc_engine::script`
@@ -18316,7 +27542,7 @@ created; `{"$level": "active"}` is the active level (see
 `Session::set_active_level`; without one, the lowest level). Recording
 writes both (see `link` and `mark_level`).
 
-**Items:** [`STEP_KEY`](#cc_engine-script-step_key) · [`LEVEL_KEY`](#cc_engine-script-level_key) · [`Step`](#cc_engine-script-step) · [`parse`](#cc_engine-script-parse) · [`to_text`](#cc_engine-script-to_text) · [`StepError`](#cc_engine-script-steperror) · [`run`](#cc_engine-script-run) · [`Made`](#cc_engine-script-made) · [`link`](#cc_engine-script-link) · [`mark_level`](#cc_engine-script-mark_level)
+**Items:** [`STEP_KEY`](#cc_engine-script-step_key) · [`LEVEL_KEY`](#cc_engine-script-level_key) · [`Step`](#cc_engine-script-step) · [`parse`](#cc_engine-script-parse) · [`to_text`](#cc_engine-script-to_text) · [`StepError`](#cc_engine-script-steperror) · [`run`](#cc_engine-script-run) · [`MAX_LINES`](#cc_engine-script-max_lines) · [`LineItem`](#cc_engine-script-lineitem) · [`LineError`](#cc_engine-script-lineerror) · [`ScriptLine`](#cc_engine-script-scriptline) · [`parse_lines`](#cc_engine-script-parse_lines) · [`Severity`](#cc_engine-script-severity) · [`Diagnostic`](#cc_engine-script-diagnostic) · [`check`](#cc_engine-script-check) · [`format`](#cc_engine-script-format) · [`Stepper`](#cc_engine-script-stepper) · [`Made`](#cc_engine-script-made) · [`link`](#cc_engine-script-link) · [`mark_level`](#cc_engine-script-mark_level)
 
 <a id="cc_engine-script-step_key"></a>
 
@@ -18405,9 +27631,280 @@ A failed step: its index (from 0) and the error.
 pub fn run(session: &mut Session, steps: &[Step]) -> std::result::Result<Vec<Value>, (Vec<Value>, StepError)>
 ```
 
-Run the steps in order, stopping at the first error; returns each
-completed step's result. Placeholders in the arguments are resolved first
-(see the module documentation).
+Run the steps in order, each one undo step, stopping at the first error;
+returns each completed step's result. Placeholders in the arguments are
+resolved first (see the module documentation).
+
+<a id="cc_engine-script-max_lines"></a>
+
+### const `MAX_LINES`
+
+```rust
+pub const MAX_LINES: usize
+```
+
+Most lines (or array items) of a script read line by line or checked.
+
+<a id="cc_engine-script-lineitem"></a>
+
+### enum `LineItem`
+
+```rust
+pub enum LineItem
+```
+
+What one line of a script is (see `parse_lines`).
+
+**Traits:** `Debug`, `Clone`, `PartialEq`
+
+**Variants**
+
+- `Blank`
+- `Comment`
+
+  A `//` line.
+
+- `Step { number: usize, step: Step, ignored: Vec<String>, }`
+
+  A step: its number (from 1, counting only the lines that are steps),
+  the step, and the keys of its object other than `command` and `args`,
+  which running it ignores.
+
+- `Error(LineError)`
+
+<a id="cc_engine-script-lineerror"></a>
+
+### enum `LineError`
+
+```rust
+pub enum LineError
+```
+
+Why a line is not a step.
+
+**Traits:** `Debug`, `Clone`, `PartialEq`
+
+**Variants**
+
+- `Json(String)`
+
+  Not JSON (the parser's message).
+
+- `NotObject`
+
+  JSON, but not an object.
+
+- `NoCommand`
+
+  An object with no `"command"` text.
+
+- `TooLong`
+
+  Past `MAX_LINES`: the rest of the script was not read.
+
+
+**Methods**
+
+- `pub fn message(&self) -> String`
+
+  The message for the user, in the active language.
+
+
+<a id="cc_engine-script-scriptline"></a>
+
+### struct `ScriptLine`
+
+```rust
+pub struct ScriptLine
+```
+
+One line of a script (see `parse_lines`).
+
+**Traits:** `Debug`, `Clone`, `PartialEq`
+
+**Fields**
+
+- `line: Option<usize>`
+
+  Its line number, from 1; `None` for the items of the array format.
+
+- `item: LineItem`
+
+<a id="cc_engine-script-parse_lines"></a>
+
+### fn `parse_lines`
+
+```rust
+pub fn parse_lines(text: &str) -> Vec<ScriptLine>
+```
+
+Read a script line by line without stopping at a bad line: in the line
+format, an entry per source line (blank, comment, step or error), so an
+editor can show what each line is; lines that are not steps get no step
+number, so the numbers are those `parse` gives when every line is good.
+The array format is one JSON value, not lines: its steps (and items that
+are not steps) come with no line number, and JSON that does not parse is
+one error at the line the parser stopped at. At most `MAX_LINES` lines
+or items are read; a `LineError::TooLong` entry stands for the rest.
+`parse` keeps its own behaviour (all or nothing).
+
+<a id="cc_engine-script-severity"></a>
+
+### enum `Severity`
+
+```rust
+pub enum Severity
+```
+
+How bad a `Diagnostic` is.
+
+**Traits:** `Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `Serialize`
+
+**Variants**
+
+- `Error`
+
+  The step cannot run as written (or the script cannot be read).
+
+- `Warning`
+
+  It runs, but probably not as meant.
+
+
+<a id="cc_engine-script-diagnostic"></a>
+
+### struct `Diagnostic`
+
+```rust
+pub struct Diagnostic
+```
+
+A problem `check` found.
+
+**Traits:** `Debug`, `Clone`, `PartialEq`, `Serialize`
+
+**Fields**
+
+- `line: Option<usize>`
+
+  The line, from 1 (`None` for a step of the array format).
+
+- `step: Option<usize>`
+
+  The step, from 1, when the problem is in one.
+
+- `severity: Severity`
+- `message: String`
+
+  In the active language.
+
+
+<a id="cc_engine-script-check"></a>
+
+### fn `check`
+
+```rust
+pub fn check(session: &Session, text: &str) -> Vec<Diagnostic>
+```
+
+Check a script without running it, in the order of its lines: lines
+that are not steps (see `parse_lines`), commands the session does not
+have (plugin commands count), `args` that is not an object, keys of a
+step that running it ignores (warnings), argument names the command's
+schema refuses (when it allows no others) and required arguments left
+out, and placeholders that cannot resolve (`$step` that is not an
+earlier step of the script or whose `path` is not a JSON pointer,
+`$level` other than `"active"`). Values are not checked against the
+schema, nor `$step` paths against what the steps will return. Nothing
+runs and the document is not touched.
+
+<a id="cc_engine-script-format"></a>
+
+### fn `format`
+
+```rust
+pub fn format(text: &str) -> Result<String>
+```
+
+A script rewritten with one step per line in the form `to_text`
+writes, keeping comments and blank lines where they are and lines that
+are not steps as they are. A script in the array format becomes the line
+format; one that does not read is refused. The text ends with a newline
+when it has any line.
+
+<a id="cc_engine-script-stepper"></a>
+
+### struct `Stepper`
+
+```rust
+pub struct Stepper
+```
+
+Runs a script step by step (the macro editor's stepping): each step's
+placeholders are resolved against the results so far, and each step run
+is one undo step that `Stepper::back` undoes again, as long as nothing
+else changed the model since.
+
+**Traits:** `Debug`, `Clone`, `Default`
+
+*Some fields are private.*
+
+**Methods**
+
+- `pub fn new(steps: Vec<Step>) -> Self`
+- `pub fn steps(&self) -> &[Step]`
+- `pub fn position(&self) -> usize`
+
+  How many steps have run (the index of the next one).
+
+- `pub fn results(&self) -> &[Value]`
+
+  The results of the steps run, in order.
+
+- `pub fn into_results(self) -> Vec<Value>`
+- `pub fn set_steps(&mut self, steps: Vec<Step>) -> bool`
+
+  Replace the steps, keeping what ran, when the steps that ran are the
+  first of `steps` unchanged (an editor's text edited after the
+  position); returns whether they were replaced. When they differ,
+  nothing changes: the run no longer matches the steps.
+
+- `pub fn is_done(&self) -> bool`
+
+  Whether every step has run.
+
+- `pub fn next(&mut self, session: &mut Session) -> std::result::Result<Value, StepError>`
+
+  Run the next step as one undo step; returns its result. A step that
+  fails leaves the position where it is (it may be tried again).
+
+- `pub fn run_to(&mut self, session: &mut Session, count: usize) -> std::result::Result<(), StepError>`
+
+  Run the steps up to `count` steps from the start (at most all of
+  them), one at a time, stopping at the first error.
+
+- `pub fn run_squashed(&mut self, session: &mut Session, name: &str) -> std::result::Result<(), StepError>`
+
+  Run the remaining steps as a single undo step named `name`, which
+  `Stepper::back` steps back whole. At an error it stops, and the
+  steps that ran before it are that one undo step. If one of them
+  changed the undo history otherwise (an `undo` command), they stay one
+  step each.
+
+- `pub fn back(&mut self, session: &mut Session) -> Result<()>`
+
+  Step back over the last step run (or squashed run): undo its undo
+  step, which must still be the top of the undo history, unchanged. A
+  step that left nothing to undo (a query) steps back without undoing
+  anything. When something else changed the model since (or the step
+  changed the undo history otherwise), it refuses and changes nothing.
+
+- `pub fn restart(&mut self, session: &mut Session) -> std::result::Result<usize, (usize, EngineError)>`
+
+  Step back to the start while that is possible: `Ok` with how many
+  steps were stepped back, or `Err` with that count and why it stopped
+  (`Stepper::position` tells where).
+
 
 <a id="cc_engine-script-made"></a>
 
@@ -18457,7 +27954,7 @@ active level placeholder, so the step plays on the level active then.
 
 <sub>`crates/cc_engine/src/session.rs`</sub>
 
-**Items:** [`Session`](#cc_engine-session-session) · [`new_project`](#cc_engine-session-new_project) · [`new_project_with`](#cc_engine-session-new_project_with) · [`guard`](#cc_engine-session-guard)
+**Items:** [`Session`](#cc_engine-session-session) · [`REDRAW_DELAY`](#cc_engine-session-redraw_delay) · [`Job`](#cc_engine-session-job) · [`new_project`](#cc_engine-session-new_project) · [`new_project_with`](#cc_engine-session-new_project_with) · [`guard`](#cc_engine-session-guard)
 
 <a id="cc_engine-session-session"></a>
 
@@ -18475,6 +27972,11 @@ when the document changes.
 **Fields**
 
 - `doc: Document`
+- `driving_globals: bool`
+
+  Whether global parameters are setting what they drive (edits may
+  then leave driven values off their parameters for a moment).
+
 
 *Some fields are private.*
 
@@ -18490,6 +27992,12 @@ when the document changes.
   Replace the document (new, open, import), dropping derived data.
 
 - `pub fn project(&self) -> &Project`
+- `pub fn replacements(&self) -> u64`
+
+  How many times a command replaced the document (new, open, import):
+  a holder of the session that keeps state about the document (the app)
+  compares it before and after a command it did not choose.
+
 - `pub fn sync(&mut self) -> bool`
 
   Rebuild derived geometry if the document changed; returns whether it did.
@@ -18512,6 +28020,28 @@ when the document changes.
   model's, or, for an element of a design option views do not show by
   default, the main model with that option (cached like a view's).
 
+- `pub fn link_path(&self, l: &cc_core::link::ModelLink) -> std::path::PathBuf`
+
+  The file of link `l`: its path, or, when relative, the path from the
+  folder of the document's file (the working folder while unsaved).
+
+- `pub(crate) fn read_link(&mut self, path: &std::path::Path) -> Result<(Arc<Project>, Arc<ModelGeometry>)>`
+
+  Read the model of the file at `path` (a `.ccad` project or an IFC
+  file), or take it from what was read while the file is unchanged.
+
+- `pub fn link_error(&self, id: cc_core::LinkId) -> Option<&str>`
+
+  Why link `id` could not be read at the last sync, if it could not.
+
+- `pub fn links_revision(&self) -> u64`
+
+  Counts the reloads of the linked models.
+
+- `pub fn reload_links(&mut self)`
+
+  Read every linked model again from its file, and draw again what shows them.
+
 - `pub fn geom(&self) -> &ModelGeometry`
 
   Derived geometry as of the last `Session::sync` (callers that keep
@@ -18533,7 +28063,8 @@ when the document changes.
 - `pub fn printed_drawing(&mut self, view: ViewId) -> Option<Rc<Drawing2D>>`
 
   Drawing of a view as printed: without temporary hiding or isolation,
-  and without its underlay unless the view prints it.
+  and without its underlay unless the view prints it; a turned view
+  turned (see `cc_views::view_turn`).
 
 - `pub fn temporary(&self, view: ViewId) -> Option<&cc_core::TemporaryVisibility>`
 
@@ -18548,6 +28079,38 @@ when the document changes.
 
   Keep the camera of 3D view `view` (not undoable). The model's geometry
   stays: only the view's drawing and the sheets showing it are redrawn.
+
+- `pub fn set_view_camera_later(&mut self, view: ViewId, camera: cc_core::CameraState)`
+
+  Keep the camera of 3D view `view` (not undoable), like
+  `Session::set_view_camera`, but leave its drawing, and the sheets
+  showing it, as they are until the camera has rested for
+  `REDRAW_DELAY`: then `Session::poll_redraws` redraws it on
+  another thread, and swaps it in when done. Moving the camera again
+  (or `Session::hold_redraw`) stops that and waits again. A view not
+  drawn yet is drawn when asked for, as usual.
+
+- `pub fn hold_redraw(&mut self, view: ViewId)`
+
+  The camera of 3D view `view` is moving: a redraw waiting for it waits
+  `REDRAW_DELAY` again, and one running stops, to start over then.
+
+- `pub fn redrawing(&self, view: ViewId) -> bool`
+
+  Whether 3D view `view`'s drawing waits to be, or is being, redrawn.
+
+- `pub fn poll_redraws(&mut self) -> Option<Duration>`
+
+  Start the redraws whose camera has rested, and take in those done
+  (the sheets showing them are composed again). Returns how soon to
+  call again and paint (at once when a redraw came in), or `None` when
+  no redraw is left.
+
+- `pub fn finish_redraws(&mut self)`
+
+  Redraw at once, when next asked for, what waits to be or is being
+  redrawn on another thread (a command that exports or prints needs the
+  drawings as they are).
 
 - `pub fn temporary_revision(&self) -> u64`
 
@@ -18613,10 +28176,38 @@ when the document changes.
   Undo back to undo depth `depth` (cancelling a dialog), dropping what
   was recorded since.
 
+- `pub(crate) fn whole<R>(&mut self, name: &str, f: impl FnOnce(&mut Session) -> Result<R>) -> Result<R>`
+
+  Run `f`, the commands of one job, as one undo step named `name`: all
+  of it or nothing. When it fails, what it changed is taken back and
+  cannot be redone, with the settings that edit commands change outside
+  the undo history (the active design option, the phase new elements go
+  into, the elements hidden for a while).
+
 - `pub fn set_extension(&mut self, extension: Option<Box<dyn crate::Extension>>) -> Option<Box<dyn crate::Extension>>`
 
   Set the source of commands beyond the built-in catalog (plugins), or
-  remove it with `None`; returns the one it replaces.
+  remove it with `None`; returns the one it replaces. A new extension
+  hears `project_opened` for the project the session holds (so plugins
+  set on an open project can start), unless a command is running.
+
+- `pub fn with_event_scope<R>(&mut self, event: &crate::Event, plugin: &str, name: &str, f: impl FnOnce(&mut Session) -> R) -> R`
+
+  Run `f`, the handlers of the plugin `plugin` (named `name` for the
+  user) for `event`, in its scope: queries, plus `plugin_data_set` for
+  its own id (only queries after `undo` and `redo`, whose edits would
+  clear the redo history and come back on every undo), and no files.
+  What they change after an edit command (`model_changed`) joins that
+  command's undo step, so one undo takes back both and a dragged value
+  stays one merged step; after other events (or a command that left no
+  step of its own) it becomes one undo step of its own, named after the
+  plugin (`tx-plugin-event`). Nothing when they change nothing.
+
+- `pub fn set_extension_quietly(&mut self, extension: Option<Box<dyn crate::Extension>>) -> Option<Box<dyn crate::Extension>>`
+
+  `Session::set_extension` without `project_opened`: moving the loaded
+  plugins to a session whose project the user did not open (the app's
+  blank document after closing a project).
 
 - `pub fn extension(&self) -> Option<&dyn crate::Extension>`
 - `pub fn take_extension_messages(&mut self) -> Vec<String>`
@@ -18634,19 +28225,42 @@ when the document changes.
 
 - `pub fn files_allowed(&self) -> bool`
 
-  Whether the commands running may read and write files: true unless a
-  caller without file access (a plugin without the `files` permission,
-  a graph run without `allow_files`) runs them.
+  Whether the commands running may read and write any file: true unless
+  a caller with less access (a plugin without the `files` permission, a
+  graph run without `allow_files`) runs them.
 
-- `pub fn with_files<R>(&mut self, allowed: bool, f: impl FnOnce(&mut Session) -> R) -> R`
+- `pub fn file_access(&self) -> &crate::FileAccess`
 
-  Run `f` with file access narrowed to `allowed` (it is never widened:
-  a caller without files cannot give them to what it runs).
+  The files the commands running may read and write.
 
-- `pub fn require_files(&self, param: &str) -> Result<()>`
+- `pub fn with_files<R>(&mut self, access: crate::FileAccess, f: impl FnOnce(&mut Session) -> R) -> R`
 
-  Refuse a file path given to a command (in its parameter `param`) when
-  the commands running may not work with files.
+  Run `f` with file access narrowed to `access` (it is never widened: a
+  caller without files cannot give them to what it runs). The access is
+  restored however `f` ends.
+
+- `pub fn with_plugin_scope<R>(&mut self, scope: crate::PluginScope, f: impl FnOnce(&mut Session) -> R) -> R`
+
+  Run `f` (a plugin command) in `scope`: every command executed during
+  it, also by graphs, scripts or macros it starts, may touch only the
+  plugin's own data, may not replace the document, move in its history
+  or change the language, may edit only when `scope.edits`, and works
+  with the files `scope.files` allows. Scopes nest (each one holds) and
+  are restored however `f` ends.
+
+- `pub fn plugin_scope(&self) -> Option<&crate::PluginScope>`
+
+  The scope of the plugin command running (the innermost), if any.
+
+- `pub fn require_read(&self, param: &str, path: &std::path::Path) -> Result<()>`
+
+  Refuse reading the file `path` given to a command (in its parameter
+  `param`) when the commands running may not read it.
+
+- `pub fn require_write(&self, param: &str, path: &std::path::Path) -> Result<()>`
+
+  Refuse writing the file `path` given to a command (in its parameter
+  `param`) when the commands running may not write it.
 
 - `pub fn commands(&self) -> Vec<crate::CommandInfo>`
 
@@ -18666,7 +28280,106 @@ when the document changes.
   Run the command `name` with JSON `args`. A panic inside the command
   becomes an internal error and the document is kept. Commands of the
   extension (names with `__`) are one undo step however many commands
-  they run, and leave nothing behind when they fail.
+  they run, and leave nothing behind when they fail. A top-level
+  command fires the extension's events (see `crate::extension`).
+  A plugin command that waits for an external program is waited for
+  when the session is blocking (the default) or the command was run by
+  another command; otherwise it is left pending and this returns
+  `ErrorCode::Pending`: `Session::poll_job` goes on with it, and
+  meanwhile only queries run.
+
+- `pub fn set_blocking(&mut self, blocking: bool)`
+
+  Wait for plugin commands that wait for an external program (`true`,
+  the default: the command line, scripts, MCP), or leave them pending
+  (`false`: the app, which calls `Session::poll_job` every frame).
+  Commands run by other commands (graphs, scripts) and the steps of
+  `crate::script` are always waited for.
+
+- `pub fn is_blocking(&self) -> bool`
+
+  Whether `Session::execute` waits for plugin commands that wait.
+
+- `pub fn with_blocking<R>(&mut self, blocking: bool, f: impl FnOnce(&mut Session) -> R) -> R`
+
+  Run `f` with `Session::set_blocking` set to `blocking`, then put the
+  previous mode back (also when `f` panics).
+
+- `pub fn set_stop_flag(&mut self, flag: Arc<AtomicBool>)`
+
+  Let another thread ask the commands of this session to stop: a long
+  command that can stop (`rvt_import`) checks the flag while it runs and
+  fails as `ErrorCode::Cancelled` once it is set. The app sets it when
+  the user cancels a job running on a worker thread.
+
+- `pub fn stop_requested(&self) -> bool`
+
+  Whether the running command was asked to stop (`Session::set_stop_flag`).
+
+- `pub fn has_job(&self) -> bool`
+
+  Whether a plugin command is waiting (see `Session::poll_job`).
+
+- `pub fn job(&self) -> Option<Job>`
+
+  The plugin command waiting, if any: its name, what the plugin says it
+  waits for, and the time since it started.
+
+- `pub fn poll_job(&mut self) -> Option<Result<Value>>`
+
+  Go on with the plugin command waiting, without waiting: `None` while
+  it still waits (or when none does); its result once it ended, finished
+  like any command (one undo step, undone when it failed, its events
+  fired).
+
+- `pub fn wait_job(&mut self) -> Option<Result<Value>>`
+
+  Wait for the plugin command waiting to end; its result (`None` when
+  none waits).
+
+- `pub fn cancel_job(&mut self) -> Option<Result<Value>>`
+
+  Cancel the plugin command waiting: what it waits for is stopped and
+  the command fails (`ErrorCode::Cancelled`), leaving nothing behind.
+  `None` when none waits.
+
+
+<a id="cc_engine-session-redraw_delay"></a>
+
+### const `REDRAW_DELAY`
+
+```rust
+pub const REDRAW_DELAY: Duration
+```
+
+How long a 3D view's camera rests before its drawing is redrawn (see
+`Session::set_view_camera_later`).
+
+<a id="cc_engine-session-job"></a>
+
+### struct `Job`
+
+```rust
+pub struct Job
+```
+
+A plugin command left waiting (see `Session::job`).
+
+**Traits:** `Debug`, `Clone`, `PartialEq`, `Eq`
+
+**Fields**
+
+- `command: String`
+
+  The command's full name (`<plugin>__<name>`).
+
+- `info: crate::JobInfo`
+
+  What the plugin says it waits for.
+
+- `elapsed: Duration`
+
+  Time since the command started.
 
 
 <a id="cc_engine-session-new_project"></a>
@@ -18676,8 +28389,6 @@ when the document changes.
 ```rust
 pub fn new_project() -> Project
 ```
-
-A new project from the metric template, named in the active language.
 
 <a id="cc_engine-session-new_project_with"></a>
 
@@ -18854,5 +28565,433 @@ pub fn convert_single(model: &SkpModel, name: &str) -> Result<Converted, SkpErro
 ```
 
 The whole of `model` as one component type named `name`.
+
+<a id="mod-cc_engine-step"></a>
+
+## `cc_engine::step`
+
+<sub>`crates/cc_engine/src/step/mod.rs`</sub>
+
+STEP files (ISO 10303-21, the AP203, AP214 and AP242 shapes of
+mechanical CAD) as one component type: the solids and surface models of
+the file's shape representations, placed as its assembly structure says,
+are tessellated within a chord tolerance and scaled from the file's
+length unit to meters, one mesh piece per surface color. Pipe ports are
+found on the way: the circular holes in flat faces that open into a
+cylindrical bore (see `Port`).
+
+**Items:** [`MAX_BYTES`](#cc_engine-step-max_bytes) · [`Port`](#cc_engine-step-port) · [`StepModel`](#cc_engine-step-stepmodel) · [`StepError`](#cc_engine-step-steperror) · [`convert`](#cc_engine-step-convert)
+
+<a id="cc_engine-step-max_bytes"></a>
+
+### const `MAX_BYTES`
+
+```rust
+pub const MAX_BYTES: u64
+```
+
+Largest file read.
+
+<a id="cc_engine-step-port"></a>
+
+### struct `Port`
+
+```rust
+pub struct Port
+```
+
+A pipe port of the part: the center of a circular hole in a flat face
+that opens into a cylindrical bore of the same diameter, the face's
+outward normal, and the bore's diameter, in meters.
+
+**Traits:** `Debug`, `Clone`, `Copy`, `PartialEq`
+
+**Fields**
+
+- `center: DVec3`
+- `normal: DVec3`
+- `diameter: f64`
+
+<a id="cc_engine-step-stepmodel"></a>
+
+### struct `StepModel`
+
+```rust
+pub struct StepModel
+```
+
+What a STEP file becomes: one component type (in `converted`) and the
+ports found on it.
+
+**Traits:** `Debug`
+
+**Fields**
+
+- `converted: Converted`
+- `ports: Vec<Port>`
+- `solids: usize`
+
+  Solids and surface models tessellated (each placement counts).
+
+- `skipped: usize`
+
+  Faces left out: surfaces not read (offsets) or loops that could not be laid out.
+
+- `unit: f64`
+
+  Meters per unit of length of the file.
+
+
+<a id="cc_engine-step-steperror"></a>
+
+### enum `StepError`
+
+```rust
+pub enum StepError
+```
+
+**Traits:** `Debug`, `Clone`, `PartialEq`
+
+**Variants**
+
+- `Invalid(String)`
+
+  Not a STEP file, or one that does not parse: the reason.
+
+- `TooLarge`
+
+  More triangles or placements than an import makes.
+
+
+<a id="cc_engine-step-convert"></a>
+
+### fn `convert`
+
+```rust
+pub fn convert(text: &str, name: &str, tolerance: f64) -> Result<StepModel, StepError>
+```
+
+Convert STEP text to one component type named `name`, its triangles
+within `tolerance` meters of the surfaces, its origin the file's.
+
+<a id="mod-cc_engine-step-geom"></a>
+
+## `cc_engine::step::geom`
+
+<sub>`crates/cc_engine/src/step/geom.rs`</sub>
+
+The curves and surfaces of STEP boundary representations, in the file's
+length unit: evaluation, the parameter of a point on them and how finely
+to sample them for a chord tolerance.
+
+**Items:** [`MAX_CONTROL`](#cc_engine-step-geom-max_control) · [`Frame`](#cc_engine-step-geom-frame) · [`angle_step`](#cc_engine-step-geom-angle_step) · [`Spline`](#cc_engine-step-geom-spline) · [`Curve`](#cc_engine-step-geom-curve) · [`SplineSurface`](#cc_engine-step-geom-splinesurface) · [`Surface`](#cc_engine-step-geom-surface) · [`Projected`](#cc_engine-step-geom-projected)
+
+<a id="cc_engine-step-geom-max_control"></a>
+
+### const `MAX_CONTROL`
+
+```rust
+pub const MAX_CONTROL: usize
+```
+
+Most control points of a curve, and rows or columns of a surface.
+
+<a id="cc_engine-step-geom-frame"></a>
+
+### struct `Frame`
+
+```rust
+pub struct Frame
+```
+
+A right-handed frame: origin and unit axes.
+
+**Traits:** `Debug`, `Clone`, `Copy`, `PartialEq`
+
+**Fields**
+
+- `o: DVec3`
+- `x: DVec3`
+- `y: DVec3`
+- `z: DVec3`
+
+**Methods**
+
+- `pub const IDENTITY: Frame`
+- `pub fn new(o: DVec3, axis: DVec3, reference: DVec3) -> Frame`
+
+  The frame at `o` with `z` along `axis` and `x` towards `reference` (made perpendicular).
+
+- `pub fn point(&self, l: DVec3) -> DVec3`
+- `pub fn local(&self, p: DVec3) -> DVec3`
+
+<a id="cc_engine-step-geom-angle_step"></a>
+
+### fn `angle_step`
+
+```rust
+pub fn angle_step(radius: f64, tol: f64) -> f64
+```
+
+The angle step that keeps a circle of `radius` within `tol` of its chords.
+
+<a id="cc_engine-step-geom-spline"></a>
+
+### struct `Spline`
+
+```rust
+pub struct Spline
+```
+
+A non-uniform rational B-spline: control points, their weights (none
+when all are 1) and the full knot vector.
+
+**Traits:** `Debug`, `Clone`
+
+**Fields**
+
+- `degree: usize`
+- `points: Vec<DVec3>`
+- `weights: Option<Vec<f64>>`
+- `knots: Vec<f64>`
+- `closed: bool`
+
+**Methods**
+
+- `pub fn new(degree: usize, points: Vec<DVec3>, weights: Option<Vec<f64>>, mults: &[usize], knots: &[f64], closed: bool) -> Option<Spline>`
+
+  The spline, if its sizes agree and its numbers are finite.
+
+- `pub fn domain(&self) -> (f64, f64)`
+- `pub fn eval(&self, t: f64) -> DVec3`
+- `pub fn breaks(&self) -> Vec<f64>`
+
+  The knots inside the domain, the ends included, without repeats.
+
+
+<a id="cc_engine-step-geom-curve"></a>
+
+### enum `Curve`
+
+```rust
+pub enum Curve
+```
+
+A curve of an edge or of a swept surface.
+
+**Traits:** `Debug`, `Clone`
+
+**Variants**
+
+- `Line { o: DVec3, d: DVec3, }`
+
+  Through `o` along the unit `d`; the parameter is the distance.
+
+- `Circle { f: Frame, r: f64, }`
+- `Ellipse { f: Frame, a: f64, b: f64, }`
+- `Spline(Spline)`
+- `Polyline(Vec<DVec3>)`
+
+  The parameter runs from 0 at the first point to `len - 1` at the last.
+
+
+**Methods**
+
+- `pub fn eval(&self, t: f64) -> DVec3`
+- `pub fn period(&self) -> Option<f64>`
+
+  The period of a closed curve.
+
+- `pub fn domain(&self) -> Option<(f64, f64)>`
+
+  The parameter range (lines: none).
+
+- `pub fn param(&self, p: DVec3) -> f64`
+
+  The parameter of the point of the curve closest to `p`.
+
+- `pub fn closest(&self, cost: impl Fn(DVec3) -> f64) -> f64`
+
+  The parameter where `cost` of the curve's point is least: the best
+  of samples, then refined around it.
+
+- `pub fn sample_params(&self, t0: f64, t1: f64, tol: f64) -> Vec<f64>`
+
+  Parameters from `t0` to `t1` (both included) close enough together
+  for chords within `tol` (0: a fixed fine sampling).
+
+
+<a id="cc_engine-step-geom-splinesurface"></a>
+
+### struct `SplineSurface`
+
+```rust
+pub struct SplineSurface
+```
+
+A B-spline surface: rows of control points along u, each along v.
+
+**Traits:** `Debug`, `Clone`
+
+**Fields**
+
+- `du: usize`
+- `dv: usize`
+- `points: Vec<Vec<DVec3>>`
+- `weights: Option<Vec<Vec<f64>>>`
+- `ku: Vec<f64>`
+- `kv: Vec<f64>`
+- `closed_u: bool`
+- `closed_v: bool`
+
+**Methods**
+
+- `pub fn new((du, dv): (usize, usize), points: Vec<Vec<DVec3>>, weights: Option<Vec<Vec<f64>>>, (mu, mv): (&[usize], &[usize]), (ku, kv): (&[f64], &[f64]), (closed_u, closed_v): (bool, bool)) -> Option<SplineSurface>`
+- `pub fn domain(&self) -> ((f64, f64), (f64, f64))`
+- `pub fn eval(&self, u: f64, v: f64) -> DVec3`
+- `pub fn breaks_u(&self) -> Vec<f64>`
+- `pub fn breaks_v(&self) -> Vec<f64>`
+
+<a id="cc_engine-step-geom-surface"></a>
+
+### enum `Surface`
+
+```rust
+pub enum Surface
+```
+
+The surface of a face.
+
+**Traits:** `Debug`, `Clone`
+
+**Variants**
+
+- `Plane(Frame)`
+- `Cylinder(Frame, f64)`
+
+  Radius about the frame's z; u the angle, v the height.
+
+- `Cone(Frame, f64, f64)`
+
+  Radius at v = 0 and the tangent of the half angle.
+
+- `Sphere(Frame, f64)`
+
+  u the longitude, v the latitude.
+
+- `Torus(Frame, f64, f64)`
+
+  Major and minor radius; u about z, v about the tube.
+
+- `Revolution(Frame, Curve)`
+
+  `curve` turned about the frame's z by u; v the curve's parameter.
+
+- `Extrusion(Curve, DVec3)`
+
+  `curve` (parameter u) moved along the unit `dir` by v.
+
+- `Spline(Box<SplineSurface>)`
+
+**Methods**
+
+- `pub fn eval(&self, u: f64, v: f64) -> DVec3`
+- `pub fn project(&self, p: DVec3) -> Projected`
+
+  The parameters of the point of the surface closest to `p` (for
+  points on it; analytic surfaces read them off directly).
+
+- `pub fn periods(&self) -> (Option<f64>, Option<f64>)`
+
+  The periods of the parameters (u, v) that wrap around.
+
+- `pub fn v_ends(&self) -> Option<(f64, f64)>`
+
+  The range of v up to where the surface closes in a point (a
+  cone's apex, a sphere's poles), for faces bounded by one loop around it.
+
+- `pub fn normal(&self, u: f64, v: f64) -> DVec3`
+
+  The surface's unit normal at (u, v), by its parametrization (zero where it has none).
+
+- `pub fn steps(&self, tol: f64, reach: f64, size: (f64, f64), at: (f64, f64)) -> (f64, f64)`
+
+  Parameter steps between the points inside a face that keep its
+  triangles within `tol`, for a face whose parameters span `size` and
+  whose points lie at most `reach` from the axis.
+
+
+<a id="cc_engine-step-geom-projected"></a>
+
+### struct `Projected`
+
+```rust
+pub struct Projected
+```
+
+Where a point projects on a surface: its parameters, and whether the
+surface's first parameter is undefined there (a cone's apex, a pole).
+
+**Traits:** `Debug`, `Clone`, `Copy`
+
+**Fields**
+
+- `u: f64`
+- `v: f64`
+- `singular: bool`
+
+<a id="mod-cc_engine-step-tess"></a>
+
+## `cc_engine::step::tess`
+
+<sub>`crates/cc_engine/src/step/tess.rs`</sub>
+
+Triangles of one face of a boundary representation: its bounding loops
+are found in the parameters of its surface, closed where they wrap
+around a periodic surface, and triangulated there (constrained
+Delaunay) with points inside on a grid fine enough for the tolerance;
+each triangle then faces the way the face does.
+
+**Items:** [`Loop`](#cc_engine-step-tess-loop) · [`fitted_plane`](#cc_engine-step-tess-fitted_plane) · [`face`](#cc_engine-step-tess-face)
+
+<a id="cc_engine-step-tess-loop"></a>
+
+### struct `Loop`
+
+```rust
+pub struct Loop
+```
+
+A bounding loop of a face: its points in order (the last joins the first).
+
+**Fields**
+
+- `points: Vec<DVec3>`
+- `forward: bool`
+
+  The bound runs the way its edges do (FACE_BOUND's orientation).
+
+
+<a id="cc_engine-step-tess-fitted_plane"></a>
+
+### fn `fitted_plane`
+
+```rust
+pub fn fitted_plane(points: &[DVec3]) -> Option<Surface>
+```
+
+A plane through a loop (Newell's method), for faces without a surface.
+
+<a id="cc_engine-step-tess-face"></a>
+
+### fn `face`
+
+```rust
+pub fn face(surface: &Surface, loops: &[Loop], sense: bool, tol: f64) -> Option<Vec<[DVec3; 3]>>
+```
+
+The triangles of a face on `surface`, bounded by `loops`, facing along
+the surface's normal (against it when `sense` is false), within `tol`
+of the surface; none when the loops cannot be laid out on it.
 
 {% endraw %}

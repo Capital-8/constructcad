@@ -24,6 +24,7 @@ fn looking(eye: DVec3, target: DVec3) -> CameraState {
         yaw_deg: f.x.atan2(f.y).to_degrees(),
         pitch_deg: (-f.z).asin().to_degrees(),
         distance: d.length(),
+        ..Default::default()
     }
 }
 
@@ -261,6 +262,7 @@ fn hidden_elements_are_left_out() {
         isolate: false,
         elements: Default::default(),
         categories: [Category::Wall].into(),
+        ..Default::default()
     };
     let no_walls = RenderScene::build(&p, &geom, &view, &camera, &s, Some(&hide)).unwrap().triangles();
     assert_eq!(no_walls, all - walls);

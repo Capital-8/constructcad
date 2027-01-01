@@ -41,7 +41,7 @@ ccad -p house.ccad --save run element_set id=57 'params={"shape": {"Gable": {"sl
 
 Objects merge field by field; arrays and plain values replace; `null` clears an optional value. `material_set`, `units_set` (shaped like `material_get`, `units_get`) work alike.
 
-**View graphics.** What a view shows and how is part of the view: `view_graphics_get` lists every category's visibility and overrides, the applied filters and the element overrides; `view_graphics_set` shows or hides a category and overrides its projection and cut lines (color, weight in paper mm, pattern), surface and cut fills (color, pattern), halftone and transparency; `element_override_set` and `element_hide_in_view` do the same for single elements in one view. Overrides are objects like `{"cut_lines": {"color": [255, 0, 0], "weight": 0.5, "pattern": "Dash"}, "cut_fill": {"pattern": "Solid", "color": [200, 200, 200]}, "halftone": true, "transparency": 0.4}`; they merge like `params` (`null` resets an attribute, `reset: true` starts over). They apply to plans, ceiling plans, elevations, sections, 3D views, sheets and PDF/SVG exports.
+**View graphics.** What a view shows and how is part of the view: `view_graphics_get` lists every category's visibility and overrides, the applied filters and the element overrides; `view_graphics_set` shows or hides a category and overrides its projection and cut lines (color, weight in paper mm, pattern), surface and cut fills (color, pattern), halftone and transparency; `element_override_set` and `element_hide_in_view` do the same for single elements in one view. Overrides are objects like `{"cut_lines": {"color": [255, 0, 0], "weight": 0.5, "pattern": "Dash"}, "cut_fill": {"pattern": "Solid", "color": [200, 200, 200]}, "halftone": true, "transparency": 0.4}`; they merge like `params` (`null` resets an attribute, `reset: true` starts over). They apply to plans, ceiling plans, elevations, sections, 3D views, sheets and PDF/SVG exports. The marks a view draws of other views have their own categories, which show or hide them and whose `halftone` and projection line color draw the whole mark (the line weight and pattern a section's line): `sectionmark` (section marks in plans), `elevationmark` (elevation markers in plans) and `calloutmark` (callouts in their parent views); `element_hide_in_view` with the id of a section, an elevation or a callout's view hides just that mark in that view (`view_graphics_get` lists them in `hidden_marks`).
 
 ```sh
 ccad -p house.ccad --save run view_graphics_set view=Térreo category=door visible=false
@@ -54,7 +54,7 @@ ccad -p house.ccad run filter_elements filter=Long
 
 *View templates* (`template_create` from a view, `template_set`, `template_delete`, `templates_list`) hold a scale, category graphics, filters, the plan cut height, the building services display (services over a faint architecture) and the structural display, each with an `include` flag. `view_template_apply` copies them into views once; `view_template_assign` makes views follow a template: the included properties are copied now and on every change of the template (in the same undo step), and editing them in the view is refused. Deleting a template frees its views, which keep their properties.
 
-*Temporary hide/isolate* (`view_temporary` with `action` `hide`, `isolate`, `hide_category`, `isolate_category` or `reset`) is display state of the session, not a model change: it is not saved, not undone and not printed (sheets and exports show the view whole). `view_temporary_apply` makes it permanent (hidden in the view, categories turned off) as one undo step.
+*Temporary hide/isolate* (`view_temporary` with `action` `hide`, `isolate`, `hide_category`, `isolate_category` or `reset`) is display state of the session, not a model change: it is not saved, not undone and not printed (sheets and exports show the view whole). `view_temporary_apply` makes it permanent (hidden in the view, categories turned off) as one undo step. *Reveal Hidden* (`action` `reveal_hidden`, `reveal_hidden_off`) is the same kind of state: while it is on, the view also draws what `element_hide_in_view` hid in it, in magenta, with everything else faint, so it can be picked and shown again with `element_hide_in_view` and `hidden: false`.
 
 **Construction phases.** A renovation is modeled in phases (`phases_list`; the template has *Existing* and *New Construction*): every model element is built in a phase (`phase_created`) and may be demolished in the same or a later one (`phase_demolished`), as `element_get` shows. `phase_create` (at the end or `before` another), `phase_set` (rename, or move with `index`; a move that would demolish elements before building them is refused) and `phase_delete` (a phase in use needs `merge_into`) manage them. New elements are built in the session's creation phase (`phase_creation_set`; the active view's in the app, else the last phase), copies too. `elements_phase_set` sets `created` and `demolished` (`null`: standing) and `elements_demolish` demolishes in a `phase` or the phase of a `view`. Doors, windows and rebar follow their hosts: they are never older than their host and are demolished with it unless demolished earlier. Dimensions, text and grids have no phase.
 
@@ -67,7 +67,7 @@ ccad -p house.ccad run phases_list
 
 Each plan, elevation, section, 3D view and schedule shows the model in its `phase` with a `phase_filter` (`view_set`; view templates control the filter, not the phase). Relative to the view's phase an element is *existing* (built earlier, standing), *demolished* (in this phase), *new* (built in this phase) or *temporary* (built and demolished in it); elements built later or demolished earlier are not shown. Phase filters (`phase_filters_list`, `phase_filter_create`, `phase_filter_set`, `phase_filter_delete`; the template has *Show All*, *Show Complete*, *Show New*, *Show Previous + Demo*, *Show Previous + New*, *Show Previous Phase* and *Show Demo + New*) map each status to `not_displayed`, `by_category` or `overridden`, which uses the project's graphics of the status (`phase_graphics_get`, `phase_graphics_set`: existing faint, demolished dashed without cut pattern, temporary faint and dashed), below element overrides and view filters and above the category. A view whose phase leaves elements out gets geometry of its own: doors of later phases do not open existing walls and walls join only with walls of the phase. A room is bounded by the walls standing at the end of the phase it is created in, so walls demolished in that phase or earlier do not bound it. Schedules list what their phase and filter show and offer the fields `PhaseCreated` and `PhaseDemolished` (also usable in filter rules as `phase_created`, `phase_demolished`).
 
-**Project browser organization.** The project browser groups the views by type alone unless a scheme is in use. `browser_scheme_create` makes a named scheme (`group_by`: the criteria from the outermost group in, among `view_type`, `level`, `discipline` and `phase`; default `["view_type", "level"]`) and puts it in use unless `use_it` is false; `browser_scheme_set` renames it or changes its criteria, `browser_scheme_delete` removes it, and `browser_scheme_use` picks the scheme the browser follows (no `scheme`: the default). `browser_schemes_list` lists them, and `browser_tree` returns the tree the browser shows — group rows with `group`, `name`, `value`, `views` and `children`, view rows with `view` and `name` — for the scheme in use, another `scheme`, or any `group_by`. A view without a value for a criterion (a section has no level) stays beside that criterion's groups.
+**Project browser organization.** The project browser groups the views by type alone unless a scheme is in use. `browser_scheme_create` makes a named scheme (`group_by`: the criteria from the outermost group in, among `view_type`, `level`, `discipline` and `phase`; default `["view_type", "level"]`) and puts it in use unless `use_it` is false; `browser_scheme_set` renames it or changes its criteria, `browser_scheme_delete` removes it, and `browser_scheme_use` picks the scheme the browser follows (no `scheme`: the default). `browser_schemes_list` lists them, and `browser_tree` returns the tree the browser shows — group rows with `group`, `name`, `value`, `views` and `children`, view rows with `view` and `name` — for the scheme in use, another `scheme`, or any `group_by`. A view without a value for a criterion (a section has no level) stays beside that criterion's groups. `search` keeps only the views whose name contains the text (any letter case), every view of a group whose name does, and the groups around them.
 
 **Design options.** Alternatives for part of the model live in option sets (`options_list`): `option_set_create` makes a set with named `options` (the first is primary), `option_create`, `option_set` (rename, `primary: true`, move with `index`), `option_delete` (not the primary; it deletes the option's elements), `option_set_rename` and `option_set_delete` (with every element of its options) manage them. An element belongs to the main model or to one option (`element_get` `design_option`); `elements_option_set` moves elements into an option or back with `null` (doors, windows and other hosted elements follow their host; annotations have no option). Each plan, elevation, section, 3D view and schedule shows the main model plus one option per set: `view_options_set` chooses one, or `null` for automatic (`view_get` `design_options` shows the choice and what is shown); view templates can control it (`template_set` `design_options`, `include.design_options`). Automatic means the option being edited when it is in that set (`option_active_set`, session state, not saved: new model elements go into it), else the primary. Elements of options a view does not show are left out of its drawing, schedule and geometry: walls join and rooms are bounded only among what is shown together. `option_accept_primary` moves the primary option's elements into the main model and deletes the set with its other options and their elements. IFC export writes the main model and the primary options only, each option element with `ConstructCAD_DesignOption` (`OptionSet`, `Option`, `Primary`), which import reads back as sets and options.
 
@@ -81,9 +81,27 @@ ccad -p house.ccad --save run view_options_set view=Térreo set=Entrance option=
 
 **Measurement systems.** Command parameters and results are SI whatever the project's units (meters, square and cubic meters, degrees, kilograms; slopes in percent where a command says so), and so are files, IFC and DXF; `project_info` reports the `system`. What a command writes as text follows the project: in an imperial project the types it makes on demand are named and sized in round inches (`Ramp 4'-0"`, `Baseboard 4"`, `Cable tray 8"×4"`, `Conductor Ø3/8"`, door types `2'-8" x 6'-8"`, profiles `I 8"x8"x1/4"x3/8"`; defaults such as wall and story heights, pipe and device elevations, drain falls, rebar cover and terrain contours are imperial too, as each parameter's description says), check messages (`stair_check`, `ramp_check`) write inches and slopes per 12, and schedules (`schedule_table`, `schedule_export_csv`) write `lb` and `lb/ft` for weights, inches for thicknesses, diameters and risers, and headers without metric units. Conductor cross-sections stay in mm².
 
+With `--lang ru` or `CCAD_LANG=ru`, measurements displayed in schedules, drawings and exports use Russian unit symbols such as `мм`, `м²` and `м³`. The language controls the text representation of those quantities.
+
+**View depth.** A floor plan sees what reaches its level; its `view_depth` (`view_set` `params`, meters below the level, more than 0 and at most 100; `null` removes it; the view properties' *View Depth* in the app) also shows what lies under the level's floor down to that depth. Architectural plans draw in projection what no floor or other element hides: a lower terrace, a step, the ground. Services plans draw, dashed as seen beyond, the pipes, conduits, cable trays and lightning conductors lying wholly under the floor (of the level, or of other levels within the depth), their fittings and valves: a plumbing plan of the ground floor with a depth of 1 m shows an irrigation main buried 0.6 m deep. Plans without a depth draw as before.
+
+**Roof plan.** `view_create` with `kind` `roof_plan` (or a floor plan's `roof`: `view_set` `params`, *Roof Plan* in the view properties) draws the model seen from above, uncut: a roof hides the beams, purlins and openings under it, and what stands above it shows. It sees down to its `view_depth` below the level, or to the bottom of the model without one.
+
+```sh
+ccad -p house.ccad --save run view_set '{"view": "Plumbing - Ground Floor", "params": {"view_depth": 1.0}}'
+```
+
+**Dimensions at once.** `dimension_auto` dimensions walls and detail lines by their `ids` in a `view`, from end to end, or with `segments` in a chain that also stops at the edges of a wall's openings and at the walls that meet it, or at the lines that cross a detail line. `dimension_line_move` moves the lines of the dimensions `ids` by the part of the vector `delta` (meters) that leads away from what they measure, which stays. `dimension_text_only` hides their lines and marks and leaves the value.
+
 **Drafting views.** `view_create` with `kind: "drafting"` makes a 2D view independent of the model (category `drafting`, 1:10 unless `scale` says otherwise): it draws no model geometry, only the elements placed in it — `text_create`, `dimension_create` (and the chain and ordinate forms), `cad_import` and `image_import` take it as their `view`. `view_get` shows its `scale` and `detail`, `view_set` changes them (it has no phase or visual style), and `view_graphics_set` hides or overrides its categories. It goes on sheets with `sheet_place_view` and exports with `view_export` (PNG, SVG, PDF, DXF) like other views; `view_delete` deletes what was drawn in it.
 
-**Callouts and detail views.** `callout_create` draws a callout in a floor plan, ceiling plan, section or elevation (`parent`): `rect` is two opposite corners in the parent's drawing coordinates (meters; `y` is the height in sections and elevations). It makes a detail view of that region (named `Detail N` unless `name` says otherwise, at `scale`, by default a standard scale about five times larger than the parent's: 1:10 under 1:50) of the parent's kind, so it stays live with the model: it follows the parent's level, section line or direction, shows the model as the parent does (phase, detail level, visual style, graphics) and is cropped to the rectangle, and its own detail lines, regions, detail components, texts and dimensions are drawn whole. With `drafting`, the callout points to that existing drafting view instead (no crop; one callout per drafting view). The parent draws the callout as a rectangle with rounded corners and a tag: the detail's number on its sheet over the sheet's number once it is placed, else the last word of its name over a dash. `view_get` shows `crop` (`[[min x, min y], [max x, max y]]`) and `callout` (`parent`, `parent_name`, `rect`, `drafting`); `view_set` `crop` moves or resizes a detail view's callout (they are one rectangle), crops any plan, section or elevation, or with `null` shows everything again (a callout needs its rectangle); for a drafting view a callout points to, it moves that callout. `callouts_list` lists the callouts drawn in a view, `callout_remove` removes a callout and keeps its view, `view_delete` of a detail view removes its callout, and deleting the parent leaves its details as ordinary cropped views. Plans do not draw a section's or elevation's detail view as another section or elevation mark. Files whose callouts point to missing views, or whose crops are not valid rectangles, are repaired on load.
+**Schedules split on sheets.** `sheet_viewport_set` changes a viewport on a sheet: `center` moves it, and for a schedule `max_height` (paper millimeters, title and headers included) and `columns` split it into columns side by side: the rows that do not fit continue at the top of the next column to the right, each column repeating the title and headers, with the totals and a bending schedule's summary at the end of the last. `null` takes either back. A group heading stays with its first row, and the viewport's extent on the sheet covers every column. The schedule view itself, and its own exports, stay one table.
+
+```json
+{"command": "sheet_viewport_set", "args": {"sheet": "A101", "view": "Bending schedule", "max_height": 250}}
+```
+
+**Callouts and detail views.** `callout_create` draws a callout in a floor plan, ceiling plan, section or elevation (`parent`): `rect` is two opposite corners in the parent's drawing coordinates (meters; `y` is the height in sections and elevations). It makes a detail view of that region (named `Detail N` unless `name` says otherwise, at `scale`, by default a standard scale about five times larger than the parent's: 1:10 under 1:50) of the parent's kind, so it stays live with the model: it follows the parent's level, section line or direction, shows the model as the parent does (phase, detail level, visual style, graphics) and is cropped to the rectangle, and its own detail lines, regions, detail components, texts and dimensions are drawn whole. With `drafting`, the callout points to that existing drafting view instead (no crop; one callout per drafting view). The parent draws the callout as a rectangle with rounded corners and a tag: the detail's number on its sheet over the sheet's number once it is placed, else a dash over a dash. `view_get` shows `crop` (`[[min x, min y], [max x, max y]]`) and `callout` (`parent`, `parent_name`, `rect`, `drafting`); `view_set` `crop` moves or resizes a detail view's callout (they are one rectangle), crops any plan, section or elevation, or with `null` shows everything again (a callout needs its rectangle); for a drafting view a callout points to, it moves that callout. `callouts_list` lists the callouts drawn in a view, `callout_remove` removes a callout and keeps its view, `view_delete` of a detail view removes its callout, and deleting the parent leaves its details as ordinary cropped views. Plans do not draw a section's or elevation's detail view as another section or elevation mark. Files whose callouts point to missing views, or whose crops are not valid rectangles, are repaired on load.
 
 ```sh
 ccad -p house.ccad --save run callout_create parent="Ground Floor" rect=[[2,3],[5,6]] scale=20
@@ -109,6 +127,8 @@ ccad -p house.ccad --save run detail_line_create view=Térreo style=dashed 'curv
 ccad -p house.ccad --save run filled_region_create view=Térreo boundary=wide 'curves=[{"kind":"rectangle","corner":[0,0],"opposite":[4,3]}]'
 ```
 
+**Coarse fills.** At the coarse detail level a wall, floor, ceiling or roof is cut as one region, grey unless its type says otherwise: `type_set` `coarse_fill` takes a `pattern` (the codes above, or a project fill pattern's name; `none` clears it), its `color` and, under a line pattern, a solid `background` color (`[r, g, b]`), e.g. `{"type": "Generic 200", "coarse_fill": {"pattern": "diagonal", "color": [200, 0, 0]}}`. Plans and sections at the coarse level fill the cut with it; the medium and fine levels still draw the layers. `type_get` shows it in `info.coarse_fill`.
+
 **Detail components.** A detail component is a reusable 2D component for construction details (category `detailcomponent`, component kind `Detail`): its pieces are the 2D pieces title blocks use — `stroke` (lines and arcs through points, open or `closed`, with a pen `weight` in paper millimeters, `color`, dash `pattern` and, closed, a solid `fill` or a pattern fill), `text` and `image` — plus `nested` pieces that place another detail component inside it (`component`, `x`, `y`, `rotation`, `scale`, `mirrored`), all in meters in its own frame (text heights too) and as numbers or expressions over its parameters. `detail_component_create` makes one as a new type named `name` (unique among types and components): from `pieces`, or from `elements` of a `view` — detail lines keep their pen, filled and masking regions become closed strokes with their fill (openings as outlines), text notes texts at their printed height (leaders as lines) and detail components nested pieces — whose point `origin` (default: the lower left corner of their extents) becomes the component's origin; with `replace` (default true) those elements are deleted and the component is placed where they were (`placed`), all in one undo step. `detail_component_place` places a type in a floor plan, ceiling plan, elevation, section, legend or drafting view (`view`): its origin at `position`, turned `rotation` degrees, sized by `scale` (0.0001 to 10000) and flipped across its own X axis first when `mirrored`. Only that view draws it, over the model and its regions and under detail lines and annotations; `view_delete` deletes it with the view, and 3D views and IFC leave it out. `element_get` shows `params` (`view`, `position`, `rotation_deg`, `scale`, `mirrored`, `overrides`) with the derived `component`, `pieces` and `nested`; `element_set` changes them (not the view); the move, copy, rotate, mirror and delete commands work on it. `component_sheet_piece_add`, `component_sheet_piece_set` and `component_sheet_piece_delete` edit a detail component's pieces (every placed one follows), `component_param_*` its parameters. A nested piece names a component (it reads the parameter values of that component's first type); naming one that holds this component (a cycle) is refused, and drawing stops at 8 levels of nesting and a budget of pieces in any case. `component_save` writes the components it nests into the `.ccomp` file too, and `component_load` adds those the project lacks; `component_library_list` lists detail components with `kind` `Detail` and `category` `detail_component`. `cad_import` with `blocks: true` brings a DWG or DXF file's blocks in as detail components instead of flattening them: every block inserted by a move, turn, uniform scale or mirror becomes a type named after it (its own inserts of blocks as nested pieces, references that would close a cycle dropped), each such insert of the drawing a placed detail component, and what is left (other inserts, dimensions, loose entities) stays in the imported drawing; the result lists the new `components.types` and `components.elements`. DXF export (`view_export`) writes a view's detail components as blocks (one per component, a placed one with its own parameter values its own) and `INSERT`s on the `DETAILCOMPONENT` layer, the nested ones as inserts inside their blocks.
 
 ```sh
@@ -117,7 +137,7 @@ ccad -p house.ccad --save run detail_component_place type=Brick view="Drafting V
 ccad -p house.ccad --save run cad_import path=details.dwg view="Drafting View 1" blocks=true
 ```
 
-**Imported CAD drawings.** `cad_import` reads a DWG (R12 to 2018 and later, through the acadrust library) or DXF file (ASCII or binary, read by ConstructCraft itself) into a floor plan, ceiling plan, elevation, section, legend or drafting view as one undo step, and reports what it read: `format`, `version`, `units` (and `units_assumed`), `layers`, `entities`, `blocks`, `primitives`, `skipped` (entities not drawn, by type), `truncated` and the `extents` in the view. Blocks are inserted (nested, scaled, rotated, arrayed), arcs and circles stay arcs, ellipses, splines and hatch boundaries become polylines, texts and MTEXT keep their position, height and rotation; 3D solids, images, infinite lines and similar entities are skipped. `position` with `align` places the drawing's origin (`origin`, default), the center of its extents (`center`) or the origin unless it is more than 1 km from the view's content (`auto`); `units` overrides the file's (`mm`, `cm`, `dm`, `m`, `km`, `in`, `ft`, `yd`, `mi`), and unitless files are read as meters when small, else millimeters. The element starts pinned and only its view draws it, under the model (category `cadimport`; 3D views and IFC export leave it out). `element_get` shows its placement in `params` (`units`, `scale`, `position`, `rotation_deg`, `mirrored`, `hidden_layers`, `color_mode` `Grey`/`Layers`/`Black`, `halftone`) but not the drawing; `element_set` changes them; the move, rotate, mirror, pin and delete commands work on it. `cad_layers` lists its layers and `cad_layers_set` shows or hides them. `cad_explode` turns it into native elements of its view in one undo step: lines, polylines (bulged segments as arcs), arcs and circles become detail lines, one element per segment (ellipses, splines and hatch boundaries, stored as polylines, come out as their segments); fills become filled regions with no boundary, of a solid filled region type of the fill's color (named *Solid #RRGGBB*, reused when one fills with that color); single-line texts become text notes at the same place, height, rotation and alignment, of a text type of their size on paper at the view's scale (reused when one has that size). Each layer becomes a project line style of the layer's name and color (light colors darkened for paper), reused when a style of that name exists; layers hidden in the element are left out (it starts with those off or frozen in the file), and the placement is applied. Pictures stay in the element (its other primitives removed); without them the element is deleted. The color mode and halftone are not carried over. The result lists the `created` elements, the counts `detail_lines`, `filled_regions` and `texts`, the new `line_styles` and `types`, `kept` (the element when pictures stay) and `skipped` primitives (too small or out of bounds); a drawing that would make more than 100,000 elements, or add more than 1,000 types, is refused. With `cad_import` `blocks: true` the blocks are already detail components, so exploding leaves them as they are.
+**Imported CAD drawings.** `cad_import` reads a DWG (R12 to 2018 and later, through the acadrust library) or DXF file (ASCII or binary, read by ConstructCraft itself) into a floor plan, ceiling plan, elevation, section, legend or drafting view as one undo step, and reports what it read: `format`, `version`, `units` (and `units_assumed`), `layers`, `entities`, `blocks`, `primitives`, `skipped` (entities not drawn, by type), `truncated` and the `extents` in the view. Blocks are inserted (nested, scaled, rotated, arrayed), arcs and circles stay arcs, ellipses, splines and hatch boundaries become polylines, texts and MTEXT keep their position, height and rotation; 3D solids, images, infinite lines and similar entities are skipped. `position` with `align` places the drawing's origin (`origin`, default), the center of its extents (`center`) or the origin unless it is more than 1 km from the view's content (`auto`); `units` overrides the file's (`mm`, `cm`, `dm`, `m`, `km`, `in`, `ft`, `yd`, `mi`), and unitless files are read as meters when small, else millimeters. The element starts pinned and only its view draws it, under the model (category `cadimport`; 3D views and IFC export leave it out). `element_get` shows its placement in `params` (`units`, `scale`, `position`, `rotation_deg`, `mirrored`, `hidden_layers`, `color_mode` `Grey`/`Layers`/`Black`/`{"Custom": [r, g, b]}`, `halftone`) but not the drawing; `element_set` changes them; the move, rotate, mirror, pin and delete commands work on it. `cad_layers` lists its layers and `cad_layers_set` shows or hides them. `cad_explode` turns it into native elements of its view in one undo step: lines, polylines (bulged segments as arcs), arcs and circles become detail lines, one element per segment (ellipses, splines and hatch boundaries, stored as polylines, come out as their segments); fills become filled regions with no boundary, of a solid filled region type of the fill's color (named *Solid #RRGGBB*, reused when one fills with that color); single-line texts become text notes at the same place, height, rotation and alignment, of a text type of their size on paper at the view's scale (reused when one has that size). Each layer becomes a project line style of the layer's name and color (light colors darkened for paper), reused when a style of that name exists; layers hidden in the element are left out (it starts with those off or frozen in the file), and the placement is applied. Pictures stay in the element (its other primitives removed); without them the element is deleted. The color mode and halftone are not carried over. The result lists the `created` elements, the counts `detail_lines`, `filled_regions` and `texts`, the new `line_styles` and `types`, `kept` (the element when pictures stay) and `skipped` primitives (too small or out of bounds); a drawing that would make more than 100,000 elements, or add more than 1,000 types, is refused. With `cad_import` `blocks: true` the blocks are already detail components, so exploding leaves them as they are.
 
 ```sh
 ccad -p house.ccad --save run cad_import path=survey.dwg view=Térreo align=auto
@@ -159,7 +179,8 @@ ccad plugins install <zip> <folder> install a plugin archive into a plugins fold
 ccad plugins remove <id> <folder>   remove an installed plugin
 ccad plugins new <folder> <id> [name=<name>]   a new plugin from the template
 ccad plugins test <plugin folder> [--filter <text>]   run its tests/*_test.lua
-ccad [options] mcp                  serve the commands over MCP (stdio)
+ccad [options] mcp                  serve the commands over MCP (stdio); while the
+                                    app runs, they work on the project open in it
 
 -p, --project <file>   open a project (.ccad, or .ifc to import) first
 --save                 save the project afterwards (to its file)
@@ -167,7 +188,7 @@ ccad [options] mcp                  serve the commands over MCP (stdio)
 --plugins <folder>     load the plugin in <folder>, or each plugin in its
                        subfolders (repeatable)
 --lang <code>          language of default names and messages (also CCAD_LANG):
-                       en, pt-BR, es, fr, de, it, lo, pl, uk-UA, zh-TW, zh-CN or ja
+                       en, pt-BR, es, fr, de, it, lo, pl, uk-UA, ru, zh-TW, zh-CN or ja
 ```
 
 Arguments of `run` can be a JSON object, `@file.json`, `-` (standard input) or `key=value` pairs, whose values are read as JSON when they parse and as text otherwise:
@@ -185,6 +206,8 @@ ccad -p house.ccad run view_export view="South" path=south.dxf hidden_lines=fals
 ```
 
 A DXF of an elevation, section or 3D view holds its visible linework: the lines hidden behind opaque surfaces are removed, the surface fills (shading) left out and the lines joined into polylines, while cut fills, regions and texts stay; the result says `"hidden_lines": true`. `hidden_lines=false` writes the drawing's primitives as displayed, and `hidden_lines=true` cleans a plan or other view too. A view too large to clean is written as displayed, with `"hidden_lines": false` and a `warning`.
+
+A vector SVG or PDF (of any view or sheet) holds the drawing as it shows, without what nothing shows (issue #708): the parts of lines hidden behind opaque faces are left out, copies of a line written once and lines that continue one another written as one polyline (an SVG `polyline`, one PDF path); the white faces of a hidden-line view, which only hid what was behind them, are left out, while a white area over color, text or a picture stays. A drawing too large to clean is written as displayed.
 
 Results are printed as JSON on standard output. Errors go to standard error as JSON with exit code 1; usage errors exit with 2. Without `--save` or `--save-as` the project file is not changed.
 
@@ -233,8 +256,32 @@ Floors, ceilings, roofs, foundation slabs and masses take their outline as `curv
 
 `pad_create` grades a building pad into a terrain: a flat area at `elevation` (meters above the terrain's level) inside an `outline` or `curves`, with a cut slope where the ground stands above it and a fill slope where it lies below, each running out to the existing ground. Slopes are the horizontal run per unit of rise (`cut_slope` 1 is 1:1, `fill_slope` 1.5 is 1:1.5); without them the pad uses its type's (`pad_type_create`, `type_set`). The `host` terrain defaults to the one whose boundary holds the outline's center. A pad lives on its terrain's level, moves with it and is deleted with it; pads of one terrain apply in creation order. `element_get` shows a pad's `cut`, `fill`, `net` (fill − cut), `area` and warnings (`off-terrain`, `coarse`, `failed`) in `derived.pad`, and a terrain's `derived.topography` sums its pads' `cut` and `fill`. Pad schedules have `Elevation`, `CutVolume` and `FillVolume`, which total like volumes.
 
+`pipe_bury` lays pipes under a terrain: the top of each stays `cover` meters below the ground (within 2 cm), so it is split where the ground breaks and its valves go to the piece they are on. `min_slope` (percent) makes it fall along the flow, from the start of the first of `pipes` on, going deeper where the ground rises. The pipes are laid again, in the same undo step, when an edit changes the terrain, its pads or the ends of a pipe; elevations given by hand (`element_set`) or `release` end that. A pipe partly off the terrain is refused, or left as it is when the terrain shrinks.
+
+`trench_create` digs a trench along `pipes` (or along a `path` at a `depth`). Pipes near enough for their trenches to overlap share it; corners and branches are dug once. `element_get` gives its `length`, `width`, `depth` and the volumes, in m³ as dug, of the `excavation`, the `bedding`, the `surround` (the selected fill, without the pipes), the `backfill` and the `pipes`, and `trench_takeoff` those of every trench with the total. Volumes run up to the terrain, or to the trench's level where there is none (`warnings` then has `off-terrain` if only part is off it). `trench_type_create` sets the `width`, or the `side_clearance` and `min_width` it is worked out from, the `bedding` and `surround` with their materials, a `min_cover` to dig to and the `side_angle`; `type_set` changes them. A trench follows its pipes and goes with the last of them. It has no 3D solid and is not exported to IFC.
+
+`pipe_supports_create` sets supports along `pipes`, or all those of a `system` or a `level`: one `end_distance` (0.15 m) from each end, on both sides of a valve and past each branch, and the others evenly between them. The greatest distance comes from the series' table (`pipe_series_supports_set`: `size`, `horizontal`, `vertical` and, if it matters, `temperature`), or from `horizontal` and `vertical`. Without either it is **indicative** (`source` in the result says so): general figures by material and diameter, not a maker's; check them before building. Hot water systems are taken at 60 °C unless `temperature` says otherwise. Buried pipes take none, nor do the parts inside a floor slab. Run again, it replaces the supports the pipes had. They are components of a type whose service data is `PipeSupport`: its first three instance parameters take the pipe's diameter, the hanger's length up to the slab and 1 on a riser, so a maker's part made that way can be given as `type`. `pipe_takeoff` counts them in `supports`.
+
+```text
+{"command": "trench_create", "args": {"pipes": [210, 211]}}
+{"command": "trench_type_create", "args": {"name": "Trench 60", "width": 0.6, "bedding": 0.1, "surround": 0.3, "side_angle": 15}}
+{"command": "pipe_series_supports_set", "args": {"series": "BR-PVC-SOLD", "rows": [{"size": "25 mm", "horizontal": 1.0, "vertical": 2.0}]}}
+{"command": "pipe_supports_create", "args": {"system": "Cold Water"}}
+```
+
 ```text
 {"command": "pad_create", "args": {"outline": [[6, 3], [14, 3], [14, 8], [6, 8]], "elevation": 1.2}}
+```
+
+### Property lines
+
+`property_line_create` makes the boundary of a lot on a level (default the lowest): either sketched with `curves` (lines and arcs chained end to end in any order, open or closed), or entered as a table of `courses` from a `start` point. Each course is a `distance` on a `bearing` measured from true north as `site_set` sets it (the project's north without a site): a quadrant bearing (`"N 45°30'00\" E"`, `"S 12 15 30 W"`, `"N45.5E"`) or an azimuth in degrees clockwise from north (`225.5` or `"225°30'"`). A curve adds `radius` and `turn` (`left` or `right`, seen along the line); its distance and bearing are those of its chord, and it is the shorter arc. The traverse is kept as entered: when it does not come back to its start, `misclosure` gives the gap (`distance`, the `bearing` from the end back to the start, `precision` as 1:N of the perimeter) and plans draw it open; it is `closed`, with an `area`, when the gap is at most 0.01 m. The line keeps its place in plan: changing true north later changes the bearings it reports, not where it lies. `property_line_get` (and `element_get` `derived.property_line`) reads it back as a table (`courses` with `distance`, `bearing`, `azimuth`, `length`, `radius`, `turn`), with `perimeter`, `area` and `misclosure`; `property_line_set` enters the table again (`courses`, `start`), redraws it (`curves`), moves it (`start` alone) or shows or hides its labels (`labels`); `sketch_get`/`sketch_set` read and redraw its segments. Plans of its level draw it in a dash-dot-dot line (category `propertyline`) with each segment's bearing above it and its distance below (a curve's arc length and radius). Property line schedules list the area, perimeter and misclosure. No 3D, no IFC.
+
+```text
+{"command": "site_set", "args": {"latitude": -23.55, "longitude": -46.63, "true_north": 12}}
+{"command": "property_line_create", "args": {"start": [0, 0], "courses": [
+  {"distance": 30, "bearing": "N 0°00'00\" E"}, {"distance": 20, "bearing": "N 90°00'00\" E"},
+  {"distance": 30, "bearing": "S 0°00'00\" E"}, {"distance": 20, "bearing": "S 90 W", "radius": 15, "turn": "right"}]}}
 ```
 
 ### Curtain walls
@@ -246,21 +293,43 @@ A curtain wall is a wall whose type has a curtain grid instead of layers: vertic
 {"command": "wall_create", "args": {"start": [2, 0], "end": [6, 0], "type": "Storefront", "height": 2.8}}
 ```
 
+### Project templates
+
+`project_template_save` writes the open project's setup to a template file (`.cctpl`, the project format): units, levels, materials, types, views, view templates, schedules, sheets, styles, filters and phases, without the project's name, number, client, address and place, nor the model's elements unless `elements` is true. `project_new` with `file` starts a project from it, or from any project file; the new project has ids of its own and no path, so `project_save` asks for one and the template stays as it is.
+
+```text
+{"command": "project_template_save", "args": {"path": "office.cctpl"}}
+{"command": "project_new", "args": {"file": "office.cctpl"}}
+```
+
 ### Pipe series
 
 A pipe series is one product line: its sizes (outside diameter, wall and inside diameter) and the fittings sold for it with their dimensions. `pipe_catalog` lists the 22 built-in series (Brazil, Europe, US) or, with `series`, one series' rows in millimeters. `pipe_series_import` copies a built-in series (`code`) or a series file (`path` or `text`, JSON in millimeters as `pipe_series_export` writes it) into the project; `on_clash` (`skip`, `replace`, `rename`) settles a code the project has, and `sizes` (`["all"]` or labels) also makes the pipe types, named after the series and size. `pipe_type_create` makes one type of a row, importing a built-in series when needed. A type of a series keeps the row's outside diameter (`type_set` takes `series` and `size`; a null `series` makes it free), and sizing uses the row's inside diameter: `mep_sizing` gives each run of a series the `size` it needs, and `mep_size_apply` keeps it in its series, making the missing type. `pipe_series_delete` refuses a series in use unless `detach`. The templates' pipe types are sizes of series, and older projects' template pipes are linked to them when opened.
 
+`pipe_hydraulics` works out a branched pressure network from what its outlets take. `source` is where the water comes in and each of `outlets` where some leaves (`element`: a component on the network or a pipe; or `point`, a pipe's end), with its `flow` in m³/h; `flow_param` reads the flow from a number parameter of the connected components, and `drip_lines` gives pipes emitters every `spacing` meters, of `flow` l/h each. It returns the flow, speed and head loss of every pipe, the pressure at every outlet and at both ends of each drip line, the worst path, and the source pressure `required` for `outlet_pressure` everywhere. Friction follows Hazen-Williams, or Darcy-Weisbach with `method`, on the pipes' inside diameters; fittings and valves add their loss coefficients unless `fittings` is false. It is a design aid: check the coefficients against the maker's data. Networks with loops are refused.
+
+```sh
+ccad -p field.ccad run pipe_hydraulics 'source={"point": [0, 0]}' 'drip_lines=[{"pipes": [41, 42], "spacing": 0.3, "flow": 2}]' outlet_pressure=100
+```
+
+`pipe_takeoff` lists what to buy. For each pipe type it gives the `length`, the `cut_length`, the `cuts` (the pieces between fittings), the `bars` of `stock_length` they are cut from, the `couplings` joining pieces longer than a bar, and `bars_to_buy` with the series' waste. Its `fittings` count those couplings with the fittings where pipes meet, by catalog item. `pipe_series_set` sets a series' `stock_length` (meters; a coil's length for coils), the `sizes` sold in another length and the `waste_percent`; without one, pipes are counted in the `stock_length` the query gives (6 m by default) and `stock_assumed` is true. The built-in series have no stock length, since it changes between makers. In series files it is `stock`, in millimeters, on the series and on a pipe row, with `waste` in percent. `pipe_takeoff_export` writes the list as CSV, one line per item.
+
 Where pipes of one series meet, the fitting is matched to the fittings sold for that series: an elbow takes the nearest catalog angle (within 7.5°), a tee or a wye (a branch meeting the run at 45°) its run and branch sizes, a coupling or a reducer its sizes. A reducing tee the series does not sell becomes a tee plus reducers on the branch, and a reducer that skips sizes a chain of up to three reducers (`status: composite`, with its `pieces`); a fitting with no row (a 60° elbow, a size the series lacks) is `missing`, with its `reason`. `mep_fittings` lists each with its `name` ("Elbow 90° PVC soldável 25 mm"), `series`, `size` and `size2`, and counts the missing ones. Matched fittings are drawn in 3D with the catalog's dimensions (rules on the outside diameter where a value is unknown), their laying lengths come off the pipes' `cut_length` (`element_get`, and the `CutLength` field of pipe schedules, beside `Series`, `Size` and `InsideDiameter`), and IFC export types each by an `IfcPipeFittingType` per catalog row; pipe segment types carry the `ConstructCAD_PipeSeries` property set.
+
+Pipes of two series meet through an adapter that one of them declares: `pipe_transition_set` takes the `series` the fittings are of, the series `to` adapt, and optionally the adapter's `name`, its `length` (meters) and the `sizes` it comes in (pairs `from`, `to`; by default each size is joined to the one of the same label or of the nearest outside diameter, within 10%). The fitting is then one of `series`, with a piece of kind `transition` on each pipe of the other; two pipes in line take the adapter alone. Without a transition the fitting is `missing`, with `reason` `series`. `pipe_transition_delete` removes one.
 
 ```text
 {"command": "pipe_series_import", "args": {"code": "EU-PVCU-1452-PN10", "sizes": ["d32", "d63"]}}
+{"command": "pipe_series_set", "args": {"series": "EU-PVCU-1452-PN10", "stock_length": 6, "sizes": {"d32": 4}, "waste_percent": 5}}
+{"command": "pipe_transition_set", "args": {"series": "EU-PVCU-1452-PN10", "to": "US-CU-L", "name": "PVC-U to copper adapter"}}
+{"command": "pipe_takeoff_export", "args": {"path": "pipes.csv"}}
 {"command": "pipe_type_create", "args": {"series": "US-CU-L", "size": "3/4\""}}
 {"command": "type_set", "args": {"type": "PVC-U pressure pipe PN10 d32", "params": {"size": "d50"}}}
 ```
 
 ### Wall profiles
 
-A straight wall may have an elevation profile: the outline of its face drawn in its own elevation plane, `[u, z]` meters along its location line from its start and above its base, so its base and top need not be level (a top following sloping ground, a stepped base, a gable end, an arched top). `wall_profile_set` takes the outline as `curves` (as for sketches) or `points`; it must be one closed loop that does not cross itself and that a vertical line crosses at most twice (a bottom and a top line along the wall, vertical ends and steps allowed), with no holes, within the wall's length (a shorter profile makes the wall only that long) and at most 100 m below or 1000 m above its base. `wall_profile_slope` sets a straight base and top from one end to the other (`top_start`, `top_end`, `base_start`, `base_end`, heights above the base; by default the base at 0 and the top at the wall's height), and `wall_profile_remove` takes the profile off. `wall_create` takes `profile` curves too, and `sketch_get` / `sketch_set` read and draw a wall's profile (`sketch_get` gives the rectangle of its length and height when it has none). The wall's height and top constraint stay its nominal box; its body, volume, plans (cut only where the plane passes through it), elevations, sections, 3D views, area in schedules and IFC follow the profile. Doors, windows and niches that do not lie inside it are left out of the wall. When the wall's length changes the profile stays where it is along the wall, is cut at the wall's ends and follows an end it reached when the wall grows there; a mirror walks it the other way and a split splits it. Arc walls, curtain walls, walls attached to a roof and framed walls take no profile. `element_get` shows it in `params.profile` and its `area`, `min_z`, `max_z`, `start` and `end` in `derived.profile`.
+A straight wall may have an elevation profile: the outline of its face drawn in its own elevation plane, `[u, z]` meters along its location line from its start and above its base, so its base and top need not be level (a top following sloping ground, a stepped base, a gable end, an arched top). `wall_profile_set` takes the outline as `curves` (as for sketches) or `points`; it must be one closed loop that does not cross itself and that a vertical line crosses at most twice (a bottom and a top line along the wall, vertical ends and steps allowed), with no holes, at most 100 m below or 1000 m above its base. It may stop short of the wall's ends (the wall is then only that long) or run on past them, at most 100 m: the wall's body then runs on along its line as far as the profile does, and an end the profile stops short of or runs on past joins no other wall. `wall_profile_slope` sets a straight base and top from one end to the other (`top_start`, `top_end`, `base_start`, `base_end`, heights above the base; by default the base at 0 and the top at the wall's height), and `wall_profile_remove` takes the profile off. `wall_create` takes `profile` curves too, and `sketch_get` / `sketch_set` read and draw a wall's profile (`sketch_get` gives the rectangle of its length and height when it has none). The wall's height and top constraint stay its nominal box; its body, volume, plans (cut only where the plane passes through it), elevations, sections, 3D views, area in schedules and IFC follow the profile. Doors, windows and niches that do not lie inside it are left out of the wall. When the wall's length changes the profile stays where it is along the wall, is cut at the wall's ends and follows an end it reached when the wall grows there; what runs on past an end goes with that end (stretched as the wall grows; what the end passes over as it shrinks is left out); a mirror walks it the other way and a split splits it. Arc walls, curtain walls, walls attached to a roof and framed walls take no profile. `element_get` shows it in `params.profile` and its `area`, `min_z`, `max_z`, `start` and `end` in `derived.profile`.
 
 ```text
 {"command": "wall_profile_slope", "args": {"wall": 12, "top_start": 3.0, "top_end": 1.2}}
@@ -303,9 +372,19 @@ A cross wing or bay is joined to the roof it meets with `roof_join` (`roof`, the
 {"command": "roof_unjoin", "args": {"roof": 21}}
 ```
 
+### Room separation lines
+
+`room_separator_create` draws a line from `start` to `end` on a `level` that bounds rooms like a room-bounding wall, with no body: spaces open to each other become separate rooms, each with its own name, number, area and row in the room schedule. `room_create` then accepts a point on either side, and existing rooms stop at the line (their `derived.area` and `boundary` follow it when it is moved, trimmed or deleted). A line that stops short of a wall bounds nothing. Plans of its level draw it as a thin line of the category `roomseparator` (`view_graphics_set` hides it); `element_set` moves its ends (`params.start`, `params.end`).
+
+```text
+{"command": "room_separator_create", "args": {"start": [3, 0], "end": [3, 6]}}
+{"command": "room_create", "args": {"point": [1, 3], "name": "Hall"}}
+{"command": "room_create", "args": {"point": [6, 3], "name": "Living room"}}
+```
+
 ### Cable trays and valves
 
-`cable_tray_create` draws a cable tray run like `conduit_create` (with `circuits`, `offset`, `end_offset`); a project without a cable tray type gets one (200 × 100 mm, ladder), and `cable_tray_type_create` makes others (`width`, `height`, `style`: `ladder`, `solid_bottom` or `perforated`). Trays join only other trays, and their elbows and tees are listed by `mep_fittings`. `valve_place` puts a valve on a pipe at a `point` near it or a `distance` along it, of a `type` or a `kind` (`gate`, `ball`, `check`, `globe`; a type of that kind is made when there is none); `valve_type_create` makes types of several `kinds` at once. A valve takes its pipe's diameter and system, is a node of its network and follows the pipe; `element_get` shows its `derived.point`, `kind` and `diameter`, and `element_set` moves it along the pipe (`params.at`).
+`cable_tray_create` draws a cable tray run like `conduit_create` (with `circuits`, `offset`, `end_offset`); a project without a cable tray type gets one (200 × 100 mm, ladder), and `cable_tray_type_create` makes others (`width`, `height`, `style`: `ladder`, `solid_bottom` or `perforated`). Trays join only other trays, and their elbows and tees are listed by `mep_fittings`. `valve_place` puts a valve on a pipe at a `point` near it or a `distance` along it, of a `type` or a `kind` (`gate`, `ball`, `check`, `globe`; a type of that kind is made when there is none), its stem and handle turned `rotation` degrees about the pipe (0: up, or +Y on a vertical pipe; counterclockwise seen from the pipe's end), to face a room or a wall; `valve_type_create` makes types of several `kinds` at once. A valve takes its pipe's diameter and system, is a node of its network and follows the pipe; `element_get` shows its `derived.point`, `kind`, `diameter` and `stem` (the stem's direction), and `element_set` moves it along the pipe (`params.at`) and turns it (`params.rotation_deg`).
 
 ```text
 {"command": "cable_tray_create", "args": {"start": [0, 0], "end": [6, 0], "circuits": ["1"]}}
@@ -329,7 +408,7 @@ A cross wing or bay is joined to the roof it meets with `roof_join` (`roof`, the
 
 ### Structural profiles
 
-Column and beam types are drawn and built with a structural profile: a standard parametric shape (`i`, `channel`, `rect_tube`, `cold_lipped_u`, `rect`…) of a material (`steel`, `cold_formed`, `timber`, `concrete`), or a sketch. `profile_catalog` lists the built-in series (W, HP, IPE, HEA, HEB, NBR 6355 cold-formed, sawn timber, glulam, SHS, RHS, CHS) and, with `series` (and `search`), their rows; `profile_import` copies rows into the project as profiles that remember their catalog entry (`on_clash`: `keep` the existing profile, the default, or `rename`). `profile_type_create` makes a column or beam type of a profile, with a material of its class; `type_set` changes a type's `profile` (a name, or `null` for its own section), `profile_rotation_deg` and `profile_mirror`. `profile_create`, `profile_set`, `profile_duplicate` and `profile_delete` (`replace_with`) edit profiles, whose types follow; `profile_get` gives the outline and section properties, `element_get` a column's or beam's `derived.section` (area, mass per meter, moments of inertia and moduli), and `analytical_model` each member's section. The members of an arc beam follow its arc: each has an `arc` (`bulge`, `center`, `radius`, `sweep` in degrees) and the arc's `length` (format 3); `arc_segments` (on `analytical_model` and `analytical_export`) writes each as that many straight members between nodes on the arc, for programs that take only straight members.
+Column and beam types are drawn and built with a structural profile: a standard parametric shape (`i`, `channel`, `rect_tube`, `cold_lipped_u`, `rect`…) of a material (`steel`, `cold_formed`, `timber`, `concrete`), or a sketch. `profile_catalog` lists the built-in series (W, HP, IPE, HEA, HEB, NBR 6355 cold-formed, sawn timber, glulam, SHS, RHS, CHS) and, with `series` (and `search`), their rows; `profile_import` copies rows into the project as profiles that remember their catalog entry (`on_clash`: `keep` the existing profile, the default, or `rename`). `profile_type_create` makes a column or beam type of a profile, with a material of its class; `type_set` changes a type's `profile` (a name, or `null` for its own section), `profile_rotation_deg` and `profile_mirror`. `profile_create`, `profile_set`, `profile_duplicate` and `profile_delete` (`replace_with`) edit profiles, whose types follow; `profile_get` gives the outline and section properties, `element_get` a column's or beam's `derived.section` (area, mass per meter, moments of inertia and moduli), and `analytical_model` each member's section. The members of an arc beam follow its arc: each has an `arc` (`bulge`, `center`, `radius`, `sweep` in degrees) and the arc's `length` (format 3); `arc_segments` (on `analytical_model` and `analytical_export`) writes each as that many straight members between nodes on the arc, for programs that take only straight members. Format 4 makes the model complete for analysis programs: each support node has its column's `base_support` (`fixed` or `pinned`: `column_create`'s `base_support`, or `element_set` with `{"base_support": "Pinned"}`) and its `restraint` (`[ux, uy, uz, rx, ry, rz]`, true where held), each section its profile `shape` and `material`, the document lists the members' `materials` with their `modulus`, `shear_modulus`, `poisson`, `density` and strengths (SI units, null where the material has none), states every unit in `units` and the axes of the section properties and restraints in `axes`; and a column top that only beams frame into ends on their axis, with no short member above the joint. Format 5 puts an annular-sector column's node on its section's centroid (off its insertion point, the middle of the section's box), and an arc beam framed into a column whose axis is off its arc keeps its arc: it ends at the point of the arc nearest the axis, and a member of `kind` `link` (`rigid: true`, null `type`, `section` and `material`) joins that point to the column's node.
 
 ```text
 {"command": "profile_import", "args": {"series": "IPE", "designations": ["IPE 200"]}}
@@ -341,6 +420,8 @@ Column and beam types are drawn and built with a structural profile: a standard 
 ```
 
 ### Structure by material and grid frames
+
+`grid_from_walls` puts grids on the location lines of walls (`walls`, ids): each straight wall gets a grid past each end by `extension` meters (default 1), named by the next name of its series as `grid_create` names them; walls on one line share a grid that spans them all, a line that already has a grid gets none, and arc and spline walls get none (it fails when no wall given is straight). It returns the new grid `ids` and the `skipped` walls with the reason (`curved` or `has_grid`), in one undo step. The grid tool's *Pick Walls* option runs it on the wall clicked.
 
 `structural_type_for` (`category` column or beam, `material` concrete, steel or timber) returns the first type of that material, or creates a default one from the catalog. `grid_frame_create` places columns on every storey of a range of levels and beams on the upper levels over the grids (`grids` default all, `base_level`/`top_level` default the lowest two levels, `column_type`/`beam_type` or a `material`), with optional secondary beams in each bay, in one undo step (at most 2000 members); it returns the ids and the number skipped.
 
@@ -376,7 +457,7 @@ Column and beam types are drawn and built with a structural profile: a standard 
 {"command": "element_set", "args": {"id": 42, "params": {"spacing": 0.4}}}
 ```
 
-`beam_create` draws an arc beam with `mid` (a point on the arc), `bulge` or `radius` (positive counter-clockwise; `major_arc` takes the longer arc), as `wall_create` draws arc walls; `element_get` then gives its `center`, `radius`, `sweep` and `true_length` along the arc. `rebar_create` lays bars in a beam or column: `top`, `bottom` (beams) or `perimeter` (columns) with a `count`, `sides` (side bars on both side faces of a beam: a `count` per face, or a `spacing` over the height) and `stirrups` every `spacing`, each closed by two hooks at one corner (`hook`: 135 degrees by default, 90 to 180, 0 for none; `tail`: the straight end, 10 bar diameters by default, at least 5 cm) that count in its length and show in the bending schedule (`stirrup 14x44 hook 135° 5 hook 135° 5`). In an arc beam the bars follow the arc, each as long as the arc at its own radius, and the stirrups are radial. Bars that do not fit side by side go in a second layer, and bars along a beam longer than `max_length` (default 12 m; 0 for whole bars) are lap spliced by `lap` (default 40 diameters), neighbouring splices staggered.
+`beam_create` draws an arc beam with `mid` (a point on the arc), `bulge` or `radius` (positive counter-clockwise; `major_arc` takes the longer arc), as `wall_create` draws arc walls; `element_get` then gives its `center`, `radius`, `sweep` and `true_length` along the arc. `rebar_create` lays bars in a beam or column: `top`, `bottom` (beams) or `perimeter` (columns) with a `count`, `sides` (side bars on both side faces of a beam: a `count` per face, or a `spacing` over the height) and `stirrups` every `spacing`, each closed by two hooks at one corner (`hook`: 135 degrees by default, 90 to 180, 0 for none; `tail`: the straight end, 10 bar diameters by default, at least 5 cm) that count in its length and show in the bending schedule (`stirrup 14x44 hook 135° 5 hook 135° 5`). A beam's stirrups take `legs` (an even number, 2 by default): each closed loop inside the outer one, around the inner bottom bars, adds two; its `ties` run every `spacing` from the inner bars of the bottom set's lowest layer (or those listed in `tie_bars`, 0 at the left of the axis) to the top bar above, hooked at both ends. In an arc beam the bars follow the arc, each as long as the arc at its own radius, and the stirrups are radial. Bars that do not fit side by side go in a second layer, and bars along a beam longer than `max_length` (default 12 m; 0 for whole bars) are lap spliced by `lap` (default 40 diameters), neighbouring splices staggered.
 
 ```text
 {"command": "beam_create", "args": {"start": [2.5, 0], "end": [0, 2.5], "radius": 2.5}}
@@ -392,6 +473,14 @@ With `anchor` a beam's top, bottom and side bars run on into the columns and pil
 {"command": "rebar_create", "args": {"host": 42, "layout": "top", "anchor": 50, "anchor_hook": "down"}}
 ```
 
+`start` and `end`, meters along the beam from the start of its axis, limit a set to a stretch: extra bars at midspan, bars over an inner support that run into both spans (a `start` below zero, or an `end` past the beam's length, where another beam carries on in line), stirrups by zones. Bars that stop inside the span are straight, or end in a leg of `span_hook`. Sets on one face go side by side, and in the next layer where they do not fit:
+
+```text
+{"command": "rebar_create", "args": {"host": 42, "layout": "bottom", "count": 1, "start": 1.25, "end": 3.75}}
+{"command": "rebar_create", "args": {"host": 43, "layout": "top", "count": 2, "start": -1.2, "end": 1.2}}
+{"command": "rebar_create", "args": {"host": 42, "layout": "stirrups", "spacing": 0.10, "end": 1.2}}
+```
+
 A column that continues a cylindrical wall has an `annular_sector` profile; `rebar_create` then takes its bars face by face (the faces are listed, in order, in the column's `derived.faces`), ties that follow the outline, cross-ties and lifts:
 
 ```text
@@ -401,6 +490,12 @@ A column that continues a cylindrical wall has an `annular_sector` profile; `reb
 {"command": "rebar_create", "args": {"host": 42, "layout": "perimeter", "faces": [7, 3, 7, 3], "same_type": true}}
 {"command": "rebar_create", "args": {"host": 42, "layout": "stirrups", "spacing": 0.15}}
 {"command": "rebar_create", "args": {"host": 42, "layout": "ties", "spacing": 0.30}}
+```
+
+Cross-ties run from every bar between the corners to the bar opposite. `tie_faces` limits them to the bars of some faces, by their name or index in `derived.faces` (an annular sector's `outer_arc`, `end_side`, `inner_arc` and `start_side`): in an annular sector `["outer_arc", "inner_arc"]` ties only the bars of the outer and inner arcs to each other, leaving out the long tie between the middle bars of the two radial faces, which the stirrup already holds:
+
+```text
+{"command": "rebar_create", "args": {"host": 42, "layout": "ties", "spacing": 0.30, "tie_faces": ["outer_arc", "inner_arc"]}}
 ```
 
 A column's vertical bars cut in lifts (`max_length`, or `lifts` at given heights) are all spliced at the same heights; `stagger` splices every other bar around the section higher: `half_lap` (half the lap length) or an offset in meters, at most `(max_length - lap) / 2`. Each bar still runs from the base to the top, so a staggered bar's first piece is longer by the offset and its last one shorter (a splice moved to less than a lap below the top is left out); with `max_length` the lifts are shortened where the longer first piece would not fit the stock. The staggered pieces have their own bar marks. `element_set` changes it (`{"splice": {"stagger": "half_lap"}}`, `{"offset": 0.3}` or `"none"`):
@@ -433,6 +528,13 @@ A ring footing under a cylindrical wall: an inverted-T strip type, an arc strip,
 {"command": "strip_footing_create", "args": {"start": [3, 0], "end": [-3, 0], "bulge": 1}}
 {"command": "strip_rebar_create", "args": {"strips": [42], "transverse_spacing": 0.20, "longitudinal_spacing": 0.20, "beam": {"top": 3, "sides": 1, "stirrups": 0.15}}}
 {"command": "foundation_slab_create", "args": {"curves": [{"kind": "circle", "center": [0, 0], "radius": 2.5}]}}
+```
+
+`pad_rebar_create` reinforces pad footings (the given `pads`, or those of a `level` or of the project that have no reinforcement yet): a `bottom` mesh both ways, by `spacing` or by `count`, its ends turned up the sides by `bend`; an optional `top` mesh; and `dowels`, the starters of the columns standing on the footing, beside their vertical bars, with a `leg` on the mesh and a `lap` above the column's base:
+
+```text
+{"command": "pad_rebar_create", "args": {"level": "Térreo", "type": "Barra Ø 10,0 mm", "cover": 0.05, "bottom": {"spacing": 0.15, "bend": 0.25}, "dowels": {"leg": 0.2, "lap": 0.5}}}
+{"command": "pad_rebar_create", "args": {"pads": [42], "bottom": {"count": 7, "cross_count": 5}, "top": {"spacing": 0.2}, "dowels": false}}
 ```
 
 `pile_cap_rebar_create` reinforces pile caps (the given `caps`, or the caps of a `level` or of the project that have no reinforcement yet), one set per family in one undo step, laid out from each cap's layout so that they follow its type: `bottom` bars over the piles (a band of `count` bars between each two piles of a three- or four-pile cap, along the sides of the triangle or the square, and with `diagonals` across a square's diagonals; `count` bars along the line of a two-pile or line cap; a mesh `spacing` apart in a single-pile, round or ring cap), lying on the piles' heads, their ends bent up the side faces by `bend`; a `top` mesh; `sides` loops around the outline; and `stirrups` across a two-pile or line cap. Each family takes its values or `false`; caps too small for the cover come back in `skipped`. `pile_rebar_create` reinforces piles (`piles`, the piles of `caps`, or those of a level or of the project without reinforcement): `count` bars (or `spacing`) around the section from `length` below the head (0: the whole pile) up to `projection` above it, at most to the cap's top less the cover, and a spiral of `pitch` (its exact coil length in the bending schedule) or ties (`transverse`). A three-pile cap and its piles:
@@ -484,13 +586,19 @@ Commands also help by accepting positions where it matters (`door_create` and `w
 
 ### Bar marks and bending schedules
 
-Every reinforcing bar has a mark naming its shape (the same diameter, grade, legs and bends within the length tolerance, 5 mm by default, and 1 degree): `bar_marks_list` lists them with their shapes (`code`, e.g. `L 30-470`), counts, lengths, weights and sets. Shapes are numbered by partition, then diameter and length from the largest; `element_set` gives a set its own `bar_mark`; `bar_marks_update` freezes the marks shown so they stay when the model changes, and `bar_marks_renumber` starts again (`prefix`, `start`, `keep_overrides`). `bar_marking_set` changes the tolerance and the `stock_length` bars are bought in, which `bar_length_check` uses to list the bars that need splices. `bending_schedule_create` makes a schedule with a row per mark (a sketch of the shape on sheets, its code in CSV) and a summary per diameter (`partitions`, `group_by_partition`, `waste_percent`); `bar_tag_create` writes a set's count, mark, diameter, spacing and length in a plan, elevation or section.
+Every reinforcing bar has a mark naming its shape (the same diameter, grade, legs and bends within the length tolerance, 5 mm by default, and 1 degree): `bar_marks_list` lists them with their shapes (`code`, e.g. `L 30-470`), counts, lengths, weights and sets. Shapes are numbered by partition, then diameter and length from the largest; `element_set` gives a set its own `bar_mark`; `bar_marks_update` freezes the marks shown so they stay when the model changes, and `bar_marks_renumber` starts again (`prefix`, `start`, `keep_overrides`). `bar_marking_set` changes the tolerance and the `stock_length` bars are bought in, which `bar_length_check` uses to list the bars that need splices. `bending_schedule_create` makes a schedule with a row per mark (a sketch of the shape on sheets, its code in CSV) and a summary per diameter (`partitions`, `group_by_partition`, `waste_percent`; on sheets each row is as tall as its sketch, a straight bar's compact, unless `row_height` gives one height in millimeters, and `schedule_set` changes these options with `bending`); `bar_tag_create` writes a set's count, mark, diameter, spacing and length in a plan, elevation or section.
 
 ```text
 {"command": "bar_marks_update", "args": {}}
 {"command": "bending_schedule_create", "args": {"partitions": ["WALLS"], "waste_percent": 10}}
 {"command": "bar_tag_create", "args": {"view": 45, "set": 120, "position": [1, 1.5], "multiplier": 2}}
 {"command": "bar_length_check", "args": {"max_length": 12}}
+```
+
+A floor plan, elevation or section draws the reinforcement over the model with `view_set` `rebar`: the bars its cut plane crosses as dots as wide as the bar, and the rest of the bars within its range as thin lines (a plan down to the level below, a section up to its depth and within its line). Bar tags draw the set they tag within the same range:
+
+```text
+{"command": "view_set", "args": {"view": 46, "rebar": true}}
 ```
 
 ### Tags
@@ -504,15 +612,32 @@ Plans tag doors, windows, rooms, columns, beams, pad footings and pile caps by t
 {"command": "tag_get", "args": {"view": "Térreo", "id": 12}}
 ```
 
-Grids and the marks of sections and elevations are styled the same way. A grid type's `style` (`type_set` `params.style`) sets the `ends` with a bubble (`End`, `Start`, `Both`, `None`; a grid's own `ends`, through `element_set` `params`, comes first), the bubble's `symbol` (a shape, or a detail component whose texts write `{Name}`), `text_size`, `pen`, `color` and `line_pattern`. Each plan, elevation or section moves a grid's bubbles with `tag_set` (`offset` or `delta` for the end bubble, `start_offset` for the start one, each drawn with an elbow back to the line) or hides them (`hidden`; the line stays). A view mark type (`view_mark_type_create`, `kind` `section` or `elevation` and a partial `style`) draws the heads of sections and the markers of elevations: the `head` size in paper millimeters (0: 0.5 m in the model, as elevation markers always were), its `symbol`, a `split` line, the `top`, `bottom` and `label` texts with `{Number}`, `{Sheet}`, `{Name}` and `{Letter}`, the `arrow`, the section's `heads`, its `line_weight` and the colors. A section or an elevation is marked with its own type (`view_set` `mark_type`), else the project's first of its kind (the template has one of each, of the default style), else as plans always marked it. `mark_move` moves an elevation's marker in one floor plan (`delta`, `offset` or `reset`).
+Elevations, sections and interior elevations tag their doors, windows and walls, and floor plans their walls (target `wall`), when `view_set` `tagged` asks for it, by target (all start off). They tag only what is seen there: an opening in its middle, or in the part of it still seen when something stands in front of it, and a wall in a clear part of its face, off its openings (a floor plan: beside the wall); what is hidden or edge-on gets no tag. `tag_types` and `tag_set` work as in plans. A wall's tag writes its type's *Type Mark* (`{TypeMark}`) by default, and nothing while that is empty; a tag type with `{Mark}` writes the wall's own.
 
-Elevations and sections draw every level as a line with a head at its right end. `level_head_set` adjusts them per view: `hidden` hides levels in that view only, `heads` puts their heads at the `end`, the `start`, `both` ends or `none`, `elbow` and `start_elbow` move a head up (negative: down) from its line, meters in the view, with an elbow leader, and `reset` puts them back as by default; `view_get` lists them under `level_heads`. The category `level` of `view_graphics_set` hides all of them or overrides their lines.
+```text
+{"command": "type_set", "args": {"type": "Alvenaria 15 cm", "info": {"type_mark": "P1"}}}
+{"command": "view_set", "args": {"view": "Sul", "tagged": {"door": true, "window": true, "wall": true}}}
+{"command": "tag_set", "args": {"view": "Sul", "ids": [12], "hidden": true}}
+```
+
+Grids and the marks of sections and elevations are styled the same way. A grid type's `style` (`type_set` `params.style`) sets the `ends` with a bubble (`End`, `Start`, `Both`, `None`; a grid's own `ends`, through `element_set` `params`, comes first), the bubble's `symbol` (a shape, or a detail component whose texts write `{Name}`), `text_size`, `pen`, `color` and `line_pattern`. Each plan, elevation or section moves a grid's bubbles with `tag_set` (`offset` or `delta` for the end bubble, `start_offset` for the start one, each drawn with an elbow back to the line) or hides them (`hidden`; the line stays). A view mark type (`view_mark_type_create`, `kind` `section` or `elevation` and a partial `style`) draws the heads of sections and the markers of elevations: the `head` size in paper millimeters (0: 0.5 m in the model, as elevation markers always were), its `symbol`, a `split` line, the `top`, `bottom` and `label` texts with `{Number}`, `{Sheet}`, `{Name}` and `{Letter}`, the `arrow`, the section's `heads`, its `line_weight`, its `line_pattern` (`dash_dot` by default, or `solid`, `dash`, `short_dash`, `dot`) or a `line_style` that draws the section line (a built-in code such as `dashed` or a project line style's name; `null`: the type's own pen) and the colors. Plans draw no far clip line: the app shows it while the section is selected. `section_align` turns and moves a section's line onto a line of another element (a wall face or location line, a detail line, a stair edge), at any angle, keeping its length and depth. A section or an elevation is marked with its own type (`view_set` `mark_type`), else the project's first of its kind (the template has one of each, of the default style), else as plans always marked it. `mark_move` moves an elevation's marker in one floor plan (`delta`, `offset` or `reset`).
+
+Elevations and sections draw every level as a line with a head at its right end. `level_head_set` adjusts them per view: `hidden` hides levels in that view only, `heads` puts their heads at the `end`, the `start`, `both` ends or `none`, `elbow` and `start_elbow` move a head up (negative: down) from its line, meters in the view, with an elbow leader, and `reset` puts them back as by default; `view_get` lists them under `level_heads`. `end` and `start` stretch the line's right and left ends to an x of the view's drawing (meters; give several levels to align their ends; `null`: back past what the view draws), and `elbow_at`/`start_elbow_at` say how far back along the line from the head an elbow's kink reaches the head's height. A level head type (`level_head_type_create`, a `name` and a partial `style`; `type_set` `params.style` changes it) is the level head "family": its `symbol` (`Triangle`, `Circle` as a datum target, `Diamond`, `None`, or `{"Component": id}` of a detail component whose texts write `{Name}` and `{Elevation}`), its `size` in paper millimeters, the `name` and `elevation` texts (`{text, size}`, templates with `{Name}` and `{Elevation}`), and the `color` and `line_weight` of the line and head. Each level is drawn with its own type (`level_set` `head_type`, `null` for none), else the project's first, else the default head. The category `level` of `view_graphics_set` hides all of them or overrides their lines.
+
+Elevations and sections draw the grids they look along as vertical lines, a little past what the view draws. `grid_head_set` adjusts them per view, by id or name: `top` and `bottom` end their lines at a y of the view's drawing (the height, in meters; `null`: back to the default; `bottom: -1.8` leaves room for rows of dimensions between the ground and the bubbles), `heads` puts the bubbles at the `top`, the `bottom`, `both` ends or `none` (`null`: as the grid or its type says), `top_elbow` and `bottom_elbow` move a bubble sideways off its line, for grids close together, `top_elbow_at` and `bottom_elbow_at` say how far from the bubble the elbow kinks (`null`: a square jog), `hidden` hides grids in that view only, and `reset` puts them back; `view_get` lists them under `grid_heads`.
+
+```text
+{"command": "grid_head_set", "args": {"view": "Sul", "grids": ["1", "2", "3"], "heads": "bottom", "bottom": -1.8}}
+{"command": "grid_head_set", "args": {"view": "Sul", "grids": ["2"], "bottom_elbow": 0.6, "bottom_elbow_at": 0.3}}
+```
 
 ```text
 {"command": "type_set", "args": {"type": "Grid 8 mm", "params": {"style": {"ends": "Both", "symbol": "Hexagon", "text_size": 4}}}}
 {"command": "tag_set", "args": {"view": "Térreo", "ids": [30], "offset": [1.5, 0], "start_offset": [-1.5, 0]}}
 {"command": "view_mark_type_create", "args": {"kind": "section", "name": "Big head", "style": {"head": 16, "top": {"text": "{Letter}", "size": 4}}}}
+{"command": "type_set", "args": {"type": "Big head", "params": {"style": {"line_style": "dashed"}}}}
 {"command": "view_set", "args": {"view": "Section A", "mark_type": "Big head"}}
+{"command": "section_align", "args": {"section": "Section A", "reference": 12, "reference_pick": [3.0, 0.1]}}
 {"command": "mark_move", "args": {"plan": "Térreo", "view": "Elevação: Sul", "delta": [0, -2]}}
 ```
 
@@ -569,6 +694,41 @@ The `ccad` table:
 Arguments and results are JSON: objects are tables with string keys, arrays are sequences (`{ 0, 0 }` is a point), `end` is a Lua keyword and is written `["end"]`. A whole number computed with `/` (which always gives a float in Lua) is sent as an integer, so `10 / 2` works where an id or count is expected.
 
 **The sandbox.** Scripts run in a restricted Lua: the `table`, `string`, `math`, `utf8` and `coroutine` libraries and the base functions, without `io`, `os`, `debug`, `package`, `require`, `load`, `dofile` or `loadfile`. A script reaches the project only through commands, and files only through the commands that read or write them. A run has a budget of 500 million Lua instructions, 60 seconds and 256 MB of memory (string functions count by the size of their text, pattern matching by its steps, and `string.rep` and `string.gsub` make at most 16 MB); past them it stops with a `script` error (catching that error with `pcall` does not keep the script going). Each command a script runs is its own undo step.
+
+## Python scripts
+
+`ccad python <file>` runs a Python script over the session, with the same arguments, output and commands as a [Lua script](#lua-scripts). The interpreter is [RustPython](https://rustpython.github.io/), built into ConstructCraft: nothing needs to be installed. The script calls commands with `ccad.run`, whose arguments are a dict, keyword arguments or both; its arguments are the dict `ccad.args`; what it prints goes to standard output, and the value it leaves in its global `result` is printed as JSON.
+
+[`examples/small_house.py`](../examples/small_house.py) is the small house of the Lua example in Python:
+
+```python
+w = ccad.args.get("width", 8)
+d = ccad.args.get("depth", 6)
+corners = [[0, 0], [w, 0], [w, d], [0, d]]
+outer = [ccad.run("wall_create", start=corners[i], end=corners[(i + 1) % 4], height=2.8)["id"] for i in range(4)]
+ccad.run("door_create", wall=outer[0], offset=w / 4)
+…
+result = {"rooms": len(ccad.run("elements_list", category="room"))}
+```
+
+```sh
+ccad --save-as house.ccad python examples/small_house.py width=10 depth=7
+```
+
+The `ccad` module (a global, and `import ccad` works too):
+
+| | |
+|---|---|
+| `ccad.run(name, args=None, **kwargs)` | runs a command and returns its result; raises `ccad.CommandError` (`e.code`, `e.message`) if it fails |
+| `ccad.try_run(name, args=None, **kwargs)` | the same, but returns `(result, None)` or `(None, {"code": …, "message": …})` (`try` is a Python keyword) |
+| `ccad.commands()`, `ccad.describe(name)` | the catalog, as in Lua |
+| `ccad.args` | the script's arguments, a dict |
+| `ccad.json.encode(v)`, `ccad.json.decode(s)` | JSON text to and from Python values |
+| `ccad.version`, `ccad.api` | the ConstructCraft version and the plugin API version |
+
+Arguments and results are JSON: `None` is `null`, dicts are objects (with string keys), lists and tuples are arrays, integers must fit in 64 bits and floats be finite. A command error the script does not catch fails it with the command's own code.
+
+**The sandbox.** The interpreter has no access to the computer: no `open`, no `os`, `sys`, `io`, `socket` or `subprocess`; Python code may import `math`, `cmath`, `itertools`, `ccad` and, in plugins, the plugin's own modules, and nothing else (the rest of Python's standard library is not built in). A run has 60 seconds; past them the script is interrupted with a `script` error, and if it does not stop (a loop inside one library call) it is given up and the command fails anyway. Recursion stops at 1000 calls (`RecursionError`), and sequences or strings too large to make raise `MemoryError`; there is no other memory limit, as there is for Lua. Each command a script runs is its own undo step.
 
 ## Visual programming graphs
 
@@ -636,7 +796,7 @@ minimal graph:
 
 ## Plugins
 
-A plugin is a folder with a `plugin.toml` manifest and Lua code that adds commands to the catalog. Its commands are listed and run like the built-in ones, by `ccad run`, scripts, Lua scripts and MCP agents, and are named `<plugin id>__<command>` (two underscores, which built-in names never contain).
+A plugin is a folder with a `plugin.toml` manifest and Lua or [Python](#python-plugins) code that adds commands to the catalog. Its commands are listed and run like the built-in ones, by `ccad run`, scripts, Lua scripts and MCP agents, and are named `<plugin id>__<command>` (two underscores, which built-in names never contain).
 
 ```sh
 ccad --plugins examples/plugins commands                # the catalog, with the plugins' commands
@@ -655,13 +815,14 @@ claude mcp add constructcad -- ccad mcp --plugins /path/to/plugins
 id = "quick_rooms"          # lowercase letters, digits and single underscores, up to 32
 name = "Quick rooms"
 version = "0.2.0"
-api = 2                     # the plugin API it is written for (1 or 2, see below)
+api = 2                     # the plugin API it is written for (1, 2 or 3, see below)
 description = "Rectangular rooms in one step, and wall totals by type."
 authors = ["…"]
 license = "GPL-3.0-or-later"
 homepage = "https://…"
+usage = "Click Rectangular room in the Plugins tab, then type the width and depth."   # optional
 main = "main.lua"           # the default
-permissions = []            # or ["files"], ["tools"] (api 2), see below
+permissions = []            # or ["files"], ["tools"] (api 2), ["network"] (api 3), see below
 ```
 
 `main.lua` runs once when the plugin loads and registers commands with `ccad.command`:
@@ -692,10 +853,34 @@ ccad.command {
 - **These rules hold for everything a command runs:** the engine checks every command run while a plugin command runs (its scope), also the nodes of a graph it runs with `graph_run`; a graph's `plugin_data_set` node for another plugin's id is refused like a direct `ccad.run`. Lua scripts the user runs (`ccad lua`) are not restricted.
 - **The sandbox** is that of [Lua scripts](#lua-scripts), with the budget counted per command; each plugin has its own Lua state, which keeps its variables between commands. `require("a.b")` loads `a/b.lua` from the plugin's folder (once; files outside the folder are refused), and `ccad.plugin` holds its `id`, `name` and `version`. `ccad.run` works only while a command runs, not while the plugin loads.
 - **Permissions** are granted by whoever loads the plugin: `ccad --plugins` grants what the manifest asks for, since you named the folder. `files` lets its commands work with any file; `tools` (API 2) lets them run the external programs the user chooses for its tools ([External programs](#external-programs)).
+- **How to use it:** `usage` (optional, any API, at most 4000 characters, may be `"%key%"` with [translations](#plugin-api-2-buttons-settings-translations-and-data)) tells people how to use the plugin. The app's Plugins window shows it under *How to use*, above the plugin's commands, each with where the ribbon has it and a *Run* button; `ccad plugins` lists it as `usage`.
+
+### Python plugins
+
+A plugin can be written in Python: its manifest names a `.py` main file (`main = "main.py"`), which registers commands with `ccad.command` and handlers with `ccad.on`, as a call or as a decorator. The command's name defaults to the function's and its description to the docstring; `params`, `kind` and `title` are those of Lua. `import name` loads `name.py` from the plugin's folder (once).
+
+```python
+import geometry   # geometry.py in the plugin's folder
+
+@ccad.command(kind="edit", title="Box walls", params={
+    "properties": {"w": {"type": "number"}, "h": {"type": "number"}},
+    "required": ["w", "h"],
+})
+def box_walls(args):
+    """Four walls around a box."""
+    for a, b in geometry.box(args["w"], args["h"]):
+        ccad.run("wall_create", start=list(a), end=list(b))
+
+@ccad.on("model_changed")
+def changed(event):
+    ccad.data.set(None, {"last": event["command"]})
+```
+
+Python plugins have what API 2 gives Lua plugins (buttons, settings in `ccad.settings`, translations, parameter hints, exporters and importers, `ccad.data`, events, the `files` permission) and the [Python sandbox](#python-scripts), with each command's time counted as in Lua (5 seconds for an event handler); `ccad.plugin` holds its `id`, `name` and `version`. Each plugin keeps its interpreter, and its variables, between commands. `ccad.file`, external programs (`tools`), the network and catalogs are only for Lua plugins for now: a Python plugin that asks for them is refused.
 
 ### Plugin API 2: buttons, settings, translations and data
 
-A plugin written for `api = 2` (`ccad.api` is 2 in this version) can also declare ribbon buttons and settings in its manifest, translate its text and give its parameters hints for the interface. Manifests with `api = 1` load as before; buttons and settings are refused under `api = 1` (`buttons need api = 2`), so the index never offers such a plugin to a build that only knows API 1.
+A plugin written for `api = 2` (`ccad.api` is 3 in this version, see API 3 below) can also declare ribbon buttons and settings in its manifest, translate its text and give its parameters hints for the interface. Manifests with `api = 1` load as before; buttons and settings are refused under `api = 1` (`buttons need api = 2`), so the index never offers such a plugin to a build that only knows API 1.
 
 ```toml
 id = "quick_rooms"
@@ -746,7 +931,7 @@ ccad plugins settings ~/plugins quick_rooms default_height=3 default_door=north
 
 Values are written like `run`'s `key=value` arguments (JSON or plain text; a string setting takes the text as it is), checked against the manifest and stored; a value that does not fit is refused and nothing is written. This reads the manifest and the translations only: the plugin's code does not run.
 
-**Translations.** `locales/<code>.toml` files in the plugin's folder, `<code>` one of ConstructCraft's languages (`en`, `pt-BR`, `es`, `fr`, `de`, `it`, `lo`, `pl`, `uk-UA`, `zh-TW`, `zh-CN`, `ja`; other files are ignored), hold `key = "text"` lines or tables whose keys join with `.` (each file at most 256 KiB; a file that is not TOML of texts is a load error):
+**Translations.** `locales/<code>.toml` files in the plugin's folder, `<code>` one of ConstructCraft's languages (`en`, `pt-BR`, `es`, `fr`, `de`, `it`, `lo`, `pl`, `uk-UA`, `ru`, `zh-TW`, `zh-CN`, `ja`; other files are ignored), hold `key = "text"` lines or tables whose keys join with `.` (each file at most 256 KiB; a file that is not TOML of texts is a load error):
 
 ```toml
 # locales/pt-BR.toml
@@ -801,7 +986,7 @@ A command that writes or reads a file the user chooses does not need the `files`
 - **Before it runs**, each top-level `save_path`/`open_path` argument is checked: a string, not empty, with one of the parameter's `extensions` when it lists them (in any case: `MODEL.IDF` is an `idf`), a file to read that exists, a file to write in a folder that exists. A path that fails is refused (`invalid_arguments`) and the command does not run. Paths are compared as files, not as text: `a/../model.idf` and the absolute path of `model.idf` are the same file.
 - **`ccad.file.read(path)`** returns the bytes of a granted `open_path` file as a Lua string (at most 64 MiB). **`ccad.file.write(path, data)`** writes a granted `save_path` file; `data` is a string or a list of strings, joined (for large outputs, build a list rather than one long string). A command writes at most 256 MiB in all. The direction is checked: a `save_path` file cannot be read, nor an `open_path` one written, and any other path is refused (`rejected`). `ccad.file` exists only in plugins, and works only while a command runs.
 - **Writes are kept until the command succeeds:** what `ccad.file.write` gives is held in memory and written only when the command ends without error, each file to a temporary file in its folder, then renamed over the target. A command that fails leaves no file and no partial file, and an existing file unchanged.
-- **The engine's own exports** work with the granted path too: a command may run `ifc_export`, `gltf_export`, `view_export`, `sheet_export`, `schedule_export_csv`, `analytical_export`, `view_render`, `component_save`, `fill_pattern_export` or `pipe_series_export` with its granted `save_path`, and imports such as `cad_import` with its `open_path`; with another path they are refused, and other file commands (`project_save`, `ifc_import`…) still need `files`. A file an engine command wrote stays even if the plugin command fails afterwards (only its model changes are undone).
+- **The engine's own exports** work with the granted path too: a command may run `ifc_export`, `gltf_export`, `view_export`, `sheet_export`, `schedule_export_csv`, `analytical_export`, `view_render`, `component_save`, `fill_pattern_export`, `pipe_series_export` or `pipe_takeoff_export` with its granted `save_path`, and imports such as `cad_import` with its `open_path`; with another path they are refused, and other file commands (`project_save`, `ifc_import`…) still need `files`. A file an engine command wrote stays even if the plugin command fails afterwards (only its model changes are undone).
 - A plugin with the `files` permission works with any file, as before; `ccad.file` still reads and writes only the granted paths.
 
 From the command line and MCP the path is an ordinary argument: `ccad --plugins ~/plugins run energy__export_idf path=model.idf`.
@@ -915,6 +1100,60 @@ ccad.on("project_saved", function(e) print("saved to " .. e.path) end)
 - **Failures never fail the command:** an error or a budget overrun in a handler becomes a message (`[id] model_changed handler 1: …`, on standard error with `ccad`, in the status bar and the log in the app), and what that call stored is dropped. A handler that fails 3 times in a row is turned off until the plugins load again.
 - **Cost:** the lists of `model_changed` come from the project's undo machinery: while some plugin listens to it, each command notes the elements it touches as they were before it (once each), and compares them with what they are after; no geometry is rebuilt, and nothing is noted while no plugin listens.
 
+### Plugin API 3: network access and component catalogs
+
+A plugin written for `api = 3` (`ccad.api` is 3 in this version) can also download data over HTTPS and offer a catalog of components in the Component Library window. Manifests with `api = 1` or `2` load as before; `network`, `allowed_hosts` and `[[catalogs]]` are refused below `api = 3`.
+
+```toml
+api = 3
+permissions = ["network"]                              # needs api = 3
+allowed_hosts = ["example.org", "*.cdn.example.org"]   # at most 16
+
+[[catalogs]]                                           # at most 8
+id = "furniture"                                       # like a plugin id
+label = "Furniture"                                    # the tab's name; may be "%key%"
+description = "Models from example.org"                # optional, shown in the sidebar
+```
+
+**The `network` permission.** It needs at least one host in `allowed_hosts`: lowercase host names, or `*.` and a domain for its subdomains (not the domain itself); no scheme, port, path, `localhost` or IP address. In the app it is the user's choice, *Allow it to access the network* in the Plugins window (kept per plugin, off by default, showing the hosts); `ccad --plugins` grants what the manifest asks for, since you named the folder.
+
+**`ccad.http`.** Only `https://` URLs whose host is in `allowed_hosts` are fetched, checked again on every redirect (at most 5, to absolute `https://` URLs or paths on the same host); URLs with credentials or a port are refused, responses are at most 64 MiB, and requests time out (30 s by default, at most 120 s). Without the permission each function is an error. A request waits for its answer: in a command, keep downloads few and small, and leave large ones to a catalog (below), which runs on a thread of its own.
+
+```lua
+local body, status = ccad.http.get(url, { max_bytes = 1e6, timeout = 10 })   -- at most 16 MiB by default
+local path = ccad.http.download(url, "models/chair.glb", { sha256 = "…" })  -- into the plugin's cache
+local path = ccad.http.cached("models/chair.glb", { sha256 = "…" })         -- nil when not there; no network
+local text = ccad.http.read_cached("data/index.json", { max_bytes = 1e6 })  -- its bytes, or nil; no network
+```
+
+Each plugin has its own cache folder (in the app, `plugin-cache/<plugin id>` in its data folder; for `ccad`, the user's cache folder). Keys are relative paths of letters, digits, `.`, `_` and `-`, at most 5 levels and 160 characters, so a key never leaves the folder. With `sha256` (64 hexadecimal digits), a download is kept only when its SHA-256 matches, and a cached file that no longer matches is deleted and reads as missing; `download` reuses a cached file that matches instead of fetching it again. A plugin command may read files in its own cache folder (to pass them to `gltf_component_load`, for example) without the `files` permission.
+
+**Catalogs.** Each `[[catalogs]]` entry becomes a tab of the Component Library window (beside *My Folders* and the online library), registered by `main.lua` while it loads:
+
+```lua
+ccad.catalog {
+  id = "furniture",
+  load = function()            -- once, when the tab opens
+    return { total = 1200, notice = "…", categories = { { id = "chairs", name = "Chairs", count = 140 } },
+             colors = { "white", "black" } }
+  end,
+  search = function(q)         -- q: text, category?, color?, max_width?, max_depth?, max_height? (m), offset, limit
+    return { total = 3, items = { { id = "c1", name = "Chair", subtitle = "Oak", kind = "furniture",
+             article = "000.123.45", bytes = 250000, dimensions = { width = 0.45, depth = 0.5, height = 0.8 },
+             colors = { "white" }, url = "https://example.org/c1", has_thumbnail = true } } }
+  end,
+  thumbnail = function(id)     -- optional: the path of a picture in the plugin's cache
+    return ccad.http.download(base .. id .. ".png", "thumbs/" .. id .. ".png")
+  end,
+  prepare = function(id)       -- when the user loads the item: download it and say how to load it
+    local path = ccad.http.download(base .. id .. ".glb", "models/" .. id .. ".glb", { sha256 = sums[id] })
+    return { command = "gltf_component_load", args = { path = path, name = "Chair", kind = "furniture" } }
+  end,
+}
+```
+
+The catalog's functions run on a thread of their own, so the window keeps working while they download. A thumbnail must be a file inside the plugin's cache, at most 4 MiB and 2048 pixels a side; `prepare` must name `gltf_component_load`, `component_load`, `skp_component_load` or `step_component_load` with a `path` inside the plugin's cache, else the app refuses it. A catalog declared in `plugin.toml` that `main.lua` does not register is a load error, and `ccad.catalog` called later is an error. `ccad plugins` lists each plugin's `catalogs` and `allowed_hosts`.
+
 ### Developing a plugin
 
 **Start from the template.** `ccad plugins new <folder> <id> [name=<name>]` makes `<folder>/<id>/` (refused when it exists or the id is invalid) with a plugin that loads and whose test passes: `plugin.toml` (API 2, one button, one setting), `main.lua` (one command with UI hints that reads `ccad.settings` and keeps `ccad.data`), `locales/en.toml` and `locales/pt-BR.toml`, `icons/<id>.svg`, `tests/basic_test.lua`, a `README.md`, and `types/ccad.d.lua` with a `.luarc.json` that points the Lua language server at it.
@@ -947,6 +1186,31 @@ end
 The output is one line per test, `PASS <name>` or `FAIL <name>: <message>` followed by what the test and the plugin printed, then `<n> passed, <m> failed`. The exit code is 0 when all passed, 1 when one failed (or none matched the filter), 2 for usage errors (no `plugin.toml`, no tests, a `--tool` that does not fit). [`examples/plugins/quick_rooms/tests`](../examples/plugins/quick_rooms/tests) is an example.
 
 **In the app.** The Plugins window's *Reload Plugins* loads every plugin again from its files (permissions stay; not while a plugin command runs). In *Preferences → File locations*, **Plugin developer mode** checks the plugins folder and the **Development folder** every second (the size and time of their `.lua`, `.toml` and `.svg` files) and reloads the plugins when one changed, with a message in the status bar; the reload waits while a plugin command runs. The development folder (a plugin's folder or a folder of plugins) loads in developer mode like the plugins folder, with the same permissions by id; a plugin in both loads from the development folder, and the console says so. The **Plugin console** (*Manage → Plugins*, or *Plugin Console* in the Plugins window) lists, with their time since the app started and their plugin, what plugins print, their load errors, their event handlers' errors and handlers turned off, and each load; it shows one plugin or all, *Clear* empties it and *Copy* copies what it shows; it keeps the last 2000 entries ([Plugins](interface.md#plugins)).
+
+## Interactive components
+
+A component can change state when it is clicked, show or leave out pieces by a condition, and say how its options are listed, all with expressions, without a script.
+
+**Conditions.** Expressions compare with `<`, `<=`, `>`, `>=`, `==` and `!=` (1 when true, 0 when false) and take `if(condition, then, else)`, `not(x)`, `and(a, b, …)` and `or(a, b, …)`. A yes/no parameter (`component_param_add` with `"kind": "boolean"`) is 1 or 0, so it is a condition by itself. A piece's `visible` (`component_piece_add`, `component_piece_set`) is a condition: the piece is part of the component only while it is not zero.
+
+**Arrays.** `component_piece_array` repeats a piece `count` times along a move (`x`, `y`, `z`) or, with an `angle`, about the vertical axis through (`x`, `y`). The move goes from each copy to the next, or from the first to the last with `extent`. All are numbers or expressions; without a `count` the piece is single again.
+
+**Nested components.** `component_piece_nest` puts another component inside one as a piece (a handle on a door, chairs around a table): `component` is the type to copy, `x`, `y`, `z` and `rotation` (degrees) place it, and `params` gives values to its parameters, all numbers or expressions over the parameters and reference planes of the component holding it (`{"Size": "Width / 4"}`). The piece holds a copy, so the project and the `.ccomp` file need nothing else; call it again with `index` and `component` to take a new copy after the other component changed. Material, text and choice parameters keep the values of the type copied, and its actions and connectors do not come along. It can repeat with `component_piece_array`, and hold other components, four levels deep.
+
+**Components on walls and ceilings.** `component_hosting_set` says what a component is made to be placed on: `free`, `wall` or `ceiling`. `component_place` then puts one made for walls with its back (its +Y side) against the face of the wall within half a meter of the point, `rotation` turning it from facing the room, and one made for ceilings with its top against the ceiling over the point; `host` names the wall or ceiling, for any component. It follows its host afterwards: a wall moved, turned, flipped or made thicker, a ceiling raised; and it is deleted with it. `component_host_set` attaches components already placed where they stand (`host`, or the nearest wall or ceiling) or lets them go (`detach`).
+
+**Actions.** `component_action_add` gives a component an action on one of its instance parameters: a yes/no parameter flips, a choice takes its next choice, and a length, angle or number steps through `values` (back to the first after the last). `component_interact` runs an action on one placed component (its first action by default), as a click with the Interact tool does; only that element changes. `component_action_set` and `component_action_delete` change and remove actions; `component_params_get` lists them.
+
+**Options.** `component_param_set` (and `component_param_add`) take a `label`, the `group` the parameter is listed under, `hidden` to leave it out of a placed component's options, and `min`/`max` (`clear_range` removes them); `component_params_set` refuses a value outside the range.
+
+```text
+// A cabinet whose drawer slides out on a click, and a shelf it has or not.
+{"command": "component_param_add", "args": {"type": "Cabinet", "name": "Out", "instance": true, "value": 0, "label": "Drawer", "group": "Fittings", "min": 0, "max": 0.4}}
+{"command": "component_action_add", "args": {"type": "Cabinet", "name": "Slide", "param": "Out", "values": [0, 0.2, 0.4]}}
+{"command": "component_param_add", "args": {"type": "Cabinet", "name": "Shelf", "kind": "boolean", "instance": true}}
+{"command": "component_piece_set", "args": {"type": "Cabinet", "index": 2, "visible": "Shelf"}}
+{"command": "component_interact", "args": {"element": 120}}
+```
 
 ## Scripted components
 
@@ -1022,6 +1286,8 @@ A material a parameter names counts as used: it cannot be deleted, and renaming 
 
 ### Checking and formatting macros
 
+`macro_run` (with the macro's `text` or a file's `path`) runs a macro whole: all its steps as one undo step (named `name`), or none, since a step that fails takes back what the earlier ones did. It returns the `results` of the steps and the `undo_step` it left; `undo step=…` with it undoes that run only while it is still the last edit. Steps that cannot be taken back (commands that work with files or replace the project, `undo`, `redo`, `language_set`, `macro_run` itself) are refused before anything runs. `ccad script` keeps each step an undo step of its own and stops at the first error, keeping what ran.
+
 `macro_check` (with the macro's `text` or a file's `path`) reads a macro without running it and returns its number of steps and the problems found, each with its line, step and severity: lines that are not steps (bad JSON, no `"command"`), commands the session does not have (plugin commands count), argument names a command does not take, required arguments left out (a placeholder counts as given), `$step` references to a step that is not an earlier one and `$level` values other than `"active"` are errors; keys of a step other than `command` and `args`, which running it ignores, are warnings. `macro_format` rewrites a macro with one step per line in the compact form recorded macros are saved in, keeping comments and blank lines where they are and lines that are not steps as they are.
 
 ```sh
@@ -1039,6 +1305,16 @@ Every ribbon button's tooltip names the engine command it runs, so what you do b
 ## MCP server
 
 `ccad mcp` is a [Model Context Protocol](https://modelcontextprotocol.io/) server on standard input/output. Every command is a tool with the same name, description and input schema; queries are marked read-only. The server keeps one session, so an agent opens or creates a project, works on it over many calls and saves it.
+
+**Working in the open app.** When the ConstructCraft app is running, `ccad mcp` connects to it and the tools work on the project open in its window: the user sees each change as the agent makes it, and each change is one undo step in the app. The extra tool `app_context` tells the agent whether it is connected and what the user sees: the project's file and name, unsaved changes, the active view and level, the selected elements (ids and categories) and the last change. The link is local and private to the user: the app listens on a local port and writes the port and a random token to `live.json` in its data folder, which only the user can read; the status bar shows *AI agent connected* while one is. In the app:
+
+- Edits wait for a quiet moment: while a dialog whose *Cancel* would undo them is open, a component is being edited, a macro is being recorded or a long task runs, they are refused with the reason, and the agent can retry. Queries always answer.
+- A [`macro_run`](commands.md#macro_run) waits in line instead of being refused, the oldest first, for up to `wait` seconds (30 by default, at most 600; 0 to be refused at once). Keep `wait` below the time the MCP client waits for a tool: a client that gives up on a call but stays connected does not take it out of the line. A macro is dropped if its `ccad mcp` closes, and refused if another project is opened while it waits.
+- Several agents can work on the same project, each with its own `ccad mcp`. Commands sent one by one may alternate with those of the others; the steps of a `macro_run` never do. The undo history is shared: `undo` with `step` set to the `undo_step` a `macro_run` returned is refused when anything else changed the model since.
+- `project_new`, `project_open` and `ifc_import` replace the project in the window, unless it has unsaved changes (they are refused then); on the home screen only queries and those commands run.
+- The link is on by default; *Preferences ▸ File locations ▸ AI agents (MCP)* turns it off.
+
+The server looks for the app before each request until it has edited a project of its own, so an agent started before the app joins it when it opens; if the app closes, the tools fail (rather than edit another project) until it is opened again. `-p`, `--plugins` and `--no-app` keep the server on a project of its own, as before; `CCAD_LIVE_DIR` names another folder to look for `live.json` in.
 
 **Claude Code:**
 

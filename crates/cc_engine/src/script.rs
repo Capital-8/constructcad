@@ -37,6 +37,7 @@ const NOT_IDS: &[&str] = &[
     "panels",
     "side",
     "sides",
+    "step",
     "risers",
     "split",
     "winders",

@@ -24,7 +24,9 @@ fn add(e: &mut EditCtx, level: LevelId, type_id: ElementTypeId, kind: ElementKin
         phase_demolished: None,
         design_option: None,
         paints: Vec::new(),
+        side_finishes: Default::default(),
         plugin_data: Default::default(),
+        params: Default::default(),
     })
 }
 
@@ -47,6 +49,7 @@ pub(crate) fn connections_project() -> Project {
                 height: 3.0,
                 top: WallTop::Unconnected,
                 structural: true,
+                base_support: Default::default(),
             })
         };
         let a = add(e, level, column_t, column(0.0));

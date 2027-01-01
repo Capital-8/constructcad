@@ -13,6 +13,7 @@
 //! also takes its measured points (*Point*, at the elevation in the options
 //! bar), which undo with the curves.
 
+use crate::commands::UiCommand;
 use crate::paint::{HIGHLIGHT, PREVIEW, Xf};
 use crate::state::AppState;
 use crate::t;
@@ -32,6 +33,9 @@ use std::collections::BTreeSet;
 const SKETCH: Color32 = Color32::from_rgb(200, 40, 160);
 /// Most sketch states kept for undo.
 const MAX_UNDO: usize = 200;
+/// The fewest and most sides a polygon takes.
+pub(crate) const MIN_SIDES: usize = 3;
+pub(crate) const MAX_SIDES: usize = 64;
 /// Pick distance on screen, points.
 const PICK_PX: f64 = 6.0;
 
@@ -57,6 +61,9 @@ pub enum Target {
     /// Detail lines being drawn (see [`crate::detail_ui`]): each curve
     /// becomes an element as soon as it is drawn, so there is nothing to finish.
     Detail,
+    /// Walls drawn as shapes (see [`crate::wall_draw_ui`]): each shape
+    /// becomes walls as soon as it is drawn.
+    Walls,
 }
 
 /// How clicks draw.
@@ -128,11 +135,13 @@ struct Grip {
     which: u8,
 }
 
-/// What the sketch's undo brings back: its curves and a terrain's points.
+/// What the sketch's undo brings back: its curves, a terrain's points and
+/// which lines came from the walls.
 #[derive(Debug, Clone)]
 struct Snapshot {
     curves: Vec<SketchCurve>,
     points: Vec<DVec3>,
+    from_walls: Vec<Vec<SketchCurve>>,
 }
 
 /// An open sketch.
@@ -168,6 +177,9 @@ pub struct Session {
     /// Values typed after the first point (a length and an angle, or a
     /// rectangle's width and depth; Tab switches the field).
     pub typed: TypedInput,
+    /// The lines each *From Walls* added, side by side along the walls'
+    /// loop, so a new wall face moves those not changed since (#496).
+    pub from_walls: Vec<Vec<SketchCurve>>,
 }
 
 impl Session {
@@ -189,6 +201,7 @@ impl Session {
             points: Vec::new(),
             selected_points: BTreeSet::new(),
             typed: TypedInput::default(),
+            from_walls: Vec::new(),
         }
     }
 
@@ -254,13 +267,14 @@ impl Session {
     }
 
     fn snapshot(&self) -> Snapshot {
-        Snapshot { curves: self.curves.clone(), points: self.points.clone() }
+        Snapshot { curves: self.curves.clone(), points: self.points.clone(), from_walls: self.from_walls.clone() }
     }
 
     fn restore(&mut self, to: Snapshot) -> Snapshot {
         let now = Snapshot {
             curves: std::mem::replace(&mut self.curves, to.curves),
             points: std::mem::take(&mut self.points),
+            from_walls: std::mem::replace(&mut self.from_walls, to.from_walls),
         };
         self.points = to.points;
         now
@@ -295,6 +309,49 @@ impl Session {
         }
         self.remember();
         self.curves.extend(curves);
+    }
+
+    /// Add the lines *From Walls* made (one undo step), remembering them so
+    /// a new wall face can move them.
+    pub fn add_from_walls(&mut self, curves: Vec<SketchCurve>) {
+        let curves: Vec<SketchCurve> = curves.into_iter().filter(SketchCurve::is_valid).collect();
+        if curves.is_empty() {
+            return;
+        }
+        self.remember();
+        self.curves.extend(curves.iter().cloned());
+        self.from_walls.push(curves);
+    }
+
+    /// Move the lines *From Walls* added, those still as they were made, to
+    /// `fresh`: the same walls' loop on another face, side for side (the
+    /// loop has the same sides in the same order whatever the face). Lines
+    /// the user moved, trimmed or deleted stay as they are. One undo step;
+    /// returns how many lines moved.
+    pub fn refit_walls(&mut self, fresh: &[SketchCurve]) -> usize {
+        let mut groups = self.from_walls.clone();
+        let mut moves: Vec<(usize, SketchCurve)> = Vec::new();
+        for group in groups.iter_mut().filter(|g| g.len() == fresh.len()) {
+            for (old, new) in group.iter_mut().zip(fresh) {
+                let taken = |j: usize| moves.iter().any(|(k, _)| *k == j);
+                let found = self.curves.iter().enumerate().position(|(j, c)| c == old && !taken(j));
+                if let Some(j) = found {
+                    moves.push((j, new.clone()));
+                    *old = new.clone();
+                }
+            }
+        }
+        if moves.is_empty() {
+            return 0;
+        }
+        self.remember();
+        for (j, new) in &moves {
+            if let Some(c) = self.curves.get_mut(*j) {
+                *c = new.clone();
+            }
+        }
+        self.from_walls = groups;
+        moves.len()
     }
 
     pub fn can_undo(&self) -> bool {
@@ -607,11 +664,16 @@ fn end_tangent(c: &SketchCurve, at: u8) -> Option<DVec2> {
 }
 
 /// The element whose boundary *Edit Boundary* would open: one selected
-/// floor, ceiling, roof or mass.
+/// floor, ceiling, roof or mass (any sketched outline), or property line.
 pub fn boundary_target(state: &AppState) -> Option<ElementId> {
     let mut sel = state.selection.iter();
     let (Some(id), None) = (sel.next(), sel.next()) else { return None };
-    state.project().element(*id).filter(|e| e.sketched_profile().is_some()).map(|e| e.id)
+    state.project().element(*id).filter(|e| has_boundary(e)).map(|e| e.id)
+}
+
+/// Whether *Edit Boundary* opens `e`: a sketched outline, or a property line's chain.
+pub fn has_boundary(e: &cc_core::Element) -> bool {
+    e.sketched_profile().is_some() || matches!(e.kind, cc_core::ElementKind::PropertyLine(_))
 }
 
 /// Open the sketch of the selected element's outline (*Edit Boundary*).
@@ -619,7 +681,12 @@ pub fn edit_boundary(state: &mut AppState) {
     let Some(id) = boundary_target(state) else { return };
     let Some(e) = state.project().element(id) else { return };
     let (category, type_id) = (e.category(), e.type_id);
+    let chain = match &e.kind {
+        cc_core::ElementKind::PropertyLine(l) => Some(l.segments().collect::<Vec<_>>()),
+        _ => None,
+    };
     let curves = match (e.drawn_sketch(), e.sketched_profile()) {
+        _ if chain.is_some() => chain.unwrap_or_default(),
         (Some(s), _) => s.curves.clone(),
         (None, Some((outline, openings))) => Sketch::from_polygons(outline, openings).curves,
         _ => return,
@@ -699,9 +766,21 @@ pub fn finish(state: &mut AppState) {
             crate::title_block_env::finish_stroke(state);
             return;
         }
-        Target::Detail => return,
+        Target::Detail | Target::Walls => return,
     };
-    let checked = if allows_openings { sketch.profile().map(|_| ()) } else { sketch.outline().map(|_| ()) };
+    // A property line may be open: the engine chains its curves and says what is wrong.
+    let open_chain = match session.target {
+        Target::New { category, .. } => category == Category::PropertyLine,
+        Target::Edit { id } => state.project().element(id).is_some_and(|e| e.category() == Category::PropertyLine),
+        _ => false,
+    };
+    let checked = if open_chain {
+        Ok(())
+    } else if allows_openings {
+        sketch.profile().map(|_| ())
+    } else {
+        sketch.outline().map(|_| ())
+    };
     if let Err(e) = checked {
         state.message = error_text(&e);
         return;
@@ -726,7 +805,7 @@ pub fn finish(state: &mut AppState) {
                 _ => type_id,
             };
             // Regions go in the active view, in its drawing coordinates.
-            if matches!(category, Category::FilledRegion | Category::MaskingRegion) {
+            if matches!(category, Category::FilledRegion | Category::MaskingRegion | Category::RevisionCloud) {
                 crate::region_ui::create(state, category, type_id, curves)
             } else {
                 let Some(level) = state.active_level() else {
@@ -748,7 +827,12 @@ pub fn finish(state: &mut AppState) {
             }
             return;
         }
-        Target::Piece | Target::Section { .. } | Target::WallProfile { .. } | Target::Sheet | Target::Detail => None,
+        Target::Piece
+        | Target::Section { .. }
+        | Target::WallProfile { .. }
+        | Target::Sheet
+        | Target::Detail
+        | Target::Walls => None,
     };
     if let Some(id) = out {
         state.sketch = None;
@@ -812,6 +896,14 @@ fn create(
                 },
             )
         }
+        Category::PropertyLine => crate::actions::run_command(
+            state,
+            cc_engine::commands::property_line::PropertyLineCreate {
+                curves: Some(curves),
+                level: Some(Ref::Id(level.0)),
+                ..Default::default()
+            },
+        ),
         Category::Topography => crate::actions::run_command(
             state,
             cc_engine::commands::topography::TopographyCreate {
@@ -885,7 +977,8 @@ fn walls_category(state: &AppState) -> Option<Category> {
         | Target::Section { .. }
         | Target::WallProfile { .. }
         | Target::Sheet
-        | Target::Detail => None,
+        | Target::Detail
+        | Target::Walls => None,
     }
 }
 
@@ -907,10 +1000,26 @@ pub fn pick_walls(state: &mut AppState) {
         Some(pts) => {
             let lines = Sketch::from_polygons(&pts, &[]).curves;
             if let Some(s) = state.sketch.as_mut() {
-                s.add(lines);
+                s.add_from_walls(lines);
             }
         }
         None => state.message = t!("msg-no-wall-loop"),
+    }
+}
+
+/// Choose the face of the walls *From Walls* follows; the lines it already
+/// added and that were not changed since move to the new face (#496).
+pub fn set_wall_face(state: &mut AppState, face: cc_core::LocationLine) {
+    state.modify.wall_face = Some(face);
+    let Some(level) = state.active_level() else { return };
+    if state.sketch.as_ref().is_none_or(|s| s.from_walls.is_empty()) {
+        return;
+    }
+    let Some(pts) = cc_engine::walls_loop_at(state.project(), level, face) else { return };
+    let fresh: Vec<SketchCurve> =
+        Sketch::from_polygons(&pts, &[]).curves.into_iter().filter(SketchCurve::is_valid).collect();
+    if let Some(s) = state.sketch.as_mut() {
+        s.refit_walls(&fresh);
     }
 }
 
@@ -1154,7 +1263,7 @@ fn select(
         }
         if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
             if s.curves != before {
-                s.undo.push(Snapshot { curves: before, points: s.points.clone() });
+                s.undo.push(Snapshot { curves: before, points: s.points.clone(), from_walls: s.from_walls.clone() });
                 s.redo.clear();
             }
             s.drag = None;
@@ -1320,7 +1429,7 @@ fn next_curves(s: &Session, picks: &[DVec2], p: DVec2, tol: f64) -> Option<Vec<S
         (Draw::Line, [a]) => Some(vec![SketchCurve::Line { a: *a, b: p }]),
         (Draw::Rect, [a]) => A::Rectangle { corner: a.to_array(), opposite: p.to_array(), rotation: 0.0 }.curves().ok(),
         (Draw::Polygon | Draw::PolygonOut, [c]) => {
-            let sides = s.sides.clamp(3, 64);
+            let sides = s.sides.clamp(MIN_SIDES, MAX_SIDES);
             let inscribed = s.draw == Draw::Polygon;
             // Circumscribed, the cursor marks the middle of a side: the first corner is half a side further round.
             let half = if inscribed { 0.0 } else { 180.0 / sides as f64 };
@@ -1566,13 +1675,13 @@ fn modify(
 
 // --- Ribbon, options bar and properties ---
 
-/// The sketch's ribbon: mode, drawing tools and tools.
-pub fn ribbon(ui: &mut Ui, state: &mut AppState) {
+/// What the open sketch makes or edits, as the ribbon names it.
+pub fn title(state: &AppState) -> String {
     use crate::commands::UiCommand::*;
     // The tool's name says what the sketch makes (the edited element's category opens it).
     let what = crate::i18n::tr(state.tool.key());
     let piece = crate::component_sketch::piece(state).map(|p| p.kind);
-    let title = match (state.sketch.as_ref().map(|s| s.target), piece) {
+    match (state.sketch.as_ref().map(|s| s.target), piece) {
         (_, Some(kind)) => {
             let what = match kind {
                 crate::component_sketch::PieceKind::Extrusion => CompExtrusion,
@@ -1598,46 +1707,70 @@ pub fn ribbon(ui: &mut Ui, state: &mut AppState) {
         }
         (Some(Target::Sheet), _) => t!("sketch-title-sheet"),
         _ => t!("sketch-title-new", "category" => what),
-    };
-    ui.horizontal(|ui| {
+    }
+}
+
+/// The sketch's own ribbon (in the component environment): its title over its groups.
+pub fn ribbon(ui: &mut Ui, state: &mut AppState) {
+    let title = title(state);
+    crate::title_bar::row(ui, &crate::title_bar::title(state), |ui| {
         ui.label(theme::title(title));
     });
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        crate::ribbon::env_group(ui, state, t!("group-selection"), &[Select]);
-        // A wall's profile is one outline of lines and arcs.
-        let wall_profile = crate::wall_profile_ui::is_open(state);
-        let draw: &[&[_]] = if wall_profile {
-            &[&[SketchLine, SketchRect], &[SketchArc3, SketchArcCenter, SketchArcTangent]]
-        } else {
-            &[
-                &[SketchLine, SketchRect, SketchPolygon],
-                &[SketchPolygonOut, SketchCircle, SketchEllipse],
-                &[SketchArc3, SketchArcCenter, SketchArcTangent],
-                &[SketchSpline],
-            ]
-        };
-        crate::ribbon::env_stacks(ui, state, t!("group-draw"), draw);
-        crate::ribbon::env_stacks(
-            ui,
-            state,
-            t!("group-modify"),
-            &[&[Move, CopyElements, Rotate], &[MirrorPick, MirrorDraw, Offset], &[TrimCorner, TrimExtend, Split]],
-        );
-        // Walls are picked in plans only.
-        let profile = matches!(
-            state.sketch.as_ref().map(|s| s.target),
-            Some(Target::Profile { .. } | Target::Section { .. } | Target::WallProfile { .. })
-        );
-        let sheet = matches!(state.sketch.as_ref().map(|s| s.target), Some(Target::Sheet));
-        let tools: &[_] = if piece.is_some() || profile || sheet { &[Delete] } else { &[SketchPickWalls, Delete] };
-        if takes_points(state) {
-            crate::ribbon::env_group(ui, state, t!("group-points"), &[SketchPoint]);
-        }
-        crate::ribbon::env_group(ui, state, t!("group-sketch-tools"), tools);
-        crate::ribbon::env_group(ui, state, t!("group-mode"), &[SketchFinish, SketchCancel]);
+        groups(ui, state, false);
     });
+}
+
+/// The sketch's groups: Select, the Modify tools, the Draw group (the
+/// drawing tools and what this sketch draws besides: lines from walls,
+/// points of a terrain) and Mode (Finish, Cancel). In the main ribbon's
+/// Modify tab (`contextual`) Draw and Mode stand on the accent ground, as
+/// a placing tool's do.
+pub fn groups(ui: &mut Ui, state: &mut AppState, contextual: bool) {
+    use crate::commands::UiCommand::*;
+    let piece = crate::component_sketch::piece(state).is_some();
+    crate::ribbon::env_group(ui, state, t!("group-selection"), &[Select]);
+    crate::ribbon::env_stacks(
+        ui,
+        state,
+        t!("group-modify"),
+        &[
+            &[Move, CopyElements, Rotate],
+            &[MirrorPick, MirrorDraw, Offset],
+            &[TrimCorner, TrimExtend, Split],
+            &[Delete],
+        ],
+    );
+    // A wall's profile is one outline of lines and arcs.
+    let wall_profile = crate::wall_profile_ui::is_open(state);
+    let mut draw: Vec<&[_]> = if wall_profile {
+        vec![&[SketchLine, SketchRect], &[SketchArc3, SketchArcCenter, SketchArcTangent]]
+    } else {
+        vec![
+            &[SketchLine, SketchRect, SketchPolygon],
+            &[SketchPolygonOut, SketchCircle, SketchEllipse],
+            &[SketchArc3, SketchArcCenter, SketchArcTangent],
+            &[SketchSpline],
+        ]
+    };
+    // Walls are picked in plans only, for what stands on a level.
+    let profile = matches!(
+        state.sketch.as_ref().map(|s| s.target),
+        Some(Target::Profile { .. } | Target::Section { .. } | Target::WallProfile { .. })
+    );
+    let sheet = matches!(state.sketch.as_ref().map(|s| s.target), Some(Target::Sheet));
+    let picks: Vec<UiCommand> =
+        [(!(piece || profile || sheet)).then_some(SketchPickWalls), takes_points(state).then_some(SketchPoint)]
+            .into_iter()
+            .flatten()
+            .collect();
+    if !picks.is_empty() {
+        draw.push(&picks);
+    }
+    crate::ribbon::sketch_stacks(ui, state, t!("group-draw"), contextual, &draw);
+    crate::ribbon::sketch_group(ui, state, t!("group-mode"), contextual, &[SketchFinish, SketchCancel]);
 }
 
 /// The options bar: chaining, polygon sides, the modify tools' options and the hint.
@@ -1653,7 +1786,7 @@ pub fn options(ui: &mut Ui, state: &mut AppState) {
             }
         });
         if face != wall_face(state, category) {
-            state.modify.wall_face = Some(face);
+            set_wall_face(state, face);
         }
         ui.separator();
     }
@@ -1672,7 +1805,7 @@ pub fn options(ui: &mut Ui, state: &mut AppState) {
         }
         Draw::Polygon | Draw::PolygonOut => {
             ui.label(t!("sketch-sides"));
-            ui.add(egui::DragValue::new(&mut s.sides).range(3..=64));
+            ui.add(egui::DragValue::new(&mut s.sides).range(MIN_SIDES..=MAX_SIDES));
             ui.separator();
         }
         Draw::Copy => {
@@ -1717,7 +1850,18 @@ pub fn options(ui: &mut Ui, state: &mut AppState) {
         }
         _ => {}
     }
-    let hint = match (s.draw, s.picks.len()) {
+    let hint = match s.draw {
+        Draw::TrimCorner if s.picked.is_some() => t!("hint-sketch-trim-corner-second"),
+        Draw::TrimExtend if s.picked.is_some() => t!("hint-sketch-trim-extend-second"),
+        draw => draw_hint(draw, s.picks.len()),
+    };
+    ui.label(theme::muted(hint));
+}
+
+/// What to click next with `draw`, `picks` points picked (also the Detail
+/// Line tool's hint).
+pub(crate) fn draw_hint(draw: Draw, picks: usize) -> String {
+    match (draw, picks) {
         (Draw::Select, _) => t!("hint-sketch-select"),
         (Draw::Line, 0) => t!("hint-sketch-line"),
         (Draw::Line, _) => t!("hint-sketch-line-next"),
@@ -1748,14 +1892,11 @@ pub fn options(ui: &mut Ui, state: &mut AppState) {
         (Draw::MirrorPick, _) => t!("hint-sketch-mirror-pick"),
         (Draw::MirrorAxis, _) => t!("hint-mirror-draw"),
         (Draw::Offset, _) => t!("hint-sketch-offset"),
-        (Draw::TrimCorner, _) if s.picked.is_some() => t!("hint-sketch-trim-corner-second"),
         (Draw::TrimCorner, _) => t!("hint-sketch-trim-corner"),
-        (Draw::TrimExtend, _) if s.picked.is_some() => t!("hint-sketch-trim-extend-second"),
         (Draw::TrimExtend, _) => t!("hint-sketch-trim-extend"),
         (Draw::Split, _) => t!("hint-sketch-split"),
         (Draw::Point, _) => t!("hint-sketch-point"),
-    };
-    ui.label(theme::muted(hint));
+    }
 }
 
 /// The middle of the picked curves' extents.
@@ -1878,7 +2019,7 @@ mod tests {
     fn the_spline_tool_draws_through_its_points() {
         let ctx = egui::Context::default();
         let painter = egui::Painter::new(ctx, egui::LayerId::background(), egui::Rect::EVERYTHING);
-        let xf = Xf { screen: egui::Pos2::new(0.0, 800.0), origin: DVec2::ZERO, scale: 100.0 };
+        let xf = Xf { screen: egui::Pos2::new(0.0, 800.0), origin: DVec2::ZERO, scale: 100.0, turn: glam::DVec2::X };
         let p = |x: f64, y: f64| DVec2::new(x, y);
         let mut s = session(Draw::Spline);
         for q in [p(0.0, 0.0), p(1.0, 1.0), p(2.0, 0.0)] {

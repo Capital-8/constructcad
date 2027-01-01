@@ -79,6 +79,8 @@ pub enum ScheduleField {
     PhaseCreated,
     /// The phase the element is demolished in.
     PhaseDemolished,
+    /// The zone of a room.
+    RoomZone,
     /// Gross floor area of a mass: the sum of its mass floors.
     FloorArea,
     /// Number of tiles on a roof.
@@ -87,6 +89,12 @@ pub enum ScheduleField {
     FramingLength,
     /// Volume of a roof's framing members.
     FramingVolume,
+    /// The finishes on a column's or beam's sides.
+    SideFinishes,
+    /// The area those finishes cover.
+    SideFinishArea,
+    /// The volume of those finishes' layers.
+    SideFinishVolume,
     /// How many mass floors a mass has.
     FloorCount,
     /// Number of panels of a curtain wall.
@@ -101,6 +109,10 @@ pub enum ScheduleField {
     CutVolume,
     /// Volume of earth filled by a pad (a terrain: by its pads).
     FillVolume,
+    /// Volume of the bedding under the pipes of a trench.
+    BeddingVolume,
+    /// Volume of the selected fill around the pipes of a trench.
+    SurroundVolume,
     /// Estimated length of the horizontal cables from a data outlet to its rack.
     CableLength,
     /// Kind of a connection (base plate, end plate…).
@@ -111,6 +123,8 @@ pub enum ScheduleField {
     BoltCount,
     /// Bolt diameter of a connection.
     BoltDiameter,
+    /// The gap between a property line's end and its start (see [`crate::property_line`]).
+    Misclosure,
     /// Inside diameter of a pipe (its series row's, else its type's own).
     InsideDiameter,
     /// The pipe series of a pipe's type.
@@ -119,6 +133,32 @@ pub enum ScheduleField {
     Size,
     /// How many elements the row stands for (1, or the group's when rows are not itemized).
     Count,
+    /// Finish name assigned to a room floor. Older files named the finish
+    /// code and description fields; they read as this name field.
+    #[serde(alias = "FloorFinish", alias = "FloorFinishDescription")]
+    FloorFinishName,
+    /// Finish name assigned to room walls.
+    #[serde(alias = "WallFinish", alias = "WallFinishDescription")]
+    WallFinishName,
+    /// Finish name assigned to a room ceiling.
+    #[serde(alias = "CeilingFinish", alias = "CeilingFinishDescription")]
+    CeilingFinishName,
+    /// Finish name assigned to a room base/skirting.
+    #[serde(alias = "BaseFinish", alias = "BaseFinishDescription")]
+    BaseFinishName,
+    /// Measured area of the room floor finish, m².
+    FloorFinishArea,
+    /// Measured area of the room wall finish, m².
+    WallFinishArea,
+    /// Measured area of the room ceiling finish, m².
+    CeilingFinishArea,
+    /// Measured run length of the room base finish, m.
+    BaseFinishLength,
+    /// The area scheme of an area.
+    AreaScheme,
+    /// A project parameter (see [`crate::parameter`]): the element's value,
+    /// or its type's for a type parameter.
+    Parameter(crate::ParameterId),
 }
 
 impl ScheduleField {
@@ -182,17 +222,23 @@ impl ScheduleField {
             ScheduleField::DrainUnits => "col-drain-units",
             ScheduleField::PhaseCreated => "col-phase-created",
             ScheduleField::PhaseDemolished => "col-phase-demolished",
+            ScheduleField::RoomZone => "col-zone",
             ScheduleField::FloorArea => "col-floor-area",
             ScheduleField::FloorCount => "col-floor-count",
             ScheduleField::TileCount => "col-tile-count",
             ScheduleField::FramingLength => "col-framing-length",
             ScheduleField::FramingVolume => "col-framing-volume",
+            ScheduleField::SideFinishes => "col-side-finishes",
+            ScheduleField::SideFinishArea => "col-side-finish-area",
+            ScheduleField::SideFinishVolume => "col-side-finish-volume",
             ScheduleField::PanelCount => "col-panel-count",
             ScheduleField::GlazedArea => "col-glazed-area",
             ScheduleField::MullionLength => "col-mullion-length",
             ScheduleField::Elevation => "col-elevation",
             ScheduleField::CutVolume => "col-cut-volume",
             ScheduleField::FillVolume => "col-fill-volume",
+            ScheduleField::BeddingVolume => "col-bedding-volume",
+            ScheduleField::SurroundVolume => "col-surround-volume",
             ScheduleField::CableLength => "col-cable-length",
             ScheduleField::InsideDiameter => "col-inside-diameter",
             ScheduleField::Series => "col-pipe-series",
@@ -201,6 +247,18 @@ impl ScheduleField {
             ScheduleField::PlateMass => "col-plate-mass",
             ScheduleField::BoltCount => "col-bolt-count",
             ScheduleField::BoltDiameter => "col-bolt-diameter",
+            ScheduleField::Misclosure => "col-misclosure",
+            ScheduleField::FloorFinishName => "col-finish-floor-name",
+            ScheduleField::WallFinishName => "col-finish-wall-name",
+            ScheduleField::CeilingFinishName => "col-finish-ceiling-name",
+            ScheduleField::BaseFinishName => "col-finish-base-name",
+            ScheduleField::FloorFinishArea => "col-finish-floor-area",
+            ScheduleField::WallFinishArea => "col-finish-wall-area",
+            ScheduleField::CeilingFinishArea => "col-finish-ceiling-area",
+            ScheduleField::BaseFinishLength => "col-finish-base-length",
+            ScheduleField::AreaScheme => "col-area-scheme",
+            // The column shows the parameter's name (see `cc_views::schedule`).
+            ScheduleField::Parameter(_) => "col-parameter",
         }
     }
 
@@ -244,6 +302,7 @@ impl ScheduleField {
             Category::Door => &[F::Width, F::Height, F::Sill, F::Host, F::ComponentName],
             Category::Window => &[F::Width, F::Height, F::Sill, F::Host, F::ComponentName],
             Category::Niche => &[F::Width, F::Height, F::Sill, F::Host, F::ComponentName, F::Volume],
+            Category::WallOpening => &[F::Width, F::Height, F::Sill, F::Host, F::ComponentName],
             Category::Floor | Category::Ceiling => &[F::Thickness, F::Area, F::Perimeter, F::Volume],
             Category::Roof => &[
                 F::Thickness,
@@ -256,10 +315,30 @@ impl ScheduleField {
                 F::FramingLength,
                 F::FramingVolume,
             ],
-            Category::Column => {
-                &[F::Section, F::Profile, F::LinearMass, F::Height, F::Volume, F::Material, F::Structural]
-            }
-            Category::Beam => &[F::Section, F::Profile, F::LinearMass, F::Length, F::CutLength, F::Volume, F::Material],
+            Category::Column => &[
+                F::Section,
+                F::Profile,
+                F::LinearMass,
+                F::Height,
+                F::Volume,
+                F::Material,
+                F::Structural,
+                F::SideFinishes,
+                F::SideFinishArea,
+                F::SideFinishVolume,
+            ],
+            Category::Beam => &[
+                F::Section,
+                F::Profile,
+                F::LinearMass,
+                F::Length,
+                F::CutLength,
+                F::Volume,
+                F::Material,
+                F::SideFinishes,
+                F::SideFinishArea,
+                F::SideFinishVolume,
+            ],
             Category::Foundation => {
                 &[F::Section, F::Length, F::Area, F::Thickness, F::Volume, F::Material, F::PileCount]
             }
@@ -274,6 +353,7 @@ impl ScheduleField {
             Category::Railing => &[F::Length, F::Height],
             Category::Sweep => &[F::Length, F::Volume],
             Category::Shaft => &[F::Area, F::Height],
+            Category::InteriorMarker => &[],
             Category::SteelBuilding => &[],
             Category::Truss => &[],
             Category::Bracing => &[],
@@ -283,6 +363,10 @@ impl ScheduleField {
             }
             Category::Topography => &[F::Area, F::Volume, F::Material, F::CutVolume, F::FillVolume],
             Category::Pad => &[F::Elevation, F::Area, F::CutVolume, F::FillVolume],
+            Category::Trench => {
+                &[F::Length, F::Width, F::Depth, F::CutVolume, F::BeddingVolume, F::SurroundVolume, F::FillVolume]
+            }
+            Category::PropertyLine => &[F::Area, F::Perimeter, F::Misclosure],
             Category::Pipe => &[
                 F::Diameter,
                 F::InsideDiameter,
@@ -311,6 +395,9 @@ impl ScheduleField {
                 F::CableLength,
             ],
             Category::Mass => &[F::Height, F::FloorCount, F::FloorArea, F::Volume],
+            Category::Area => {
+                return vec![F::Number, F::Name, F::AreaScheme, F::Count, F::Level, F::Area, F::Perimeter, F::Comments];
+            }
             Category::Room => {
                 return vec![
                     F::Number,
@@ -324,20 +411,35 @@ impl ScheduleField {
                     F::Comments,
                     F::PhaseCreated,
                     F::PhaseDemolished,
+                    F::RoomZone,
+                    F::FloorFinishName,
+                    F::WallFinishName,
+                    F::CeilingFinishName,
+                    F::BaseFinishName,
+                    F::FloorFinishArea,
+                    F::WallFinishArea,
+                    F::CeilingFinishArea,
+                    F::BaseFinishLength,
                 ];
             }
             Category::Grid
+            | Category::RoomSeparator
+            | Category::AreaBoundary
             | Category::Level
             | Category::Dimension
             | Category::Text
             | Category::DetailLine
             | Category::FilledRegion
             | Category::MaskingRegion
+            | Category::RevisionCloud
             | Category::DetailComponent
             | Category::LevelMark
             | Category::BarTag
             | Category::Tag
             | Category::ViewMark
+            | Category::SectionMark
+            | Category::ElevationMark
+            | Category::CalloutMark
             | Category::CadImport
             | Category::TitleBlock => {
                 return Vec::new();
@@ -350,6 +452,30 @@ impl ScheduleField {
     /// fields [`available`](Self::available) to its schedules, plus the type,
     /// level, main material, volume and count, which most elements have. A filter
     /// rule on a field that applies to none of its categories never matches.
+    /// A project parameter's field.
+    pub fn parameter(self) -> Option<crate::ParameterId> {
+        match self {
+            ScheduleField::Parameter(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// [`ScheduleField::applies_to`], where a project parameter's field
+    /// applies to the categories the parameter does.
+    pub fn applies_in(self, project: &crate::Project, category: Category) -> bool {
+        match self {
+            ScheduleField::Parameter(id) => project.parameter(id).is_some_and(|p| p.applies_to(category)),
+            f => f.applies_to(category),
+        }
+    }
+
+    /// The fields schedules of `category` offer in `project`: the
+    /// [`available`](Self::available) ones, then its project parameters.
+    pub fn available_in(project: &crate::Project, category: Category) -> Vec<ScheduleField> {
+        let params = project.parameters.iter().filter(|p| p.applies_to(category));
+        Self::available(category).into_iter().chain(params.map(|p| ScheduleField::Parameter(p.id))).collect()
+    }
+
     pub fn applies_to(self, category: Category) -> bool {
         use ScheduleField as F;
         matches!(self, F::Type | F::Level | F::Material | F::Volume | F::Count)
@@ -364,6 +490,7 @@ impl ScheduleField {
             Category::Door => vec![F::Mark, F::Type, F::Width, F::Height, F::Level, F::Host, F::Comments],
             Category::Window => vec![F::Mark, F::Type, F::Width, F::Height, F::Sill, F::Level, F::Host, F::Comments],
             Category::Niche => vec![F::Mark, F::Type, F::Width, F::Height, F::Sill, F::Volume, F::Level, F::Host],
+            Category::WallOpening => vec![F::Mark, F::Type, F::Width, F::Height, F::Sill, F::Level, F::Host],
             Category::Floor | Category::Ceiling | Category::Roof => {
                 vec![F::Mark, F::Type, F::Level, F::Area, F::Perimeter, F::Volume]
             }
@@ -387,8 +514,10 @@ impl ScheduleField {
             Category::LightningConductor => vec![F::Type, F::System, F::Level, F::Function, F::Diameter, F::Length],
             Category::Component => vec![F::Mark, F::ComponentName, F::Type, F::Level, F::Width, F::Depth, F::Height],
             Category::Room => vec![F::Number, F::Name, F::Level, F::Area, F::Perimeter],
+            Category::Area => vec![F::Number, F::Name, F::AreaScheme, F::Level, F::Area],
             Category::Mass => vec![F::Mark, F::Type, F::Level, F::Height, F::FloorCount, F::FloorArea, F::Volume],
             Category::Shaft => vec![F::Mark, F::Type, F::Level, F::Area, F::Height],
+            Category::InteriorMarker => Vec::new(),
             Category::SteelBuilding => Vec::new(),
             Category::Truss => Vec::new(),
             Category::Bracing => Vec::new(),
@@ -398,18 +527,28 @@ impl ScheduleField {
             }
             Category::Topography => vec![F::Mark, F::Type, F::Level, F::Area, F::Volume],
             Category::Pad => vec![F::Mark, F::Type, F::Level, F::Elevation, F::Area, F::CutVolume, F::FillVolume],
+            Category::Trench => {
+                vec![F::Mark, F::Type, F::Length, F::CutVolume, F::BeddingVolume, F::SurroundVolume, F::FillVolume]
+            }
+            Category::PropertyLine => vec![F::Mark, F::Area, F::Perimeter, F::Misclosure, F::Comments],
             Category::Grid
+            | Category::RoomSeparator
+            | Category::AreaBoundary
             | Category::Level
             | Category::Dimension
             | Category::Text
             | Category::DetailLine
             | Category::FilledRegion
             | Category::MaskingRegion
+            | Category::RevisionCloud
             | Category::DetailComponent
             | Category::LevelMark
             | Category::BarTag
             | Category::Tag
             | Category::ViewMark
+            | Category::SectionMark
+            | Category::ElevationMark
+            | Category::CalloutMark
             | Category::CadImport
             | Category::TitleBlock => Vec::new(),
         }
@@ -459,6 +598,10 @@ pub struct ScheduleDef {
 pub const MAX_BENDING_PARTITIONS: usize = 100;
 /// Largest waste a bending schedule adds, percent.
 pub const MAX_WASTE_PERCENT: f64 = 100.0;
+/// Smallest and largest height of a bending schedule's rows with a sketch,
+/// paper millimeters.
+pub const MIN_BENDING_ROW: f64 = 4.0;
+pub const MAX_BENDING_ROW: f64 = 50.0;
 
 /// What a bending schedule shows: one row per bar mark (mark, diameter,
 /// grade, shape sketch with its dimensions, length of one bar, count, total
@@ -476,6 +619,10 @@ pub struct BendingOptions {
     pub group_by_partition: bool,
     /// Waste added in the summary, percent (none: no waste columns).
     pub waste_percent: Option<f64>,
+    /// Height of every row with a sketch on paper, millimeters (none: each
+    /// row as its sketch needs, a straight bar's compact).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_height: Option<f64>,
 }
 
 impl BendingOptions {
@@ -489,6 +636,9 @@ impl BendingOptions {
         }
         if self.waste_percent.is_some_and(|w| !(w.is_finite() && (0.0..=MAX_WASTE_PERCENT).contains(&w))) {
             return Some(format!("waste_percent must be between 0 and {MAX_WASTE_PERCENT}"));
+        }
+        if self.row_height.is_some_and(|h| !Self::row_height_valid(h)) {
+            return Some(format!("row_height must be between {MIN_BENDING_ROW} and {MAX_BENDING_ROW} mm"));
         }
         None
     }
@@ -507,7 +657,15 @@ impl BendingOptions {
             self.waste_percent = None;
             n += 1;
         }
+        if self.row_height.is_some_and(|h| !Self::row_height_valid(h)) {
+            self.row_height = None;
+            n += 1;
+        }
         n
+    }
+
+    fn row_height_valid(h: f64) -> bool {
+        h.is_finite() && (MIN_BENDING_ROW..=MAX_BENDING_ROW).contains(&h)
     }
 
     /// Whether a set of `partition` is shown.
@@ -622,7 +780,7 @@ impl ColumnFormat {
 
 /// How a schedule looks on paper (sheets and exports): its rules, its title
 /// and headers, and the sizes of its texts in millimeters.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScheduleAppearance {
     /// Rules between rows and columns.
@@ -636,6 +794,9 @@ pub struct ScheduleAppearance {
     pub title_size: f64,
     pub header_size: f64,
     pub text_size: f64,
+    /// The font of the texts.
+    #[serde(skip_serializing_if = "crate::TextFont::is_default")]
+    pub font: crate::TextFont,
 }
 
 impl Default for ScheduleAppearance {
@@ -648,6 +809,7 @@ impl Default for ScheduleAppearance {
             title_size: 3.0,
             header_size: 2.2,
             text_size: 2.2,
+            font: Default::default(),
         }
     }
 }
@@ -676,7 +838,7 @@ impl ScheduleAppearance {
                 n += 1;
             }
         }
-        n
+        n + self.font.repair()
     }
 }
 
@@ -752,6 +914,29 @@ impl ScheduleDef {
         self.bending.as_ref().and_then(BendingOptions::check)
     }
 
+    /// Take out every use of a project parameter's field `keep` refuses
+    /// (one that is gone, or no longer applies to the schedule's
+    /// category): fields, filters, sorting and column formats. Returns how
+    /// many it took out.
+    pub fn drop_parameters(&mut self, keep: impl Fn(crate::ParameterId) -> bool) -> usize {
+        let gone = |f: &ScheduleField| f.parameter().is_some_and(|id| !keep(id));
+        let before = self.fields.len() + self.filters.len() + self.sorting.len() + self.columns.len();
+        self.fields.retain(|f| !gone(f));
+        self.filters.retain(|f| !gone(&f.field));
+        self.sorting.retain(|l| !gone(&l.field));
+        self.columns.retain(|c| !gone(&c.field));
+        let mut n = before - (self.fields.len() + self.filters.len() + self.sorting.len() + self.columns.len());
+        if self.filter.as_ref().is_some_and(|(f, _)| gone(f)) {
+            self.filter = None;
+            n += 1;
+        }
+        if self.sort_by.as_ref().is_some_and(gone) {
+            self.sort_by = None;
+            n += 1;
+        }
+        n
+    }
+
     /// Bring the definition within its limits; returns how many values changed.
     pub fn repair(&mut self) -> usize {
         let mut n = 0;
@@ -772,6 +957,10 @@ impl ScheduleDef {
         }
         n += self.filters.iter_mut().map(|f| cut(&mut f.value)).sum::<usize>();
         n += self.columns.iter_mut().filter_map(|c| c.heading.as_mut()).map(cut).sum::<usize>();
+        let mut seen_fields = std::collections::BTreeSet::new();
+        let before = self.fields.len();
+        self.fields.retain(|f| seen_fields.insert(*f));
+        n += before - self.fields.len();
         let mut seen = std::collections::BTreeSet::new();
         let before = self.columns.len();
         self.columns.retain(|c| seen.insert(c.field));

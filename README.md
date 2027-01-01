@@ -17,6 +17,10 @@ A single parametric model is the source of truth. Floor plans, ceiling plans, se
 
 ## Download
 
+<a href="https://apps.microsoft.com/detail/9N1CS68Z2KXH?hl=en-us&gl=US"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" width="200"></a>
+
+On Windows, the Microsoft Store installs ConstructCraft and keeps it up to date, and `ccad` runs from any terminal. The files below are the same release outside the Store.
+
 Free, with no account. Each link downloads the newest release:
 
 | System | Download | Install |
@@ -31,15 +35,17 @@ Which Mac? In the Apple menu, *About This Mac* shows a *Chip* line with *Apple M
 
 Both Linux packages register the desktop entry and icon; the `.deb` also registers the `.ccad` file type and puts `ccad` in `/usr/bin`. The Linux builds need glibc 2.35 or later (Ubuntu 22.04, Debian 12 and newer) and a Vulkan or OpenGL driver.
 
+On NixOS and other systems with Nix, the community-maintained [constructcraft-flake](https://github.com/chrisppy/constructcraft-flake) builds the newest release from source, with both `constructcraft` and `ccad` (x86_64 and arm64). It is not part of this project: report packaging problems there.
+
 The [latest release](https://github.com/francisreboucas/constructcraft/releases/latest) page has every file, also the portable Windows `.zip`, the `.tar.gz` archives (the macOS one also has `ccad`) and a `SHA256SUMS.txt` to check them against. [Older releases](https://github.com/francisreboucas/constructcraft/releases) stay there too.
 
-**First launch.** The builds are not code-signed yet. On Windows, SmartScreen may warn about an unknown publisher: choose *More info → Run anyway*. On macOS, Gatekeeper blocks the first launch: right-click (Control-click) the app and choose *Open*, or, on macOS 15 and later, open it once and then click *Open Anyway* in *System Settings → Privacy & Security*.
+**First launch.** The Windows installer and executables are not code-signed yet: signing through SignPath is being set up (see the [code signing policy](#code-signing-policy)). Until then, and while the certificate builds its reputation, SmartScreen may warn: choose *More info → Run anyway*. The macOS builds are not signed yet. On macOS, Gatekeeper blocks the first launch: right-click (Control-click) the app and choose *Open*, or, on macOS 15 and later, open it once and then click *Open Anyway* in *System Settings → Privacy & Security*.
 
 ## Familiar by design
 
 The menus, shortcuts, panels and tools your hands already know. Productive on day one, no retraining.
 
-ConstructCraft follows the conventions shared by desktop CAD and BIM tools: the quick access toolbar at the top left, a ribbon of tabs, the properties palette and project browser docked at the side, and standard and two-letter keyboard shortcuts. These are general conventions; ConstructCraft does not copy any product's icons, artwork or wording (see [Independence](#independence)).
+ConstructCraft follows the conventions shared by desktop CAD and BIM tools: the quick access toolbar at the top left, a ribbon of tabs, the properties palette and project browser docked at the side, and standard and two-letter keyboard shortcuts, which you can change to one, two or three keys. These are general conventions; ConstructCraft does not copy any product's icons, artwork or wording (see [Independence](#independence)).
 
 Every button's tooltip shows its shortcut, what it does, why it is unavailable when it is greyed out, and the engine command behind it. **Ctrl+Shift+P** opens a command palette that finds any command, view or engine command by name; **Ctrl+F1** collapses the ribbon to its tabs. See the [interface guide](docs/interface.md).
 
@@ -88,7 +94,7 @@ At startup (at most once a day) the app asks the GitHub API for the latest relea
 
 ## Languages
 
-The interface is available in **English**, **Portuguese (Brazil)**, **Spanish**, **French**, **German**, **Italian**, **Lao**, **Polish**, **Ukrainian**, **Traditional Chinese**, **Simplified Chinese** and **Japanese**, switchable under *File → Language*. The choice is saved between sessions. On first run the system language is used, and `--lang en|pt-BR|es|fr|de|it|lo|pl|uk-UA|zh-TW|zh-CN|ja` forces a language.
+The interface is available in **English**, **Portuguese (Brazil)**, **Spanish**, **French**, **German**, **Italian**, **Lao**, **Polish**, **Ukrainian**, **Russian**, **Traditional Chinese**, **Simplified Chinese** and **Japanese**, switchable under *File → Language*. The choice is saved between sessions. On first run the system language is used, and `--lang en|pt-BR|es|fr|de|it|lo|pl|uk-UA|ru|zh-TW|zh-CN|ja` forces a language.
 
 New projects get level, material, type and view names in the active language. Existing projects keep their names, since they are part of the data. The decimal separator follows the language (comma or point).
 
@@ -129,9 +135,10 @@ Translations live in `assets/i18n/*.ftl`. A test ensures every language has the 
 - **OBJ import** (*Insert → Import OBJ…*): each object (or group) of a Wavefront `.obj` file comes in as a component element with fixed mesh pieces, one per material, colored and textured from the `.mtl` library next to it (`Kd`, `d`, `map_Kd`); the import asks for the file's units and up axis, and can bring the whole file in as one component.
 - **glTF import** (*Insert → Import glTF…*): each node of a glTF 2.0 scene (`.glb`, or `.gltf` with its buffers embedded or next to it), with everything below it, comes in as a component element with fixed mesh pieces, one per material, colored and textured by the materials' base color and its texture (opacity too, for blended ones); glTF is in meters with Y up, so the import only asks whether to bring the whole scene in as one component. Compressed meshes (Draco, meshopt) are not read. Textures are laid on each face's plane, repeating every so many meters as the file's texture coordinates say (the coordinates themselves are not kept).
 - **IFC import** (*Insert → Import IFC…*, IFC2X3 and IFC4) with no class left behind: storeys become levels and grids grid lines; walls, doors, windows, slabs, ceilings, roofs, spaces, columns and beams become native elements with matching or new types, materials and colors whenever a native element can hold their geometry exactly. Every other physical object — stairs, railings, members, plates, curtain walls, MEP segments and fittings, terrain, classes from other schemas — comes in as a generic component that keeps its IFC class, predefined type, property and quantity sets (its own and its type's, converted to SI units) and exact geometry, and is exported back as the same class; the openings that void it are cut from its geometry. Geometry is read by ConstructCraft's own engine: extrusions (with voids), revolutions, swept disks and profiles, CSG primitives and booleans (union, difference, intersection), half-space clipping, faceted and advanced B-reps, face sets, mapped items, every parametric profile and curves with arcs, conics and B-splines.
+- **Revit files**, in builds with the optional `rvt` feature (*Insert → Import Revit…*, *Open*, or `rvt_import`): a `.rvt` project converted to IFC4 without Revit by the open-source [rvt-rs](https://github.com/DrunkOnJava/rvt-rs) reader, then imported as an IFC file; see [Coming from Revit?](#coming-from-revit).
 - **DWG and DXF underlays** (*Insert → Import CAD…*, or drop the file on the window): a drawing placed in a plan, elevation, section or legend as grey background linework to trace over, with its layers, blocks, arcs and texts; snapping to its endpoints, midpoints and centers; units, scale, rotation, colors and layer visibility in its properties. DXF is read by ConstructCraft's own reader; DWG through the open-source acadrust library.
 - **Pictures and SVG drawings** (*Insert → Import Image…*, or drop the file on the window): a PNG, JPEG, GIF, BMP or WebP picture (a scanned plan, a site photo) or an SVG drawing placed in a plan, elevation, section or legend under the model, sized by the file's resolution and scaled, turned and moved like a CAD underlay; it prints on sheets and in PDF, SVG and PNG exports, and the project keeps the file's bytes.
-- **DXF export** (*File → Export DXF…* or *Insert → Export DXF…*, or `view_export` to a `.dxf`): any view at full size in millimeters, or a sheet in paper millimeters, each category on its own layer, written by ConstructCraft's own DXF R12 writer.
+- **DXF export** (*File → Export DXF…*, or `view_export` to a `.dxf`): any view at full size in millimeters, or a sheet in paper millimeters, each category on its own layer, written by ConstructCraft's own DXF R12 writer.
 
 ## Component library
 
@@ -139,9 +146,9 @@ Translations live in `assets/i18n/*.ftl`. A test ensures every language has the 
 
 ## Coming from Revit?
 
-ConstructCraft does not read `.rvt` files. To bring a Revit model in, export it to IFC from Revit (*File → Export → IFC*, IFC4 or IFC2x3) and open the file with *Insert → Import IFC…*. Storeys, walls, doors, windows, slabs, ceilings, roofs, spaces, columns and beams come across as native, editable elements with their types and materials; everything else comes across as generic objects with their IFC class and geometry, and the import message reports how many.
+The most complete way to bring a Revit model in is an IFC export from Revit itself (*File → Export → IFC*, IFC4 or IFC2x3). Open it in ConstructCraft with *Open* or *Import IFC…* (on the home screen, or *Insert → Import IFC…*), or drop it on the window. Storeys, walls, doors, windows, slabs, ceilings, roofs, spaces, columns and beams come across as native, editable elements with their types and materials; everything else comes across as generic objects with their IFC class and geometry, and the import message reports how many.
 
-If you do not have Revit, independent third-party tools can convert `.rvt` files to IFC; check their coverage and license terms yourself. ConstructCraft neither bundles nor endorses them.
+Without Revit, a build with the optional `rvt` feature opens the `.rvt` file itself. The feature is off by default and the released downloads do not have it; build the app with `cargo run --release -p cc_app --features rvt` (or `ccad` with `cargo run --release -p cc_cli --features rvt`). Then open the file with *Open*, *Import Revit…* (on the home screen or in *Insert*) or `rvt_import`. It is converted to IFC4 by [rvt-rs](https://github.com/DrunkOnJava/rvt-rs) (the `rvt` crate, Apache-2.0), an independent open-source reader of Revit files that does not need Revit, in a separate process that is stopped after 10 minutes, and imported the same way. Files saved by Revit 2023 to 2025 come across best. An element whose shape the converter cannot read comes in as its bounding box, and the import message says how many. Parametric families, views and sheets do not come across. Check the result against the Revit model before you rely on it.
 
 ## Shortcuts
 
@@ -171,7 +178,7 @@ If you do not have Revit, independent third-party tools can convert `.rvt` files
 | VG | Visibility/Graphics | EH | Hide in view |
 | HH / HI | Temporarily hide / isolate elements | HC / IC | Temporarily hide / isolate categories |
 | HR | Reset temporary hide/isolate | DE | Demolish (in the view's phase) |
-| CS | Create similar (the selected element's tool and type) | | |
+| CS | Create similar (the selected element's tool and type) | KS | Keyboard shortcuts |
 
 2D navigation: the mouse wheel zooms and the middle button pans. 3D navigation: left drag orbits, Shift+left drag selects with a window or crossing box (swapped by a preference), right or middle drag pans and the wheel zooms.
 
@@ -241,7 +248,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and project rules.
 
 ## Roadmap
 
-- Component arrays, nested components and hosted components (on walls and ceilings).
 - Native (editable) import of stairs and railings.
 - Run a macro as a single undo step; parameters in macros.
 - Material textures.
@@ -260,9 +266,20 @@ Or scan the QR code:
 
 <a href="https://www.buymeacoffee.com/francisreboucas"><img src="docs/images/buymeacoffee-qr.jpeg" alt="QR code for the Buy Me a Coffee page" width="150"></a>
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+The Windows files of each [release](https://github.com/francisreboucas/constructcraft/releases) (`constructcraft.exe`, `ccad.exe`, the portable `.zip` and the `.msi` installer) are built from this repository by the [release workflow](.github/workflows/release.yml) on GitHub-hosted runners and, once SignPath Foundation issues the certificate, signed through SignPath; nothing built elsewhere is signed.
+
+- Committers and reviewers: the [members of this repository](https://github.com/francisreboucas/constructcraft/graphs/contributors); changes from outside contributors are reviewed before they are merged.
+- Approvers: [Francis Rebouças](https://github.com/francisreboucas) approves each signing request.
+
+**Privacy.** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. The exceptions, all of which can be turned off or are only made on request: the update check (at most once a day, an HTTPS request to the GitHub releases API; off in *About*, or with the `CONSTRUCTCAD_NO_UPDATE_CHECK` environment variable), and the map, address search and terrain features of *Site Location*, the online component library and plugin downloads, which reach their services only when the user opens or uses them.
+
 ## Independence
 
-ConstructCraft is independent. Behaviour is designed from public documentation, general CAD conventions and user feedback. Reference tests use analytic values and open-source tools. ConstructCraft is not affiliated with, sponsored by or endorsed by Autodesk. Autodesk and Revit are trademarks of Autodesk, Inc.
+ConstructCraft is independent. Behaviour is designed from public documentation, general CAD conventions and user feedback. Reference tests use analytic values and open-source tools. Builds with the optional `rvt` feature read Revit files with rvt-rs, a separate open-source project with its own clean-room policy; the default build and the released downloads do not include it. ConstructCraft is not affiliated with, sponsored by or endorsed by Autodesk. Autodesk and Revit are trademarks of Autodesk, Inc.
 
 ## License
 
@@ -270,4 +287,4 @@ Copyright © Francis Rebouças <francisreboucas@gmail.com>.
 
 ConstructCraft is licensed under the [GNU General Public License v3.0 or later](LICENSE) (GPL-3.0-or-later).
 
-The application icon is by [Magnific – Flaticon](https://www.flaticon.com/) (see `assets/icons/FLATICON.txt`). The bundled [Inter](https://rsms.me/inter/) typeface is © The Inter Project Authors and licensed under the [SIL Open Font License 1.1](assets/fonts/OFL-Inter.txt). The `cc_skp` crate is derived from OpenSKP, © 2024-2026 Ahsan Mehmood, and keeps its [MIT License](crates/cc_skp/LICENSE). Rendering uses the [sort-raytracing](https://crates.io/crates/sort-raytracing) crate, licensed under GPL-3.0-only.
+The application icon is by [Magnific – Flaticon](https://www.flaticon.com/) (see `assets/icons/FLATICON.txt`). The bundled [Inter](https://rsms.me/inter/) typeface is © The Inter Project Authors and licensed under the [SIL Open Font License 1.1](assets/fonts/OFL-Inter.txt). The bundled [IBM Plex](https://github.com/IBM/plex) Sans and Mono typefaces are © IBM Corp. and licensed under the [SIL Open Font License 1.1](assets/fonts/OFL-IBMPlex.txt). So are the other fonts bundled for drawings: [Liberation Sans](https://github.com/liberationfonts/liberation-fonts), © Google Corporation and Red Hat, Inc. ([license](assets/fonts/OFL-Liberation.txt)), [Architects Daughter](https://fonts.google.com/specimen/Architects+Daughter), © Kimberly Geswein ([license](assets/fonts/OFL-ArchitectsDaughter.txt)), and [Source Serif](https://github.com/adobe-fonts/source-serif), © Adobe ([license](assets/fonts/OFL-SourceSerif.txt)). The `cc_skp` crate is derived from OpenSKP, © 2024-2026 Ahsan Mehmood, and keeps its [MIT License](crates/cc_skp/LICENSE). Rendering uses the [sort-raytracing](https://crates.io/crates/sort-raytracing) crate, licensed under GPL-3.0-only. Draco mesh compression uses the [draco-core](https://crates.io/crates/draco-core) crate, licensed under Apache-2.0.

@@ -83,6 +83,7 @@ pub fn import_cad_path(state: &mut AppState, path: PathBuf) {
         rotation: None,
         scale: None,
         color_mode: None,
+        color: None,
         halftone: None,
         blocks: Some(state.prefs.cad_blocks),
     };
@@ -168,6 +169,7 @@ pub fn import_image_path(state: &mut AppState, path: PathBuf) {
         scale: None,
         rotation: None,
         halftone: None,
+        pinned: None,
     };
     let run = move |s: &mut cc_engine::Session| s.run(command);
     let finish: crate::jobs::Finish = Box::new(|state, result, _| match result {
@@ -183,12 +185,20 @@ pub fn import_image_path(state: &mut AppState, path: PathBuf) {
     crate::jobs::start(state, t!("job-importing-image"), path, crate::jobs::Base::Current, run, finish);
 }
 
-/// DWG and DXF drawings, pictures and SVG files dropped on the window go into the active view.
+/// A file Open takes ([`crate::actions::opens`]) dropped on the window opens, also on the home
+/// screen; DWG and DXF drawings, pictures and SVG files go into the active view.
 pub fn dropped_files(ctx: &egui::Context, state: &mut AppState) {
-    if !state.project_open || state.show_home || crate::jobs::busy(state) {
+    if crate::jobs::busy(state) {
         return;
     }
     let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
+    if let Some(path) = dropped.iter().find(|p| crate::actions::opens(p)) {
+        crate::actions::guarded(state, crate::state::PendingAction::OpenPath(path.clone()));
+        return;
+    }
+    if !state.project_open || state.show_home {
+        return;
+    }
     for path in dropped {
         if is_cad(&path) {
             import_cad_path(state, path);
@@ -263,12 +273,22 @@ pub fn props(ui: &mut Ui, state: &mut AppState, id: ElementId, c: &CadImport) {
         row(ui, &t!("prop-cad-colors"), |ui| {
             egui::ComboBox::from_id_salt(("cad-colors", id.0)).selected_text(t_key(mode.key())).show_ui(ui, |ui| {
                 for m in CadColorMode::ALL {
-                    ui.selectable_value(&mut mode, m, t_key(m.key()));
+                    // The custom mode is chosen whatever its color.
+                    if ui.selectable_label(mode.code() == m.code(), t_key(m.key())).clicked() && mode.code() != m.code()
+                    {
+                        mode = m;
+                    }
                 }
             });
         });
+        if let CadColorMode::Custom(color) = &mut mode {
+            let r = row(ui, &t!("mat-color"), |ui| ui.color_edit_button_srgb(color));
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ColorButton, true, t!("mat-color")));
+        }
         if mode != c.color_mode {
-            set(state, id, "colors", |x| x.color_mode = mode);
+            // Dragging in the color picker is one undo step, apart from choosing the mode.
+            let field = if mode.code() == c.color_mode.code() { "color" } else { "colors" };
+            set(state, id, field, |x| x.color_mode = mode);
         }
         let mut halftone = c.halftone;
         if row(ui, &t!("vg-halftone"), |ui| crate::table::checkbox(ui, &mut halftone)).changed() {

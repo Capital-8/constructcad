@@ -16,6 +16,7 @@
 //! length; sketched as a few turns of a zigzag), legs
 //! of arcs as `(R=… L=…)`, and a loop closed by hooks as the loop's code with
 //! each hook's angle and straight end (`stirrup 14x44 hook 135° 5 hook 135°
+//! 5`), a tie as its length with its hooks (`tie 20 hook 135° 5 hook 180°
 //! 5`); lengths as [`format::bar_length`] writes them.
 //! Sheets draw a sketch instead ([`BarSketch`]): the bar's legs laid flat in
 //! order, to proportion (very short straight legs drawn longer), normalized
@@ -30,14 +31,20 @@ use cc_geom::bar_shape::{LegSummary, ShapeSummary};
 use glam::DVec2;
 use std::collections::BTreeMap;
 
-/// Height of a row with a sketch, paper millimeters.
+/// Tallest automatic row with a sketch, paper millimeters (the height of
+/// every such row before rows were sized from their sketch).
 pub const SKETCH_ROW: f64 = 16.0;
+/// Shortest automatic row of a shape that needs room (a bend, a loop, an
+/// arc), paper millimeters.
+pub const SHAPED_ROW: f64 = 9.0;
 /// Narrowest column of sketches, paper millimeters.
 pub const SKETCH_WIDTH: f64 = 46.0;
 /// Text height of the sketches' dimensions, paper millimeters.
 pub const SKETCH_TEXT: f64 = 1.8;
 /// A straight leg shorter than this share of the longest is drawn this long.
 const SHORTEST_LEG: f64 = 0.15;
+/// The pin a tie's hooks are drawn bent around, a share of the longest leg.
+const TIE_PIN: f64 = 0.04;
 /// At most this many legs of a shape are drawn.
 const MAX_SKETCH_LEGS: usize = 256;
 
@@ -75,17 +82,28 @@ fn spiral_text(l: &LegSummary) -> String {
 /// Turns of a coil drawn in a sketch, at most.
 const SKETCH_TURNS: f64 = 6.0;
 
+/// Each hook's angle and straight end: `hook 135° 5 hook 180° 5`.
+fn hook_codes(hooks: &[LegSummary; 2]) -> String {
+    hooks
+        .iter()
+        .map(|h| format!("hook {}° {}", format::trimmed(h.bend.abs().to_degrees(), 0), format::bar_length(h.length)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// The code of a shape (see the module's documentation).
 pub fn shape_code(shape: &ShapeSummary) -> String {
     // A loop closed by hooks: the loop's code, then each hook's angle and straight end.
     if let Some((closed, hooks)) = shape.hooked_loop() {
-        let hooks: Vec<String> = hooks
-            .iter()
-            .map(|h| {
-                format!("hook {}° {}", format::trimmed(h.bend.abs().to_degrees(), 0), format::bar_length(h.length))
-            })
-            .collect();
-        return format!("{} {}", shape_code(&closed), hooks.join(" "));
+        return format!("{} {}", shape_code(&closed), hook_codes(&hooks));
+    }
+    // A tie: its bar's code (a straight one as `tie`), then each hook's angle and straight end.
+    if let Some((bar, hooks)) = shape.hooked_ends() {
+        let code = match bar.legs.as_slice() {
+            [one] if one.radius.is_none() => format!("tie {}", format::bar_length(one.length)),
+            _ => shape_code(&bar),
+        };
+        return format!("{code} {}", hook_codes(&hooks));
     }
     // The shorter end leg first.
     let (first, last) = (shape.legs.first().map_or(0.0, |l| l.length), shape.legs.last().map_or(0.0, |l| l.length));
@@ -128,11 +146,18 @@ pub fn shape_code(shape: &ShapeSummary) -> String {
 pub fn sketch_of(shape: &ShapeSummary) -> BarSketch {
     let longest = shape.legs.iter().filter(|l| l.radius.is_none()).map(|l| l.length).fold(0.0, f64::max);
     let hooked = shape.hooked_loop().is_some();
+    // A tie's hooks are written in its code too.
+    let tie = shape.hooked_ends().is_some();
     let least = if shape.closed { 0.0 } else { SHORTEST_LEG * longest };
     let mut at = DVec2::ZERO;
     let mut heading = 0.0_f64;
     let mut legs: Vec<Vec<DVec2>> = Vec::new();
-    for leg in shape.legs.iter().take(MAX_SKETCH_LEGS) {
+    // A tie's hooks are bent around a small pin, so that a 180° hook stands
+    // off the bar: the bend drawn with the hook leg, before or after it.
+    let pin = TIE_PIN * longest;
+    let mut bend_before: Vec<DVec2> = Vec::new();
+    let all = &shape.legs[..shape.legs.len().min(MAX_SKETCH_LEGS)];
+    for (i, leg) in all.iter().enumerate() {
         let dir = DVec2::from_angle(heading);
         // The legs of a hooked loop keep their lengths, so that it closes.
         let least = if hooked && !leg.hook { 0.0 } else { least };
@@ -163,7 +188,27 @@ pub fn sketch_of(shape: &ShapeSummary) -> BarSketch {
                 vec![at, at + dir * drawn]
             }
         };
+        let mut points = if bend_before.is_empty() {
+            points
+        } else {
+            std::mem::take(&mut bend_before).into_iter().chain(points.into_iter().skip(1)).collect()
+        };
         at = points.last().copied().unwrap_or(at);
+        let next_hook = all.get(i + 1).is_some_and(|l| l.hook);
+        if tie && (leg.hook || next_hook) && leg.bend != 0.0 && pin > 0.0 {
+            let dir = DVec2::from_angle(heading);
+            let center = at + dir.perp() * (pin * leg.bend.signum());
+            let from = at - center;
+            let n = ((leg.bend.abs() / 15f64.to_radians()).ceil() as usize).clamp(2, 12);
+            let arc: Vec<DVec2> =
+                (0..=n).map(|k| center + DVec2::from_angle(leg.bend * k as f64 / n as f64).rotate(from)).collect();
+            at = arc.last().copied().unwrap_or(at);
+            if leg.hook {
+                points.extend(arc.into_iter().skip(1));
+            } else {
+                bend_before = arc;
+            }
+        }
         heading += leg.bend;
         legs.push(points);
     }
@@ -195,8 +240,8 @@ pub fn sketch_of(shape: &ShapeSummary) -> BarSketch {
     let centroid = centroid_of(&legs);
     let mut labels = Vec::new();
     for (leg, pts) in shape.legs.iter().zip(&legs) {
-        // A stirrup's hooks are written in its code, not dimensioned as legs.
-        if hooked && leg.hook {
+        // The hooks of a stirrup or a tie are written in its code, not dimensioned as legs.
+        if (hooked || tie) && leg.hook {
             continue;
         }
         let (Some(&a), Some(&b)) = (pts.first(), pts.last()) else { continue };
@@ -226,28 +271,24 @@ pub fn sketch_of(shape: &ShapeSummary) -> BarSketch {
 /// Draw `sketch` into the cell from `lo` to `hi` (paper millimeters, y up)
 /// of a drawing at `k` meters per paper millimeter.
 pub fn draw_sketch(d: &mut Drawing2D, sketch: &BarSketch, (lo, hi): (DVec2, DVec2), k: f64) {
-    let t = SKETCH_TEXT;
+    let Some((b_lo, b_hi)) = sketch_bounds(sketch) else { return };
+    let size = b_hi - b_lo;
+    let flat = is_flat(size);
+    // The dimensions' text, smaller in a low row so that they stay in it.
+    let cell = (hi - lo).max(DVec2::ZERO);
+    let t = SKETCH_TEXT.min(cell.y / if flat { FLAT_TEXT_ROOM } else { SHAPED_TEXT_ROOM }).max(0.1);
     // Room around the bar for its dimensions (a gap under those below it).
     let (margin_x, margin_y) = (2.4 * t, 1.9 * t);
     let (inner_lo, inner_hi) = (lo + DVec2::new(margin_x, margin_y), hi - DVec2::new(margin_x, margin_y));
-    let room = (inner_hi - inner_lo).max(DVec2::splat(1.0));
-    let mut b_lo = DVec2::splat(f64::INFINITY);
-    let mut b_hi = DVec2::splat(f64::NEG_INFINITY);
-    for p in sketch.legs.iter().flatten() {
-        b_lo = b_lo.min(*p);
-        b_hi = b_hi.max(*p);
-    }
-    if !(b_lo.is_finite() && b_hi.is_finite()) {
-        return;
-    }
-    let size = b_hi - b_lo;
+    let room = (inner_hi - inner_lo).max(DVec2::splat(0.1));
     let scale = match (size.x > 1e-9, size.y > 1e-9) {
         (true, true) => (room.x / size.x).min(room.y / size.y),
         (true, false) => room.x / size.x,
         (false, true) => room.y / size.y,
         (false, false) => 1.0,
     };
-    let middle = (lo + hi) / 2.0;
+    // A straight bar's line and its dimension above it, centered in the row together.
+    let middle = (lo + hi) / 2.0 - if flat { DVec2::new(0.0, 0.75 * t) } else { DVec2::ZERO };
     let center = (b_lo + b_hi) / 2.0;
     let paper = |p: DVec2| middle + (p - center) * scale;
     for leg in &sketch.legs {
@@ -266,6 +307,50 @@ pub fn draw_sketch(d: &mut Drawing2D, sketch: &BarSketch, (lo, hi): (DVec2, DVec
         };
         d.text_at(pos * k, label.text.clone(), t, anchor, 0.0);
     }
+}
+
+/// Share of a row's height the dimensions' text of a flat (straight) sketch
+/// may take at most, and of a sketch that needs room: a dimension above the
+/// line (a line, a gap and the text: 1.5 text heights, with a margin), and
+/// dimensions around a shape (two margins of 1.9 text heights).
+const FLAT_TEXT_ROOM: f64 = 3.0;
+const SHAPED_TEXT_ROOM: f64 = 5.0;
+
+/// The extent of a sketch's legs in its own frame (none when it has no points).
+fn sketch_bounds(sketch: &BarSketch) -> Option<(DVec2, DVec2)> {
+    let mut b_lo = DVec2::splat(f64::INFINITY);
+    let mut b_hi = DVec2::splat(f64::NEG_INFINITY);
+    for p in sketch.legs.iter().flatten() {
+        b_lo = b_lo.min(*p);
+        b_hi = b_hi.max(*p);
+    }
+    (b_lo.is_finite() && b_hi.is_finite()).then_some((b_lo, b_hi))
+}
+
+/// Whether a sketch of extent `size` is a line along x (a straight bar).
+fn is_flat(size: DVec2) -> bool {
+    size.y <= 1e-6 * size.x.max(1e-9) || size.y <= 1e-9
+}
+
+/// The height of a row drawing `sketch` on paper, millimeters, for rows of
+/// `body_row` (the table's text rows) and a column `width` wide: a straight
+/// bar's row is compact, twice its text (at least a text row); a shape that
+/// needs room is as tall as it is drawn to proportion across the column,
+/// with room for its dimensions, from [`SHAPED_ROW`] to [`SKETCH_ROW`].
+pub fn sketch_row_height(sketch: &BarSketch, body_row: f64, text_size: f64, width: f64) -> f64 {
+    let body_row = if body_row.is_finite() { body_row.max(0.0) } else { 0.0 };
+    let Some((b_lo, b_hi)) = sketch_bounds(sketch) else { return body_row };
+    let size = b_hi - b_lo;
+    if is_flat(size) {
+        let text = if text_size.is_finite() { text_size.max(0.0) } else { 0.0 };
+        return body_row.max(2.0 * text).max(FLAT_TEXT_ROOM * SKETCH_TEXT);
+    }
+    let t = SKETCH_TEXT;
+    let room_x = (width.max(SKETCH_WIDTH) - 2.0 * 2.4 * t).max(1.0);
+    let drawn = if size.x > 1e-9 { room_x * size.y / size.x } else { SKETCH_ROW };
+    let needed = drawn + 2.0 * 1.9 * t;
+    let needed = if needed.is_finite() { needed } else { SKETCH_ROW };
+    needed.clamp(SHAPED_ROW, SKETCH_ROW).max(body_row)
 }
 
 /// A rebar diameter as schedules write it (`Ø 12,5 mm`, `Ø 1/2"`).
@@ -372,7 +457,7 @@ pub fn bending(
 }
 
 fn weight_text(w: f64) -> String {
-    format!("{} kg", format::number(w, 2))
+    format!("{} {}", format::number(w, 2), format::unit_symbol("kg"))
 }
 
 /// The bending schedule as a table (see [`bending`]): a row per mark (under
@@ -464,6 +549,7 @@ pub fn table(
         totals,
         summary: Some(Box::new(summary_table(&b.totals, options.waste_percent))),
         caption: None,
+        sketch_row: options.row_height,
         ..Default::default()
     }
 }
@@ -563,6 +649,36 @@ mod tests {
         assert!(inside(s.legs[0][0]) && inside(s.legs[5][1]), "{:?}", s.legs);
     }
 
+    /// A 5 mm tie 20 cm between the bars it holds, hooked by 135° and 180°
+    /// (an S when `opposite`).
+    fn tie(opposite: bool) -> ShapeSummary {
+        use std::f64::consts::PI;
+        let ends = cc_geom::rebar::EndHooks::of_tie(0.75 * PI, PI, 0.005, opposite);
+        let points = vec![DVec3::ZERO, DVec3::new(0.0, 0.2, 0.0)];
+        summary(&Bar { true_length: Some(0.2 + ends.length()), end_hooks: Some(ends), ..Bar::new(points, false) })
+    }
+
+    #[test]
+    fn ties_have_codes_and_sketches() {
+        format::set_units(&cc_core::Units::default());
+        // Not `straight 32`, the length of the bar with its hooks.
+        assert_eq!(shape_code(&tie(false)), "tie 20 hook 135° 5 hook 180° 5");
+        assert_eq!(shape_code(&tie(true)), "tie 20 hook 135° 5 hook 180° 5");
+        assert_eq!(shape_code(&cc_geom::bar_marks::canonical(&tie(true))).split(' ').next(), Some("tie"));
+        // The sketch: the bar and its two hooks, only the bar labelled.
+        for opposite in [false, true] {
+            let s = sketch_of(&tie(opposite));
+            assert_eq!(s.legs.len(), 3);
+            let texts: Vec<&str> = s.labels.iter().map(|l| l.text.as_str()).collect();
+            assert_eq!(texts, ["20"]);
+            // A C has both hooks on one side of the bar, an S one on each.
+            let bar_y = s.legs[1][0].y;
+            let (a, b) = (s.legs[0][0].y - bar_y, s.legs[2][1].y - bar_y);
+            assert!(a.abs() > 1e-9 && b.abs() > 1e-9);
+            assert_eq!(a * b < 0.0, opposite, "{:?}", s.legs);
+        }
+    }
+
     #[test]
     fn sketches_label_each_leg_and_lie_flat() {
         format::set_units(&cc_core::Units::default());
@@ -604,5 +720,41 @@ mod tests {
         let mut d = Drawing2D::default();
         draw_sketch(&mut d, &sketch_of(&ShapeSummary::default()), (DVec2::ZERO, DVec2::ONE), 1.0);
         assert!(d.prims.is_empty());
+    }
+
+    /// Rows are as tall as their sketch: a straight bar's compact, a
+    /// stirrup's taller, none over the old fixed height; each fits its row.
+    #[test]
+    fn rows_are_sized_from_their_sketch() {
+        format::set_units(&cc_core::Units::default());
+        let shape = |points: &[[f64; 3]], closed: bool| {
+            sketch_of(&summary(&Bar::new(points.iter().map(|p| DVec3::from_array(*p)).collect(), closed)))
+        };
+        let straight = shape(&[[0.0, 0.0, 0.0], [5.0, 0.0, 0.0]], false);
+        let stirrup = shape(&[[0.0, 0.0, 0.0], [0.14, 0.0, 0.0], [0.14, 0.0, 0.44], [0.0, 0.0, 0.44]], true);
+        let l_bar = shape(&[[0.0, 0.0, 0.3], [0.0, 0.0, 0.0], [4.7, 0.0, 0.0]], false);
+        let body = 6.0;
+        let h_straight = sketch_row_height(&straight, body, 2.2, SKETCH_WIDTH);
+        let h_stirrup = sketch_row_height(&stirrup, body, 2.2, SKETCH_WIDTH);
+        let h_l = sketch_row_height(&l_bar, body, 2.2, SKETCH_WIDTH);
+        assert!((body..=2.0 * 2.2 + body).contains(&h_straight), "{h_straight}");
+        assert!(h_straight < h_l && h_l <= h_stirrup && h_stirrup <= SKETCH_ROW, "{h_straight} {h_l} {h_stirrup}");
+        assert!(h_l >= SHAPED_ROW);
+        // A ring is as tall as the tallest automatic row.
+        let ring: Vec<[f64; 3]> = (0..120)
+            .map(|i| (DVec2::from_angle(std::f64::consts::TAU * i as f64 / 120.0) * 0.5).extend(0.0).to_array())
+            .collect();
+        assert_eq!(sketch_row_height(&shape(&ring, true), body, 2.2, SKETCH_WIDTH), SKETCH_ROW);
+        // Nothing to draw: a text row; bad sizes stay finite.
+        assert_eq!(sketch_row_height(&BarSketch::default(), body, 2.2, SKETCH_WIDTH), body);
+        assert!(sketch_row_height(&stirrup, f64::NAN, f64::INFINITY, f64::NAN).is_finite());
+        // Each drawn inside its row, the straight bar's dimension included.
+        for (sketch, h) in [(&straight, h_straight), (&stirrup, h_stirrup), (&l_bar, h_l), (&stirrup, 5.0)] {
+            let mut d = Drawing2D::default();
+            draw_sketch(&mut d, sketch, (DVec2::new(0.0, -h), DVec2::new(SKETCH_WIDTH, 0.0)), 1.0);
+            let (lo, hi) = d.bounds().unwrap();
+            assert!(lo.y >= -h - 1e-6 && hi.y <= 1e-6, "row {h}: {lo} {hi}");
+            assert!(lo.x >= -1e-6 && hi.x <= SKETCH_WIDTH + 1e-6, "row {h}: {lo} {hi}");
+        }
     }
 }

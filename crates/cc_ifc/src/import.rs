@@ -30,7 +30,7 @@ use cc_core::{DoorOperation, ProfileId, ProfilePoint, WindowOperation};
 use cc_core::{Foundation, FoundationKind, FoundationShape};
 use cc_geom::polygon;
 use glam::{DAffine3, DVec2, DVec3};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::TAU;
 
 /// Deepest nesting of complex properties.
@@ -142,10 +142,9 @@ impl Body {
         Some(it.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z))))
     }
 
-    /// The first extrusion (vertical ones preferred when `vertical`).
-    fn extrusion(&self, vertical: bool) -> Option<&Extrusion> {
-        let mut all = self.solids.iter().filter_map(|s| s.extrusion.as_ref());
-        if vertical { all.find(|e| e.is_vertical()) } else { all.next() }
+    /// The first extrusion among the body's items that is a level prism.
+    fn level_prism(&self) -> Option<&Extrusion> {
+        self.solids.iter().filter_map(|s| s.extrusion.as_ref()).find(|e| e.is_level_prism())
     }
 
     /// The extrusion of a body that is nothing but one uncut extrusion of a
@@ -161,6 +160,93 @@ impl Body {
             [s] if !s.clipped => s.extrusion.as_ref().filter(|e| e.profile.closed),
             _ => None,
         }
+    }
+
+    /// The pieces of a body made of two or more uncut extrusions of one
+    /// section along one level line, apart or end to end, each as a body of
+    /// its own in their order along it. `None` for anything else.
+    fn collinear_pieces(&self) -> Option<Vec<Body>> {
+        if self.solids.len() < 2 {
+            return None;
+        }
+        let extrusion = |s: &Solid| {
+            let e = s.extrusion.clone().filter(|e| !s.clipped && !s.other_cut && e.profile.closed)?;
+            (e.vector.is_finite() && e.vector.length() >= 0.01).then_some(e)
+        };
+        let all: Vec<Extrusion> = self.solids.iter().map(extrusion).collect::<Option<_>>()?;
+        let first = all.first()?;
+        let dir = first.vector.try_normalize().filter(|d| d.z.abs() < 0.1)?;
+        // Each section as seen along the line: its corners, less how far along they are.
+        let section = |e: &Extrusion| -> Vec<DVec3> {
+            let rings = std::iter::once(&e.profile.pts).chain(&e.profile.holes);
+            rings.flatten().map(|p| e.plane_point(*p)).map(|p| p - dir * p.dot(dir)).collect()
+        };
+        let covers = |a: &[DVec3], b: &[DVec3]| a.iter().all(|p| b.iter().any(|q| p.distance(*q) < 1e-3));
+        let own = section(first);
+        let mut pieces: Vec<((f64, f64), Body)> = Vec::new();
+        for (e, solid) in all.iter().zip(&self.solids) {
+            let theirs = section(e);
+            let along = e.vector.normalize().dot(dir).abs() > 1.0 - 1e-6;
+            if !(along && own.len() == theirs.len() && covers(&own, &theirs) && covers(&theirs, &own)) {
+                return None;
+            }
+            let from = e.plane_point(*e.profile.pts.first()?).dot(dir);
+            let to = from + e.vector.dot(dir);
+            let body = Body { solids: vec![solid.clone()], ..Default::default() };
+            pieces.push(((from.min(to), from.max(to)), body));
+        }
+        pieces.sort_by(|a, b| a.0.0.total_cmp(&b.0.0));
+        // Pieces inside one another are no beam cut in two.
+        if pieces.windows(2).any(|w| w[1].0.0 < w[0].0.1 - 1e-3) {
+            return None;
+        }
+        Some(pieces.into_iter().map(|(_, body)| body).collect())
+    }
+
+    /// A body given only by its faces that is a level box, longer in plan
+    /// than across: its axis in plan, its width and its height.
+    fn level_box(&self) -> Option<((DVec2, DVec2), f64, f64)> {
+        let [s] = self.solids.as_slice() else { return None };
+        if s.extrusion.is_some() || s.revolution.is_some() || s.disk.is_some() || s.clipped || s.other_cut {
+            return None;
+        }
+        let mut corners: Vec<DVec3> = Vec::new();
+        for p in &s.points {
+            if !corners.iter().any(|q| q.distance(*p) < 1e-4) {
+                corners.push(*p);
+            }
+            if corners.len() > 8 {
+                return None;
+            }
+        }
+        let (z0, z1) = self.z_range()?;
+        let at = |z: f64| -> Vec<DVec2> {
+            corners.iter().filter(|p| (p.z - z).abs() < 1e-4).map(|p| p.truncate()).collect()
+        };
+        let (mut low, high) = (at(z0), at(z1));
+        if corners.len() != 8 || low.len() != 4 || !same_outline(&low, &high) {
+            return None;
+        }
+        let middle = low.iter().sum::<DVec2>() / 4.0;
+        low.sort_by(|a, b| (*a - middle).to_angle().total_cmp(&(*b - middle).to_angle()));
+        let ProfileKind::Rect { center, x, w, h } = rect_kind_of(&low) else { return None };
+        let height = z1 - z0;
+        // Its faces close the whole box.
+        let volume: f64 = (s.mesh.iter())
+            .filter_map(|f| Some((*f.first()?, f)))
+            .flat_map(|(o, f)| {
+                f.windows(2).skip(1).map(move |t| {
+                    (o - middle.extend(z0)).dot((t[0] - middle.extend(z0)).cross(t[1] - middle.extend(z0)))
+                })
+            })
+            .sum::<f64>()
+            .abs()
+            / 6.0;
+        if (volume - w * h * height).abs() > 1e-3 * w * h * height {
+            return None;
+        }
+        let (dir, length, across) = if w >= h { (x, w, h) } else { (x.perp(), h, w) };
+        (length > across + 1e-3).then_some(((center - dir * length / 2.0, center + dir * length / 2.0), across, height))
     }
 
     /// A slab's extrusion and the extrusions its body subtracts from it
@@ -184,7 +270,7 @@ impl Body {
 /// is anything else, or its top is flat.
 fn clipped_top(body: &Body, start: DVec2, end: DVec2, base: f64) -> Option<cc_core::wall_profile::WallProfile> {
     let [s] = body.solids.as_slice() else { return None };
-    if !s.clipped || !s.cuts.is_empty() || !s.extrusion.as_ref().is_some_and(|x| x.is_vertical()) {
+    if !s.clipped || !s.cuts.is_empty() || !s.extrusion.as_ref().is_some_and(|x| x.is_level_prism()) {
         return None;
     }
     let length = start.distance(end);
@@ -242,6 +328,36 @@ fn clipped_top(body: &Body, start: DVec2, end: DVec2, base: f64) -> Option<cc_co
     let mut outline = vec![DVec2::new(0.0, 0.0), DVec2::new(length, 0.0)];
     outline.extend(chain.into_iter().rev());
     cc_core::wall_profile::WallProfile::from_outline(outline, length).ok()
+}
+
+/// The elevation profile of a straight wall from `start` to `end` with its
+/// base at `base` whose body is the sloping profile `ex` extruded upwards:
+/// its base and top run along the profile's plane, carried from the wall's
+/// start to its end. `None` when the plane also slopes across the wall (by
+/// [`crate::geometry::LEVEL_TOL`] or more over its `thickness`) or is upright.
+fn sloped_wall(
+    ex: &Extrusion,
+    start: DVec2,
+    end: DVec2,
+    thickness: f64,
+    base: f64,
+) -> Option<cc_core::wall_profile::WallProfile> {
+    let dir = (end - start).try_normalize()?;
+    let normal = ex.xf.matrix3.x_axis.cross(ex.xf.matrix3.y_axis).try_normalize()?;
+    if normal.z.abs() < 1e-6 {
+        return None;
+    }
+    // The plane's rise per meter in plan.
+    let rise = -normal.truncate() / normal.z;
+    let across = (rise.dot(dir.perp()) * thickness).abs();
+    if across.is_nan() || across >= crate::geometry::LEVEL_TOL {
+        return None;
+    }
+    let origin = ex.plane_point(*ex.profile.pts.first()?);
+    let z = |p: DVec2| origin.z + rise.dot(p - origin.truncate()) + ex.vector.z.min(0.0) - base;
+    let (bottom, height) = ((z(start), z(end)), ex.vector.z.abs());
+    let top = (bottom.0 + height, bottom.1 + height);
+    cc_core::wall_profile::WallProfile::sloped(start.distance(end), bottom, top).ok()
 }
 
 /// Outline loops (the outer one first, counter-clockwise; then openings)
@@ -375,6 +491,14 @@ fn ring_sector(curves: &[SketchCurve]) -> Option<RingSector> {
     }
     let axis = DVec2::from_angle(band.start + band.sweep / 2.0);
     Some(RingSector { center: band.center, r_in: band.r_in, r_out: band.r_out, sweep: band.sweep, axis })
+}
+
+/// The annular sector of `s`, to the hundredth of a millimeter and the
+/// thousandth of a degree: files round their points, and columns alike but
+/// for that noise are one profile.
+fn rounded_sector(s: &RingSector) -> ProfileShape {
+    let (length, angle) = (|v: f64| (v * 1e5).round() / 1e5, |v: f64| (v * 1e3).round() / 1e3);
+    ProfileShape::AnnularSector { r_in: length(s.r_in), r_out: length(s.r_out), sweep: angle(s.sweep.to_degrees()) }
 }
 
 /// A band of a ring: between the circles of radii `r_in` and `r_out` about
@@ -684,7 +808,7 @@ fn strip_body(body: &Body, straight: bool) -> Option<(StripPath, StripSection)> 
     {
         return revolved_strip(r);
     }
-    if let Some(ex) = body.sole_extrusion_with_voids().filter(|x| x.is_vertical())
+    if let Some(ex) = body.sole_extrusion_with_voids().filter(|x| x.is_level_prism())
         && let Some(band) = ex.footprint_curves().as_deref().and_then(ring_band)
     {
         let (z0, z1) = ex.z_range();
@@ -697,7 +821,7 @@ fn strip_body(body: &Body, straight: bool) -> Option<(StripPath, StripSection)> 
         return None;
     }
     let ex = body.sole_extrusion()?;
-    if ex.is_vertical() {
+    if ex.is_level_prism() {
         // A plan rectangle extruded upwards: the long side is the strip.
         let ProfileKind::Rect { center, x, w, h } = rect_kind_of(&clean_polygon(ex.footprint())) else { return None };
         let (along, length, width) = if w >= h { (x, w, h) } else { (x.perp(), h, w) };
@@ -757,7 +881,7 @@ fn cap_shape(body: &Body) -> Option<(CapShape, f64, f64)> {
         let shape = CapShape::Ring { center, r_in: radius - half, r_out: radius + half };
         return ring.then_some((shape, section.bottom, section.bottom + section.thickness));
     }
-    let ex = body.sole_extrusion_with_voids().filter(|x| x.is_vertical())?;
+    let ex = body.sole_extrusion_with_voids().filter(|x| x.is_level_prism())?;
     let (z0, z1) = ex.z_range();
     let shape = match ex.footprint_curves().as_deref() {
         Some([SketchCurve::Circle { center, radius }]) => CapShape::Disk { center: *center, radius: *radius },
@@ -916,7 +1040,7 @@ fn clean_polygon(pts: Vec<DVec2>) -> Vec<DVec2> {
 }
 
 /// How far an opening may stop short of a slab's faces and still pass through it (m).
-const SLAB_TOL: f64 = 1e-3;
+const SLAB_TOL: f64 = crate::geometry::LEVEL_TOL;
 
 /// Whether two outlines have the same corners (within a millimeter), in any order.
 fn same_outline(a: &[DVec2], b: &[DVec2]) -> bool {
@@ -1238,7 +1362,7 @@ impl<'a> Importer<'a> {
     /// A pad footing whose body is a plan rectangle extruded upwards: a
     /// native pad at its center, of a pad type (found or made) of its size.
     fn import_pad(&mut self, id: u32, e: &Entity, body: &Body) -> bool {
-        let Some(ex) = body.sole_extrusion().filter(|x| x.is_vertical()) else { return false };
+        let Some(ex) = body.sole_extrusion().filter(|x| x.is_level_prism()) else { return false };
         let ProfileKind::Rect { center, x, w, h } = rect_kind_of(&clean_polygon(ex.footprint())) else { return false };
         let (z0, z1) = ex.z_range();
         let thickness = z1 - z0;
@@ -1461,7 +1585,7 @@ impl<'a> Importer<'a> {
             return false;
         }
         let (_, body) = self.product(e);
-        let Some(ex) = body.sole_extrusion().filter(|e| e.is_vertical()).cloned() else { return false };
+        let Some(ex) = body.sole_extrusion().filter(|e| e.is_level_prism()).cloned() else { return false };
         let Some((z0, z1)) = body.z_range() else { return false };
         // The profile plane seen from above, unscaled, so the section is the profile's.
         let (xw, yw) = (ex.plane_vector(DVec2::X).truncate(), ex.plane_vector(DVec2::Y).truncate());
@@ -1867,12 +1991,12 @@ impl<'a> Importer<'a> {
         for (i, (id, name, elevation)) in storeys.into_iter().enumerate() {
             let level = LevelId(self.p.alloc_id());
             let name = if name.is_empty() { format!("{i}") } else { name };
-            self.p.levels.push(Level { id: level, name, elevation });
+            self.p.levels.push(Level { id: level, name, elevation, head_type: None });
             self.storeys.insert(id, level);
         }
         if self.p.levels.is_empty() {
             let level = LevelId(self.p.alloc_id());
-            self.p.levels.push(Level { id: level, name: "0".into(), elevation: 0.0 });
+            self.p.levels.push(Level { id: level, name: "0".into(), elevation: 0.0, head_type: None });
         }
         self.report.levels = self.p.levels.len();
     }
@@ -1986,6 +2110,106 @@ impl<'a> Importer<'a> {
     /// or else from its IFC `Status` relative to the last phase (existing:
     /// built in the phase before it; demolished: built before it and
     /// demolished in it; new and temporary: built in it).
+    /// Project parameter values: properties of the sets the project's
+    /// parameters name (matched by set and property name, case ignored), and
+    /// every property of [`cc_core::parameter::DEFAULT_PSET`], which adds the
+    /// parameters it is missing (of the kind its first value says, for the
+    /// categories its values are found on).
+    fn import_parameters(&mut self) {
+        use cc_core::parameter::{DEFAULT_PSET, MAX_PARAMETERS, ParamType, ParamValue, ProjectParameter};
+        let f = self.f;
+        let mut added: HashSet<cc_core::ParameterId> = HashSet::new();
+        for &(element, ifc) in &self.products.clone() {
+            let Some(e) = self.p.element(element) else { continue };
+            let (category, type_id) = (e.category(), e.type_id);
+            let of_type = self.type_of.get(&ifc).and_then(|t| self.psets_of.get(t)).into_iter().flatten();
+            let sets =
+                self.psets_of.get(&ifc).into_iter().flatten().map(|s| (*s, false)).chain(of_type.map(|s| (*s, true)));
+            for (pset, on_type) in sets.collect::<Vec<_>>() {
+                let Some(pset) = f.get(pset) else { continue };
+                let Some(set) = pset.arg(2).as_str().filter(|_| pset.name == "IFCPROPERTYSET") else { continue };
+                for prop in pset.arg(4).as_list().iter().filter_map(|p| f.deref(p)) {
+                    let Some(name) = prop.arg(0).as_str().map(str::trim).filter(|n| !n.is_empty()) else { continue };
+                    if prop.name != "IFCPROPERTYSINGLEVALUE" || name.chars().count() > cc_core::parameter::MAX_NAME {
+                        continue;
+                    }
+                    let value = prop.arg(2);
+                    let kind_of = |v: &Param| match v {
+                        Param::Typed(t, _) => match t.as_str() {
+                            "IFCINTEGER" | "IFCCOUNTMEASURE" => Some(ParamType::Integer),
+                            "IFCBOOLEAN" | "IFCLOGICAL" => Some(ParamType::YesNo),
+                            "IFCLENGTHMEASURE" | "IFCPOSITIVELENGTHMEASURE" => Some(ParamType::Length),
+                            "IFCAREAMEASURE" => Some(ParamType::Area),
+                            "IFCVOLUMEMEASURE" => Some(ParamType::Volume),
+                            "IFCPLANEANGLEMEASURE" => Some(ParamType::Angle),
+                            "IFCREAL" | "IFCNUMERICMEASURE" | "IFCRATIOMEASURE" => Some(ParamType::Number),
+                            "IFCLABEL" | "IFCTEXT" | "IFCIDENTIFIER" => Some(ParamType::Text),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let known = self.p.parameters.iter().position(|x| {
+                        x.name.eq_ignore_ascii_case(name) && x.pset_name().eq_ignore_ascii_case(set.trim())
+                    });
+                    let index = match known {
+                        Some(i) => i,
+                        None if set.trim() == DEFAULT_PSET && self.p.parameters.len() < MAX_PARAMETERS => {
+                            let Some(kind) = kind_of(value) else { continue };
+                            if self.p.parameter_named(name).is_some() {
+                                continue;
+                            }
+                            let id = cc_core::ParameterId(self.p.alloc_id());
+                            added.insert(id);
+                            self.p.parameters.push(ProjectParameter {
+                                id,
+                                uid: cc_core::Uid::generate(),
+                                name: name.to_string(),
+                                kind,
+                                categories: Default::default(),
+                                by_type: on_type,
+                                group: String::new(),
+                                pset: String::new(),
+                                description: String::new(),
+                            });
+                            self.p.parameters.len() - 1
+                        }
+                        None => continue,
+                    };
+                    let Some(x) = self.p.parameters.get_mut(index) else { continue };
+                    // A parameter this import added applies to every category it is found on.
+                    if added.contains(&x.id) || x.categories.is_empty() {
+                        x.categories.insert(category);
+                    }
+                    if !x.applies_to(category) {
+                        continue;
+                    }
+                    let scale = |v: f64| match x.kind {
+                        ParamType::Length => v * self.scale,
+                        ParamType::Area => v * self.area,
+                        ParamType::Volume => v * self.volume,
+                        ParamType::Angle => v.to_degrees(),
+                        _ => v,
+                    };
+                    let v = match x.kind {
+                        ParamType::Text => value.as_str().map(|t| ParamValue::Text(t.to_string())),
+                        ParamType::Integer => value.as_f64().map(|v| ParamValue::Integer(v.round() as i64)),
+                        ParamType::YesNo => value.as_bool().map(ParamValue::Bool),
+                        _ => value.as_f64().map(|v| ParamValue::Number(scale(v))),
+                    };
+                    let Some(v) = v.filter(|v| v.fits(x.kind)) else { continue };
+                    let (id, by_type) = (x.id, x.by_type);
+                    if by_type {
+                        if let Some(t) = self.p.types.get_mut(&type_id) {
+                            t.info.params.entry(id).or_insert(v);
+                        }
+                    } else if let Some(e) = self.p.elements.get_mut(&element) {
+                        e.params.insert(id, v);
+                    }
+                }
+            }
+        }
+    }
+
     fn import_phases(&mut self) {
         let phases_set = |n: &str| n == crate::export::PHASES_PSET;
         let mut names: Vec<(usize, String)> = Vec::new();
@@ -2055,6 +2279,8 @@ impl<'a> Importer<'a> {
         self.import_foreign_caps();
         let swapped = self.restore_bar_sets();
         self.import_design_options();
+        // Before the phases, which take the imported products.
+        self.import_parameters();
         self.import_phases();
         let levels: Vec<(LevelId, String)> = self.p.levels.iter().map(|l| (l.id, l.name.clone())).collect();
         let add_view = |p: &mut Project, name: &str, kind: ViewKind| {
@@ -2388,7 +2614,9 @@ impl<'a> Importer<'a> {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
+            params: Default::default(),
         };
         *self.report.imported.entry(element.category()).or_default() += 1;
         self.p.elements.insert(id, element);
@@ -2470,10 +2698,18 @@ impl<'a> Importer<'a> {
         if let Some(done) = self.layered_wall(id, e, world.translation.z, &body) {
             return done;
         }
-        let Some(ex) = body.extrusion(true) else { return false };
+        // A sloping profile makes a straight wall whose base and top slope along it, or none.
+        let sloping = body.level_prism().is_none();
+        let Some(ex) = body.level_prism().or_else(|| body.sole_extrusion().filter(|e| e.is_vertical())) else {
+            return false;
+        };
         let Some((z0, z1)) = body.z_range() else { return false };
         let footprint = ex.footprint();
-        if let Some((start, end, bulge, thickness)) = arc_wall(&body.axis_points, &footprint) {
+        let arc = arc_wall(&body.axis_points, &footprint);
+        if sloping && arc.is_some() {
+            return false;
+        }
+        if let Some((start, end, bulge, thickness)) = arc {
             return self.add_wall(id, e, (z0, z1), thickness, Wall { start, end, bulge, ..Default::default() });
         }
         if let Some(done) = self.ring_wall(id, e, &body) {
@@ -2522,7 +2758,12 @@ impl<'a> Importer<'a> {
             return false;
         }
         // A top cut by half spaces (a wall attached to a roof or a slab): an elevation profile.
-        let profile = clipped_top(&body, start, end, z0);
+        let profile = if sloping {
+            let Some(profile) = sloped_wall(ex, start, end, thickness, z0) else { return false };
+            Some(profile)
+        } else {
+            clipped_top(&body, start, end, z0)
+        };
         self.add_wall(id, e, (z0, z1), thickness, Wall { start, end, profile, ..Default::default() })
     }
 
@@ -2594,7 +2835,7 @@ impl<'a> Importer<'a> {
         if !self.openings_of.get(&id).into_iter().flatten().all(filled) {
             return None;
         }
-        let ex = body.sole_extrusion_with_voids().filter(|x| x.is_vertical())?;
+        let ex = body.sole_extrusion_with_voids().filter(|x| x.is_level_prism())?;
         let band = ring_band(&ex.footprint_curves()?)?;
         let (z0, z1) = ex.z_range();
         let (radius, thickness) = (band.radius(), band.width());
@@ -2989,7 +3230,7 @@ impl<'a> Importer<'a> {
     /// vertical extrusion; with `approximate`, other bodies give their hull.
     fn sketch(body: &Body, approximate: bool) -> Option<(Vec<DVec2>, f64, f64, f64)> {
         let (z0, z1) = body.z_range()?;
-        let (footprint, thickness) = match body.sole_extrusion().filter(|e| e.is_vertical()) {
+        let (footprint, thickness) = match body.sole_extrusion().filter(|e| e.is_level_prism()) {
             Some(ex) => (ex.footprint(), ex.vector.z.abs()),
             None if approximate => (convex_hull(&body.points().map(|p| p.truncate()).collect::<Vec<_>>()), z1 - z0),
             None => return None,
@@ -3002,7 +3243,7 @@ impl<'a> Importer<'a> {
     /// drawn with arcs or circles and no voids, and the sketch of those
     /// curves, which draws it (#368).
     fn curved_outline(body: &Body) -> Option<(Vec<DVec2>, Sketch)> {
-        let ex = body.sole_extrusion().filter(|e| e.is_vertical())?;
+        let ex = body.sole_extrusion().filter(|e| e.is_level_prism())?;
         let sketch = Sketch { curves: ex.footprint_curves()? };
         let outline = sketch.outline().ok()?;
         (outline.len() >= 3 && polygon::area(&outline) > 1e-4).then_some((outline, sketch))
@@ -3027,7 +3268,7 @@ impl<'a> Importer<'a> {
         id: u32,
         body: &Body,
     ) -> Option<(Vec<DVec2>, Vec<Vec<DVec2>>, f64, f64, f64, Option<Sketch>)> {
-        let (ex, cuts) = body.slab_extrusion().filter(|(e, _)| e.is_vertical())?;
+        let (ex, cuts) = body.slab_extrusion().filter(|(e, _)| e.is_level_prism())?;
         let (z0, z1) = ex.z_range();
         let mut outline = clean_polygon(ex.footprint());
         if outline.len() < 3 || polygon::area(&outline) <= 1e-4 {
@@ -3039,7 +3280,7 @@ impl<'a> Importer<'a> {
         // An opening passes through the whole slab (a recess would leave part of it).
         let through = |(c0, c1): (f64, f64)| c0 <= z0 + SLAB_TOL && c1 >= z1 - SLAB_TOL;
         for cut in cuts {
-            if !(cut.is_vertical() && cut.profile.holes.is_empty() && through(cut.z_range())) {
+            if !(cut.is_level_prism() && cut.profile.holes.is_empty() && through(cut.z_range())) {
                 return None;
             }
             openings.push(clean_polygon(cut.footprint()));
@@ -3048,7 +3289,7 @@ impl<'a> Importer<'a> {
         let f = self.f;
         for o in self.openings_of.get(&id).into_iter().flatten() {
             let (_, cutter) = self.product(f.get(*o)?);
-            let cut = cutter.sole_extrusion().filter(|e| e.is_vertical())?;
+            let cut = cutter.sole_extrusion().filter(|e| e.is_level_prism())?;
             if !through(cutter.z_range()?) {
                 return None;
             }
@@ -3223,8 +3464,7 @@ impl<'a> Importer<'a> {
         let predefined = e.arg(8).as_enum().unwrap_or("NOTDEFINED");
         let (layers, _) = self.materials(id);
         let layered: f64 = layers.iter().map(|l| l.1).sum();
-        let tilted = |ex: &&Extrusion| ex.xf.matrix3.z_axis.try_normalize().is_some_and(|n| n.z.abs() < 0.9999);
-        if let Some(ex) = body.sole_extrusion().filter(tilted) {
+        if let Some(ex) = body.sole_extrusion().filter(|ex| !ex.has_level_profile()) {
             // A sloped profile extruded vertically: the slope runs along the
             // steepest direction of the profile plane.
             let normal = ex.xf.matrix3.z_axis.normalize_or_zero();
@@ -3424,6 +3664,16 @@ impl<'a> Importer<'a> {
                 *v = x;
             }
         }
+        for (name, v) in [
+            ("TrussesOnWalls", &mut framing.truss_on_walls),
+            ("HasPurlins", &mut framing.purlins),
+            ("HasRafters", &mut framing.rafters),
+            ("HasBattens", &mut framing.battens),
+        ] {
+            if let Some(x) = self.pset_bools(id, &set, name).first() {
+                *v = *x;
+            }
+        }
         // Hostile files: invalid sizes and spacings go back to the defaults.
         framing.repair();
         (covering, framing)
@@ -3562,7 +3812,9 @@ impl<'a> Importer<'a> {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             };
             *self.report.imported.entry(Category::Pad).or_default() += 1;
             self.p.elements.insert(pid, element);
@@ -3611,6 +3863,8 @@ impl<'a> Importer<'a> {
             number: e.arg(2).as_str().unwrap_or_default().to_string(),
             name: e.arg(7).as_str().unwrap_or_default().to_string(),
             height,
+            finishes: Default::default(),
+            zone: None,
         };
         self.add_element(id, e, level, type_id, String::new(), ElementKind::Room(room));
         true
@@ -3621,7 +3875,7 @@ impl<'a> Importer<'a> {
             return false;
         }
         let (_, body) = self.product(e);
-        let Some(ex) = body.sole_extrusion_with_voids().filter(|e| e.is_vertical()).cloned() else {
+        let Some(ex) = body.sole_extrusion_with_voids().filter(|e| e.is_level_prism()).cloned() else {
             return false;
         };
         let Some((z0, z1)) = body.z_range() else { return false };
@@ -3633,14 +3887,7 @@ impl<'a> Importer<'a> {
         // itself, placed by its ring, so the columns around a tank share one profile and type.
         let sector = ex.footprint_curves().as_deref().and_then(ring_sector).filter(|s| s.r_in > 1e-6);
         let (read, position, rotation) = if let Some(s) = sector {
-            // To the hundredth of a millimeter and the thousandth of a degree: files round
-            // their points, and columns alike but for that noise are one profile.
-            let (length, angle) = (|v: f64| (v * 1e5).round() / 1e5, |v: f64| (v * 1e3).round() / 1e3);
-            let shape = ProfileShape::AnnularSector {
-                r_in: length(s.r_in),
-                r_out: length(s.r_out),
-                sweep: angle(s.sweep.to_degrees()),
-            };
+            let shape = rounded_sector(&s);
             let Some(center) = shape.sector_center() else { return false };
             let name = self.read_section(id, &ex).and_then(|r| r.name);
             let read = ReadSection { shape, name, rotation_deg: 0.0, center: DVec2::ZERO };
@@ -3711,6 +3958,7 @@ impl<'a> Importer<'a> {
             height: z1 - z0,
             top: WallTop::Unconnected,
             structural: true,
+            base_support: Default::default(),
         };
         self.add_element(id, e, level, type_id, self.mark(e), ElementKind::Column(column));
         true
@@ -3737,7 +3985,19 @@ impl<'a> Importer<'a> {
             let rotation_deg = if turn.abs() < 1e-12 { 0.0 } else { turn.to_degrees() };
             Some(ReadSection { shape, name: name.clone(), rotation_deg, center })
         });
-        parametric.or_else(|| loose_section(&ex.profile.pts, &ex.profile.holes).map(|r| ReadSection { name, ..r }))
+        // An outline of two concentric arcs joined by radial sides: the annular sector
+        // (as this program writes one), placed by its ring in the profile's plane.
+        let sector = || {
+            let s = ex.profile.curves.as_deref().and_then(ring_sector).filter(|s| s.r_in > 1e-6)?;
+            let shape = rounded_sector(&s);
+            let center = shape.sector_center()?;
+            let turn = s.axis.to_angle() - std::f64::consts::FRAC_PI_2;
+            let rotation_deg = if turn.abs() < 1e-12 { 0.0 } else { turn.to_degrees() };
+            Some(ReadSection { shape, name: name.clone(), rotation_deg, center: s.center - s.axis * center.y })
+        };
+        parametric
+            .or_else(sector)
+            .or_else(|| loose_section(&ex.profile.pts, &ex.profile.holes).map(|r| ReadSection { name, ..r }))
     }
 
     /// The material profile set the product `id` or its type uses (IFC4).
@@ -4278,7 +4538,7 @@ impl<'a> Importer<'a> {
             let plain = solid
                 .extrusion
                 .as_ref()
-                .filter(|ex| !solid.clipped && ex.is_vertical() && ex.profile.closed && ex.profile.holes.is_empty());
+                .filter(|ex| !solid.clipped && ex.is_level_prism() && ex.profile.closed && ex.profile.holes.is_empty());
             let shape = match plain {
                 Some(ex) => {
                     let pts: Vec<DVec2> =
@@ -4309,6 +4569,8 @@ impl<'a> Importer<'a> {
                 void: false,
                 plan_only: false,
                 detail: Default::default(),
+                visible: String::new(),
+                array: None,
             });
         }
         let ifc = Some(self.ifc_class(id, e));
@@ -4435,7 +4697,9 @@ impl<'a> Importer<'a> {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             };
             *self.report.imported.entry(Category::Grid).or_default() += 1;
             self.p.elements.insert(element, el);
@@ -4447,10 +4711,28 @@ impl<'a> Importer<'a> {
             return false;
         }
         let (_, body) = self.product(e);
+        // A body in aligned pieces (cut where a column crosses it): a beam each (issue 801).
+        if let Some(pieces) = body.collinear_pieces() {
+            let mut made = false;
+            for piece in &pieces {
+                made |= self.beam_of(id, e, piece);
+            }
+            return made;
+        }
+        self.beam_of(id, e, &body)
+    }
+
+    /// A native beam of the product `e` whose body, or one piece of it, is `body`.
+    fn beam_of(&mut self, id: u32, e: &Entity, body: &Body) -> bool {
         let Some((_, z1)) = body.z_range() else { return false };
+        // A box drawn face by face: its longer side in plan is the beam.
+        if let Some(((a, b), across, height)) = body.level_box() {
+            let read = self.rect_section(id, across, height);
+            return self.add_beam(id, e, (a, b), 0.0, read, z1);
+        }
         // An arc beam: an axis on a circular arc and a band between two
         // circles concentric with it, extruded upwards.
-        if let Some(ex) = body.sole_extrusion().filter(|e| e.is_vertical())
+        if let Some(ex) = body.sole_extrusion().filter(|e| e.is_level_prism())
             && let Some((start, end, bulge, width)) = arc_wall(&body.axis_points, &ex.footprint())
         {
             let read = self.rect_section(id, width, ex.vector.z.abs());
@@ -4459,7 +4741,7 @@ impl<'a> Importer<'a> {
         // The same band drawn without an axis: its profile is two concentric
         // arcs joined by radial ends, and the beam's axis runs midway.
         if body.axis_points.is_empty()
-            && let Some(ex) = body.sole_extrusion().filter(|e| e.is_vertical())
+            && let Some(ex) = body.sole_extrusion().filter(|e| e.is_level_prism())
             && let Some(s) = ex.footprint_curves().as_deref().and_then(ring_sector).filter(|s| s.r_in > 1e-6)
         {
             let (radius, half) = ((s.r_in + s.r_out) / 2.0, s.sweep / 2.0);
@@ -4472,7 +4754,7 @@ impl<'a> Importer<'a> {
         // A plan footprint extruded upwards along an axis: the axis keeps the
         // beam's own length (the body's ends include its joins).
         if let Some((a, b)) = body.axis
-            && let Some(ex) = body.sole_extrusion().filter(|e| e.is_vertical())
+            && let Some(ex) = body.sole_extrusion().filter(|e| e.is_level_prism())
         {
             let Some(dir) = (b - a).try_normalize() else { return false };
             let footprint = ex.footprint();
@@ -4488,7 +4770,7 @@ impl<'a> Importer<'a> {
             return self.add_beam(id, e, (a + n, b + n), 0.0, read, z1);
         }
         let Some(ex) = body.sole_extrusion_with_voids().cloned() else { return false };
-        if ex.is_vertical() {
+        if ex.is_level_prism() {
             // Plan rectangle extruded upwards: the long side is the beam.
             if !ex.profile.is_simple() {
                 return false;

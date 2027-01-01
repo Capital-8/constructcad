@@ -7,7 +7,7 @@ use crate::state::AppState;
 use crate::t;
 use crate::table::{readonly_row, row, section};
 use crate::tools::{Snap, draw_snap, label, run_create, snap_at};
-use cc_core::level_mark::{LevelMark, MAX_LEVEL};
+use cc_core::level_mark::{LevelMark, MAX_LEVEL, SlopeFormat, SpotKind};
 use cc_core::{ElementId, ElementKind, ElementTypeId, TypeData, View, ViewKind};
 use cc_engine::Ref;
 use cc_engine::commands::level_mark::LevelMarkCreate;
@@ -73,9 +73,12 @@ pub fn tool(
     draw_snap(painter, xf, s);
     let at = xf.to_screen(s.point);
     painter.circle_stroke(at, 5.0, Stroke::new(1.5, PREVIEW));
-    let p = state.project();
-    let mark = LevelMark::new(view.id, s.point);
-    if let Some(texts) = p.element_type(type_id).and_then(|t| cc_views::level_marks::texts(p, view, &mark, &t.data)) {
+    // Spot coordinates and slopes go in plans; elsewhere the tool places levels.
+    let spot = if state.level_mark_spot.fits(view.is_plan()) { state.level_mark_spot } else { SpotKind::Elevation };
+    let (p, g) = state.session.project_and_geometry();
+    let mark = LevelMark { spot, ..LevelMark::new(view.id, s.point) };
+    let texts = p.element_type(type_id).and_then(|t| cc_views::level_marks::texts(p, Some(g), view, &mark, &t.data));
+    if let Some(texts) = texts {
         label(painter, at + egui::vec2(10.0, -10.0), texts.join("\n"));
     }
     if resp.clicked() {
@@ -83,6 +86,7 @@ pub fn tool(
             view: Ref::Id(view.id.0),
             position: s.point.to_array(),
             type_ref: Some(Ref::Id(type_id.0)),
+            spot: (spot != SpotKind::Elevation).then(|| spot.code().to_string()),
             ..Default::default()
         };
         run_create(state, command);
@@ -109,16 +113,27 @@ fn level_row(ui: &mut Ui, label: &str, set: &mut Option<f64>, measured: Option<f
 /// values, the levels it writes (measured, or set) and whether the raw one shows.
 pub fn props(ui: &mut Ui, state: &mut AppState, id: ElementId, mark: &LevelMark) {
     let mut m = mark.clone();
-    let p = state.project();
+    let (p, g) = state.session.project_and_geometry();
     let view = p.view(mark.view);
     let measured = view.and_then(|v| {
-        cc_geom::level_mark::levels(p, v, &LevelMark { finished: None, raw: None, show_raw: true, ..mark.clone() })
+        let free = LevelMark { finished: None, raw: None, show_raw: true, ..mark.clone() };
+        cc_geom::level_mark::levels(p, Some(g), v, &free)
     });
+    let plan = view.is_some_and(View::is_plan);
     let view_name = view.map(|v| v.name.clone()).unwrap_or_default();
     let mut done = false;
     section(ui, "level-mark", t!("section-level-mark"), |ui| {
         readonly_row(ui, &t!("prop-view"), view_name);
+        if plan {
+            done |= row(ui, &t!("prop-spot-kind"), |ui| {
+                let label = |k: SpotKind| crate::i18n::tr(spot_key(k));
+                combo(ui, ("spot-kind", id.0), &mut m.spot, SpotKind::ALL, label)
+            });
+        }
         done |= row(ui, &t!("prop-level-mark-flip"), |ui| crate::table::checkbox(ui, &mut m.flip)).changed();
+        if m.spot != SpotKind::Elevation {
+            return;
+        }
         let (toggled, r) =
             level_row(ui, &t!("prop-level-mark-finished"), &mut m.finished, measured.map(|l| l.finished));
         done |= toggled || r.drag_stopped() || r.lost_focus();
@@ -140,9 +155,49 @@ pub fn props(ui: &mut Ui, state: &mut AppState, id: ElementId, mark: &LevelMark)
     }
 }
 
+/// A combo box of a property row choosing among `options`; whether the value changed.
+fn combo<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut T,
+    options: impl IntoIterator<Item = T>,
+    label: impl Fn(T) -> String,
+) -> bool {
+    let before = *value;
+    egui::ComboBox::from_id_salt(id).selected_text(label(*value)).show_ui(ui, |ui| {
+        for option in options {
+            ui.selectable_value(value, option, label(option));
+        }
+    });
+    *value != before
+}
+
+/// The translation key of a spot dimension's kind.
+fn spot_key(k: SpotKind) -> &'static str {
+    match k {
+        SpotKind::Elevation => "spot-elevation",
+        SpotKind::Coordinates => "spot-coordinates",
+        SpotKind::Slope => "spot-slope",
+    }
+}
+
+/// The translation key of a slope format.
+fn slope_key(f: SlopeFormat) -> &'static str {
+    match f {
+        SlopeFormat::Percent => "slope-format-percent",
+        SlopeFormat::Degrees => "slope-format-degrees",
+        SlopeFormat::Ratio => "slope-format-ratio",
+    }
+}
+
 /// The rows of a level mark type: text size, datum and the suffixes.
 pub fn type_rows(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, data: &TypeData) {
-    let TypeData::LevelMark { text_size, datum, finished_suffix, raw_suffix } = data else { return };
+    let TypeData::LevelMark { text_size, datum, finished_suffix, raw_suffix, font, slope_format, origin } = data else {
+        return;
+    };
+    let (mut format, mut at) = (*slope_format, *origin);
+    let mut font = font.clone();
+    let mut edits = crate::dim_type_ui::Edits::default();
     let (mut size, mut base) = (*text_size, *datum);
     let (mut finished, mut raw) = (finished_suffix.clone(), raw_suffix.clone());
     let mut changed = false;
@@ -153,6 +208,7 @@ pub fn type_rows(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, data: &T
         });
         changed |= r.changed();
         done |= r.drag_stopped() || r.lost_focus();
+        crate::drawing_fonts::font_rows(ui, &mut edits, ("level-mark-font", tid.0), &mut font);
         let r = row(ui, &t!("prop-level-mark-datum"), |ui| {
             ui.add(crate::properties::length_drag(&mut base).range(-MAX_LEVEL..=MAX_LEVEL))
         });
@@ -165,10 +221,35 @@ pub fn type_rows(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, data: &T
             changed |= r.changed();
             done |= r.lost_focus();
         }
+        let picked = row(ui, &t!("prop-slope-format"), |ui| {
+            let label = |f: SlopeFormat| crate::i18n::tr(slope_key(f));
+            combo(ui, ("slope-format", tid.0), &mut format, SlopeFormat::ALL, label)
+        });
+        (changed, done) = (changed || picked, done || picked);
+        for (label, v) in [(t!("prop-spot-origin-east"), 0), (t!("prop-spot-origin-north"), 1)] {
+            let r = row(ui, &label, |ui| {
+                let max = cc_core::level_mark::MAX_ORIGIN;
+                ui.add(crate::properties::length_drag(&mut at[v]).range(-max..=max))
+            });
+            changed |= r.changed();
+            done |= r.drag_stopped() || r.lost_focus();
+        }
     });
+    (changed, done) = (changed || edits.changed, done || edits.done);
     if changed {
         crate::engine_edit::element_type(state, tid, Some(crate::properties::key((tid, "level-mark-type"))), |t| {
-            if let TypeData::LevelMark { text_size, datum, finished_suffix, raw_suffix } = &mut t.data {
+            if let TypeData::LevelMark {
+                text_size,
+                datum,
+                finished_suffix,
+                raw_suffix,
+                font: f,
+                slope_format,
+                origin,
+            } = &mut t.data
+            {
+                (*slope_format, *origin) = (format, at);
+                *f = font.clone();
                 (*text_size, *datum) = (size, base);
                 (*finished_suffix, *raw_suffix) = (finished.clone(), raw.clone());
             }

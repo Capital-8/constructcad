@@ -79,7 +79,7 @@ cargo nextest run --workspace   # install once: cargo install cargo-nextest --lo
 - **Respect crate boundaries.** `cc_core` does not depend on geometry, views or UI; `cc_geom`, `cc_views`, `cc_render` and `cc_ifc` do not depend on `cc_app`.
 - **Tests.** Bug fixes include a regression test where practical; geometry and schedule code is tested against analytic values.
 - **Style.** Code is formatted with `rustfmt` (see `rustfmt.toml`). Code, comments, identifiers and commit messages are written in English.
-- **Dependencies.** New dependencies must be GPL-3.0-compatible and justified in the pull request.
+- **Dependencies.** New dependencies must be GPL-3.0-compatible, come from crates.io and be justified in the pull request. `cargo deny check advisories sources` (run by the CI, rules in `deny.toml`) refuses crates with known vulnerabilities, malicious or yanked ones and other sources.
 - **IFC.** IFC support is implemented in `cc_ifc` without third-party IFC libraries. Changes to the export must keep `scripts/validate_ifc.py` passing; IfcOpenShell is used only for that validation, never as a build or runtime dependency.
 
 ## Commits and pull requests

@@ -4,6 +4,9 @@
 //! where they meet. A ray from the room point finds the nearest edge, and the
 //! face containing the point is traced by turning as far left as possible at
 //! every vertex. Openings do not break the boundary (footprints are full walls).
+//! A room separation line is a footprint of two points: one edge that splits
+//! the space it crosses, and a spur left out of the boundary where it ends
+//! short of a wall.
 
 use crate::polygon;
 use glam::DVec2;
@@ -220,7 +223,8 @@ impl RoomArrangement {
             let start = if (b - a).perp_dot(point - a) > 0.0 { (ka, kb) } else { (kb, ka) };
             let Some(face) = trace_face(points, neighbors, start) else { continue };
             if polygon::signed_area(&face) > 0.0 && polygon::contains(&face, point) {
-                return Some(simplify(face));
+                // A line that ends inside the space bounds nothing there.
+                return Some(simplify(without_spurs(face)));
             }
         }
         None
@@ -295,9 +299,111 @@ fn without_spurs(mut poly: Vec<DVec2>) -> Vec<DVec2> {
     poly
 }
 
+/// A stretch of a space's boundary and the wall whose face it lies on
+/// (`None`: a room separation line, or a face no wall of the list has).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoundaryEdge {
+    pub a: DVec2,
+    pub b: DVec2,
+    pub wall: Option<cc_core::ElementId>,
+}
+
+/// How far a boundary edge may lie from a wall's face and still be on it, meters.
+const ON_FACE: f64 = 1e-4;
+
+/// The edges of `boundary` (as [`room_boundary`] gives it) with the wall of
+/// `walls` (footprints by id) each lies on. A side of the boundary that
+/// runs along several walls in line is cut where they change.
+pub fn boundary_edges(boundary: &[DVec2], walls: &[(cc_core::ElementId, Vec<DVec2>)]) -> Vec<BoundaryEdge> {
+    let n = boundary.len();
+    let mut out = Vec::new();
+    for i in 0..n {
+        let (Some(&a), Some(&b)) = (boundary.get(i), boundary.get((i + 1) % n)) else { continue };
+        let length = a.distance(b);
+        let Some(u) = (b - a).try_normalize() else { continue };
+        // The stretches of this side that lie on an edge of a wall's footprint.
+        let mut pieces: Vec<(f64, f64, cc_core::ElementId)> = Vec::new();
+        for (id, foot) in walls {
+            let m = foot.len();
+            for k in 0..m {
+                let (Some(&p), Some(&q)) = (foot.get(k), foot.get((k + 1) % m)) else { continue };
+                if (p - a).perp_dot(u).abs() > ON_FACE || (q - a).perp_dot(u).abs() > ON_FACE {
+                    continue;
+                }
+                let (tp, tq) = ((p - a).dot(u), (q - a).dot(u));
+                let (t0, t1) = (tp.min(tq).max(0.0), tp.max(tq).min(length));
+                if t1 - t0 > ON_FACE {
+                    pieces.push((t0, t1, *id));
+                }
+            }
+        }
+        pieces.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut at = 0.0;
+        for (t0, t1, id) in pieces {
+            // Faces overlapping an earlier one give way to it.
+            let t0 = t0.max(at);
+            if t1 - t0 <= ON_FACE {
+                continue;
+            }
+            if t0 - at > ON_FACE {
+                out.push(BoundaryEdge { a: a + u * at, b: a + u * t0, wall: None });
+            }
+            out.push(BoundaryEdge { a: a + u * t0, b: a + u * t1, wall: Some(id) });
+            at = t1;
+        }
+        if length - at > ON_FACE {
+            out.push(BoundaryEdge { a: a + u * at, b, wall: None });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 6 x 4 space between four walls 0.2 thick, as footprints.
+    fn walled_space() -> Vec<Vec<DVec2>> {
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| line(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]);
+        vec![rect(-0.2, -0.2, 6.2, 0.0), rect(-0.2, 4.0, 6.2, 4.2), rect(-0.2, 0.0, 0.0, 4.0), rect(6.0, 0.0, 6.2, 4.0)]
+    }
+
+    /// A separation line from face to face splits the space; one that goes
+    /// into the walls does the same, one that stops short bounds nothing
+    /// and leaves no spur in the boundary, and one touching nothing is ignored.
+    #[test]
+    fn separation_lines_split_spaces() {
+        let (left, right) = (DVec2::new(1.0, 2.0), DVec2::new(5.0, 2.0));
+        let area = |walls: &[Vec<DVec2>], p: DVec2| polygon::area(&room_boundary(walls, p).unwrap());
+        let mut walls = walled_space();
+        assert!((area(&walls, left) - 24.0).abs() < 1e-9);
+        walls.push(line(&[(2.0, 0.0), (2.0, 4.0)]));
+        assert!((area(&walls, left) - 8.0).abs() < 1e-9);
+        assert!((area(&walls, right) - 16.0).abs() < 1e-9);
+        // Drawn between the walls' center lines.
+        let mut through = walled_space();
+        through.push(line(&[(2.0, -0.1), (2.0, 4.1)]));
+        assert!((area(&through, left) - 8.0).abs() < 1e-9);
+        assert!((area(&through, right) - 16.0).abs() < 1e-9);
+        // Short of the far wall: one space, its boundary the four faces.
+        let mut short = walled_space();
+        short.push(line(&[(2.0, 0.0), (2.0, 3.0)]));
+        for p in [left, right] {
+            let boundary = room_boundary(&short, p).unwrap();
+            assert!((polygon::area(&boundary) - 24.0).abs() < 1e-9);
+            assert_eq!(boundary.len(), 4, "{boundary:?}");
+        }
+        // Free in the middle, right of the point.
+        let mut free = walled_space();
+        free.push(line(&[(3.0, 1.0), (3.0, 3.0)]));
+        assert!((area(&free, left) - 24.0).abs() < 1e-9);
+        // Two lines and a corner of the walls close a third space.
+        let mut nook = walled_space();
+        nook.push(line(&[(0.0, 1.0), (1.0, 1.0)]));
+        nook.push(line(&[(1.0, 1.0), (1.0, 0.0)]));
+        assert!((area(&nook, DVec2::new(0.5, 0.5)) - 1.0).abs() < 1e-9);
+        assert!((area(&nook, right) - 23.0).abs() < 1e-9);
+    }
 
     fn outline_area(lines: &[Vec<DVec2>]) -> f64 {
         polygon::area(&outer_boundary(lines).unwrap())
@@ -435,5 +541,27 @@ mod tests {
             }
         }
         assert_eq!(arrangement.room_boundary(DVec2::new(3.0, 1.5)), None, "inside a wall");
+    }
+
+    #[test]
+    fn boundary_edges_name_their_walls_and_split_where_they_change() {
+        let id = cc_core::ElementId;
+        // A 4 x 3 room: the south side is two walls in line (0..2.5 and 2.5..4), the north one has no wall.
+        let boundary = vec![DVec2::new(0.0, 0.0), DVec2::new(4.0, 0.0), DVec2::new(4.0, 3.0), DVec2::new(0.0, 3.0)];
+        let strip = |x0: f64, x1: f64, y0: f64, y1: f64| {
+            vec![DVec2::new(x0, y0), DVec2::new(x1, y0), DVec2::new(x1, y1), DVec2::new(x0, y1)]
+        };
+        let walls = vec![
+            (id(1), strip(-0.2, 2.5, -0.2, 0.0)),
+            (id(2), strip(2.5, 4.2, -0.2, 0.0)),
+            (id(3), strip(4.0, 4.2, 0.0, 3.0)),
+            (id(4), strip(-0.2, 0.0, 0.0, 3.0)),
+        ];
+        let edges = boundary_edges(&boundary, &walls);
+        let of =
+            |w: Option<u64>| -> f64 { edges.iter().filter(|e| e.wall == w.map(id)).map(|e| e.a.distance(e.b)).sum() };
+        assert!((of(Some(1)) - 2.5).abs() < 1e-9 && (of(Some(2)) - 1.5).abs() < 1e-9, "{edges:?}");
+        assert!((of(Some(3)) - 3.0).abs() < 1e-9 && (of(Some(4)) - 3.0).abs() < 1e-9, "{edges:?}");
+        assert!((of(None) - 4.0).abs() < 1e-9, "the north side has no wall: {edges:?}");
     }
 }

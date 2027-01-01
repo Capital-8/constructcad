@@ -221,15 +221,35 @@ fn bad_gltf_files_are_errors() {
     assert_eq!(s.execute("gltf_import", json!({ "path": scratch("missing.glb") })).unwrap_err().code, ErrorCode::Io);
     rejected(&mut s, "garbage.glb", b"glTF\x02\0\0\0\xff\xff\xff\xff\0\0\0\0JSON".to_vec());
     rejected(&mut s, "text.gltf", b"\x00\xff not json".to_vec());
+    // Raw JSON texts nested in one another past any stack (RUSTSEC-2026-0650): an error, not a crash.
+    let mut nested = "1".to_string();
+    for _ in 0..400 {
+        let text =
+            format!("{}{nested}{}", "[".repeat(120), "]".repeat(120)).replace('\\', "\\u005c").replace('"', "\\u0022");
+        nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    rejected(&mut s, "nested.gltf", nested.into_bytes());
     let (bin, json) = scene();
     // Version 1.
     let mut old = json.clone();
     old["asset"]["version"] = json!("1.0");
     rejected(&mut s, "old.glb", glb(&old, &bin));
-    // Compressed meshes.
-    let mut draco = json.clone();
-    draco["extensionsRequired"] = json!(["KHR_draco_mesh_compression"]);
-    rejected(&mut s, "draco.glb", glb(&draco, &bin));
+    // Meshes compressed with meshopt.
+    let mut meshopt = json.clone();
+    meshopt["extensionsRequired"] = json!(["EXT_meshopt_compression"]);
+    rejected(&mut s, "meshopt.glb", glb(&meshopt, &bin));
+    // Draco streams that are not streams, or missing views: nothing decodes, no panic.
+    for view in [json!(0), json!(1), json!(99), json!("x")] {
+        let mut draco = json.clone();
+        draco["extensionsRequired"] = json!(["KHR_draco_mesh_compression"]);
+        for mesh in draco["meshes"].as_array_mut().unwrap() {
+            for p in mesh["primitives"].as_array_mut().unwrap() {
+                p["extensions"] =
+                    json!({"KHR_draco_mesh_compression": {"bufferView": view, "attributes": {"POSITION": 0}}});
+            }
+        }
+        rejected(&mut s, "draco.glb", glb(&draco, &bin));
+    }
     // Offsets, counts and indices out of range, a node cycle, a bad matrix: nothing to import, no panic.
     let mut broken = json.clone();
     broken["accessors"][0]["count"] = json!(1_000_000);
@@ -313,4 +333,49 @@ fn textures_colors_and_opacity_come_in() {
     assert_eq!((texture.image.width, texture.image.height, texture.image.data.clone()), (2, 2, picture));
     // Twice across 2 m, once up 4 m.
     assert!(close(texture.width, 1.0) && close(texture.height, 4.0), "{} {}", texture.width, texture.height);
+}
+
+#[test]
+fn gltf_component_load_sets_kind_and_ifc_properties() {
+    let (bin, json) = scene();
+    let path = scratch("omar.glb");
+    std::fs::write(&path, glb(&json, &bin)).unwrap();
+    let mut s = Session::default();
+    let out = run(
+        &mut s,
+        "gltf_component_load",
+        json!({
+            "path": path,
+            "name": "OMAR 000.697.68",
+            "kind": "furniture",
+            "ifc_class": "IFCFURNITURE",
+            "properties": {
+                "Pset_IkeaProduct": {
+                    "ArticleNumber": "000.697.68",
+                    "CatalogWidth": 0.46,
+                    "ProductUrl": "https://www.ikea.com/us/en/p/omar-shelf-unit-galvanized-00069768/"
+                }
+            }
+        }),
+    );
+    assert_eq!(out["component"], json!("OMAR 000.697.68"));
+    let ty_id = ElementTypeId(out["types"][0].as_u64().unwrap());
+    let ty = s.project().element_type(ty_id).unwrap();
+    let TypeData::Component { def, .. } = &ty.data else { panic!("expected component type") };
+    assert_eq!(def.kind, cc_core::ComponentKind::Furniture);
+    let ifc = def.ifc.as_ref().expect("expected IFC metadata");
+    assert_eq!(ifc.entity, "IFCFURNITURE");
+    assert_eq!(ifc.properties.len(), 1);
+    assert_eq!(ifc.properties[0].name, "Pset_IkeaProduct");
+    assert_eq!(ifc.properties[0].properties.len(), 3);
+
+    // Place an instance and verify IFC4 export emits IFCFURNITURE + Pset_IkeaProduct.
+    let placed = run(&mut s, "component_place", json!({ "type": ty_id.0, "position": [1.0, 2.0] }));
+    assert!(placed["id"].as_u64().is_some(), "{placed}");
+    let ifc_path = scratch("omar.ifc");
+    run(&mut s, "ifc_export", json!({ "path": ifc_path }));
+    let step = std::fs::read_to_string(&ifc_path).unwrap();
+    assert!(step.contains("IFCFURNITURE"), "expected IFCFURNITURE in IFC export");
+    assert!(step.contains("Pset_IkeaProduct"), "expected Pset_IkeaProduct in IFC export");
+    assert!(step.contains("000.697.68"), "expected article number in IFC export");
 }

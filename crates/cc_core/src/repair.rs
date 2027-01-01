@@ -2,7 +2,7 @@
 //! invalid numbers and dangling references are removed or reset so the rest
 //! of the program can rely on a consistent model.
 
-use crate::{Element, ElementKind, Project, TypeData, ViewKind, WallTop};
+use crate::{Element, ElementKind, Project, TypeData, ViewId, ViewKind, WallTop};
 use glam::DVec2;
 
 fn finite(values: &[f64]) -> bool {
@@ -24,7 +24,9 @@ fn top_ok(top: WallTop) -> bool {
 fn element_is_valid(e: &Element) -> bool {
     match &e.kind {
         ElementKind::Wall(w) => finite(&[w.base_offset, w.height]) && finite_points(&[w.start, w.end]) && top_ok(w.top),
-        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => finite(&[h.offset, h.sill_height]),
+        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
+            finite(&[h.offset, h.sill_height])
+        }
         ElementKind::Floor(f) => f.height_offset.is_finite() && f.boundary.len() >= 3 && finite_points(&f.boundary),
         ElementKind::Ceiling(c) => c.height_offset.is_finite() && c.boundary.len() >= 3 && finite_points(&c.boundary),
         ElementKind::Roof(r) => {
@@ -37,6 +39,10 @@ fn element_is_valid(e: &Element) -> bool {
             shape && finite(&[r.base_offset, r.overhang]) && r.footprint.len() >= 3 && finite_points(&r.footprint)
         }
         ElementKind::Room(r) => r.height.is_finite() && r.position.is_finite(),
+        ElementKind::RoomSeparator(l) => l.is_valid(),
+        ElementKind::AreaBoundary(l) => l.is_valid(),
+        ElementKind::Area(a) => a.position.is_finite(),
+        ElementKind::PropertyLine(l) => l.is_valid(),
         ElementKind::Grid(g) => finite_points(&[g.start, g.end]),
         ElementKind::Dimension(d) => {
             let kind = match d.kind {
@@ -93,14 +99,15 @@ fn element_is_valid(e: &Element) -> bool {
                 && finite_points(&[s.start, s.end])
                 && (s.plan_length() >= 1e-3 || s.rise().abs() >= 1e-3)
         }
-        ElementKind::Valve(v) => v.at.is_finite() && v.at >= 0.0,
+        ElementKind::Valve(v) => v.at.is_finite() && v.at >= 0.0 && v.rotation_deg.is_finite(),
         ElementKind::CadImport(c) => c.is_valid(),
         ElementKind::DetailLine(l) => l.is_valid(),
         ElementKind::DetailComponent(c) => c.is_valid(),
-        ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => r.is_valid(),
+        ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => r.is_valid(),
         ElementKind::Mass(m) => m.is_valid(),
         ElementKind::Sweep(s) => s.is_valid(),
         ElementKind::Shaft(s) => s.is_valid() && top_ok(s.top),
+        ElementKind::InteriorMarker(m) => m.is_valid(),
         // Out-of-range values are reset by `repair_member_hosts`, which keeps the members.
         ElementKind::SteelBuilding(_) => true,
         ElementKind::Truss(t) => t.start.is_finite() && t.end.is_finite(),
@@ -111,6 +118,7 @@ fn element_is_valid(e: &Element) -> bool {
         ElementKind::Connection(_) => true,
         ElementKind::Topography(t) => t.is_valid(),
         ElementKind::Pad(p) => p.is_valid(),
+        ElementKind::Trench(t) => t.is_valid(),
     }
 }
 
@@ -204,23 +212,32 @@ impl Project {
                 TypeData::Ceiling { thickness, .. } => repairs += usize::from(fix_positive(thickness, 0.02)),
                 TypeData::Grid { bubble, style } => repairs += usize::from(fix_positive(bubble, 8.0)) + style.repair(),
                 TypeData::ViewMark { style, .. } => repairs += style.repair(),
+                TypeData::LevelHead { style } => repairs += style.repair(),
                 TypeData::Dimension { text_size, style } => {
                     repairs += usize::from(fix_positive(text_size, 2.5)) + style.repair()
                 }
-                TypeData::Text { size, .. } => repairs += usize::from(fix_positive(size, 2.5)),
-                TypeData::LevelMark { text_size, datum, .. } => {
-                    repairs += crate::level_mark::repair_type(text_size, datum)
+                TypeData::Text { size, font, .. } => repairs += usize::from(fix_positive(size, 2.5)) + font.repair(),
+                TypeData::LevelMark { text_size, datum, font, origin, .. } => {
+                    repairs += crate::level_mark::repair_type(text_size, datum, origin) + font.repair()
                 }
-                TypeData::BarTag { text_size } => repairs += crate::bar_tag::repair_type(text_size),
+                TypeData::BarTag { text_size, font } => {
+                    repairs += crate::bar_tag::repair_type(text_size) + font.repair()
+                }
                 TypeData::Tag { style, .. } => repairs += style.repair(),
                 TypeData::Pile { section, .. } => repairs += usize::from(section.repair()),
                 TypeData::Room {}
+                | TypeData::RoomSeparator {}
+                | TypeData::AreaBoundary {}
+                | TypeData::Area {}
+                | TypeData::PropertyLine {}
                 | TypeData::CadImport {}
                 | TypeData::DetailLine {}
                 | TypeData::FilledRegion { .. }
                 | TypeData::MaskingRegion {}
+                | TypeData::RevisionCloud {}
                 | TypeData::Mass { .. }
                 | TypeData::Shaft {}
+                | TypeData::InteriorMarker {}
                 | TypeData::SteelBuilding {}
                 | TypeData::Truss {}
                 | TypeData::Bracing {}
@@ -291,6 +308,7 @@ impl Project {
                     }
                 }
                 TypeData::Valve { .. } => {}
+                TypeData::Trench(spec) => repairs += spec.repair(),
                 TypeData::LightningConductor { diameter, .. } => {
                     use crate::lightning::{MAX_CONDUCTOR_DIAMETER, MIN_CONDUCTOR_DIAMETER};
                     repairs += usize::from(fix_positive(diameter, 0.008));
@@ -387,7 +405,7 @@ impl Project {
                                 repairs += 1;
                             }
                         }
-                        None => {}
+                        Some(crate::MepData::PipeSupport) | None => {}
                     }
                 }
             }
@@ -407,12 +425,18 @@ impl Project {
         // count; detail lines and region boundaries that use a style that is
         // gone fall back to the thin built-in style.
         repairs += self.repair_line_styles();
+        // Global parameters: valid names, bindings to what is still there.
+        repairs += self.repair_global_params();
+        repairs += self.repair_area_schemes();
 
         // Browser schemes: distinct ids, names, bounded criteria, a scheme in use that exists.
         repairs += self.browser.repair();
 
         // Bar marking: numbers in range, usable frozen marks.
         repairs += self.bar_marking.repair();
+
+        // The titles of viewports: sizes in range, bounded texts.
+        repairs += self.viewport_title.repair();
 
         // Sun presets: named, distinct, bounded, their values in range.
         repairs += crate::sun::repair_presets(&mut self.sun_presets);
@@ -432,6 +456,15 @@ impl Project {
         let materials: std::collections::BTreeSet<String> = self.materials.iter().map(|m| m.name.clone()).collect();
         for e in self.elements.values_mut().filter(|e| !e.paints.is_empty()) {
             repairs += crate::paint::repair(&mut e.paints, &|m| materials.contains(m));
+        }
+        // Masses' own materials that are gone: they take their type's again.
+        for e in self.elements.values_mut() {
+            if let ElementKind::Mass(m) = &mut e.kind
+                && m.material.as_ref().is_some_and(|name| !materials.contains(name))
+            {
+                m.material = None;
+                repairs += 1;
+            }
         }
 
         // Plugin data of bad plugin ids, not JSON or too large.
@@ -461,6 +494,9 @@ impl Project {
             }
         }
 
+        // Trenches: only pipes (one left without any goes below, as invalid).
+        repairs += self.repair_trenches();
+
         // Elements: repeat until stable, since removing a wall orphans what it hosts.
         loop {
             let invalid: Vec<_> = self
@@ -471,7 +507,10 @@ impl Project {
                     let level_ok = self.level(e.level).is_some();
                     let host_ok = match &e.kind {
                         // A spline wall hosts none yet.
-                        ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => {
+                        ElementKind::Door(h)
+                        | ElementKind::Window(h)
+                        | ElementKind::Niche(h)
+                        | ElementKind::WallOpening(h) => {
                             self.element(h.host).and_then(|w| w.as_wall()).is_some_and(|w| w.spline.is_none())
                         }
                         // Wall bars in walls, slab bars in floors and foundation
@@ -496,7 +535,9 @@ impl Project {
                         ElementKind::CadImport(c) => self.view(c.view).is_some(),
                         ElementKind::DetailLine(l) => self.view(l.view).is_some(),
                         ElementKind::DetailComponent(c) => self.view(c.view).is_some(),
-                        ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => self.view(r.view).is_some(),
+                        ElementKind::FilledRegion(r)
+                        | ElementKind::MaskingRegion(r)
+                        | ElementKind::RevisionCloud(r) => self.view(r.view).is_some(),
                         ElementKind::Pad(p) => {
                             self.element(p.host).is_some_and(|t| matches!(t.kind, ElementKind::Topography(_)))
                         }
@@ -531,6 +572,7 @@ impl Project {
             for id in invalid {
                 self.elements.remove(&id);
             }
+            repairs += self.repair_trenches();
         }
         // One framing per wall.
         repairs += self.repair_wall_framings();
@@ -572,6 +614,9 @@ impl Project {
             .filter(|e| matches!(e.kind, ElementKind::Stair(_) | ElementKind::Ramp(_)))
             .map(|e| e.id)
             .collect();
+        // Plans: the views where spot coordinates and slopes go.
+        let plans: std::collections::BTreeSet<crate::ViewId> =
+            self.views.values().filter(|v| v.is_plan()).map(|v| v.id).collect();
         // What a wall's top may be attached to.
         let slabs: std::collections::BTreeSet<crate::ElementId> = self
             .elements
@@ -598,7 +643,13 @@ impl Project {
                 ElementKind::Topography(t) => repairs += t.repair(),
                 ElementKind::Pad(p) => repairs += p.repair(),
                 ElementKind::Stair(s) => repairs += s.layout.repair(),
-                ElementKind::LevelMark(m) => repairs += m.repair(),
+                ElementKind::LevelMark(m) => {
+                    repairs += m.repair();
+                    if !m.spot.fits(plans.contains(&m.view)) {
+                        m.spot = crate::level_mark::SpotKind::Elevation;
+                        repairs += 1;
+                    }
+                }
                 ElementKind::BarTag(t) => repairs += t.repair(),
                 ElementKind::Pile(p) => repairs += p.repair(),
                 ElementKind::Ramp(r) => repairs += r.layout.repair(),
@@ -643,6 +694,39 @@ impl Project {
         let before = self.groups.len();
         self.groups.retain(|_, g| !g.members.is_empty());
         repairs += before - self.groups.len();
+        // A copy's source is another group that exists.
+        let group_ids: std::collections::BTreeSet<crate::GroupId> = self.groups.keys().copied().collect();
+        for (id, group) in self.groups.iter_mut() {
+            if group.source.is_some_and(|s| s == *id || !group_ids.contains(&s)) {
+                group.source = None;
+                repairs += 1;
+            }
+        }
+        // Components hold on to walls, ceilings and pipes that exist.
+        let faces: std::collections::BTreeMap<crate::ElementId, u8> = self
+            .elements
+            .values()
+            .filter_map(|e| match &e.kind {
+                ElementKind::Wall(_) => Some((e.id, 0)),
+                ElementKind::Ceiling(_) => Some((e.id, 1)),
+                ElementKind::Pipe(_) => Some((e.id, 2)),
+                _ => None,
+            })
+            .collect();
+        let face = |h: &crate::ComponentHost| match h {
+            crate::ComponentHost::Wall { .. } => 0,
+            crate::ComponentHost::Ceiling { .. } => 1,
+            crate::ComponentHost::Pipe { .. } => 2,
+        };
+        for e in self.elements.values_mut() {
+            if let ElementKind::Component(c) = &mut e.kind
+                && let Some(h) = c.host
+                && (!h.is_finite() || faces.get(&h.element()) != Some(&face(&h)))
+            {
+                c.host = None;
+                repairs += 1;
+            }
+        }
         // Component overrides and imported properties must be finite.
         for e in self.elements.values_mut() {
             if let ElementKind::Component(c) = &mut e.kind {
@@ -715,6 +799,23 @@ impl Project {
                 repairs += 1;
             }
         }
+        // Ties limited to faces: each face once, in order, none past the most a section
+        // has (a section's own count is geometry: `element_set` and `element_get` see it).
+        for e in self.elements.values_mut() {
+            if let ElementKind::Rebar(r) = &mut e.kind
+                && let crate::RebarLayout::Ties { faces, .. } = &mut r.layout
+                && !faces.is_empty()
+            {
+                let mut clean: Vec<u32> =
+                    faces.iter().copied().filter(|f| (*f as usize) < crate::RebarLayout::MAX_TIE_FACES).collect();
+                clean.sort_unstable();
+                clean.dedup();
+                if clean != *faces {
+                    *faces = clean;
+                    repairs += 1;
+                }
+            }
+        }
         // Bars by face out of range: spread around the section again.
         for e in self.elements.values_mut() {
             if let ElementKind::Rebar(r) = &mut e.kind
@@ -754,6 +855,36 @@ impl Project {
                 repairs += 1;
             }
         }
+        // A stretch of the beam out of range, or on a set that is not a beam's: the whole beam.
+        for e in self.elements.values_mut() {
+            if let ElementKind::Rebar(r) = &mut e.kind
+                && !(r.is_whole() && r.span_hook == 0.0)
+                && !(beams.contains(&r.host) && r.extent_is_valid())
+            {
+                (r.start, r.end, r.span_hook) = (None, None, 0.0);
+                repairs += 1;
+            }
+        }
+        // Stirrup legs out of range, or on a set that is not a beam's stirrups: two.
+        let strips: std::collections::HashSet<crate::ElementId> = self
+            .elements
+            .values()
+            .filter(|e| {
+                matches!(&e.kind, ElementKind::Foundation(f) if matches!(f.shape, crate::FoundationShape::Strip { .. }))
+            })
+            .map(|e| e.id)
+            .collect();
+        for e in self.elements.values_mut() {
+            if let ElementKind::Rebar(r) = &mut e.kind
+                && r.legs != 2
+                && !(crate::Rebar::legs_are_valid(r.legs)
+                    && matches!(r.layout, crate::RebarLayout::Stirrups { .. })
+                    && (beams.contains(&r.host) || strips.contains(&r.host)))
+            {
+                r.legs = 2;
+                repairs += 1;
+            }
+        }
         // Lap splices out of range: whole bars.
         for e in self.elements.values_mut() {
             if let ElementKind::Rebar(r) = &mut e.kind
@@ -778,7 +909,7 @@ impl Project {
             repairs += w.curtain.repair(&is_component);
         }
         // Wall profiles (see `crate::wall_profile`): only on straight walls that are not curtain
-        // walls; a bad one goes, one past the wall's end is cut there; a wall with a profile keeps
+        // walls; a bad one goes, one too far past the wall's ends is cut; a wall with a profile keeps
         // it and lets go of a roof its top was attached to.
         let curtain_types: std::collections::BTreeSet<crate::ElementTypeId> =
             self.types.values().filter(|t| t.curtain().is_some()).map(|t| t.id).collect();
@@ -800,6 +931,8 @@ impl Project {
                 repairs += 1;
             }
         }
+        // Slanted walls: an angle past the limit is reset; a wall that cannot lean stands upright.
+        repairs += self.repair_wall_slants();
         // Systems: circuits fed by a missing board lose it, voltages are positive;
         // elements drop references to missing systems (a pipe keeps one system).
         for system in self.systems.values_mut() {
@@ -808,6 +941,18 @@ impl Project {
                 repairs += 1;
             }
             repairs += usize::from(fix_positive(&mut system.voltage, 127.0));
+        }
+        // Buried pipes lie under terrains that exist.
+        let terrains: std::collections::BTreeSet<crate::ElementId> =
+            self.elements.values().filter(|e| matches!(e.kind, ElementKind::Topography(_))).map(|e| e.id).collect();
+        for e in self.elements.values_mut() {
+            let pipe = matches!(e.kind, ElementKind::Pipe(_));
+            if let Some(s) = e.as_segment_mut()
+                && s.buried.is_some_and(|b| !pipe || !b.is_valid() || !terrains.contains(&b.terrain))
+            {
+                s.buried = None;
+                repairs += 1;
+            }
         }
         let systems = &self.systems;
         for e in self.elements.values_mut() {
@@ -871,6 +1016,15 @@ impl Project {
         let type_ids: Vec<_> = self.types.keys().copied().collect();
         let title_blocks = self.title_blocks();
         for view in self.views.values_mut() {
+            // Room colors are a floor plan's, within their limits.
+            if view.room_colors.is_some() && !matches!(view.kind, ViewKind::FloorPlan { .. }) {
+                view.room_colors = None;
+                repairs += 1;
+            }
+            if let Some(c) = &mut view.room_colors {
+                repairs += c.repair();
+            }
+            repairs += view.area_legend.repair();
             match &mut view.kind {
                 // A schedule's filters, sorting, formats and appearance within their limits.
                 ViewKind::Schedule { def, .. } => {
@@ -892,6 +1046,7 @@ impl Project {
                     let before = viewports.len();
                     viewports.retain(|vp| view_ids.contains(&vp.view) && vp.center.is_finite());
                     repairs += before - viewports.len();
+                    repairs += viewports.iter_mut().map(crate::Viewport::repair).sum::<usize>();
                     if !size.is_valid() {
                         *size = crate::SheetSize::A3;
                         repairs += 1;
@@ -904,10 +1059,34 @@ impl Project {
                         repairs += 1;
                     }
                 }
+                ViewKind::FloorPlan { view_depth, .. } => {
+                    if view_depth.is_some_and(|d| !crate::valid_view_depth(d)) {
+                        *view_depth = None;
+                        repairs += 1;
+                    }
+                }
                 ViewKind::Legend { types } => {
                     let before = types.len();
                     types.retain(|t| type_ids.contains(t));
                     repairs += before - types.len();
+                }
+                // A camera with a value that is not a number starts over; such a home is dropped.
+                ViewKind::ThreeD { camera, home, section_box, .. } => {
+                    // A section box with a value that is not a number is dropped, one out of range bounded.
+                    if let Some(b) = *section_box
+                        && !b.is_valid()
+                    {
+                        *section_box = b.repaired();
+                        repairs += 1;
+                    }
+                    if !camera.is_finite() {
+                        *camera = crate::CameraState { projection: camera.projection, ..Default::default() };
+                        repairs += 1;
+                    }
+                    if home.is_some_and(|h| !h.is_finite()) {
+                        *home = None;
+                        repairs += 1;
+                    }
                 }
                 _ => {}
             }
@@ -946,7 +1125,10 @@ impl Project {
             }
         }
 
+        repairs += self.repair_interior();
         repairs += self.repair_callouts();
+        repairs += crate::finish::repair_finishes(self);
+        repairs += self.repair_side_finishes();
 
         // View graphics: filters, templates and the elements they refer to.
         for f in self.filters.values_mut() {
@@ -955,20 +1137,32 @@ impl Project {
             repairs += before - f.rules.len();
         }
         repairs += self.repair_phases();
+        repairs += self.repair_parameters();
+        repairs += self.repair_clash_tests();
+        repairs += self.repair_links();
+        repairs += self.repair_zones();
+        repairs += self.repair_revisions();
         repairs += self.repair_options();
         for t in self.templates.values_mut() {
             repairs += t.repair(&self.filters, &self.phase_filters, &levels);
+            repairs += t.graphics.repair_hidden_links(&self.links);
         }
         repairs += crate::tag::repair_tag_types(&mut self.types);
+        repairs += crate::level_head::repair_level_head_types(&mut self.levels, &self.types);
         let elevations = self.elevation_ids();
         let level_ids: std::collections::BTreeSet<_> = self.levels.iter().map(|l| l.id).collect();
         let elements = &self.elements;
         let exists = |id: crate::ElementId| elements.contains_key(&id);
+        let marked: std::collections::BTreeSet<ViewId> =
+            self.views.values().filter(|v| v.mark_category().is_some()).map(|v| v.id).collect();
         for view in self.views.values_mut() {
             repairs += view.graphics.repair(&self.filters, Some(&exists));
+            repairs += view.graphics.repair_hidden_marks(&|id| marked.contains(&id));
+            repairs += view.graphics.repair_hidden_links(&self.links);
             repairs += crate::tag::repair_view_tags(view, elements, &self.types);
             repairs += crate::view_mark::repair_view_marks(view, &elevations, &self.types);
             repairs += crate::level_head::repair_view_level_heads(view, &level_ids);
+            repairs += crate::grid_head::repair_view_grid_heads(view, elements);
             match view.template.map(|t| self.templates.get(&t)) {
                 Some(None) => {
                     view.template = None;
@@ -1064,14 +1258,25 @@ impl Project {
         for e in self.elements.values_mut() {
             let style = match &mut e.kind {
                 ElementKind::DetailLine(l) => &mut l.style,
-                ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => match &mut r.boundary {
-                    Some(b) => b,
-                    None => continue,
-                },
+                ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => {
+                    match &mut r.boundary {
+                        Some(b) => b,
+                        None => continue,
+                    }
+                }
                 _ => continue,
             };
             if !style.exists(styles) {
                 *style = crate::LineStyleRef::default();
+                repairs += 1;
+            }
+        }
+        // Section marks drawn with a style that is gone go back to their own pen.
+        for ty in self.types.values_mut() {
+            if let TypeData::ViewMark { style, .. } = &mut ty.data
+                && style.line_style.is_some_and(|r| !r.exists(styles))
+            {
+                style.line_style = None;
                 repairs += 1;
             }
         }
@@ -1111,11 +1316,13 @@ fn type_for_repair(ty: &crate::ElementType) -> crate::ElementType {
         equals,
         hotspots,
         sheet,
+        actions,
+        host,
     } = def;
     let items = items
         .iter()
         .map(|i| {
-            let ComponentItem { name, shape, material, in_plan, void, plan_only, detail } = i;
+            let ComponentItem { name, shape, material, in_plan, void, plan_only, detail, visible, array } = i;
             let shape = match shape {
                 ComponentShape::Mesh { .. } => {
                     ComponentShape::Mesh { vertices: Default::default(), faces: Default::default() }
@@ -1130,6 +1337,8 @@ fn type_for_repair(ty: &crate::ElementType) -> crate::ElementType {
                 void: *void,
                 plan_only: *plan_only,
                 detail: *detail,
+                visible: visible.clone(),
+                array: array.clone(),
             }
         })
         .collect();
@@ -1147,6 +1356,8 @@ fn type_for_repair(ty: &crate::ElementType) -> crate::ElementType {
         equals: equals.clone(),
         hotspots: hotspots.clone(),
         sheet: sheet.clone(),
+        actions: actions.clone(),
+        host: *host,
     };
     crate::ElementType {
         id: *id,
@@ -1162,14 +1373,21 @@ fn type_for_repair(ty: &crate::ElementType) -> crate::ElementType {
 fn repair_scripted(def: &mut crate::ComponentDef) -> usize {
     use crate::component_script::{MAX_CHOICES, MAX_HOTSPOTS, MAX_SCRIPT_LEN, MAX_TEXT_LEN, truncate};
     let mut repairs = 0;
-    for item in &mut def.items {
+    // Components nested too deep go.
+    let before = def.items.len();
+    def.items.retain(|i| match &i.shape {
+        crate::ComponentShape::Nested(n) => n.def.nesting() < crate::component_nested::MAX_NESTING,
+        _ => true,
+    });
+    repairs += before - def.items.len();
+    def.each_item_mut(&mut |item| {
         if let crate::ComponentShape::Script { source } = &mut item.shape
             && source.len() > MAX_SCRIPT_LEN
         {
             source.clear();
             repairs += 1;
         }
-    }
+    });
     for p in &mut def.params {
         repairs += usize::from(truncate(&mut p.label, MAX_TEXT_LEN)) + usize::from(truncate(&mut p.text, MAX_TEXT_LEN));
         if p.choices.len() > MAX_CHOICES {
@@ -1217,6 +1435,49 @@ fn repair_scripted(def: &mut crate::ComponentDef) -> usize {
 mod tests {
     use crate::{Category, Element, ElementId, ElementKind, Hosted, Project, ProjectField, Wall};
     use glam::DVec2;
+
+    #[test]
+    fn group_sources_that_are_gone_or_themselves_are_dropped() {
+        let mut p = Project::from_template();
+        let level = p.levels[0].id;
+        let type_id = p.default_type(Category::Wall).unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let id = ElementId(p.alloc_id());
+            let e = Element {
+                id,
+                level,
+                type_id,
+                mark: String::new(),
+                comments: String::new(),
+                kind: ElementKind::Wall(Wall::default()),
+                uid: Default::default(),
+                phase_created: Default::default(),
+                phase_demolished: None,
+                design_option: None,
+                paints: Vec::new(),
+                side_finishes: Default::default(),
+                plugin_data: Default::default(),
+                params: Default::default(),
+            };
+            p.elements.insert(id, e);
+            ids.push(id);
+        }
+        assert_eq!(p.repair(), 0);
+        let (a, b) = (crate::GroupId(p.alloc_id()), crate::GroupId(p.alloc_id()));
+        let mut first = crate::Group::new("A".into(), [ids[0]].into_iter().collect());
+        first.source = Some(a);
+        let mut second = crate::Group::new("B".into(), [ids[1]].into_iter().collect());
+        second.source = Some(crate::GroupId(u64::MAX));
+        p.groups.insert(a, first);
+        p.groups.insert(b, second);
+        assert_eq!(p.repair(), 2);
+        assert!(p.groups.values().all(|g| g.source.is_none()));
+        // A source that exists stays.
+        p.groups.get_mut(&b).unwrap().source = Some(a);
+        assert_eq!(p.repair(), 0);
+        assert_eq!(p.groups[&b].source, Some(a));
+    }
 
     #[test]
     fn project_fields_drop_empty_and_repeated_names() {
@@ -1280,6 +1541,7 @@ mod tests {
             title_block: Some(other_id),
             fields: Default::default(),
             issue_date: String::new(),
+            revisions: Vec::new(),
         };
         p.views.insert(kept, crate::View::new(kept, "B1", 1, kind));
         let fixes = p.repair();
@@ -1290,6 +1552,22 @@ mod tests {
                 assert_eq!(*title_block, Some(expected), "{}", v.name);
                 assert!(issue_date.is_empty() && fields.is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn bad_plan_view_depths_are_dropped() {
+        use crate::ViewKind;
+        let template = Project::from_template();
+        let plan = template.views.values().find(|v| matches!(v.kind, ViewKind::FloorPlan { .. }));
+        let Some(plan) = plan.map(|v| v.id) else { panic!("the template has a floor plan") };
+        for (depth, kept) in [(f64::NAN, None), (-1.0, None), (0.0, None), (1e6, None), (0.8, Some(0.8))] {
+            let mut p = template.clone();
+            if let Some(ViewKind::FloorPlan { view_depth, .. }) = p.views.get_mut(&plan).map(|v| &mut v.kind) {
+                *view_depth = Some(depth);
+            }
+            assert_eq!(p.repair(), usize::from(kept.is_none()), "{depth}");
+            assert_eq!(p.views[&plan].kind.view_depth(), kept);
         }
     }
 
@@ -1328,7 +1606,9 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 },
             );
             id
@@ -1350,6 +1630,39 @@ mod tests {
             assert!(p.element(id).is_none());
         }
         assert_eq!(p.repair(), 0, "repair is idempotent");
+    }
+
+    /// A crafted 3D view's section box: one with a value that is not a
+    /// number is dropped, one turned too far and with a negative size is
+    /// brought into range.
+    #[test]
+    fn section_boxes_are_repaired() {
+        use crate::ViewKind;
+        use crate::section_box::SectionBox;
+        use glam::DVec3;
+        let mut p = Project::from_template();
+        let view = p.views.values().find(|v| matches!(v.kind, ViewKind::ThreeD { .. })).unwrap().id;
+        let set = |p: &mut Project, b: SectionBox| {
+            if let Some(ViewKind::ThreeD { section_box, .. }) = p.views.get_mut(&view).map(|v| &mut v.kind) {
+                *section_box = Some(b);
+            }
+        };
+        let get = |p: &Project| match p.views[&view].kind {
+            ViewKind::ThreeD { section_box, .. } => section_box,
+            _ => None,
+        };
+        let mut b = SectionBox::from_corners(DVec3::ZERO, DVec3::ONE);
+        b.half.x = -2.0;
+        b.rotation = 300.0;
+        set(&mut p, b);
+        assert!(p.repair() > 0);
+        let fixed = get(&p).unwrap();
+        assert!(fixed.is_valid() && fixed.half.x == 2.0 && fixed.rotation == -60.0, "{fixed:?}");
+        b.center.z = f64::NAN;
+        set(&mut p, b);
+        assert!(p.repair() > 0);
+        assert_eq!(get(&p), None);
+        assert_eq!(p.repair(), 0);
     }
 
     /// Crafted line styles and regions: a style stored under another id and
@@ -1399,7 +1712,9 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 },
             );
             id
@@ -1408,7 +1723,14 @@ mod tests {
         let curve = crate::sketch::SketchCurve::Line { a: DVec2::ZERO, b: DVec2::X };
         let line = add(&mut p, line_t, ElementKind::DetailLine(crate::DetailLine { view, curve, style: gone }));
         let square = vec![DVec2::ZERO, DVec2::X, DVec2::ONE, DVec2::Y];
-        let region = |boundary| Region { view, outline: square.clone(), openings: vec![], sketch: None, boundary };
+        let region = |boundary| Region {
+            view,
+            outline: square.clone(),
+            openings: vec![],
+            sketch: None,
+            boundary,
+            revision: None,
+        };
         let good = add(&mut p, region_t, ElementKind::FilledRegion(region(Some(gone))));
         let mut nan = region(None);
         nan.outline[1].y = f64::NAN;
@@ -1448,7 +1770,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             };
             p.elements.insert(id, e);
             ids.push(id);
@@ -1484,7 +1808,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             };
             p.elements.insert(id, e);
             id
@@ -1545,7 +1871,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             };
             p.elements.insert(id, e);
             ids.push(id);
@@ -1589,7 +1917,9 @@ mod tests {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
+            params: Default::default(),
         };
         p.elements.insert(id, e);
         assert_eq!(p.repair(), 6, "slopes: one too many, a NaN, a negative; overhangs: too many, inf, negative");
@@ -1622,7 +1952,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             };
             p.elements.insert(id, e);
             id
@@ -1686,7 +2018,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             };
             p.elements.insert(id, e);
             id
@@ -1759,7 +2093,9 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 },
             );
         }

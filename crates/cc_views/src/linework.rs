@@ -4,8 +4,8 @@
 //! what shows: each line less the parts strictly inside an opaque fill
 //! painted after it, the cut fills and the fills of view-owned elements
 //! (the surface fills of the model were only shading and occluders), and
-//! the remaining lines of one layer, color, dash pattern and style merged
-//! where they overlap and chained into polylines where two ends meet.
+//! the remaining lines of one layer, color, weight, dash pattern and style
+//! merged where they overlap and chained into polylines where two ends meet.
 //!
 //! Lengths are drawing units (meters on the view). Points closer than the
 //! tolerance [`tolerance`] gives are one point: a line within it of a fill's
@@ -32,7 +32,7 @@ pub const MAX_SEGMENTS: usize = 2_000_000;
 /// Most cells along each side of the grid that indexes the fills.
 const MAX_GRID_SIDE: usize = 512;
 
-/// A run of connected segments of one layer, color, dash pattern and style.
+/// A run of connected segments of one layer, color, weight, dash pattern and style.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Polyline {
     /// At least two points; a closed one returns from the last to the first.
@@ -44,6 +44,9 @@ pub struct Polyline {
     pub pen: Option<Pen>,
     /// The element of its first segment.
     pub element: Option<ElementId>,
+    /// Where it is painted: the place in the drawing's primitives of the
+    /// last line it takes a piece of.
+    pub order: usize,
 }
 
 /// A drawing cleaned by [`clean`]: the primitives other than lines that it
@@ -93,9 +96,112 @@ fn clean_within(
     max_work: u64,
     max_segments: usize,
 ) -> Result<Linework, LineworkError> {
+    // The cut fills and those of view-owned elements stay.
+    let keep = |_: usize, prim: &Prim| match prim {
+        Prim::Fill { cut, element, .. } => *cut || element.is_some_and(|e| (options.view_owned)(e)),
+        _ => true,
+    };
+    let limits = (max_work, max_segments);
+    clean_keeping(drawing, options.layer, options.skip, &keep, limits)
+}
+
+/// A drawing on paper (millimeters) as the vector files write it (SVG,
+/// PDF; issue #708): its visible linework without the masks that did the
+/// hiding. Each line less the parts an opaque fill painted after it covers,
+/// the lines of one color, weight, dash pattern and style merged and chained (see
+/// [`clean`]) into runs of consecutive segments, each run painted where
+/// the last line it takes a piece of was; every other primitive in its
+/// order, but for the fills no one sees: those with no opacity (pick areas) and the white ones over
+/// nothing but white (the faces of a hidden-line view, which only hid the
+/// lines behind them). An error when cleaning passes its limits: write the
+/// drawing as it is.
+pub fn for_paper(drawing: &Drawing2D) -> Result<Drawing2D, LineworkError> {
+    let unseen = unseen_fills(&drawing.prims)?;
+    let keep = |i: usize, _: &Prim| !unseen.get(i).copied().unwrap_or(false);
+    let layer = |_: &Prim| String::new();
+    let mut lines = clean_keeping(drawing, &layer, &BTreeSet::new(), &keep, (MAX_WORK, MAX_SEGMENTS))?.lines;
+    // Each run painted where the last line it takes from was.
+    lines.sort_by_key(|l| l.order);
+    let mut lines = lines.into_iter().peekable();
+    let mut prims = Vec::with_capacity(drawing.prims.len());
+    for (i, prim) in drawing.prims.iter().enumerate() {
+        match prim {
+            Prim::Line { a, b, .. } if a.is_finite() && b.is_finite() => {}
+            Prim::Fill { .. } if !keep(i, prim) => {}
+            _ => prims.push(prim.clone()),
+        }
+        while let Some(line) = lines.next_if(|l| l.order <= i) {
+            let close = line.pts.first().filter(|_| line.closed && line.pts.len() > 2).copied();
+            for (a, b) in line.pts.iter().copied().zip(line.pts.iter().copied().skip(1).chain(close)) {
+                prims.push(Prim::Line { a, b, style: line.style, element: line.element, pen: line.pen });
+            }
+        }
+    }
+    Ok(Drawing2D { prims, ..Default::default() })
+}
+
+/// The fills of `prims` (by index) that show nothing: those with no opacity,
+/// and the opaque white ones painted over nothing but white, where every
+/// primitive painted before them whose box meets theirs is a line or a
+/// white fill (the lines they cover being hidden by them, see [`for_paper`]).
+/// Texts are given a box wide enough for any font and turn.
+fn unseen_fills(prims: &[Prim]) -> Result<Vec<bool>, LineworkError> {
+    const WHITE: [u8; 3] = [255, 255, 255];
+    let finite = |pts: &[DVec2]| pts.iter().all(|p| p.is_finite());
+    // What shows under a later fill: fills of another color, texts and pictures.
+    let shown: Vec<Occluder<'_>> = prims
+        .iter()
+        .enumerate()
+        .filter_map(|(index, p)| {
+            let (lo, hi) = match p {
+                Prim::Fill { pts, color, .. } if color[3] > 1 && color[..3] != WHITE && finite(pts) => bounds(pts),
+                Prim::Text { pos, text, size, .. } if pos.is_finite() && size.is_finite() => {
+                    let reach = DVec2::splat(size.abs() * (text.chars().count() as f64 + 2.0));
+                    (*pos - reach, *pos + reach)
+                }
+                Prim::Image { origin, u, v, .. } => bounds(&Prim::image_corners(*origin, *u, *v)),
+                _ => return None,
+            };
+            (lo.is_finite() && hi.is_finite()).then_some(Occluder { index, pts: &[], lo, hi })
+        })
+        .collect();
+    let mut work = Work { done: 0, max: MAX_WORK };
+    let grid = Grid::new(&shown, &mut work)?;
+    let mut found = Vec::new();
+    let mut unseen = vec![false; prims.len()];
+    for (i, prim) in prims.iter().enumerate() {
+        let Prim::Fill { pts, color, .. } = prim else { continue };
+        let blank = match color {
+            [.., a] if *a <= 1 => true,
+            [r, g, b, 255] if [*r, *g, *b] == WHITE && pts.len() >= 3 && finite(pts) => {
+                let (lo, hi) = bounds(pts);
+                grid.visit(lo, hi, 0.0, &mut work, &mut found, |k| {
+                    let s = shown.get(k)?;
+                    (s.index < i && s.lo.cmple(hi).all() && s.hi.cmpge(lo).all()).then_some(k)
+                })?;
+                found.is_empty()
+            }
+            _ => false,
+        };
+        if let Some(slot) = unseen.get_mut(i) {
+            *slot = blank;
+        }
+    }
+    Ok(unseen)
+}
+
+/// [`clean`] keeping the fills (by index) `keep` takes, within `limits`
+/// (the most work and pieces).
+fn clean_keeping(
+    drawing: &Drawing2D,
+    layer_of: &dyn Fn(&Prim) -> String,
+    skip: &BTreeSet<ElementId>,
+    keep: &dyn Fn(usize, &Prim) -> bool,
+    (max_work, max_segments): (u64, usize),
+) -> Result<Linework, LineworkError> {
     let prims = &drawing.prims;
     let tol = tolerance(extent(prims));
-    let skipped = |p: &Prim| p.element().is_some_and(|e| options.skip.contains(&e));
+    let skipped = |p: &Prim| p.element().is_some_and(|e| skip.contains(&e));
     let mut work = Work { done: 0, max: max_work };
     let occluders: Vec<Occluder<'_>> = prims
         .iter()
@@ -121,11 +227,7 @@ fn clean_within(
             continue;
         }
         let Prim::Line { a, b, style, element, pen } = prim else {
-            let keep = match prim {
-                Prim::Fill { cut, element, .. } => *cut || element.is_some_and(|e| (options.view_owned)(e)),
-                _ => true,
-            };
-            if keep {
+            if !matches!(prim, Prim::Fill { .. }) || keep(i, prim) {
                 out.prims.push(prim.clone());
             }
             continue;
@@ -157,7 +259,7 @@ fn clean_within(
             }
         }
         let visible = complement(&mut hidden, tol / len);
-        let layer = (options.layer)(prim);
+        let layer = layer_of(prim);
         let group = groups.entry(Key::of(prim, layer.clone())).or_insert_with(|| Group {
             layer,
             style: *style,
@@ -169,13 +271,12 @@ fn clean_within(
             if pieces > max_segments {
                 return Err(LineworkError::TooManySegments);
             }
-            let order = group.segs.len();
-            group.segs.push(Seg { a: a.lerp(b, t0), b: a.lerp(b, t1), order, element: *element });
+            group.segs.push(Seg { a: a.lerp(b, t0), b: a.lerp(b, t1), order: i, last: i, element: *element });
         }
     }
     for group in groups.into_values() {
         let merged = merge_collinear(group.segs, tol);
-        for (pts, closed, element) in chain(&merged, tol) {
+        for (pts, closed, element, order) in chain(&merged, tol) {
             out.lines.push(Polyline {
                 pts,
                 closed,
@@ -183,6 +284,7 @@ fn clean_within(
                 style: group.style,
                 pen: group.pen,
                 element,
+                order,
             });
         }
     }
@@ -392,12 +494,13 @@ fn complement(hidden: &mut [(f64, f64)], gap: f64) -> Vec<(f64, f64)> {
 }
 
 /// What lines must share to merge: the layer, the color, the dash pattern
-/// (as bits) and the style.
+/// and the width on paper (as bits), and the style.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
     layer: String,
     color: [u8; 3],
     dashes: Vec<u64>,
+    width: u64,
     style: u8,
 }
 
@@ -412,6 +515,7 @@ impl Key {
             layer,
             color: resolved.color,
             dashes: resolved.dashes.iter().map(|d| d.to_bits()).collect(),
+            width: resolved.width.to_bits(),
             style: style as u8,
         }
     }
@@ -424,12 +528,14 @@ struct Group {
     segs: Vec<Seg>,
 }
 
-/// A visible piece of a line; `order` is its place among its group's.
+/// A visible piece of a line; `order` is the place of its line among the
+/// drawing's primitives, `last` the latest of the lines merged into it.
 #[derive(Debug, Clone, Copy)]
 struct Seg {
     a: DVec2,
     b: DVec2,
     order: usize,
+    last: usize,
     element: Option<ElementId>,
 }
 
@@ -499,9 +605,11 @@ fn merge_collinear(segs: Vec<Seg>, tol: f64) -> Vec<Seg> {
                         if span.2 > c.2 {
                             (c.2, c.3) = (span.2, span.3);
                         }
+                        let last = c.4.last.max(span.4.last);
                         if span.4.order < c.4.order {
                             c.4 = span.4;
                         }
+                        c.4.last = last;
                         Some(c)
                     }
                     other => {
@@ -525,7 +633,7 @@ fn merge_collinear(segs: Vec<Seg>, tol: f64) -> Vec<Seg> {
 /// The segments chained into polylines through the points where exactly two
 /// ends meet (within `tol`): open runs from their ends, then closed loops;
 /// each with its points, whether it is closed, and its first segment's element.
-fn chain(segs: &[Seg], tol: f64) -> Vec<(Vec<DVec2>, bool, Option<ElementId>)> {
+fn chain(segs: &[Seg], tol: f64) -> Vec<(Vec<DVec2>, bool, Option<ElementId>, usize)> {
     // The ends, 2k and 2k + 1 for segment k, gathered into points.
     let ends: Vec<DVec2> = segs.iter().flat_map(|s| [s.a, s.b]).collect();
     let mut parent: Vec<usize> = (0..ends.len()).collect();
@@ -576,12 +684,14 @@ fn chain(segs: &[Seg], tol: f64) -> Vec<(Vec<DVec2>, bool, Option<ElementId>)> {
     let mut used = vec![false; segs.len()];
     let mut out = Vec::new();
     // Walks from end `e` of its segment along the chain.
-    let walk = |e: usize, used: &mut Vec<bool>| -> (Vec<DVec2>, bool) {
+    let walk = |e: usize, used: &mut Vec<bool>| -> (Vec<DVec2>, bool, usize) {
         let start = node.get(e).copied().unwrap_or(e);
         let mut pts = vec![point(start)];
         let mut e = e;
+        let mut last = 0;
         loop {
             let k = e / 2;
+            last = segs.get(k).map_or(last, |s| s.last.max(last));
             if let Some(u) = used.get_mut(k) {
                 *u = true;
             }
@@ -590,16 +700,16 @@ fn chain(segs: &[Seg], tol: f64) -> Vec<(Vec<DVec2>, bool, Option<ElementId>)> {
             pts.push(point(n));
             if n == start && pts.len() > 3 {
                 pts.pop();
-                return (pts, true);
+                return (pts, true, last);
             }
             if !through(n) {
-                return (pts, false);
+                return (pts, false, last);
             }
             let Some(next) = at.get(&n).and_then(|list| list.iter().copied().find(|&x| x != far)) else {
-                return (pts, false);
+                return (pts, false, last);
             };
             if used.get(next / 2).copied().unwrap_or(true) {
-                return (pts, false);
+                return (pts, false, last);
             }
             e = next;
         }
@@ -614,23 +724,23 @@ fn chain(segs: &[Seg], tol: f64) -> Vec<(Vec<DVec2>, bool, Option<ElementId>)> {
             // A segment from a point to itself (ends gathered through others): alone.
             if let (Some(s), Some(u)) = (segs.get(k), used.get_mut(k)) {
                 *u = true;
-                out.push((vec![s.a, s.b], false, s.element));
+                out.push((vec![s.a, s.b], false, s.element, s.last));
             }
             continue;
         }
         for e in [2 * k, 2 * k + 1] {
             let n = node.get(e).copied().unwrap_or(e);
             if !used.get(k).copied().unwrap_or(true) && !through(n) {
-                let (pts, closed) = walk(e, &mut used);
-                out.push((pts, closed, element(e)));
+                let (pts, closed, last) = walk(e, &mut used);
+                out.push((pts, closed, element(e), last));
             }
         }
     }
     // What is left is closed loops.
     for k in 0..segs.len() {
         if !used.get(k).copied().unwrap_or(true) {
-            let (pts, closed) = walk(2 * k, &mut used);
-            out.push((pts, closed, element(2 * k)));
+            let (pts, closed, last) = walk(2 * k, &mut used);
+            out.push((pts, closed, element(2 * k), last));
         }
     }
     out
@@ -650,6 +760,7 @@ mod tests {
             color: [255, 255, 255, alpha],
             element: None,
             cut: false,
+            layer: None,
         }
     }
 
@@ -845,5 +956,102 @@ mod tests {
         let l = run(vec![line([f64::NAN, 0.0], [1.0, 0.0]), fill(&square(-1.0, -1.0, 2.0, 1.0), 255)]);
         assert_eq!(l.prims.len(), 1);
         assert!(l.lines.is_empty());
+    }
+
+    fn colored(pts: &[[f64; 2]], color: [u8; 4]) -> Prim {
+        Prim::Fill { pts: pts.iter().map(|p| DVec2::from(*p)).collect(), color, element: None, cut: false, layer: None }
+    }
+
+    fn paper(prims: Vec<Prim>) -> Vec<Prim> {
+        for_paper(&Drawing2D { prims, ..Default::default() }).unwrap().prims
+    }
+
+    fn fills(prims: &[Prim]) -> usize {
+        prims.iter().filter(|p| matches!(p, Prim::Fill { .. })).count()
+    }
+
+    /// A hidden-line view's faces only hide: on paper the lines behind them
+    /// are cut where they pass under and the white faces left out.
+    #[test]
+    fn on_paper_white_faces_that_hide_lines_are_left_out() {
+        let face = square(1.0, -1.0, 3.0, 1.0);
+        let prims = paper(vec![line([0.0, 0.0], [4.0, 0.0]), fill(&face, 255), line([1.0, -1.0], [1.0, 1.0])]);
+        assert_eq!(fills(&prims), 0);
+        let mut ends: Vec<[f64; 4]> = prims
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Line { a, b, .. } if (a.x, a.y) <= (b.x, b.y) => Some([a.x, a.y, b.x, b.y]),
+                Prim::Line { a, b, .. } => Some([b.x, b.y, a.x, a.y]),
+                _ => None,
+            })
+            .collect();
+        ends.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        assert_eq!(ends, [[0.0, 0.0, 1.0, 0.0], [1.0, -1.0, 1.0, 1.0], [3.0, 0.0, 4.0, 0.0]]);
+    }
+
+    /// A white fill over color, a text or a picture still hides it; fills
+    /// with no opacity (pick areas) show nothing and are left out.
+    #[test]
+    fn on_paper_white_fills_over_what_shows_stay() {
+        let face = square(0.0, 0.0, 2.0, 2.0);
+        let grey = colored(&square(1.0, 1.0, 5.0, 5.0), [120, 120, 120, 255]);
+        assert_eq!(fills(&paper(vec![grey.clone(), fill(&face, 255)])), 2);
+        // A fill painted after the white one is not under it.
+        assert_eq!(fills(&paper(vec![fill(&face, 255), grey])), 1);
+        let mut d = Drawing2D::default();
+        d.text_at(DVec2::new(1.0, 1.0), "A", 0.5, crate::Anchor::Center, 0.0);
+        d.prims.push(fill(&face, 255));
+        assert_eq!(fills(&paper(d.prims)), 1);
+        // A text far from it does not keep it.
+        let mut d = Drawing2D::default();
+        d.text_at(DVec2::new(50.0, 50.0), "A", 0.5, crate::Anchor::Center, 0.0);
+        d.prims.push(fill(&face, 255));
+        assert_eq!(fills(&paper(d.prims)), 0);
+        assert_eq!(fills(&paper(vec![colored(&face, [200, 0, 0, 1])])), 0);
+        assert_eq!(fills(&paper(vec![colored(&face, [200, 0, 0, 128])])), 1);
+    }
+
+    /// Runs keep the painting order of their lines: a blue line painted over
+    /// a black one it lies on stays over it.
+    #[test]
+    fn on_paper_runs_keep_their_painting_order() {
+        let blue = Pen { color: Some([0, 0, 255]), ..Default::default() };
+        let over =
+            Prim::Line { a: DVec2::ZERO, b: DVec2::X, style: LineStyle::Projection, element: None, pen: Some(blue) };
+        let prims = paper(vec![line([0.0, 0.0], [1.0, 0.0]), line([1.0, 0.0], [1.0, 1.0]), over.clone()]);
+        assert_eq!(prims.last(), Some(&over));
+        assert_eq!(prims.len(), 3);
+    }
+
+    /// Copies of a line, and pieces that overlap, are written once.
+    #[test]
+    fn on_paper_duplicates_are_written_once() {
+        let prims =
+            paper(vec![line([0.0, 0.0], [2.0, 0.0]), line([2.0, 0.0], [0.0, 0.0]), line([1.0, 0.0], [3.0, 0.0])]);
+        assert_eq!(prims.len(), 1);
+        assert!(matches!(prims[0], Prim::Line { a, b, .. } if a.distance(b) == 3.0));
+    }
+
+    /// Lines that differ only in weight keep their own (#785), also where
+    /// they touch or overlap.
+    #[test]
+    fn on_paper_lines_keep_their_weights() {
+        let weighted = |a, b, w: f64| {
+            let mut l = line(a, b);
+            if let Prim::Line { pen, .. } = &mut l {
+                *pen = Some(Pen { weight: Some(w), ..Default::default() });
+            }
+            l
+        };
+        let lines = vec![
+            weighted([0.0, 0.0], [1.0, 0.0], 0.13),
+            weighted([1.0, 0.0], [2.0, 0.0], 0.25),
+            weighted([0.0, 0.0], [1.0, 0.0], 0.5),
+            weighted([0.0, 1.0], [1.0, 1.0], 1.0),
+        ];
+        assert_eq!(paper(lines.clone()), lines);
+        // A weight that is the style's own is no difference.
+        let own = LineStyle::Projection.pen().0;
+        assert_eq!(paper(vec![line([0.0, 0.0], [1.0, 0.0]), weighted([1.0, 0.0], [2.0, 0.0], own)]).len(), 1);
     }
 }

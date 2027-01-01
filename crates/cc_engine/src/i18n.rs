@@ -17,13 +17,14 @@ pub enum Language {
     Lo,
     Pl,
     Uk,
+    Ru,
     ZhTw,
     ZhCn,
     Ja,
 }
 
 impl Language {
-    pub const ALL: [Language; 12] = [
+    pub const ALL: [Language; 13] = [
         Language::PtBr,
         Language::En,
         Language::Es,
@@ -33,6 +34,7 @@ impl Language {
         Language::Lo,
         Language::Pl,
         Language::Uk,
+        Language::Ru,
         Language::ZhTw,
         Language::ZhCn,
         Language::Ja,
@@ -50,6 +52,7 @@ impl Language {
             Language::Lo => "lo",
             Language::Pl => "pl",
             Language::Uk => "uk-UA",
+            Language::Ru => "ru",
             Language::ZhTw => "zh-TW",
             Language::ZhCn => "zh-CN",
             Language::Ja => "ja",
@@ -68,6 +71,7 @@ impl Language {
             Language::Lo => "ພາສາລາວ",
             Language::Pl => "Polski",
             Language::Uk => "Українська",
+            Language::Ru => "Русский",
             Language::ZhTw => "繁體中文",
             Language::ZhCn => "简体中文",
             Language::Ja => "日本語",
@@ -100,6 +104,7 @@ impl Language {
             "lo" => Language::Lo,
             "pl" => Language::Pl,
             "uk" => Language::Uk,
+            "ru" => Language::Ru,
             "zh" if traditional => Language::ZhTw,
             "zh" => Language::ZhCn,
             "ja" => Language::Ja,
@@ -125,6 +130,7 @@ impl Language {
             Language::Lo => include_str!("../../../assets/i18n/lo.ftl"),
             Language::Pl => include_str!("../../../assets/i18n/pl.ftl"),
             Language::Uk => include_str!("../../../assets/i18n/uk-UA.ftl"),
+            Language::Ru => include_str!("../../../assets/i18n/ru.ftl"),
             Language::ZhTw => include_str!("../../../assets/i18n/zh-TW.ftl"),
             Language::ZhCn => include_str!("../../../assets/i18n/zh-CN.ftl"),
             Language::Ja => include_str!("../../../assets/i18n/ja.ftl"),
@@ -152,10 +158,11 @@ pub fn language() -> Language {
     Language::ALL[CURRENT.load(Ordering::Relaxed)]
 }
 
-/// Switch the active language (also sets the number format).
+/// Switch the active language (also sets decimal and unit symbols).
 pub fn set_language(lang: Language) {
     CURRENT.store(lang.index(), Ordering::Relaxed);
     cc_views::format::set_decimal_comma(lang.decimal_comma());
+    cc_views::format::set_russian_unit_symbols(lang == Language::Ru);
 }
 
 /// Parse `key = value` lines; `#` starts a comment line.
@@ -188,11 +195,35 @@ pub fn tr_args(key: &str, args: &[(&str, String)]) -> String {
     s
 }
 
+/// The room-finish measurement convention as a schedule note in the active
+/// language, with its opening threshold in `units` and their decimals.
+pub fn finish_measurement_note(m: &cc_core::finish::FinishMeasurement, units: &cc_core::Units, comma: bool) -> String {
+    let basis = tr(match m.area_basis {
+        cc_core::finish::AreaBasis::Net => "schedule-finish-basis-net",
+        cc_core::finish::AreaBasis::Gross => "schedule-finish-basis-gross",
+    });
+    let threshold = cc_views::format::area_with(units, comma, m.opening_threshold);
+    let walls = if m.deduct_openings_from_walls {
+        tr_args("schedule-finish-walls", &[("threshold", threshold)])
+    } else {
+        tr("schedule-finish-walls-none")
+    };
+    let base = tr(if m.deduct_doors_from_base { "schedule-finish-base" } else { "schedule-finish-base-none" });
+    tr_args("schedule-finish-note", &[("basis", basis), ("walls", walls), ("base", base)])
+}
+
+/// Render a structured schedule note in the active language and project units.
+pub fn table_note_text(note: &cc_views::TableNote, units: &cc_core::Units, comma: bool) -> String {
+    match note {
+        cc_views::TableNote::FinishMeasurement(m) => finish_measurement_note(m, units, comma),
+    }
+}
+
 /// A date written the way the current language writes it.
 pub fn format_date(y: i32, m: u32, d: u32) -> String {
     match language() {
         Language::En | Language::Ja | Language::ZhCn | Language::ZhTw => format!("{y:04}-{m:02}-{d:02}"),
-        Language::De | Language::Pl | Language::Uk => format!("{d:02}.{m:02}.{y:04}"),
+        Language::De | Language::Pl | Language::Uk | Language::Ru => format!("{d:02}.{m:02}.{y:04}"),
         Language::PtBr | Language::Es | Language::Fr | Language::It | Language::Lo => {
             format!("{d:02}/{m:02}/{y:04}")
         }
@@ -262,6 +293,8 @@ mod tests {
         assert_eq!(Language::from_code("lo-LA"), Some(Language::Lo));
         assert_eq!(Language::from_code("pl-PL"), Some(Language::Pl));
         assert_eq!(Language::from_code("uk-UA"), Some(Language::Uk));
+        assert_eq!(Language::from_code("ru"), Some(Language::Ru));
+        assert_eq!(Language::from_code("ru_RU"), Some(Language::Ru));
         assert_eq!(Language::from_code("zh-TW"), Some(Language::ZhTw));
         assert_eq!(Language::from_code("zh_HK"), Some(Language::ZhTw));
         assert_eq!(Language::from_code("zh-Hant-TW"), Some(Language::ZhTw));
@@ -284,6 +317,64 @@ mod tests {
         }
     }
 
+    #[test]
+    fn unit_symbols_follow_the_interface_language() {
+        use cc_core::{AreaUnit, LengthUnit, Units, VolumeUnit};
+        use cc_views::format::{area_with, length_with, volume_with};
+
+        let previous = language();
+        // Switch back from Russian too, as when changing the language in Preferences.
+        for lang in [Language::Ru].into_iter().chain(Language::ALL.into_iter().filter(|l| *l != Language::Ru)) {
+            set_language(lang);
+            let russian = lang == Language::Ru;
+            let comma = lang.decimal_comma();
+            let mut units = Units::default();
+            units.length.decimals = 0;
+            units.length.symbol = true;
+            units.area.decimals = 0;
+            units.volume.decimals = 0;
+
+            for (unit, (latin, cyrillic)) in LengthUnit::ALL.into_iter().zip([
+                ("1 mm", "1 мм"),
+                ("1 cm", "1 см"),
+                ("1 m", "1 м"),
+                ("1 ft", "1 фут"),
+                ("1 in", "1 дюйм"),
+                ("1'-0\"", "1'-0\""),
+                ("1\"", "1\""),
+            ]) {
+                units.length.unit = unit;
+                assert_eq!(length_with(&units, comma, 1.0 / unit.per_meter()), if russian { cyrillic } else { latin });
+            }
+            for (unit, (latin, cyrillic)) in AreaUnit::ALL.into_iter().zip([
+                ("1 m²", "1 м²"),
+                ("1 cm²", "1 см²"),
+                ("1 ft²", "1 фут²"),
+                ("1 in²", "1 дюйм²"),
+            ]) {
+                units.area.unit = unit;
+                assert_eq!(
+                    area_with(&units, comma, 1.0 / unit.per_square_meter()),
+                    if russian { cyrillic } else { latin }
+                );
+            }
+            for (unit, (latin, cyrillic)) in VolumeUnit::ALL.into_iter().zip([
+                ("1 m³", "1 м³"),
+                ("1 L", "1 л"),
+                ("1 ft³", "1 фут³"),
+                ("1 yd³", "1 ярд³"),
+                ("1 gal", "1 галлон"),
+            ]) {
+                units.volume.unit = unit;
+                assert_eq!(
+                    volume_with(&units, comma, 1.0 / unit.per_cubic_meter()),
+                    if russian { cyrillic } else { latin }
+                );
+            }
+        }
+        set_language(previous);
+    }
+
     fn placeholders_of(s: &str) -> BTreeSet<&str> {
         s.split("{ $").skip(1).filter_map(|p| p.split(" }").next()).collect()
     }
@@ -300,6 +391,18 @@ mod tests {
             for (k, v) in &messages {
                 assert_eq!(placeholders_of(v), placeholders_of(&reference[k]), "{lang:?}: placeholders of {k}");
             }
+        }
+    }
+
+    /// No language defines a key twice: the last one would win without a word.
+    #[test]
+    fn languages_define_each_key_once() {
+        for lang in Language::ALL {
+            let mut seen = BTreeSet::new();
+            let lines = lang.source().lines().map(str::trim).filter(|l| !l.starts_with('#'));
+            let keys = lines.filter_map(|l| l.split_once('=')).map(|(k, _)| k.trim());
+            let twice: Vec<_> = keys.filter(|k| !seen.insert(*k)).collect();
+            assert!(twice.is_empty(), "{lang:?}: defined twice {twice:?}");
         }
     }
 

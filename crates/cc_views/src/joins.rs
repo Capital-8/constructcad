@@ -90,15 +90,25 @@ fn trim_lines(
     }
 }
 
+/// Whether `prim` draws the cut of its element: a cut region, or a cut line.
+fn is_cut(prim: &Prim) -> bool {
+    matches!(prim, Prim::Fill { cut: true, .. } | Prim::Line { style: LineStyle::Cut, .. })
+}
+
 /// Merge the cut regions of joined elements drawn in `d`.
+///
+/// Only the cut is merged: what an elevation, a section or a 3D view shows
+/// of the elements beyond the cut plane (their faces, painted far to near)
+/// keeps its place, so a joined beam seen beyond a section's cut is not
+/// painted over what stands in front of it (#674).
 pub(crate) fn merge(project: &Project, d: &mut Drawing2D) {
     if project.joins.is_empty() {
         return;
     }
-    // Cut regions are the opaque fills of each element.
+    // Cut regions are the opaque cut fills of each element.
     let mut regions: BTreeMap<ElementId, Vec<Vec<DVec2>>> = BTreeMap::new();
     for prim in &d.prims {
-        if let Prim::Fill { pts, color, element: Some(id), .. } = prim
+        if let Prim::Fill { pts, color, element: Some(id), cut: true, .. } = prim
             && color[3] > 0
         {
             regions.entry(*id).or_default().push(pts.clone());
@@ -121,12 +131,20 @@ pub(crate) fn merge(project: &Project, d: &mut Drawing2D) {
         if same {
             trim_lines(d, cutting, own, &[LineStyle::Cut], |_, place| place != Place::Boundary);
         }
-        // The cutting element is painted over the one it cuts.
+        // The cutting element's cut is painted over the one it cuts: its
+        // prims from its first cut region on (its hatch and layer lines
+        // follow the region), and its cut lines.
         let Some(last) = d.prims.iter().rposition(|p| p.element() == Some(cut)) else { continue };
+        let first_cut = d
+            .prims
+            .iter()
+            .position(|p| p.element() == Some(cutting) && matches!(p, Prim::Fill { cut: true, .. }))
+            .unwrap_or(usize::MAX);
         let mut moved = Vec::new();
         let mut kept = Vec::new();
         for (i, prim) in std::mem::take(&mut d.prims).into_iter().enumerate() {
-            if i < last && prim.element() == Some(cutting) { moved.push(prim) } else { kept.push(prim) }
+            let part_of_cut = i >= first_cut || is_cut(&prim);
+            if i < last && prim.element() == Some(cutting) && part_of_cut { moved.push(prim) } else { kept.push(prim) }
         }
         let at = kept.iter().rposition(|p| p.element() == Some(cut)).map_or(kept.len(), |i| i + 1);
         kept.splice(at..at, moved);
@@ -186,7 +204,9 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 });
                 id
             };
@@ -251,5 +271,105 @@ mod tests {
                     .any(|p| matches!(p, Prim::Line { style: LineStyle::Cut, element: Some(e), .. } if *e == id))
             );
         }
+    }
+
+    fn add(e: &mut cc_core::EditCtx, type_id: cc_core::ElementTypeId, kind: cc_core::ElementKind) -> ElementId {
+        let id = ElementId(e.alloc_id());
+        let level = e.project().levels[0].id;
+        e.add_element(cc_core::Element {
+            id,
+            level,
+            type_id,
+            mark: String::new(),
+            comments: String::new(),
+            uid: Default::default(),
+            kind,
+            phase_created: Default::default(),
+            phase_demolished: None,
+            design_option: None,
+            paints: Vec::new(),
+            side_finishes: Default::default(),
+            plugin_data: Default::default(),
+            params: Default::default(),
+        });
+        id
+    }
+
+    /// The element whose opaque fill is painted last at `p`: what shows there.
+    fn shown_at(d: &Drawing2D, p: DVec2) -> Option<ElementId> {
+        d.prims.iter().rev().find_map(|prim| match prim {
+            Prim::Fill { pts, color, element, .. } if color[3] == 255 && cc_geom::polygon::contains(pts, p) => *element,
+            _ => None,
+        })
+    }
+
+    /// A section looking north (+y) from y = 0 cuts a slab (x 0 to 3); a
+    /// beam hangs under it 5 m beyond the cut, joined to it and running on
+    /// to x = 8, and `front` stands 2 m beyond the cut, before the beam at
+    /// x = 6 (of `category`). Returns the drawing (merged), the beam, the front element and
+    /// the point of the drawing where `front` stands before the beam.
+    fn joined_beam_behind(
+        front: cc_core::ElementKind,
+        category: cc_core::Category,
+    ) -> (Drawing2D, ElementId, ElementId, DVec2) {
+        use cc_core::{Category, Document, ElementKind};
+        let mut doc = Document::new(Project::from_template());
+        let (mut beam, mut near) = (ElementId(0), ElementId(0));
+        doc.edit("joined beam behind", |e| {
+            let floor_t = e.project().default_type(Category::Floor).unwrap();
+            let beam_t = e.project().default_type(Category::Beam).unwrap();
+            let front_t = e.project().default_type(category).unwrap();
+            let boundary =
+                vec![DVec2::new(0.0, -2.0), DVec2::new(3.0, -2.0), DVec2::new(3.0, 6.0), DVec2::new(0.0, 6.0)];
+            let floor = add(e, floor_t, ElementKind::Floor(cc_core::Floor::new(boundary, 0.0)));
+            let kind = ElementKind::Beam(cc_core::Beam::new(DVec2::new(0.0, 5.0), DVec2::new(8.0, 5.0), 0.0));
+            beam = add(e, beam_t, kind);
+            near = add(e, front_t, front);
+            e.set_joined(beam, floor, true);
+        });
+        let geom = cc_geom::ModelGeometry::build(&doc.project);
+        let (start, end) = (DVec2::new(9.0, 0.0), DVec2::new(-1.0, 0.0));
+        let mut d = crate::projected::section(&doc.project, &geom, (start, end), 10.0, 50, crate::Look::plain());
+        merge(&doc.project, &mut d);
+        // Drawn from the line's start to the right (+x), heights as they are.
+        let p = DVec2::new(6.0 - start.x, -0.1);
+        (d, beam, near, p)
+    }
+
+    /// A wall between a section's cut and a beam joined to a cut slab hides
+    /// the beam: merging the joined cut does not paint the beam's faces,
+    /// seen beyond the cut, over the wall (#674).
+    #[test]
+    fn a_joined_beam_beyond_the_cut_stays_behind_a_nearer_wall() {
+        let wall = cc_core::ElementKind::Wall(cc_core::Wall {
+            start: DVec2::new(5.0, 2.0),
+            end: DVec2::new(7.0, 2.0),
+            base_offset: -1.0,
+            height: 4.0,
+            ..Default::default()
+        });
+        let (d, beam, wall, p) = joined_beam_behind(wall, cc_core::Category::Wall);
+        assert!(d.prims.iter().any(|prim| matches!(prim, Prim::Fill { element: Some(e), .. } if *e == beam)));
+        assert_eq!(shown_at(&d, p), Some(wall), "the nearer wall hides the beam");
+        // Nor are the beam's edges drawn over the wall.
+        let wall_from = d.prims.iter().position(|prim| prim.element() == Some(wall)).unwrap();
+        assert!(
+            !d.prims[wall_from..].iter().any(|prim| matches!(
+                prim,
+                Prim::Line { a, b, element: Some(e), .. } if *e == beam && (a.x - p.x) * (b.x - p.x) < 0.0
+            )),
+            "no line of the beam is drawn after the wall across it"
+        );
+    }
+
+    /// A beam nearer the cut than a beam joined to a cut slab shows in
+    /// front of it (#674).
+    #[test]
+    fn a_nearer_beam_shows_before_a_joined_beam_beyond_it() {
+        let mut front = cc_core::Beam::new(DVec2::new(5.0, 2.0), DVec2::new(7.0, 2.0), 0.0);
+        front.join_start = false;
+        front.join_end = false;
+        let (d, _, near, p) = joined_beam_behind(cc_core::ElementKind::Beam(front), cc_core::Category::Beam);
+        assert_eq!(shown_at(&d, p), Some(near), "the nearer beam shows");
     }
 }

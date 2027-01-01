@@ -11,6 +11,7 @@ use crate::commands::UiCommand;
 use crate::dialog::Dialog;
 use crate::i18n::Language;
 use crate::icons::{self, Icon};
+use crate::settings::{self, Pane};
 use crate::state::AppState;
 use crate::t;
 use crate::table;
@@ -24,6 +25,8 @@ use std::time::Duration;
 const LANGUAGE_KEY: &str = "language";
 /// eframe storage key of the recent projects (one path per line).
 const RECENT_KEY: &str = "recent_files";
+/// eframe storage key of the recent component files (one path per line).
+const RECENT_COMPONENTS_KEY: &str = "recent_components";
 /// eframe storage key of the component library folders (one path per line).
 const LIBRARY_KEY: &str = "component_library_folders";
 /// eframe storage key of the interface theme ("system", "light" or "dark").
@@ -46,7 +49,7 @@ const TOOLTIPS_KEY: &str = "detailed_tooltips";
 const SELECT_3D_KEY: &str = "select_drag_3d";
 /// eframe storage key of the trackpad preference ("0" when two-finger scrolling zooms).
 const TRACKPAD_KEY: &str = "trackpad_pans";
-/// eframe storage key of the custom two-letter shortcuts (`CommandId=KEYS` per line).
+/// eframe storage key of the custom typed shortcuts (`CommandId=KEYS` per line).
 const SHORTCUTS_KEY: &str = "shortcut_keys";
 /// eframe storage key of the CAD blocks preference ("1" when blocks become detail components).
 const CAD_BLOCKS_KEY: &str = "cad_blocks";
@@ -56,6 +59,8 @@ const SNAPS_KEY: &str = "object_snaps";
 const MACRO_FOLDER_KEY: &str = "macro_folder";
 /// eframe storage key of the default projects folder.
 const PROJECTS_FOLDER_KEY: &str = "projects_folder";
+/// eframe storage key of the project templates folder (empty: the default one).
+const TEMPLATES_FOLDER_KEY: &str = "templates_folder";
 /// eframe storage key of the autosave interval (minutes, 0 = off).
 const AUTOSAVE_KEY: &str = "autosave_minutes";
 /// eframe storage key of the number of recent projects kept.
@@ -68,14 +73,23 @@ const PLUGINS_OFF_KEY: &str = "plugins_off";
 const PLUGINS_FILES_KEY: &str = "plugins_files";
 /// eframe storage key of the plugins allowed to run external programs (one id per line).
 const PLUGINS_TOOLS_KEY: &str = "plugins_tools";
+/// eframe storage key of the plugins allowed to access the network (one id per line).
+const PLUGINS_NETWORK_KEY: &str = "plugins_network";
 /// eframe storage key of plugin developer mode ("1": on).
 const PLUGIN_DEV_KEY: &str = "plugin_dev_mode";
+/// eframe storage key of the live link for AI agents ("0": off).
+const LIVE_LINK_KEY: &str = "live_link";
 /// eframe storage key of the plugin development folder (empty: none).
 const PLUGIN_DEV_FOLDER_KEY: &str = "plugin_dev_folder";
 /// eframe storage key of where the side panels are docked (`side_panels::PanelLayout::to_text`).
 const PANELS_KEY: &str = "side_panels";
 /// eframe storage key of the Structure tab's material (`StructuralMaterial::code`).
 const STRUCTURE_MATERIAL_KEY: &str = "structure_material";
+/// eframe storage key of the quick access toolbar's commands (one `UiCommand::id` per
+/// line; `default` or no value: the default set).
+const QUICK_ACCESS_KEY: &str = "quick_access";
+/// The most commands kept in the quick access toolbar.
+const MAX_QUICK_ACCESS: usize = 40;
 
 /// eframe storage key of the template last picked for a new project (`MeasurementSystem::code`).
 const NEW_PROJECT_KEY: &str = "new_project_system";
@@ -137,6 +151,8 @@ pub struct Preferences {
     pub macro_folder: Option<PathBuf>,
     /// Where the project file dialogs start.
     pub projects_folder: Option<PathBuf>,
+    /// Folder of the user's project templates (see [`Preferences::templates_dir`]).
+    pub templates_folder: Option<PathBuf>,
     /// Minutes between autosave copies of unsaved changes (0: off).
     pub autosave_minutes: u32,
     /// How many recent projects the home screen lists.
@@ -151,6 +167,9 @@ pub struct Preferences {
     /// Plugins the user allowed to run external programs (the `tools`
     /// permission).
     pub plugins_tools: BTreeSet<String>,
+    /// Plugins the user allowed to access HTTPS hosts in `allowed_hosts`
+    /// (the `network` permission).
+    pub plugins_network: BTreeSet<String>,
     /// Plugin developer mode: the plugins load again when a file of the
     /// plugins folder or the development folder changes, and the
     /// development folder's plugins are loaded (see [`crate::plugin_dev`]).
@@ -158,10 +177,16 @@ pub struct Preferences {
     /// The folder of plugins being developed (a plugin's folder or a folder
     /// of plugins), loaded in developer mode.
     pub plugin_dev_folder: Option<PathBuf>,
+    /// AI agents (`ccad mcp`) may work on the open project over the live
+    /// link (see [`crate::live_link`]).
+    pub live_link: bool,
     /// Where the Project Browser and Properties are docked.
     pub panels: crate::side_panels::PanelLayout,
     /// The material the Structure tab's column and beam tools place.
     pub structure_material: cc_core::StructuralMaterial,
+    /// The commands the user put in the quick access toolbar after Undo and
+    /// Redo, by `UiCommand::id`, in order; `None`: the default set.
+    pub quick_access: Option<Vec<String>>,
 
     /// The template last picked in the New Project dialog, picked first next time.
     pub new_project_system: cc_core::MeasurementSystem,
@@ -184,16 +209,20 @@ impl Default for Preferences {
             library_folders: Vec::new(),
             macro_folder: None,
             projects_folder: None,
+            templates_folder: None,
             autosave_minutes: 1,
             recent_count: 12,
             plugin_folder: None,
             plugins_off: BTreeSet::new(),
             plugins_files: BTreeSet::new(),
             plugins_tools: BTreeSet::new(),
+            plugins_network: BTreeSet::new(),
             plugin_dev_mode: false,
             plugin_dev_folder: None,
+            live_link: true,
             panels: Default::default(),
             structure_material: Default::default(),
+            quick_access: None,
 
             new_project_system: cc_core::MeasurementSystem::Metric,
         }
@@ -238,15 +267,17 @@ fn folder(text: Option<String>) -> Option<PathBuf> {
 }
 
 /// Custom shortcuts stored as `CommandId=KEYS` lines: only commands that
-/// exist and may change keys, with two capital letters or none.
+/// exist and may change keys, with keys that can be typed or none.
 fn shortcut_lines(text: &str) -> BTreeMap<String, String> {
     text.lines()
         .take(MAX_SHORTCUTS)
         .filter_map(|line| {
             let (id, keys) = line.trim_end_matches('\r').split_once('=')?;
             let command = crate::commands::UiCommand::from_id(id.trim())?;
-            let keys = keys.trim().to_ascii_uppercase();
-            let valid = keys.is_empty() || crate::commands::is_letter_keys(&keys);
+            let keys = keys.trim();
+            let known = crate::key_sequence::normalize(keys);
+            let valid = known.eq_ignore_ascii_case(keys);
+            let keys = known;
             (valid && command.customizable()).then(|| (command.id(), keys))
         })
         .collect()
@@ -290,18 +321,29 @@ impl Preferences {
             library_folders: get(LIBRARY_KEY).map(|v| path_lines(&v, MAX_LIBRARY_FOLDERS)).unwrap_or_default(),
             macro_folder: folder(get(MACRO_FOLDER_KEY)),
             projects_folder: folder(get(PROJECTS_FOLDER_KEY)),
+            templates_folder: folder(get(TEMPLATES_FOLDER_KEY)),
             autosave_minutes: number(AUTOSAVE_KEY).map_or(d.autosave_minutes, |v| v.min(60) as u32),
             recent_count: number(RECENT_COUNT_KEY).map_or(d.recent_count, |v| v.clamp(1, MAX_RECENT as u64) as usize),
             plugin_folder: folder(get(PLUGIN_FOLDER_KEY)),
             plugins_off: get(PLUGINS_OFF_KEY).map(|v| id_lines(&v)).unwrap_or_default(),
             plugins_files: get(PLUGINS_FILES_KEY).map(|v| id_lines(&v)).unwrap_or_default(),
             plugins_tools: get(PLUGINS_TOOLS_KEY).map(|v| id_lines(&v)).unwrap_or_default(),
+            plugins_network: get(PLUGINS_NETWORK_KEY).map(|v| id_lines(&v)).unwrap_or_default(),
             plugin_dev_mode: on(PLUGIN_DEV_KEY, d.plugin_dev_mode),
             plugin_dev_folder: folder(get(PLUGIN_DEV_FOLDER_KEY)),
+            live_link: on(LIVE_LINK_KEY, d.live_link),
             panels: get(PANELS_KEY).and_then(|v| crate::side_panels::PanelLayout::from_text(&v)).unwrap_or_default(),
             structure_material: get(STRUCTURE_MATERIAL_KEY)
                 .and_then(|v| cc_core::StructuralMaterial::from_code(&v))
                 .unwrap_or(d.structure_material),
+            quick_access: get(QUICK_ACCESS_KEY).filter(|v| v.trim() != "default").map(|v| {
+                v.lines()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .take(MAX_QUICK_ACCESS)
+                    .map(str::to_string)
+                    .collect()
+            }),
 
             new_project_system: get(NEW_PROJECT_KEY)
                 .and_then(|v| cc_core::MeasurementSystem::from_code(&v))
@@ -327,6 +369,7 @@ impl Preferences {
         let text = |p: &Option<PathBuf>| p.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
         set(MACRO_FOLDER_KEY, text(&self.macro_folder));
         set(PROJECTS_FOLDER_KEY, text(&self.projects_folder));
+        set(TEMPLATES_FOLDER_KEY, text(&self.templates_folder));
         set(AUTOSAVE_KEY, self.autosave_minutes.to_string());
         set(RECENT_COUNT_KEY, self.recent_count.to_string());
         set(PLUGIN_FOLDER_KEY, text(&self.plugin_folder));
@@ -334,10 +377,22 @@ impl Preferences {
         set(PLUGINS_OFF_KEY, ids(&self.plugins_off));
         set(PLUGINS_FILES_KEY, ids(&self.plugins_files));
         set(PLUGINS_TOOLS_KEY, ids(&self.plugins_tools));
+        set(PLUGINS_NETWORK_KEY, ids(&self.plugins_network));
         set(PLUGIN_DEV_KEY, flag(self.plugin_dev_mode));
         set(PLUGIN_DEV_FOLDER_KEY, text(&self.plugin_dev_folder));
+        set(LIVE_LINK_KEY, flag(self.live_link));
         set(PANELS_KEY, self.panels.to_text());
         set(STRUCTURE_MATERIAL_KEY, self.structure_material.code().to_string());
+        let quick = self.quick_access.as_ref().map_or_else(
+            || "default".to_string(),
+            |ids| {
+                ids.join(
+                    "
+",
+                )
+            },
+        );
+        set(QUICK_ACCESS_KEY, quick);
 
         set(NEW_PROJECT_KEY, self.new_project_system.code().to_string());
     }
@@ -355,6 +410,14 @@ impl Preferences {
     /// The default projects folder, if set and present.
     pub fn projects_dir(&self) -> Option<&Path> {
         self.projects_folder.as_deref().filter(|p| p.is_dir())
+    }
+
+    /// The project templates folder: the one set, else `templates` in the
+    /// app's data folder (`None` when there is none).
+    pub fn templates_dir(&self) -> Option<PathBuf> {
+        // Tests never list the user's own templates.
+        let default = if cfg!(test) { None } else { crate::recovery::data_dir().map(|d| d.join("templates")) };
+        self.templates_folder.clone().or(default)
     }
 
     /// The plugins folder: the one set, else `plugins` in the app's data
@@ -394,6 +457,8 @@ pub fn load(state: &mut AppState, get: impl Fn(&str) -> Option<String>, zoom: f3
     state.prefs = Preferences::read(&get, zoom);
     state.ribbon_collapsed = state.prefs.ribbon_collapsed;
     state.recent = get(RECENT_KEY).map(|v| path_lines(&v, state.prefs.recent_count)).unwrap_or_default();
+    state.recent_components =
+        get(RECENT_COMPONENTS_KEY).map(|v| path_lines(&v, state.prefs.recent_count)).unwrap_or_default();
     state.updates.last_check = get(UPDATE_LAST_KEY).and_then(|v| v.trim().parse().ok());
     state.updates.skipped = get(UPDATE_SKIPPED_KEY).and_then(|v| crate::update::Version::parse(&v));
 }
@@ -404,6 +469,8 @@ pub fn save(state: &AppState, mut set: impl FnMut(&str, String)) {
     state.prefs.write(&mut set);
     let recent: Vec<PathBuf> = state.recent.iter().take(state.prefs.recent_count).cloned().collect();
     set(RECENT_KEY, join_paths(&recent));
+    let components: Vec<PathBuf> = state.recent_components.iter().take(state.prefs.recent_count).cloned().collect();
+    set(RECENT_COMPONENTS_KEY, join_paths(&components));
     let updates = &state.updates;
     set(UPDATE_LAST_KEY, updates.last_check.map(|t| t.to_string()).unwrap_or_default());
     set(UPDATE_SKIPPED_KEY, updates.skipped.map(|v| v.to_string()).unwrap_or_default());
@@ -478,22 +545,42 @@ pub enum Section {
     #[default]
     General,
     Interface,
+    Drawing,
     FileLocations,
     Saving,
     Shortcuts,
 }
 
 impl Section {
-    pub const ALL: [Section; 5] =
-        [Section::General, Section::Interface, Section::FileLocations, Section::Saving, Section::Shortcuts];
+    pub const ALL: [Section; 6] = [
+        Section::General,
+        Section::Interface,
+        Section::Drawing,
+        Section::FileLocations,
+        Section::Saving,
+        Section::Shortcuts,
+    ];
 
     pub fn label(self) -> String {
         match self {
             Section::General => t!("pref-general"),
             Section::Interface => t!("pref-interface"),
+            Section::Drawing => t!("pref-drawing"),
             Section::FileLocations => t!("pref-file-locations"),
             Section::Saving => t!("pref-saving"),
             Section::Shortcuts => t!("pref-shortcuts"),
+        }
+    }
+
+    /// What the page holds, under its title.
+    fn description(self) -> String {
+        match self {
+            Section::General => t!("pref-general-desc"),
+            Section::Interface => t!("pref-interface-desc"),
+            Section::Drawing => t!("pref-drawing-desc"),
+            Section::FileLocations => t!("pref-file-locations-desc"),
+            Section::Saving => t!("pref-saving-desc"),
+            Section::Shortcuts => t!("pref-shortcuts-hint"),
         }
     }
 
@@ -501,6 +588,7 @@ impl Section {
         match self {
             Section::General => Icon::Settings,
             Section::Interface => Icon::Interface,
+            Section::Drawing => Icon::Select,
             Section::FileLocations => Icon::Open,
             Section::Saving => Icon::Save,
             Section::Shortcuts => Icon::Keyboard,
@@ -508,13 +596,13 @@ impl Section {
     }
 }
 
-/// Width of the window's body.
-const WIDTH: f32 = 780.0;
-/// Width of the list of pages.
-const NAV_WIDTH: f32 = 180.0;
-/// Height of a page: the same on every page, so the window does not jump;
-/// longer pages scroll.
-const PAGE_HEIGHT: f32 = 380.0;
+/// Width of the window's body (sidebar and page).
+const WIDTH: f32 = 880.0;
+/// Height of the body: the same on every page, so the window does not
+/// jump; longer pages scroll.
+const HEIGHT: f32 = 500.0;
+/// Width of the combo boxes.
+const COMBO_WIDTH: f32 = 190.0;
 
 /// What Cancel brings back: the preferences, language and ribbon state when the window opened.
 #[derive(Debug, Clone)]
@@ -539,9 +627,18 @@ struct ShortcutEditor {
     filter: String,
     /// The search field took the focus when the page first showed.
     searched: bool,
-    /// The command whose keys are being typed, the letters so far, and why
-    /// they were refused (keys of another command).
-    editing: Option<(UiCommand, String, Option<String>)>,
+    editing: Option<KeysEdit>,
+}
+
+/// The keys being typed for a command.
+#[derive(Debug, Clone)]
+struct KeysEdit {
+    command: UiCommand,
+    text: String,
+    /// Why they were refused (keys of another command).
+    why: Option<String>,
+    /// The command's custom keys before the edit, which refused keys bring back.
+    before: Option<String>,
 }
 
 /// Open the Preferences window on `section` (or show that section if it is open).
@@ -565,24 +662,27 @@ fn restore(state: &mut AppState, snapshot: Snapshot) {
 }
 
 /// Restore Defaults: the default values of the page's preferences (the
-/// language and the folders are left as they are).
+/// language, the panel layout and the folders are left as they are).
 fn restore_page(state: &mut AppState, section: Section) {
     let d = Preferences::default();
     let p = &mut state.prefs;
     match section {
         Section::General => {
-            p.theme = d.theme;
             p.check_updates = d.check_updates;
             p.cad_blocks = d.cad_blocks;
-            p.snaps = d.snaps;
         }
         Section::Interface => {
+            p.theme = d.theme;
             p.ui_scale = d.ui_scale;
             p.font_size = d.font_size;
             p.ribbon_collapsed = d.ribbon_collapsed;
             p.detailed_tooltips = d.detailed_tooltips;
-            p.select_drag_3d = d.select_drag_3d;
             state.ribbon_collapsed = d.ribbon_collapsed;
+        }
+        Section::Drawing => {
+            p.snaps = d.snaps;
+            p.select_drag_3d = d.select_drag_3d;
+            p.trackpad_pans = d.trackpad_pans;
         }
         Section::FileLocations => {}
         Section::Saving => {
@@ -598,7 +698,7 @@ pub fn show(ctx: &Context, state: &mut AppState) {
     let before = state.prefs.clone();
     let (mut ok, mut defaults) = (0, None);
     let section = dialog.section;
-    let response = Dialog::new("preferences", t!("dlg-preferences")).width(WIDTH).show(
+    let response = Dialog::new("preferences", t!("dlg-preferences")).width(WIDTH).flush().show(
         ctx,
         |ui| body(ui, state, &mut dialog),
         |f| {
@@ -629,346 +729,251 @@ pub fn show(ctx: &Context, state: &mut AppState) {
 }
 
 fn body(ui: &mut Ui, state: &mut AppState, dialog: &mut PreferencesDialog) {
-    crate::dialog::two_columns(ui, [NAV_WIDTH, WIDTH - NAV_WIDTH], |ui, column| {
-        if column == 0 {
-            ui.spacing_mut().item_spacing.y = 2.0;
+    settings::sidebar_layout(ui, &t!("dlg-preferences"), HEIGHT, |ui, pane| {
+        if pane == Pane::Sidebar {
             for section in Section::ALL {
-                if nav_item(ui, section, dialog.section == section).clicked() {
+                if settings::nav_item(ui, section.icon(), &section.label(), dialog.section == section).clicked() {
                     dialog.section = section;
                 }
             }
             return;
         }
-        ui.set_min_height(PAGE_HEIGHT);
-        ui.set_max_height(PAGE_HEIGHT);
-        if dialog.section == Section::Shortcuts {
+        let section = dialog.section;
+        let scroll = section != Section::Shortcuts;
+        settings::page(ui, section as u8, &section.label(), &section.description(), scroll, |ui| match section {
+            Section::General => general(ui, state),
+            Section::Interface => interface(ui, state),
+            Section::Drawing => drawing(ui, state),
+            Section::FileLocations => file_locations(ui, state),
+            Section::Saving => saving(ui, state),
             // The list scrolls under its search field.
-            shortcuts(ui, state, &mut dialog.shortcuts);
-            return;
-        }
-        egui::ScrollArea::vertical().id_salt(("pref-page", dialog.section as u8)).auto_shrink([false, false]).show(
-            ui,
-            |ui| match dialog.section {
-                Section::General => general(ui, state),
-                Section::Interface => interface(ui, state),
-                Section::FileLocations => file_locations(ui, state),
-                Section::Saving => saving(ui, state),
-                Section::Shortcuts => {}
-            },
-        );
-    });
-}
-
-/// A page in the list on the left: its icon and name, the current one
-/// marked with an accent bar.
-fn nav_item(ui: &mut Ui, section: Section, selected: bool) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(egui::vec2(NAV_WIDTH, 32.0), egui::Sense::click());
-    let painter = ui.painter();
-    let radius = theme::RADIUS as f32;
-    if selected {
-        painter.rect_filled(rect, radius, PALETTE.accent_soft);
-        let bar =
-            egui::Rect::from_min_size(rect.left_top() + egui::vec2(0.0, 7.0), egui::vec2(3.0, rect.height() - 14.0));
-        painter.rect_filled(bar, 1.5, PALETTE.accent);
-    } else if r.hovered() {
-        painter.rect_filled(rect, radius, PALETTE.hover);
-    }
-    let color = if selected { PALETTE.accent_text } else { PALETTE.text };
-    let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), egui::vec2(18.0, 18.0));
-    icons::paint(painter, icon, section.icon(), color);
-    let font = if selected { egui::FontId::new(13.0, theme::semibold()) } else { egui::FontId::proportional(13.0) };
-    painter.text(
-        egui::pos2(rect.left() + 40.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        section.label(),
-        font,
-        color,
-    );
-    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, section.label()));
-    r
-}
-
-/// A group of rows under a small heading.
-fn group(ui: &mut Ui, title: String, first: bool) {
-    if !first {
-        ui.add_space(16.0);
-    }
-    ui.label(RichText::new(title).family(theme::semibold()).size(12.5).color(PALETTE.text));
-    ui.add_space(4.0);
-}
-
-/// What the row above does, in small muted text under it.
-fn hint(ui: &mut Ui, text: String) {
-    ui.add_space(3.0);
-    ui.horizontal(|ui| {
-        ui.add_space(10.0);
-        ui.add(egui::Label::new(RichText::new(text).size(11.5).color(PALETTE.text_muted)).wrap());
-    });
-    ui.add_space(3.0);
-}
-
-/// A combo box in a table row choosing among `options`.
-fn combo<T: PartialEq + Copy>(
-    ui: &mut Ui,
-    id: &str,
-    value: &mut T,
-    options: impl IntoIterator<Item = T>,
-    label: impl Fn(T) -> String,
-) {
-    egui::ComboBox::from_id_salt(("pref", id)).selected_text(label(*value)).show_ui(ui, |ui| {
-        for option in options {
-            ui.selectable_value(value, option, label(option));
-        }
-    });
-}
-
-fn check(ui: &mut Ui, label: &str, value: &mut bool) {
-    ui.add_space(4.0);
-    // Unlike the flat cells around it, the box shows when unchecked too.
-    ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, PALETTE.border_strong);
-    let r = crate::table::checkbox(ui, value);
-    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *value, label));
-}
-
-/// A checkbox row with its explanation under it.
-fn check_row(ui: &mut Ui, label: &str, value: &mut bool, explanation: Option<String>) {
-    table::row(ui, label, |ui| check(ui, label, value));
-    if let Some(text) = explanation {
-        hint(ui, text);
-    }
-}
-
-/// A framed button that stands out in the flat table cells.
-fn cell_button(ui: &mut Ui, enabled: bool, text: String) -> egui::Response {
-    ui.scope(|ui| {
-        let w = &mut ui.visuals_mut().widgets;
-        w.inactive.bg_stroke = egui::Stroke::new(1.0, PALETTE.border_strong);
-        w.inactive.weak_bg_fill = PALETTE.panel;
-        w.hovered.weak_bg_fill = PALETTE.hover;
-        ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(12.0)))
-    })
-    .inner
-}
-
-fn general(ui: &mut Ui, state: &mut AppState) {
-    group(ui, t!("pref-group-language-theme"), true);
-    let label = t!("settings-language");
-    table::row(ui, &label, |ui| {
-        let mut lang = crate::i18n::language();
-        combo(ui, "language", &mut lang, Language::ALL, |l| l.native_name().to_string());
-        crate::actions::set_language(state, lang);
-    });
-    table::row(ui, &t!("settings-theme"), |ui| {
-        combo(ui, "theme", &mut state.prefs.theme, ThemeChoice::ALL, ThemeChoice::label);
-    });
-    group(ui, t!("pref-group-updates"), false);
-    check_row(ui, &t!("update-auto"), &mut state.prefs.check_updates, Some(t!("update-auto-hint")));
-    group(ui, t!("group-import"), false);
-    check_row(ui, &t!("label-cad-blocks"), &mut state.prefs.cad_blocks, Some(t!("hint-cad-blocks")));
-    snaps(ui, &mut state.prefs.snaps);
-}
-
-/// Object snaps: the master switch, every element of the view, and each
-/// kind of snap point (issue #317).
-fn snaps(ui: &mut Ui, snaps: &mut crate::snaps::SnapSettings) {
-    group(ui, t!("pref-group-snaps"), false);
-    check_row(ui, &t!("pref-snap-enabled"), &mut snaps.enabled, Some(t!("pref-snap-enabled-hint")));
-    let enabled = snaps.enabled;
-    ui.add_enabled_ui(enabled, |ui| {
-        check_row(ui, &t!("pref-snap-elements"), &mut snaps.elements, Some(t!("pref-snap-elements-hint")));
-        for option in crate::snaps::SnapOption::KINDS {
-            check_row(ui, &crate::i18n::tr(option.key()), snaps.get_mut(option), None);
-        }
-    });
-}
-
-fn interface(ui: &mut Ui, state: &mut AppState) {
-    group(ui, t!("pref-group-size"), true);
-    table::row(ui, &t!("pref-ui-scale"), |ui| {
-        let mut scale = clamp_scale(state.prefs.ui_scale);
-        let options = UI_SCALES.into_iter().chain((!UI_SCALES.contains(&scale)).then_some(scale));
-        combo(ui, "scale", &mut scale, options, |s| format!("{s}%"));
-        state.prefs.ui_scale = scale;
-    });
-    table::row(ui, &t!("pref-font-size"), |ui| {
-        let name = |p: u32| {
-            FONT_SIZES.iter().find(|(v, _)| *v == p).map_or_else(|| format!("{p}%"), |(_, key)| crate::i18n::tr(key))
-        };
-        let current = state.prefs.font_size;
-        let options = FONT_SIZES
-            .map(|(v, _)| v)
-            .into_iter()
-            .chain((!FONT_SIZES.iter().any(|(v, _)| *v == current)).then_some(current));
-        combo(ui, "font", &mut state.prefs.font_size, options, name);
-    });
-    group(ui, t!("pref-group-ribbon"), false);
-    let before = state.prefs.ribbon_collapsed;
-    check_row(ui, &t!("pref-ribbon-collapsed"), &mut state.prefs.ribbon_collapsed, None);
-    if state.prefs.ribbon_collapsed != before {
-        state.ribbon_collapsed = state.prefs.ribbon_collapsed;
-    }
-    let label = t!("pref-detailed-tooltips");
-    check_row(ui, &label, &mut state.prefs.detailed_tooltips, Some(t!("pref-detailed-tooltips-hint")));
-    group(ui, t!("pref-group-panels"), false);
-    table::row(ui, &t!("pref-panel-layout"), |ui| {
-        let default = crate::side_panels::PanelLayout::default();
-        let changed = state.prefs.panels != default;
-        if cell_button(ui, changed, t!("panel-reset-layout")).clicked() {
-            state.prefs.panels = default;
-        }
-    });
-    hint(ui, t!("panel-drag-hint"));
-    group(ui, t!("pref-group-3d"), false);
-    let label = t!("pref-select-drag-3d");
-    check_row(ui, &label, &mut state.prefs.select_drag_3d, Some(t!("pref-select-drag-3d-hint")));
-    group(ui, t!("pref-group-navigation"), false);
-    let label = t!("pref-trackpad-pans");
-    check_row(ui, &label, &mut state.prefs.trackpad_pans, Some(t!("pref-trackpad-pans-hint")));
-}
-
-/// `text` shortened in the middle to at most `max` characters.
-fn middle_ellipsis(text: &str, max: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    if chars.len() <= max || max < 8 {
-        return text.to_string();
-    }
-    let tail = (max - 1) * 3 / 5;
-    let head = max - 1 - tail;
-    let (start, end) = (chars.iter().take(head).collect::<String>(), chars.iter().skip(chars.len() - tail));
-    format!("{start}…{}", end.collect::<String>())
-}
-
-/// A folder's icon and path (shortened in the middle, whole on hover), or
-/// `empty` when there is none; a folder that is gone is marked.
-fn folder_label(ui: &mut Ui, path: Option<&Path>, empty: &str, room: f32) {
-    let missing = path.is_some_and(|p| !p.is_dir());
-    let (icon, icon_r) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-    let tone = if path.is_some() { PALETTE.text_muted } else { PALETTE.text_faint };
-    icons::paint(ui.painter(), icon, Icon::Open, if missing { PALETTE.warning } else { tone });
-    let Some(path) = path else {
-        ui.label(RichText::new(empty).color(PALETTE.text_faint));
-        return;
-    };
-    let full = path.display().to_string();
-    // About 6.5 points per character at the table's text size.
-    let max = ((room - if missing { 110.0 } else { 0.0 }) / 6.5).max(8.0) as usize;
-    let color = if missing { PALETTE.warning } else { PALETTE.text };
-    ui.add(egui::Label::new(RichText::new(middle_ellipsis(&full, max)).color(color)).truncate()).on_hover_text(&full);
-    if missing {
-        ui.label(RichText::new(t!("pref-missing")).size(11.5).color(PALETTE.warning));
-    }
-    icon_r.on_hover_text(full);
-}
-
-/// A folder in a table row: its path, Browse… and Clear.
-fn folder_row(ui: &mut Ui, label: &str, value: &mut Option<PathBuf>) {
-    table::row(ui, label, |ui| {
-        let room = ui.available_width() - 150.0;
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if cell_button(ui, value.is_some(), t!("pref-clear")).clicked() {
-                *value = None;
-            }
-            if cell_button(ui, true, t!("pref-browse")).clicked() {
-                let mut picker = rfd::FileDialog::new();
-                if let Some(dir) = value.as_deref().filter(|p| p.is_dir()) {
-                    picker = picker.set_directory(dir);
-                }
-                if let Some(folder) = picker.pick_folder() {
-                    *value = Some(folder);
-                }
-            }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add_space(4.0);
-                folder_label(ui, value.as_deref(), &t!("pref-not-set"), room);
-            });
+            Section::Shortcuts => shortcuts(ui, state, &mut dialog.shortcuts),
         });
     });
 }
 
+fn general(ui: &mut Ui, state: &mut AppState) {
+    ui.add_space(8.0);
+    settings::setting(ui, &t!("settings-language"), Some(&t!("pref-language-hint")), |ui| {
+        let mut lang = crate::i18n::language();
+        settings::combo(ui, "language", COMBO_WIDTH, &mut lang, Language::ALL, |l| l.native_name().to_string());
+        crate::actions::set_language(state, lang);
+    });
+    // The Store updates its package: there is nothing to turn on or off.
+    if !crate::update::store_install() {
+        settings::group(ui, &t!("pref-group-updates"));
+        settings::switch_setting(ui, &t!("update-auto"), Some(&t!("update-auto-hint")), &mut state.prefs.check_updates);
+    }
+    settings::group(ui, &t!("group-import"));
+    settings::switch_setting(ui, &t!("label-cad-blocks"), Some(&t!("hint-cad-blocks")), &mut state.prefs.cad_blocks);
+}
+
+fn interface(ui: &mut Ui, state: &mut AppState) {
+    settings::group(ui, &t!("settings-theme"));
+    ui.add_space(6.0);
+    ui.label(RichText::new(t!("pref-theme-hint")).size(12.0 * theme::font_scale()).color(PALETTE.text_muted));
+    ui.add_space(12.0);
+    settings::theme_cards(ui, &mut state.prefs.theme);
+    ui.add_space(6.0);
+
+    settings::group(ui, &t!("pref-group-size"));
+    settings::setting(ui, &t!("pref-ui-scale"), Some(&t!("pref-ui-scale-hint")), |ui| {
+        let mut scale = clamp_scale(state.prefs.ui_scale);
+        let options = UI_SCALES.into_iter().chain((!UI_SCALES.contains(&scale)).then_some(scale));
+        settings::combo(ui, "scale", COMBO_WIDTH, &mut scale, options, |s| format!("{s}%"));
+        state.prefs.ui_scale = scale;
+    });
+    settings::setting(ui, &t!("pref-font-size"), Some(&t!("pref-font-size-hint")), |ui| {
+        let current = state.prefs.font_size;
+        let mut options: Vec<settings::Segment<u32>> = FONT_SIZES
+            .iter()
+            .enumerate()
+            .map(|(i, (value, key))| settings::Segment {
+                value: *value,
+                text: "Aa".to_string(),
+                text_size: 11.0 + 2.0 * i as f32,
+                name: crate::i18n::tr(key),
+            })
+            .collect();
+        if !FONT_SIZES.iter().any(|(v, _)| *v == current) {
+            let text = format!("{current}%");
+            options.push(settings::Segment { value: current, text: text.clone(), text_size: 12.0, name: text });
+        }
+        settings::segmented(ui, &mut state.prefs.font_size, options);
+    });
+
+    settings::group(ui, &t!("pref-group-ribbon"));
+    let before = state.prefs.ribbon_collapsed;
+    let label = t!("pref-ribbon-collapsed");
+    settings::switch_setting(ui, &label, Some(&t!("pref-ribbon-collapsed-hint")), &mut state.prefs.ribbon_collapsed);
+    if state.prefs.ribbon_collapsed != before {
+        state.ribbon_collapsed = state.prefs.ribbon_collapsed;
+    }
+    let label = t!("pref-detailed-tooltips");
+    let hint = t!("pref-detailed-tooltips-hint");
+    settings::switch_setting(ui, &label, Some(&hint), &mut state.prefs.detailed_tooltips);
+
+    settings::group(ui, &t!("pref-group-panels"));
+    settings::setting(ui, &t!("pref-panel-layout"), Some(&t!("panel-drag-hint")), |ui| {
+        let default = crate::side_panels::PanelLayout::default();
+        let changed = state.prefs.panels != default;
+        if settings::button(ui, changed, &t!("panel-reset-layout")).clicked() {
+            state.prefs.panels = default;
+        }
+    });
+}
+
+/// Object snaps (issue #317) and how the views move.
+fn drawing(ui: &mut Ui, state: &mut AppState) {
+    let snaps = &mut state.prefs.snaps;
+    settings::group(ui, &t!("pref-group-snaps"));
+    settings::switch_setting(ui, &t!("pref-snap-enabled"), Some(&t!("pref-snap-enabled-hint")), &mut snaps.enabled);
+    ui.add_enabled_ui(snaps.enabled, |ui| {
+        let label = t!("pref-snap-elements");
+        settings::switch_setting(ui, &label, Some(&t!("pref-snap-elements-hint")), &mut snaps.elements);
+        settings::setting_row(ui, &t!("pref-snap-kinds"), Some(&t!("pref-snap-kinds-hint")), |_| ());
+        // The kinds of point in two columns.
+        let kinds = crate::snaps::SnapOption::KINDS;
+        let half = kinds.len().div_ceil(2);
+        let width = ui.available_width();
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 8.0);
+            for column in [&kinds[..half], &kinds[half..]] {
+                ui.allocate_ui_with_layout(egui::vec2(width / 2.0, 0.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(width / 2.0);
+                    for option in column {
+                        let label = crate::i18n::tr(option.key());
+                        let value = snaps.get_mut(*option);
+                        let r =
+                            table::labeled_checkbox(ui, value, RichText::new(&label).size(13.0 * theme::font_scale()));
+                        let checked = *value;
+                        r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, checked, &label));
+                    }
+                });
+            }
+        });
+        ui.add_space(14.0);
+        settings::divider(ui);
+    });
+
+    settings::group(ui, &t!("pref-group-navigation"));
+    let label = t!("pref-select-drag-3d");
+    settings::switch_setting(ui, &label, Some(&t!("pref-select-drag-3d-hint")), &mut state.prefs.select_drag_3d);
+    let label = t!("pref-trackpad-pans");
+    settings::switch_setting(ui, &label, Some(&t!("pref-trackpad-pans-hint")), &mut state.prefs.trackpad_pans);
+}
+
+/// Pick a folder, starting in `current` when it exists.
+fn pick_folder(current: Option<&Path>) -> Option<PathBuf> {
+    let mut picker = rfd::FileDialog::new();
+    if let Some(dir) = current.filter(|p| p.is_dir()) {
+        picker = picker.set_directory(dir);
+    }
+    picker.pick_folder()
+}
+
+/// A folder setting: its name, what it is for, Browse… and Clear, and the
+/// folder under them.
+fn folder_setting(ui: &mut Ui, label: &str, hint: Option<&str>, value: &mut Option<PathBuf>) {
+    settings::setting_row(ui, label, hint, |ui| {
+        if settings::button(ui, value.is_some(), &t!("pref-clear")).clicked() {
+            *value = None;
+        }
+        if settings::button(ui, true, &t!("pref-browse")).clicked()
+            && let Some(folder) = pick_folder(value.as_deref())
+        {
+            *value = Some(folder);
+        }
+    });
+    settings::path_box(ui, value.as_deref(), &t!("pref-not-set"), &t!("pref-missing"));
+    ui.add_space(12.0);
+    settings::divider(ui);
+}
+
 fn file_locations(ui: &mut Ui, state: &mut AppState) {
-    group(ui, t!("pref-group-folders"), true);
-    folder_row(ui, &t!("pref-macro-folder"), &mut state.prefs.macro_folder);
-    folder_row(ui, &t!("pref-projects-folder"), &mut state.prefs.projects_folder);
-    hint(ui, t!("pref-folders-hint"));
-    folder_row(ui, &t!("pref-plugin-folder"), &mut state.prefs.plugin_folder);
-    let default = crate::recovery::data_dir().map(|d| d.join("plugins").display().to_string()).unwrap_or_default();
-    hint(ui, t!("pref-plugin-folder-hint", "path" => default));
-    check_row(ui, &t!("pref-plugin-dev"), &mut state.prefs.plugin_dev_mode, Some(t!("pref-plugin-dev-hint")));
-    folder_row(ui, &t!("pref-plugin-dev-folder"), &mut state.prefs.plugin_dev_folder);
-    hint(ui, t!("pref-plugin-dev-folder-hint"));
-    group(ui, t!("lib-folders"), false);
-    let folders = &mut state.prefs.library_folders;
+    let prefs = &mut state.prefs;
+    settings::group(ui, &t!("pref-group-folders"));
+    folder_setting(ui, &t!("pref-projects-folder"), Some(&t!("pref-folders-hint")), &mut prefs.projects_folder);
+    let default = crate::recovery::data_dir().map(|d| d.join("templates").display().to_string()).unwrap_or_default();
+    let hint = t!("pref-templates-folder-hint", "path" => default);
+    folder_setting(ui, &t!("pref-templates-folder"), Some(&hint), &mut prefs.templates_folder);
+    folder_setting(ui, &t!("pref-macro-folder"), None, &mut prefs.macro_folder);
+
+    settings::group(ui, &t!("lib-folders"));
+    let folders = &mut prefs.library_folders;
     if folders.is_empty() {
-        hint(ui, t!("lib-empty"));
+        settings::note(ui, &t!("lib-empty"));
     }
     let mut remove = None;
     for (i, folder) in folders.iter().enumerate() {
-        let name =
-            folder.file_name().map_or_else(|| folder.display().to_string(), |n| n.to_string_lossy().into_owned());
-        table::row(ui, &name, |ui| {
-            let room = ui.available_width() - 80.0;
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let r = cell_button(ui, true, t!("action-remove"));
+        ui.add_space(8.0);
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 30.0),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                let remove_label = t!("action-remove");
+                let r = settings::button(ui, true, &remove_label);
                 r.widget_info(|| {
-                    let label = format!("{} {}", t!("action-remove"), folder.display());
+                    let label = format!("{remove_label} {}", folder.display());
                     egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label)
                 });
                 if r.clicked() {
                     remove = Some(i);
                 }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add_space(4.0);
-                    folder_label(ui, Some(folder), "", room);
-                });
-            });
-        });
+                settings::path_box(ui, Some(folder), "", &t!("pref-missing"));
+            },
+        );
     }
     if let Some(i) = remove
         && i < folders.len()
     {
         folders.remove(i);
     }
-    ui.add_space(8.0);
+    ui.add_space(10.0);
     let add = format!("+ {}", t!("lib-add-folder"));
-    if cell_button(ui, folders.len() < MAX_LIBRARY_FOLDERS, add).clicked()
+    if settings::button(ui, folders.len() < MAX_LIBRARY_FOLDERS, &add).clicked()
         && let Some(folder) = rfd::FileDialog::new().pick_folder()
         && !folders.contains(&folder)
     {
         folders.push(folder);
     }
+
+    settings::group(ui, &t!("pref-group-plugins"));
+    let default = crate::recovery::data_dir().map(|d| d.join("plugins").display().to_string()).unwrap_or_default();
+    let hint = t!("pref-plugin-folder-hint", "path" => default);
+    folder_setting(ui, &t!("pref-plugin-folder"), Some(&hint), &mut prefs.plugin_folder);
+    let label = t!("pref-plugin-dev");
+    settings::switch_setting(ui, &label, Some(&t!("pref-plugin-dev-hint")), &mut prefs.plugin_dev_mode);
+    let hint = t!("pref-plugin-dev-folder-hint");
+    folder_setting(ui, &t!("pref-plugin-dev-folder"), Some(&hint), &mut prefs.plugin_dev_folder);
+
+    settings::group(ui, &t!("pref-group-live"));
+    let label = t!("pref-live-link");
+    settings::switch_setting(ui, &label, Some(&t!("pref-live-link-hint")), &mut prefs.live_link);
 }
 
 fn saving(ui: &mut Ui, state: &mut AppState) {
-    group(ui, t!("pref-group-recovery"), true);
-    table::row(ui, &t!("pref-autosave"), |ui| {
+    settings::group(ui, &t!("pref-group-recovery"));
+    settings::setting(ui, &t!("pref-autosave"), Some(&t!("pref-autosave-hint")), |ui| {
         let current = state.prefs.autosave_minutes;
         let options = AUTOSAVE_MINUTES.into_iter().chain((!AUTOSAVE_MINUTES.contains(&current)).then_some(current));
         let label = |m: u32| if m == 0 { t!("pref-autosave-off") } else { t!("pref-autosave-every", "count" => m) };
-        combo(ui, "autosave", &mut state.prefs.autosave_minutes, options, label);
+        settings::combo(ui, "autosave", COMBO_WIDTH, &mut state.prefs.autosave_minutes, options, label);
     });
-    hint(ui, t!("pref-autosave-hint"));
-    group(ui, t!("pref-group-home"), false);
-    table::row(ui, &t!("pref-recent-count"), |ui| {
+    settings::group(ui, &t!("pref-group-home"));
+    settings::setting(ui, &t!("pref-recent-count"), Some(&t!("pref-recent-count-hint")), |ui| {
         let current = state.prefs.recent_count;
         let options = RECENT_COUNTS.into_iter().chain((!RECENT_COUNTS.contains(&current)).then_some(current));
-        combo(ui, "recent", &mut state.prefs.recent_count, options, |n| n.to_string());
+        settings::combo(ui, "recent", COMBO_WIDTH, &mut state.prefs.recent_count, options, |n| n.to_string());
     });
 }
 
 /// The keys `command` has with the custom ones in `custom`.
 fn keys_of(custom: &BTreeMap<String, String>, command: UiCommand) -> Option<String> {
-    let default = command.default_shortcut();
-    if !command.customizable() {
-        return default.map(str::to_string);
-    }
-    match custom.get(&command.id()) {
-        Some(keys) if keys.is_empty() => None,
-        Some(keys) => Some(keys.clone()),
-        None => default.map(str::to_string),
-    }
+    command.keys_with(custom.get(&command.id()).map(String::as_str))
 }
 
-/// Give `command` the two-letter `keys` (empty: none), or tell which command
+/// Give `command` the typed `keys` (empty: none), or tell which command
 /// has them already.
 fn set_keys(custom: &mut BTreeMap<String, String>, command: UiCommand, keys: &str) -> Result<(), UiCommand> {
     if !keys.is_empty()
@@ -977,7 +982,9 @@ fn set_keys(custom: &mut BTreeMap<String, String>, command: UiCommand, keys: &st
     {
         return Err(other);
     }
-    if command.default_shortcut().unwrap_or_default() == keys {
+    // The default keys are no change, nor is no letters beside a key that always works.
+    let default = command.default_shortcut().unwrap_or_default() == keys;
+    if default || (keys.is_empty() && command.fixed_key().is_some()) {
         custom.remove(&command.id());
     } else {
         custom.insert(command.id(), keys.to_string());
@@ -985,25 +992,28 @@ fn set_keys(custom: &mut BTreeMap<String, String>, command: UiCommand, keys: &st
     Ok(())
 }
 
-/// The Shortcuts page: every command with its keys; two-letter keys are
-/// typed in place, Ctrl chords are fixed.
+/// The Shortcuts page: every command with its keys; typed keys are
+/// changed in place (Shift held gives `Shift+W`), Ctrl chords are fixed.
 fn shortcuts(ui: &mut Ui, state: &mut AppState, editor: &mut ShortcutEditor) {
-    ui.add(egui::Label::new(RichText::new(t!("pref-shortcuts-hint")).size(11.5).color(PALETTE.text_muted)).wrap());
-    ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        let (icon, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-        icons::paint(ui.painter(), icon, Icon::Search, PALETTE.text_muted);
-        let search = egui::TextEdit::singleline(&mut editor.filter)
-            .hint_text(t!("pref-shortcuts-search"))
-            .desired_width(ui.available_width());
-        let r = ui.add(search);
-        r.widget_info(|| egui::WidgetInfo::text_edit(true, "", &editor.filter, t!("pref-shortcuts-search")));
-        if !editor.searched {
-            editor.searched = true;
-            r.request_focus();
-        }
-    });
-    ui.add_space(6.0);
+    // The search field, framed, with its icon inside.
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
+    let field_ui =
+        &mut ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
+    settings::framed(field_ui);
+    field_ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::new(1.0, PALETTE.border_strong);
+    let search = egui::TextEdit::singleline(&mut editor.filter)
+        .hint_text(t!("pref-shortcuts-search"))
+        .margin(egui::Margin { left: 30, right: 8, top: 7, bottom: 7 })
+        .desired_width(rect.width());
+    let r = field_ui.add(search);
+    let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + 16.0, rect.center().y), egui::vec2(15.0, 15.0));
+    icons::paint(ui.painter(), icon, Icon::Search, PALETTE.text_muted);
+    r.widget_info(|| egui::WidgetInfo::text_edit(true, "", &editor.filter, t!("pref-shortcuts-search")));
+    if !editor.searched {
+        editor.searched = true;
+        r.request_focus();
+    }
+    ui.add_space(8.0);
     let filter = editor.filter.trim().to_lowercase();
     let custom = state.prefs.shortcut_keys.clone();
     let commands: Vec<(UiCommand, String)> = UiCommand::all()
@@ -1017,16 +1027,21 @@ fn shortcuts(ui: &mut Ui, state: &mut AppState, editor: &mut ShortcutEditor) {
         .collect();
     let mut change: Option<(UiCommand, String)> = None;
     egui::ScrollArea::vertical().id_salt("pref-shortcuts").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
         if commands.is_empty() {
-            hint(ui, t!("pref-shortcuts-none"));
+            settings::note(ui, &t!("pref-shortcuts-none"));
         }
         for (command, label) in commands {
             let keys = keys_of(&custom, command);
             let changed = custom.contains_key(&command.id());
-            table::row(ui, &label, |ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // Commands can share a name (Copy with CO and with Ctrl+C).
+            let row = |ui: &mut Ui| {
+                settings::list_row(ui, &label, |ui| {
+                    // Right to left: Default, then what the keys were or why they
+                    // were refused, then the keys.
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     if command.customizable() && changed {
-                        let reset = cell_button(ui, changed, t!("pref-shortcut-reset"));
+                        let reset = settings::button(ui, changed, &t!("pref-shortcut-reset"));
                         reset.widget_info(|| {
                             let text = format!("{} {label}", t!("pref-shortcut-reset"));
                             egui::WidgetInfo::labeled(egui::WidgetType::Button, changed, text)
@@ -1035,92 +1050,93 @@ fn shortcuts(ui: &mut Ui, state: &mut AppState, editor: &mut ShortcutEditor) {
                             change = Some((command, command.default_shortcut().unwrap_or_default().to_string()));
                         }
                     }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add_space(4.0);
-                        if !command.customizable() {
-                            crate::ribbon::key_cap(ui, &keys.unwrap_or_default())
-                                .on_hover_text(t!("pref-shortcut-fixed"));
-                            return;
-                        }
-                        let editing = editor.editing.as_mut().filter(|(c, _, _)| *c == command);
-                        let mut text =
-                            editing.as_ref().map_or_else(|| keys.clone().unwrap_or_default(), |e| e.1.clone());
-                        let field = egui::TextEdit::singleline(&mut text)
-                            .id(ui.id().with(("shortcut", command.id())))
-                            .char_limit(2)
-                            .desired_width(44.0)
-                            .horizontal_align(Align::Center)
-                            .font(egui::FontId::new(12.5, theme::semibold()))
-                            .hint_text("—");
-                        // A visible box in the flat table cell.
-                        let v = ui.visuals_mut();
-                        v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, PALETTE.border_strong);
-                        v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, PALETTE.accent);
-                        v.extreme_bg_color = PALETTE.panel;
-                        let r = ui.add(field);
-                        r.widget_info(|| {
-                            egui::WidgetInfo::text_edit(true, keys.clone().unwrap_or_default(), &text, &label)
-                        });
-                        let text: String =
-                            text.chars().filter(char::is_ascii_alphabetic).map(|c| c.to_ascii_uppercase()).collect();
-                        if r.gained_focus() {
-                            // Typed letters replace the keys.
-                            if let Some(mut s) = egui::text_edit::TextEditState::load(ui.ctx(), r.id) {
-                                let all = egui::text_selection::CCursorRange::two(
-                                    egui::text::CCursor::new(0),
-                                    egui::text::CCursor::new(text.chars().count()),
-                                );
-                                s.cursor.set_char_range(Some(all));
-                                s.store(ui.ctx(), r.id);
-                            }
-                        }
-                        if r.gained_focus() || (r.has_focus() && editor.editing.as_ref().is_none_or(|e| e.0 != command))
-                        {
-                            editor.editing = Some((command, text.clone(), None));
-                        } else if r.changed()
-                            && let Some(e) = editor.editing.as_mut()
-                        {
-                            e.1 = text.clone();
-                            e.2 = None;
-                            if text.len() == 2 {
-                                change = Some((command, text.clone()));
-                            }
-                        }
-                        if r.lost_focus() {
-                            // Leaving the field empty takes the keys away; one letter keeps the old ones.
-                            if text.is_empty() && keys.is_some() {
-                                change = Some((command, String::new()));
-                            }
-                            if editor.editing.as_ref().is_some_and(|e| e.0 == command && e.2.is_none()) {
-                                editor.editing = None;
-                            }
-                        }
-                        if let Some((_, _, Some(why))) = editor.editing.as_ref().filter(|e| e.0 == command) {
-                            ui.label(RichText::new(why).size(11.5).color(PALETTE.danger));
-                        } else if changed {
-                            let default = command.default_shortcut().unwrap_or("—");
-                            ui.label(
-                                RichText::new(t!("pref-shortcut-default", "keys" => default))
-                                    .size(11.5)
-                                    .color(PALETTE.text_faint),
-                            );
-                        }
+                    if !command.customizable() {
+                        crate::ribbon::key_cap(ui, &keys.unwrap_or_default()).on_hover_text(t!("pref-shortcut-fixed"));
+                        return;
+                    }
+                    // Beside a key that always works (Delete), the box holds only the typed keys.
+                    let fixed = command.fixed_key();
+                    let keys = keys.filter(|k| fixed.is_none() || crate::key_sequence::is_typed_keys(k));
+                    let editing = editor.editing.as_ref().filter(|e| e.command == command);
+                    if let Some(why) = editing.and_then(|e| e.why.as_ref()) {
+                        ui.label(RichText::new(why).size(11.5).color(PALETTE.danger));
+                    } else if changed {
+                        let default = command.default_shortcut().unwrap_or("—");
+                        let text = t!("pref-shortcut-default", "keys" => default);
+                        ui.label(RichText::new(text).size(11.5).color(PALETTE.text_faint));
+                    }
+                    let mut text = editing.map_or_else(|| keys.clone().unwrap_or_default(), |e| e.text.clone());
+                    let field = egui::TextEdit::singleline(&mut text)
+                        .id(ui.id().with(("shortcut", command.id())))
+                        .desired_width(66.0)
+                        .char_limit(crate::key_sequence::SHIFT.len() + 1)
+                        .horizontal_align(Align::Center)
+                        .font(egui::FontId::new(12.5, theme::semibold()))
+                        .hint_text("—");
+                    settings::framed(ui);
+                    let r = ui.add(field);
+                    r.widget_info(|| {
+                        egui::WidgetInfo::text_edit(true, keys.clone().unwrap_or_default(), &text, &label)
                     });
-                });
-            });
+                    // A key pressed with Shift is the whole shortcut.
+                    let shift = |i: &egui::InputState| i.events.iter().rev().find_map(crate::key_sequence::shift_key);
+                    let shifted = r.has_focus().then(|| ui.input(shift)).flatten();
+                    let text = match shifted {
+                        Some(key) => format!("{}{key}", crate::key_sequence::SHIFT),
+                        None => crate::key_sequence::normalize(&text),
+                    };
+                    if r.gained_focus() {
+                        // Typed keys replace the old ones.
+                        if let Some(mut s) = egui::text_edit::TextEditState::load(ui.ctx(), r.id) {
+                            let all = egui::text_selection::CCursorRange::two(
+                                egui::text::CCursor::new(0),
+                                egui::text::CCursor::new(text.chars().count()),
+                            );
+                            s.cursor.set_char_range(Some(all));
+                            s.store(ui.ctx(), r.id);
+                        }
+                    }
+                    if r.gained_focus()
+                        || (r.has_focus() && editor.editing.as_ref().is_none_or(|e| e.command != command))
+                    {
+                        let before = custom.get(&command.id()).cloned();
+                        editor.editing = Some(KeysEdit { command, text: text.clone(), why: None, before });
+                    } else if (r.changed() || shifted.is_some())
+                        && let Some(e) = editor.editing.as_mut()
+                    {
+                        e.text.clone_from(&text);
+                        e.why = None;
+                        // An empty field takes the keys away.
+                        change = Some((command, text.clone()));
+                    }
+                    if r.lost_focus()
+                        && editor.editing.as_ref().is_some_and(|e| e.command == command && e.why.is_none())
+                    {
+                        editor.editing = None;
+                    }
+                    if let Some(key) = fixed {
+                        crate::ribbon::key_cap(ui, key).on_hover_text(t!("pref-shortcut-fixed"));
+                    }
+                })
+            };
+            ui.push_id(command.id(), row);
         }
     });
     if let Some((command, keys)) = change {
-        match set_keys(&mut state.prefs.shortcut_keys, command, &keys) {
-            Ok(()) => {
-                if editor.editing.as_ref().is_some_and(|e| e.0 == command) {
-                    editor.editing = Some((command, keys, None));
-                }
-            }
-            Err(other) => {
-                let why = t!("pref-shortcut-taken", "keys" => keys.clone(), "command" => other.label(state));
-                editor.editing = Some((command, keys, Some(why)));
-            }
+        let edit = editor.editing.as_mut().filter(|e| e.command == command);
+        // Each key typed starts over from the keys before the edit, so that
+        // `R` on the way to a refused `RO` is not kept.
+        let custom = &mut state.prefs.shortcut_keys;
+        if let Some(e) = &edit {
+            match &e.before {
+                Some(before) => custom.insert(command.id(), before.clone()),
+                None => custom.remove(&command.id()),
+            };
+        }
+        let refused = set_keys(custom, command, &keys).err();
+        let why = refused.map(|c| t!("pref-shortcut-taken", "keys" => keys.clone(), "command" => c.label(state)));
+        if let Some(e) = edit {
+            (e.text, e.why) = (keys, why);
         }
     }
 }
@@ -1167,19 +1183,23 @@ mod tests {
             library_folders: vec![PathBuf::from("/lib/a"), PathBuf::from("C:\\lib b")],
             macro_folder: Some(PathBuf::from("/macros")),
             projects_folder: Some(PathBuf::from("/projects")),
+            templates_folder: Some(PathBuf::from("/templates")),
             autosave_minutes: 0,
             recent_count: 20,
             plugin_folder: Some(PathBuf::from("/plugins")),
             plugins_off: BTreeSet::from(["old_tool".to_string()]),
             plugins_files: BTreeSet::from(["exporter".to_string(), "importer".to_string()]),
             plugins_tools: BTreeSet::from(["simulator".to_string()]),
+            plugins_network: BTreeSet::from(["ikea_browser".to_string()]),
             plugin_dev_mode: true,
             plugin_dev_folder: Some(PathBuf::from("/dev/plugins")),
+            live_link: false,
             panels: crate::side_panels::PanelLayout {
                 left: vec![],
                 right: vec![vec![crate::side_panels::Pane::Properties], vec![crate::side_panels::Pane::Browser]],
             },
             structure_material: cc_core::StructuralMaterial::Timber,
+            quick_access: Some(vec!["Measure".to_string(), "Text".to_string()]),
 
             new_project_system: cc_core::MeasurementSystem::Imperial,
         };
@@ -1277,13 +1297,13 @@ mod tests {
     }
 
     /// Stored shortcuts are hostile input: unknown commands, fixed Ctrl
-    /// chords and keys that are not two letters are dropped.
+    /// chords and keys that cannot be typed are dropped.
     #[test]
     fn stored_shortcuts_are_checked() {
         let keys = shortcut_lines(
-            "Move=mo\nPin=\nNoSuchCommand=XX\nSave=SS\nRotate=R1\nUndo=ZZ\r\nbroken line\nCopyElements= cp ",
+            "Move=mo\nPin=\nNoSuchCommand=XX\nSave=SS\nRotate=R-1\nAlign=ABCD\nOffset=rmt\nArray=shift+1\nUndo=ZZ\r\nbroken line\nCopyElements= cp ",
         );
-        let expected = [("CopyElements", "CP"), ("Move", "MO"), ("Pin", "")];
+        let expected = [("CopyElements", "CP"), ("Move", "MO"), ("Pin", ""), ("Offset", "RMT"), ("Array", "Shift+1")];
         assert_eq!(keys, expected.map(|(a, b)| (a.to_string(), b.to_string())).into_iter().collect());
         let many: String = (0..2000).map(|_| "Move=MO\n").collect();
         assert_eq!(shortcut_lines(&many).len(), 1);
@@ -1308,12 +1328,21 @@ mod tests {
         assert_eq!(keys_of(&custom, UiCommand::Save).as_deref(), Some("Ctrl+S"), "fixed");
     }
 
+    /// Delete takes two letters beside its key, which it keeps without them.
     #[test]
-    fn long_paths_are_shortened_in_the_middle() {
-        assert_eq!(middle_ellipsis("/short", 20), "/short");
-        let long = "/home/someone/Documents/ConstructCraft/library/doors";
-        let short = middle_ellipsis(long, 24);
-        assert_eq!(short.chars().count(), 24);
-        assert!(short.starts_with("/home/so") && short.ends_with("library/doors") && short.contains('…'));
+    fn delete_takes_letters_beside_its_key() {
+        let mut custom = BTreeMap::new();
+        assert_eq!(keys_of(&custom, UiCommand::Delete).as_deref(), Some("Delete"));
+        assert_eq!(set_keys(&mut custom, UiCommand::Delete, "MV"), Err(UiCommand::Move));
+        assert_eq!(set_keys(&mut custom, UiCommand::Delete, "QZ"), Ok(()));
+        assert_eq!(keys_of(&custom, UiCommand::Delete).as_deref(), Some("QZ"));
+        assert_eq!(set_keys(&mut custom, UiCommand::Move, "QZ"), Err(UiCommand::Delete));
+        assert_eq!(set_keys(&mut custom, UiCommand::Delete, ""), Ok(()));
+        assert!(custom.is_empty(), "no letters is the default");
+        assert_eq!(keys_of(&custom, UiCommand::Delete).as_deref(), Some("Delete"));
+        // A stored empty entry leaves the key too.
+        let stored = shortcut_lines("Delete=\nDelete=dl");
+        assert_eq!(stored.get("Delete").map(String::as_str), Some("DL"));
+        assert_eq!(UiCommand::Delete.keys_with(Some("")).as_deref(), Some("Delete"));
     }
 }

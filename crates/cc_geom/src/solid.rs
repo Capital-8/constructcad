@@ -25,7 +25,7 @@ fn newell(verts: &[DVec3]) -> DVec3 {
 }
 
 /// Smooth facets meeting at less than this angle (cosine) read as one surface.
-pub(crate) const SMOOTH_COS: f64 = 0.85;
+pub const SMOOTH_COS: f64 = 0.85;
 
 /// Faces whose normals are closer than this (cosine) lie in one plane.
 const COPLANAR_COS: f64 = 0.9999;
@@ -45,6 +45,17 @@ impl Face {
             .map(|(a, b)| DVec3::new((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y)))
             .sum();
         (n >= 3 && normal.length_squared() > 1e-20 && normal.is_finite()).then(|| Face::new(verts, normal))
+    }
+
+    /// The vertices running counter-clockwise about the face's normal, as the
+    /// boolean operations read them (they know a face's side by its winding
+    /// alone, while a builder may list the vertices either way round).
+    pub fn outward(&self) -> Vec<DVec3> {
+        let mut verts = self.verts.clone();
+        if newell(&verts).dot(self.normal) < 0.0 {
+            verts.reverse();
+        }
+        verts
     }
 
     /// Orthonormal in-plane basis `(u, v)`.
@@ -114,6 +125,9 @@ pub struct Solid {
     /// shares with them, and shade and make silhouettes with its facets, as
     /// its own faces do.
     pub joined: Vec<Face>,
+    /// A ribbed surface (a corrugated conduit): the creases between its
+    /// smooth facets shade but draw no lines, so it does not turn black from afar.
+    pub ribbed: bool,
 }
 
 /// The axes a texture is laid along on a face with normal `n`: plan X and Y
@@ -174,6 +188,7 @@ impl Solid {
             material: None,
             painted: Default::default(),
             joined: Vec::new(),
+            ribbed: false,
         }
     }
 
@@ -322,7 +337,7 @@ impl Solid {
             let cos = other.normal.dot(face.normal);
             // A face lying against the face of a joined piece is inside the body: none of its edges show.
             cos >= COPLANAR_COS
-                || (face.smooth && other.smooth && cos > SMOOTH_COS)
+                || (face.smooth && other.smooth && (self.ribbed || cos > SMOOTH_COS))
                 || (fj >= own && cos <= -COPLANAR_COS)
         };
         let mut covers: Vec<Vec<(f64, f64)>> = vec![Vec::new(); all.len()];
@@ -540,6 +555,48 @@ impl Solid {
 
     /// Append planar polygons, each with the normal of its winding (Newell's
     /// method); degenerate polygons are dropped.
+    /// Shears the solid in plan: each point moves `lean * (z - base_z)`
+    /// (a slanted wall's lean, see [`cc_core::wall_slant`]). Planes stay
+    /// planes and the volume is kept; normals are carried by the inverse
+    /// transpose of the shear.
+    pub fn shear(&mut self, base_z: f64, lean: DVec2) {
+        if lean == DVec2::ZERO || !lean.is_finite() {
+            return;
+        }
+        let lean3 = lean.extend(0.0);
+        for f in self.faces.iter_mut().chain(self.joined.iter_mut()) {
+            for v in &mut f.verts {
+                *v += lean3 * (v.z - base_z);
+            }
+            let n = f.normal;
+            f.normal = DVec3::new(n.x, n.y, n.z - lean.dot(n.truncate())).normalize_or_zero();
+        }
+    }
+
+    /// Moves each point of the solid to where `to` puts it; the faces that
+    /// change take the normal of their new plane, on the side they faced. The caller keeps the
+    /// faces flat (see [`crate::WallGeom::to_solid`]).
+    pub fn slide(&mut self, to: impl Fn(DVec3) -> DVec3) {
+        for f in self.faces.iter_mut().chain(self.joined.iter_mut()) {
+            let mut moved = false;
+            for v in &mut f.verts {
+                let p = to(*v);
+                if p.is_finite() && p != *v {
+                    *v = p;
+                    moved = true;
+                }
+            }
+            if moved {
+                // The plane the points are on now, facing the way the face did (a face's
+                // points need not wind the way its normal says).
+                let n = newell(&f.verts);
+                if n != DVec3::ZERO {
+                    f.normal = if n.dot(f.normal) < 0.0 { -n } else { n };
+                }
+            }
+        }
+    }
+
     pub fn add_polygons(&mut self, polygons: impl IntoIterator<Item = Vec<DVec3>>) {
         self.faces.extend(polygons.into_iter().filter_map(Face::of_polygon));
     }

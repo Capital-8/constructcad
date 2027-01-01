@@ -1,0 +1,235 @@
+{
+  "format": 1,
+  "code": "BR-CERAMICAS",
+  "name": "Cerâmicas (NBR 15220-2)",
+  "region": "brazil",
+  "standard": "ABNT NBR 15220-2, NBR ISO 13006, NBR 15270, NBR 15310",
+  "sources": [
+    "ABNT NBR 15220-2:2005, Tabela B.3: cerâmica 1 300 a 1 600 kg/m³ λ = 0,90; 1 600 a 1 800 kg/m³ λ = 1,00; 1 800 a 2 000 kg/m³ λ = 1,05 W/(m·K); c = 920 J/(kg·K)",
+    "ABNT NBR ISO 13006: grupos de absorção de água; ABNT NBR 15270: blocos e tijolos cerâmicos; ABNT NBR 15310: telhas cerâmicas",
+    "Densidades: um valor dentro da faixa da tabela"
+  ],
+  "materials": [
+    {
+      "name": "Grês (NBR 15220-2)",
+      "names": {
+        "en": "Stoneware tile (NBR 15220-2)",
+        "es": "Gres (NBR 15220-2)",
+        "fr": "Carreau de grès (NBR 15220-2)",
+        "de": "Steinzeug (NBR 15220-2)",
+        "it": "Gres (NBR 15220-2)",
+        "lo": "ກະເບື້ອງສະໂຕນແວ (NBR 15220-2)",
+        "pl": "Gres (NBR 15220-2)",
+        "uk-UA": "Гресова плитка (NBR 15220-2)",
+        "ru": "Керамогранитная плитка (NBR 15220-2)",
+        "zh-TW": "石質磚 (NBR 15220-2)",
+        "zh-CN": "炻瓷砖 (NBR 15220-2)",
+        "ja": "せっ器質タイル (NBR 15220-2)"
+      },
+      "class": "Ceramic",
+      "color": [
+        178,
+        150,
+        122
+      ],
+      "description": "Placa cerâmica grês, para pisos, grupo BIb da ISO 13006 (absorção de água de 0,5 % a 3 %)",
+      "finish": "Matte",
+      "density": 2000.0,
+      "thermal_conductivity": 1.05,
+      "specific_heat": 920.0
+    },
+    {
+      "name": "Piso cerâmico semi-grês (NBR 15220-2)",
+      "names": {
+        "en": "Semi-vitreous ceramic floor tile (NBR 15220-2)",
+        "es": "Baldosa cerámica semigres (NBR 15220-2)",
+        "fr": "Carrelage céramique semi-grès (NBR 15220-2)",
+        "de": "Bodenfliese Halbsteinzeug (NBR 15220-2)",
+        "it": "Piastrella da pavimento in semigres (NBR 15220-2)",
+        "lo": "ກະເບື້ອງປູພື້ນກຶ່ງສະໂຕນແວ (NBR 15220-2)",
+        "pl": "Płytka podłogowa półgresowa (NBR 15220-2)",
+        "uk-UA": "Напівгресова підлогова плитка (NBR 15220-2)",
+        "ru": "Полуспечённая керамическая напольная плитка (NBR 15220-2)",
+        "zh-TW": "半石質地磚 (NBR 15220-2)",
+        "zh-CN": "细炻地砖 (NBR 15220-2)",
+        "ja": "施釉せっ器質床タイル (NBR 15220-2)"
+      },
+      "class": "Ceramic",
+      "color": [
+        200,
+        182,
+        152
+      ],
+      "description": "Placa cerâmica esmaltada semi-grês, para pisos, grupo BIIa da ISO 13006 (absorção de água de 3 % a 6 %)",
+      "finish": "Satin",
+      "density": 2000.0,
+      "thermal_conductivity": 1.05,
+      "specific_heat": 920.0
+    },
+    {
+      "name": "Piso cerâmico semiporoso (NBR 15220-2)",
+      "names": {
+        "en": "Semi-porous ceramic floor tile (NBR 15220-2)",
+        "es": "Baldosa cerámica semiporosa (NBR 15220-2)",
+        "fr": "Carrelage céramique semi-poreux (NBR 15220-2)",
+        "de": "Bodenfliese halbporös (NBR 15220-2)",
+        "it": "Piastrella da pavimento semiporosa (NBR 15220-2)",
+        "lo": "ກະເບື້ອງປູພື້ນກຶ່ງດູດນ້ຳ (NBR 15220-2)",
+        "pl": "Płytka podłogowa półporowata (NBR 15220-2)",
+        "uk-UA": "Напівпориста підлогова плитка (NBR 15220-2)",
+        "ru": "Полупористая керамическая напольная плитка (NBR 15220-2)",
+        "zh-TW": "半陶質地磚 (NBR 15220-2)",
+        "zh-CN": "炻质地砖 (NBR 15220-2)",
+        "ja": "施釉陶器質床タイル (NBR 15220-2)"
+      },
+      "class": "Ceramic",
+      "color": [
+        206,
+        192,
+        166
+      ],
+      "description": "Placa cerâmica esmaltada semiporosa, para pisos de baixo tráfego e paredes, grupo BIIb da ISO 13006 (absorção de água de 6 % a 10 %)",
+      "finish": "Glossy",
+      "density": 1900.0,
+      "thermal_conductivity": 1.05,
+      "specific_heat": 920.0
+    },
+    {
+      "name": "Azulejo branco (NBR 15220-2)",
+      "names": {
+        "en": "White wall tile (NBR 15220-2)",
+        "es": "Azulejo blanco (NBR 15220-2)",
+        "fr": "Faïence murale blanche (NBR 15220-2)",
+        "de": "Wandfliese weiß (NBR 15220-2)",
+        "it": "Piastrella da rivestimento bianca (NBR 15220-2)",
+        "lo": "ກະເບື້ອງບຸຜະໜັງ ສີຂາວ (NBR 15220-2)",
+        "pl": "Płytka ścienna biała (NBR 15220-2)",
+        "uk-UA": "Біла настінна плитка (NBR 15220-2)",
+        "ru": "Белая настенная плитка (NBR 15220-2)",
+        "zh-TW": "白色壁磚 (NBR 15220-2)",
+        "zh-CN": "白色釉面内墙砖 (NBR 15220-2)",
+        "ja": "白色内装壁タイル (NBR 15220-2)"
+      },
+      "class": "Ceramic",
+      "color": [
+        246,
+        246,
+        243
+      ],
+      "description": "Revestimento cerâmico poroso esmaltado, para paredes internas, grupo BIII da ISO 13006 (absorção de água > 10 %)",
+      "finish": "Glossy",
+      "density": 1700.0,
+      "thermal_conductivity": 1.0,
+      "specific_heat": 920.0
+    },
+    {
+      "name": "Lajota cerâmica rústica (NBR 15220-2)",
+      "names": {
+        "en": "Rustic terracotta tile (NBR 15220-2)",
+        "es": "Baldosa de barro rústica (NBR 15220-2)",
+        "fr": "Carreau de terre cuite rustique (NBR 15220-2)",
+        "de": "Rustikale Terrakottafliese (NBR 15220-2)",
+        "it": "Cotto rustico (NBR 15220-2)",
+        "lo": "ກະເບື້ອງດິນເຜົາປູພື້ນ (NBR 15220-2)",
+        "pl": "Rustykalna płytka ceramiczna (NBR 15220-2)",
+        "uk-UA": "Рустикальна теракотова плитка (NBR 15220-2)",
+        "ru": "Терракотовая плитка «рустик» (NBR 15220-2)",
+        "zh-TW": "紅陶地磚 (NBR 15220-2)",
+        "zh-CN": "陶土仿古地砖 (NBR 15220-2)",
+        "ja": "素焼きテラコッタ床タイル (NBR 15220-2)"
+      },
+      "class": "Ceramic",
+      "color": [
+        180,
+        96,
+        62
+      ],
+      "description": "Lajota de cerâmica vermelha, para pisos rústicos, grupo BIII da ISO 13006 (absorção de água > 10 %)",
+      "finish": "Matte",
+      "density": 1900.0,
+      "thermal_conductivity": 1.05,
+      "specific_heat": 920.0
+    },
+    {
+      "name": "Tijolo maciço aparente (NBR 15220-2)",
+      "names": {
+        "en": "Solid face brick (NBR 15220-2)",
+        "es": "Ladrillo macizo visto (NBR 15220-2)",
+        "fr": "Brique pleine apparente (NBR 15220-2)",
+        "de": "Vollziegel für Sichtmauerwerk (NBR 15220-2)",
+        "it": "Mattone pieno faccia vista (NBR 15220-2)",
+        "lo": "ດິນຈີ່ຕັນໂຊຜິວ (NBR 15220-2)",
+        "pl": "Cegła pełna licowa (NBR 15220-2)",
+        "uk-UA": "Повнотіла лицьова цегла (NBR 15220-2)",
+        "ru": "Полнотелый лицевой кирпич (NBR 15220-2)",
+        "zh-TW": "清水實心磚 (NBR 15220-2)",
+        "zh-CN": "清水实心砖 (NBR 15220-2)",
+        "ja": "化粧れんが (NBR 15220-2)"
+      },
+      "class": "Masonry",
+      "color": [
+        170,
+        86,
+        56
+      ],
+      "description": "Tijolo cerâmico maciço, para alvenaria aparente (NBR 15270)",
+      "density": 1700.0,
+      "thermal_conductivity": 1.0,
+      "specific_heat": 920.0
+    },
+    {
+      "name": "Bloco cerâmico (NBR 15220-2)",
+      "names": {
+        "en": "Clay block (NBR 15220-2)",
+        "es": "Bloque cerámico (NBR 15220-2)",
+        "fr": "Bloc en terre cuite (NBR 15220-2)",
+        "de": "Hochlochziegel (NBR 15220-2)",
+        "it": "Blocco in laterizio (NBR 15220-2)",
+        "lo": "ບລັອກດິນເຜົາ (NBR 15220-2)",
+        "pl": "Pustak ceramiczny (NBR 15220-2)",
+        "uk-UA": "Керамічний блок (NBR 15220-2)",
+        "ru": "Керамический блок (NBR 15220-2)",
+        "zh-TW": "陶土空心磚 (NBR 15220-2)",
+        "zh-CN": "烧结空心砌块 (NBR 15220-2)",
+        "ja": "空洞れんがブロック (NBR 15220-2)"
+      },
+      "class": "Masonry",
+      "color": [
+        186,
+        104,
+        70
+      ],
+      "description": "Bloco cerâmico de vedação ou estrutural (NBR 15270); os valores são os da cerâmica, não os do bloco vazado",
+      "density": 1600.0,
+      "thermal_conductivity": 0.9,
+      "specific_heat": 920.0
+    },
+    {
+      "name": "Telha cerâmica (NBR 15220-2)",
+      "names": {
+        "en": "Clay roof tile (NBR 15220-2)",
+        "es": "Teja cerámica (NBR 15220-2)",
+        "fr": "Tuile en terre cuite (NBR 15220-2)",
+        "de": "Tondachziegel (NBR 15220-2)",
+        "it": "Tegola in laterizio (NBR 15220-2)",
+        "lo": "ກະເບື້ອງມຸງດິນເຜົາ (NBR 15220-2)",
+        "pl": "Dachówka ceramiczna (NBR 15220-2)",
+        "uk-UA": "Керамічна черепиця (NBR 15220-2)",
+        "ru": "Керамическая черепица (NBR 15220-2)",
+        "zh-TW": "陶瓦 (NBR 15220-2)",
+        "zh-CN": "陶瓦 (NBR 15220-2)",
+        "ja": "粘土瓦 (NBR 15220-2)"
+      },
+      "class": "Ceramic",
+      "color": [
+        176,
+        90,
+        58
+      ],
+      "description": "Telha cerâmica de capa e canal, francesa ou romana (NBR 15310)",
+      "density": 1900.0,
+      "thermal_conductivity": 1.05,
+      "specific_heat": 920.0
+    }
+  ]
+}

@@ -5,7 +5,8 @@
 //! opaque white; then the boundary in its line style, when it has one. A
 //! region with openings is one keyhole ring
 //! ([`cc_geom::polygon::keyhole`]), or triangles where no ring could be
-//! made.
+//! made. Revision clouds are drawn the same way with scalloped edges and
+//! their revision's number in a triangle.
 
 use crate::drawing::{Drawing2D, LineStyle, Pen, Prim};
 use cc_core::detail::LineStyles;
@@ -32,6 +33,10 @@ pub fn regions(d: &mut Drawing2D, project: &Project, view: ViewId, scale: u32) {
             }
             ElementKind::MaskingRegion(r) if r.view == view && r.is_valid() => {
                 draw_masking(d, r, &project.line_styles, Some(e.id));
+            }
+            ElementKind::RevisionCloud(r) if r.view == view && r.is_valid() => {
+                let number = r.revision.and_then(|id| project.revision_number(id));
+                draw_cloud(d, r, number.as_deref(), scale, Some(e.id));
             }
             _ => {}
         }
@@ -85,17 +90,80 @@ pub fn draw_masking(d: &mut Drawing2D, r: &Region, styles: &LineStyles, id: Opti
     boundary(d, r, styles, id);
 }
 
+/// Width of revision cloud lines, paper millimeters.
+const CLOUD_WEIGHT_MM: f64 = 0.35;
+/// The chord of a cloud's scallop, paper millimeters.
+const SCALLOP_MM: f64 = 8.0;
+/// The side of a revision tag's triangle, paper millimeters.
+const TAG_MM: f64 = 7.0;
+/// Most scallops of one cloud (a crafted file).
+const MAX_SCALLOPS: usize = 20_000;
+
+/// Draw a revision cloud: scallops bulging out of the outline (and into
+/// its openings), and the revision's `number` in a triangle at the
+/// outline's top right corner.
+pub fn draw_cloud(d: &mut Drawing2D, r: &Region, number: Option<&str>, scale: u32, element: Option<ElementId>) {
+    let paper = f64::from(scale.max(1)) / 1000.0;
+    let pen = Some(Pen { color: None, weight: Some(CLOUD_WEIGHT_MM), pattern: None, halftone: false, layer: None });
+    let mut budget = MAX_SCALLOPS;
+    for (i, ring) in std::iter::once(&r.outline).chain(&r.openings).enumerate() {
+        // Outward is right of a counterclockwise outline; into an opening
+        // is left of a counterclockwise opening.
+        let ccw = signed_area(ring) > 0.0;
+        let out = if i == 0 { ccw } else { !ccw };
+        let n = ring.len();
+        for k in 0..n {
+            let (a, b) = (ring[k], ring[(k + 1) % n]);
+            let len = a.distance(b);
+            if len < 1e-9 {
+                continue;
+            }
+            let dir = (b - a) / len;
+            let normal = if out { glam::DVec2::new(dir.y, -dir.x) } else { glam::DVec2::new(-dir.y, dir.x) };
+            let count = ((len / (SCALLOP_MM * paper)).round() as usize).clamp(1, budget.max(1));
+            budget = budget.saturating_sub(count);
+            let chord = len / count as f64;
+            for s in 0..count {
+                let start = a + dir * (chord * s as f64);
+                let pts: Vec<glam::DVec2> = (0..=8)
+                    .map(|j| {
+                        let t = f64::from(j) / 8.0;
+                        start + dir * (chord * t) + normal * (0.3 * chord * (std::f64::consts::PI * t).sin())
+                    })
+                    .collect();
+                d.polyline_pen(&pts, false, LineStyle::Projection, pen, element);
+            }
+        }
+    }
+    let Some(number) = number else { return };
+    let Some(corner) = r.outline.iter().copied().max_by(|p, q| (p.x + p.y).total_cmp(&(q.x + q.y))) else {
+        return;
+    };
+    let side = TAG_MM * paper;
+    let h = side * 3f64.sqrt() / 2.0;
+    let base = corner + glam::DVec2::new(side * 0.6, side * 0.2);
+    let tri = [base, base + glam::DVec2::new(side, 0.0), base + glam::DVec2::new(side / 2.0, h)];
+    d.polyline_pen(&tri, true, LineStyle::Projection, pen, element);
+    let centre = base + glam::DVec2::new(side / 2.0, h / 3.0);
+    d.tag_text(centre, number, side * 0.4, crate::drawing::Anchor::Center, 0.0, element);
+}
+
+fn signed_area(r: &[glam::DVec2]) -> f64 {
+    let n = r.len();
+    (0..n).map(|i| r[i].perp_dot(r[(i + 1) % n])).sum::<f64>() * 0.5
+}
+
 /// The region's area as fills of `color`.
 fn area(d: &mut Drawing2D, r: &Region, color: [u8; 4], element: Option<ElementId>) {
     if r.openings.is_empty() {
-        d.prims.push(Prim::Fill { pts: r.outline.clone(), color, element, cut: false });
+        d.prims.push(Prim::Fill { pts: r.outline.clone(), color, element, cut: false, layer: None });
         return;
     }
     match cc_geom::polygon::keyhole(&r.outline, &r.openings) {
-        Some(pts) => d.prims.push(Prim::Fill { pts, color, element, cut: false }),
+        Some(pts) => d.prims.push(Prim::Fill { pts, color, element, cut: false, layer: None }),
         None => {
             for t in cc_geom::polygon::triangulate_with_holes(&r.outline, &r.openings) {
-                d.prims.push(Prim::Fill { pts: t.to_vec(), color, element, cut: false });
+                d.prims.push(Prim::Fill { pts: t.to_vec(), color, element, cut: false, layer: None });
             }
         }
     }
@@ -127,7 +195,7 @@ mod tests {
     }
 
     fn region(openings: Vec<Vec<DVec2>>, boundary: Option<LineStyleRef>) -> Region {
-        Region { view: ViewId(1), outline: square(4.0, DVec2::ZERO), openings, sketch: None, boundary }
+        Region { view: ViewId(1), outline: square(4.0, DVec2::ZERO), openings, sketch: None, boundary, revision: None }
     }
 
     #[test]

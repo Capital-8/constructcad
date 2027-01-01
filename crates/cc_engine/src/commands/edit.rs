@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 /// as `element_get` shows them (merged: only the fields given change, e.g.
 /// `{"height": 2.8}` for a wall or `{"shape": {"Gable": {"slope": 0.5,
 /// "ridge_deg": 0}}}` for a roof). The edit is refused if it would leave the
-/// model invalid.
+/// model invalid, or if `params` names a field the element does not have.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ElementSet {
@@ -36,6 +36,11 @@ pub struct ElementSet {
     /// Fields of the element's parameters to change.
     #[serde(default)]
     pub params: Option<Value>,
+    /// Values of project parameters to change, by parameter name or id
+    /// (`null` removes a value; see `parameters_list`): text, a whole number,
+    /// a number (meters, m², m³ or degrees for measures) or true/false.
+    #[serde(default)]
+    pub parameters: Option<serde_json::Map<String, Value>>,
 }
 
 impl Command for ElementSet {
@@ -48,9 +53,13 @@ impl Command for ElementSet {
         let level = self.level.as_ref().map(|l| refs::level(p, l)).transpose()?;
         let type_id = self.type_ref.as_ref().map(|t| refs::type_of(p, element.category(), Some(t))).transpose()?;
         let kind = self.params.as_ref().map(|patch| patched(p, &element, patch, type_id)).transpose()?;
+        let values = (self.parameters.as_ref())
+            .map(|m| super::parameters::patch_values(p, element.category(), false, &element.params, m))
+            .transpose()?;
         // A spline wall given another type alone: the curve must fit the new thickness.
         if let (Some(t), None, cc_core::ElementKind::Wall(w)) = (type_id, &kind, &element.kind) {
             super::wall_spline::check_wall(p, Some(id), t, w)?;
+            super::wall_slant::check_wall(p, Some(id), t, w)?;
         }
         let hosted: Vec<_> = p.hosted_by(id).map(|h| h.id).collect();
         edit(s, t!("tx-modify"), |e| {
@@ -73,6 +82,9 @@ impl Command for ElementSet {
             }
             if let Some(k) = kind {
                 x.kind = k;
+            }
+            if let Some(v) = values {
+                x.params = v;
             }
             Ok(())
         })?;
@@ -97,7 +109,16 @@ fn patched(
     patch: &Value,
     type_id: Option<cc_core::ElementTypeId>,
 ) -> Result<cc_core::ElementKind> {
-    let kind = match &element.kind {
+    // Room finishes have their own validated commands; leave `finishes` out of
+    // the generic parameter patch instead of merging it unchecked.
+    if matches!(&element.kind, cc_core::ElementKind::Room(_))
+        && patch.as_object().is_some_and(|o| o.contains_key("finishes"))
+    {
+        return Err(EngineError::invalid(
+            "invalid_patch: use room_finish_set or room_finish_clear to change a room's finishes",
+        ));
+    }
+    let mut kind = match &element.kind {
         // The drawing read from the file is not a parameter.
         cc_core::ElementKind::CadImport(c) => super::cad::patch(c, patch)?,
         // A style may be given by its code.
@@ -106,12 +127,25 @@ fn patched(
         kind @ (cc_core::ElementKind::FilledRegion(_) | cc_core::ElementKind::MaskingRegion(_)) => {
             patch_variant(kind, &super::region::normalize_patch(p, patch)?)?
         }
+        // The revision may be given by id, number or description.
+        kind @ cc_core::ElementKind::RevisionCloud(_) => {
+            patch_variant(kind, &super::revisions::normalize_patch(p, patch)?)?
+        }
         // A pile's length stands for its toe; a pile cap's piles follow their cap.
+        // The zone may be given by id, name or number.
+        kind @ cc_core::ElementKind::Room(_) => patch_variant(kind, &super::zones::normalize_patch(p, patch)?)?,
         kind @ cc_core::ElementKind::Pile(_) => patch_variant(kind, &super::piles::normalize_patch(element, patch)?)?,
         kind => patch_variant(kind, patch)?,
     };
     if std::mem::discriminant(&kind) != std::mem::discriminant(&element.kind) {
         return Err(EngineError::invalid("params cannot change the element's category"));
+    }
+    // A mass's own material: an existing one (an empty name or null gives it its type's again).
+    if let cc_core::ElementKind::Mass(m) = &mut kind {
+        m.material = match m.material.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(name) => Some(refs::material(p, &Ref::Name(name.to_string()))?),
+        };
     }
     if let Some(new) = kind.member_host() {
         if let Some(old) = element.kind.member_host()
@@ -129,9 +163,13 @@ fn patched(
             super::create::check_bulge(w.bulge)?;
             super::create::check_arc(p, type_id.unwrap_or(element.type_id), w)?;
             super::wall_spline::check_wall(p, Some(element.id), type_id.unwrap_or(element.type_id), w)?;
+            super::wall_slant::check_wall(p, Some(element.id), type_id.unwrap_or(element.type_id), w)?;
         }
         // Doors, windows and niches stay out of spline walls.
-        cc_core::ElementKind::Door(h) | cc_core::ElementKind::Window(h) | cc_core::ElementKind::Niche(h) => {
+        cc_core::ElementKind::Door(h)
+        | cc_core::ElementKind::Window(h)
+        | cc_core::ElementKind::Niche(h)
+        | cc_core::ElementKind::WallOpening(h) => {
             super::wall_spline::refuse(p, h.host, "doors, windows and niches are not placed in spline walls yet")?;
         }
         cc_core::ElementKind::Beam(b) => {
@@ -160,8 +198,13 @@ fn patched(
                 super::detail::check(old, l)?;
             }
         }
-        cc_core::ElementKind::FilledRegion(r) | cc_core::ElementKind::MaskingRegion(r) => {
-            if let cc_core::ElementKind::FilledRegion(old) | cc_core::ElementKind::MaskingRegion(old) = &element.kind {
+        cc_core::ElementKind::FilledRegion(r)
+        | cc_core::ElementKind::MaskingRegion(r)
+        | cc_core::ElementKind::RevisionCloud(r) => {
+            if let cc_core::ElementKind::FilledRegion(old)
+            | cc_core::ElementKind::MaskingRegion(old)
+            | cc_core::ElementKind::RevisionCloud(old) = &element.kind
+            {
                 super::region::check(old, r)?;
             }
         }
@@ -184,8 +227,13 @@ fn patched(
             }
         }
         cc_core::ElementKind::Pile(pile) => super::piles::check(pile)?,
-        // Only a column's vertical bars are staggered.
+        // Only a column's vertical bars are staggered; ties limited to faces the column has.
         cc_core::ElementKind::Rebar(r) => {
+            if let cc_core::RebarLayout::Ties { faces, .. } = &r.layout
+                && !faces.is_empty()
+            {
+                super::rebar::check_tie_faces(p, r.host, faces)?;
+            }
             if let Some(splice) = r.splice
                 && !splice.stagger.is_none()
             {
@@ -225,6 +273,11 @@ pub struct ElementsSet {
     /// New comments of every element.
     #[serde(default)]
     pub comments: Option<String>,
+    /// Values of project parameters to change, by parameter name or id
+    /// (`null` removes a value; see `parameters_list`): text, a whole number,
+    /// a number (meters, m², m³ or degrees for measures) or true/false.
+    #[serde(default)]
+    pub parameters: Option<serde_json::Map<String, Value>>,
 }
 
 impl Command for ElementsSet {
@@ -246,6 +299,15 @@ impl Command for ElementsSet {
                 kinds.push((*id, kind));
             }
         }
+        let mut values = Vec::new();
+        if let Some(patch) = &self.parameters {
+            for id in &ids {
+                let element = p.element(*id).ok_or_else(|| EngineError::not_found("element"))?;
+                let v = super::parameters::patch_values(p, element.category(), false, &element.params, patch)
+                    .map_err(|e| EngineError { message: format!("element {}: {}", id.0, e.message), ..e })?;
+                values.push((*id, v));
+            }
+        }
         let hosted: Vec<cc_core::ElementId> = if level.is_some() {
             ids.iter().flat_map(|id| p.hosted_by(*id).map(|h| h.id)).collect()
         } else {
@@ -262,6 +324,11 @@ impl Command for ElementsSet {
             for (id, kind) in kinds {
                 if let Some(x) = e.element_mut(id) {
                     x.kind = kind;
+                }
+            }
+            for (id, v) in values {
+                if let Some(x) = e.element_mut(id) {
+                    x.params = v;
                 }
             }
             for id in &ids {

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 /// (plus `base_offset`), or lofted to another outline (`top`, or the base
 /// outline set in by `top_inset`). Mass floors are taken at every level the
 /// mass spans unless `floors` lists them. A project without a mass type
-/// gets one.
+/// gets one. A `material` colors this mass alone instead of its type's.
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct MassCreate {
@@ -50,6 +50,13 @@ pub struct MassCreate {
     /// Levels (ids or names) where mass floors are taken (default: every level the mass spans).
     #[serde(default)]
     pub floors: Option<Vec<Ref>>,
+    /// What floor plans write on the mass: `area` (of the mass floor, the default), `volume`,
+    /// `area_and_volume` or `none`.
+    #[serde(default)]
+    pub plan_label: Option<String>,
+    /// Material (index or name) of this mass alone, its color in 3D views (default: its type's material).
+    #[serde(default)]
+    pub material: Option<Ref>,
 }
 
 /// An outline from command points: at least three finite points, at most [`MAX_OUTLINE`].
@@ -141,7 +148,14 @@ impl Command for MassCreate {
             (None, None) => None,
             (r, _) => Some(refs::type_of(p, Category::Mass, r.as_ref())?),
         };
-        let mass = Mass { outline: base, base_offset, height, top, floors, sketch: drawn };
+        let plan_label = match self.plan_label.as_deref() {
+            None => cc_core::mass::MassLabel::default(),
+            Some(name) => cc_core::mass::MassLabel::from_name(name).ok_or_else(|| {
+                EngineError::invalid(format!("plan_label \"{name}\": use area, volume, area_and_volume or none"))
+            })?,
+        };
+        let material = self.material.as_ref().map(|m| refs::material(p, m)).transpose()?;
+        let mass = Mass { outline: base, base_offset, height, top, floors, sketch: drawn, plan_label, material };
         let id = edit(s, t!("tx-create-mass"), |e| {
             let type_id = match ty {
                 Some(t) => t,

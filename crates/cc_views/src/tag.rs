@@ -102,15 +102,34 @@ pub fn prepare<'a>(ctx: &TagCtx<'a>, e: &Element, target: TagTarget) -> Option<T
 }
 
 /// `template` with its fields filled in for `e`, trimmed, its runs of
-/// whitespace made single spaces.
+/// whitespace made single spaces, except two or more spaces the template
+/// itself writes between two words, kept as two ("ES Ø100  i = 1 %").
 pub fn expand_line(ctx: &TagCtx, e: &Element, template: &str) -> String {
-    let raw = expand(ctx, e, template);
+    use cc_core::title_block::{FieldPart, field_parts};
+    let mut pieces: Vec<(Cow<str>, bool)> = Vec::new();
+    field_parts(template, |part| match part {
+        FieldPart::Text { shown, .. } => pieces.push((Cow::Borrowed(shown), true)),
+        FieldPart::Field { key, .. } => pieces.push((Cow::Owned(field(ctx, e, key.trim())), false)),
+    });
     let mut out = String::new();
-    for word in raw.split_whitespace() {
-        if !out.is_empty() {
-            out.push(' ');
+    // The gap before the next word: 0 none, 1 a space, 2 a wide gap.
+    let (mut gap, mut run) = (0u8, 0usize);
+    for (text, literal) in &pieces {
+        if !literal {
+            run = 0;
         }
-        out.push_str(word);
+        for c in text.chars() {
+            if c.is_whitespace() {
+                run += usize::from(*literal);
+                gap = gap.max(if run >= 2 { 2 } else { 1 });
+                continue;
+            }
+            if !out.is_empty() && gap > 0 {
+                out.push_str(if gap == 2 { "  " } else { " " });
+            }
+            (gap, run) = (0, 0);
+            out.push(c);
+        }
     }
     out.chars().take(MAX_LINE_CHARS).collect()
 }
@@ -135,20 +154,53 @@ pub fn field(ctx: &TagCtx, e: &Element, key: &str) -> String {
         "Section" => {
             p.element_type(e.type_id).and_then(|t| crate::annotate::section_label(p, &t.data)).unwrap_or_default()
         }
+        "Systems" | "Circuits" | "DiameterMark" | "SlopeMark" | "TraySize" => run_field(ctx, e, key),
         // A room not enclosed has no area.
         "Area" if matches!(e.kind, cc_core::ElementKind::Room(_)) => match ctx.geom.rooms.get(&e.id) {
             Some(boundary) => crate::format::area(cc_geom::polygon::area(boundary)),
             None => "—".into(),
         },
         _ => ScheduleField::from_name(key)
+            // A project parameter by its name (a field of that name comes first).
+            .or_else(|| p.parameter_named(key).map(|q| ScheduleField::Parameter(q.id)))
             .map(|f| crate::schedule::cell_text(p, ctx.geom, e, f, ctx.label))
             .unwrap_or_default(),
     }
 }
 
-/// Estimated width of `text` at `size` paper millimeters, in meters.
-fn text_width(text: &str, size: f64, mm: f64) -> f64 {
-    text.chars().count().max(1) as f64 * size * 0.6 * mm
+/// The fields of a run of services as its plan tag writes them: its
+/// systems' codes, the codes in parentheses, `Ø25`, `i = 1 %` (sloped
+/// pipes) and a tray's `300×100`; nothing for other elements.
+fn run_field(ctx: &TagCtx, e: &Element, key: &str) -> String {
+    use cc_core::ElementKind as K;
+    let p = ctx.project;
+    let run = match &e.kind {
+        K::Pipe(s) | K::Conduit(s) | K::CableTray(s) => s,
+        _ => return String::new(),
+    };
+    let codes = || -> Vec<&str> { e.systems().iter().filter_map(|s| p.system(*s)).map(|s| s.label()).collect() };
+    let mm = |v: f64| crate::format::size(v, crate::format::MetricSize::MmNumber(0));
+    let g = ctx.geom.segments.get(&e.id);
+    match key {
+        "Systems" => codes().join(", "),
+        "Circuits" => {
+            let codes = codes();
+            if codes.is_empty() { String::new() } else { format!("({})", codes.join(", ")) }
+        }
+        "DiameterMark" if !matches!(e.kind, K::CableTray(_)) => {
+            g.map(|g| format!("Ø{}", mm(g.diameter))).unwrap_or_default()
+        }
+        "SlopeMark" if matches!(e.kind, K::Pipe(_)) && !run.is_vertical() && run.slope().abs() > 1e-4 => {
+            format!("i = {}", crate::format::slope(run.slope().abs()))
+        }
+        "TraySize" => g.and_then(|g| g.tray).map(|t| format!("{}×{}", mm(t.width), mm(t.height))).unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+/// Width of `text` at `size` paper millimeters, in meters.
+fn text_width(text: &str, size: f64, font: &cc_core::TextFont, mm: f64) -> f64 {
+    crate::text_fonts::width(if text.is_empty() { "0" } else { text }, size, font) * mm
 }
 
 /// Layout of a tag in its own frame (x along its direction, y across;
@@ -173,8 +225,11 @@ impl Tag<'_> {
     /// Width and height of the text block, meters.
     fn text_size(&self, mm: f64) -> (f64, f64) {
         let pitch = 3.6 * (self.largest() / 2.5);
-        let width =
-            self.lines.iter().filter(|(t, _)| !t.is_empty()).fold(0.0_f64, |a, (t, s)| a.max(text_width(t, *s, mm)));
+        let width = self
+            .lines
+            .iter()
+            .filter(|(t, _)| !t.is_empty())
+            .fold(0.0_f64, |a, (t, s)| a.max(text_width(t, *s, &self.style.font, mm)));
         let first = self.lines.first().map_or(0.0, |(_, s)| *s);
         let n = self.lines.len().saturating_sub(1) as f64;
         (width, (n * pitch + first) * mm)
@@ -252,7 +307,8 @@ impl Tag<'_> {
             }
             Align::FirstBaseline => {
                 let chars = self.lines.iter().fold(0, |a, (t, _)| a.max(t.chars().count()));
-                let width = (chars as f64 * (1.6 * k) + 2.0) * mm;
+                let estimate = chars as f64 * (1.6 * k) * mm;
+                let width = if self.style.font.is_default() { estimate } else { tw } + 2.0 * mm;
                 let lo = DVec2::new(-width / 2.0, -(n.saturating_sub(1) as f64 * line));
                 let hi = DVec2::new(width / 2.0, (0.4 + 3.0 * k) * mm);
                 let texts = drawn(Anchor::CenterBottom, &|i| DVec2::new(0.0, -(i as f64 * line - 0.4 * mm)));
@@ -300,6 +356,19 @@ fn pen(style: &TagStyle) -> Option<Pen> {
 /// room). `crossed` crosses the tag out (a room not enclosed, when the
 /// style says so).
 pub fn draw(d: &mut Drawing2D, ctx: &TagCtx, tag: &Tag, spot: TagSpot, crossed: bool) {
+    let handle = draw_tag(d, ctx, tag, spot, crossed);
+    d.tags.push(handle);
+}
+
+/// [`draw`] for the label of a fitting, recorded under its `key` (see
+/// [`cc_core::tag::fitting_key`]) instead of as its element's tag.
+pub fn draw_fitting(d: &mut Drawing2D, ctx: &TagCtx, key: String, tag: &Tag, spot: TagSpot) {
+    let handle = draw_tag(d, ctx, tag, spot, false);
+    d.fitting_tags.push(crate::FittingTagHandle { key, tag: handle });
+}
+
+/// Draw a tag (see [`draw`]) and return its box.
+fn draw_tag(d: &mut Drawing2D, ctx: &TagCtx, tag: &Tag, spot: TagSpot, crossed: bool) -> crate::TagHandle {
     let mm = ctx.mm();
     let id = Some(tag.element);
     let along = direction(tag, &spot);
@@ -315,7 +384,7 @@ pub fn draw(d: &mut Drawing2D, ctx: &TagCtx, tag: &Tag, spot: TagSpot, crossed: 
     let half = DVec2::new((lh.x * c).abs() + (lh.y * s).abs(), (lh.x * s).abs() + (lh.y * c).abs());
     let center = to(center_local);
     let moved = offset.length() > 1e-9;
-    d.tags.push(crate::TagHandle { element: tag.element, center, half: lh, rotation: angle, offset });
+    let handle = crate::TagHandle { element: tag.element, center, half: lh, rotation: angle, offset };
     let pen = pen(&tag.style);
     let outside = !(spot.anchor - center).abs().cmple(half).all();
     let leader = match tag.placement.leader.unwrap_or(tag.style.leader) {
@@ -358,7 +427,8 @@ pub fn draw(d: &mut Drawing2D, ctx: &TagCtx, tag: &Tag, spot: TagSpot, crossed: 
         d.fill(vec![to(lo), to(DVec2::new(hi.x, lo.y)), to(hi), to(DVec2::new(lo.x, hi.y))], OPAQUE, id);
     }
     for (pos, text, size, anchor) in &layout.texts {
-        d.colored_text(to(*pos), text.as_str(), *size, (*anchor, angle), id, tag.style.text_color);
+        let look = (tag.style.text_color, &tag.style.font);
+        d.styled_text(to(*pos), text.as_str(), *size, (*anchor, angle), id, look);
     }
     if spot.align == Align::FirstBaseline && layout.symbol.is_none() {
         let (lo, hi) = (layout.lo, layout.hi);
@@ -369,6 +439,7 @@ pub fn draw(d: &mut Drawing2D, ctx: &TagCtx, tag: &Tag, spot: TagSpot, crossed: 
         d.line_pen(p + DVec2::new(-s, -s), p + DVec2::new(s, s), LineStyle::Annotation, pen, id);
         d.line_pen(p + DVec2::new(-s, s), p + DVec2::new(s, -s), LineStyle::Annotation, pen, id);
     }
+    handle
 }
 
 /// Closed outline from point to point.
@@ -507,15 +578,21 @@ mod tests {
                 number: "7".into(),
                 name: "Sala".into(),
                 height: 3.0,
+                finishes: Default::default(),
+                zone: None,
             }),
             uid: Default::default(),
             phase_created: Default::default(),
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
+            params: Default::default(),
         };
-        assert_eq!(expand_line(&ctx, &e, " {Mark}  {Comments} {{x}} {Nothing}"), "P1 two words {x}");
+        assert_eq!(expand_line(&ctx, &e, " {Mark} {Comments} {{x}} {Nothing}"), "P1 two words {x}");
+        // Two spaces the template writes between words stay two.
+        assert_eq!(expand_line(&ctx, &e, "{Mark}  {Comments}  {Nothing}"), "P1  two words");
         assert_eq!(expand_line(&ctx, &e, "{Name} {Number} {Area}"), "Sala 7 —", "a room not enclosed has no area");
         e.mark.clear();
         assert_eq!(expand_line(&ctx, &e, "{Mark} {Section}"), "");

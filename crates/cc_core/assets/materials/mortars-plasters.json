@@ -1,0 +1,384 @@
+{
+  "format": 1,
+  "code": "MORTARS-PLASTERS",
+  "name": "Argamassas, gessos e placas",
+  "standard": "ISO 10456, EN 520, ISO 13007",
+  "sources": [
+    "ISO 10456:2007, Tabela 3: reboco de cimento e areia 1 800 kg/m³ λ = 1,0; cal e areia 1 600 kg/m³ λ = 0,80; reboco de gesso 1 000 kg/m³ λ = 0,40 e 1 300 kg/m³ λ = 0,57; placa de gesso 900 kg/m³ λ = 0,25 W/(m·K); c = 1 000 J/(kg·K)",
+    "ISO 13007-1 e 13007-3: adesivos e argamassas de rejuntamento para placas cerâmicas; EN 520: chapas de gesso (tipos A, H e F)"
+  ],
+  "materials": [
+    {
+      "name": "Chapisco",
+      "names": {
+        "en": "Spatter dash",
+        "es": "Salpicado de cemento",
+        "fr": "Gobetis",
+        "de": "Spritzbewurf",
+        "it": "Rinzaffo",
+        "lo": "ປູນສາດຮອງພື້ນ",
+        "pl": "Obrzutka",
+        "uk-UA": "Набризк",
+        "ru": "Цементный обрызг",
+        "zh-TW": "噴漿打底層",
+        "zh-CN": "甩浆层",
+        "ja": "下地吹付けモルタル"
+      },
+      "class": "Mortar",
+      "color": [
+        150,
+        148,
+        140
+      ],
+      "description": "Argamassa de cimento e areia grossa, de aderência (ISO 10456: cimento e areia)",
+      "density": 1800.0,
+      "thermal_conductivity": 1.0,
+      "specific_heat": 1000.0
+    },
+    {
+      "name": "Emboço",
+      "names": {
+        "en": "Base coat plaster",
+        "es": "Enfoscado",
+        "fr": "Corps d'enduit",
+        "de": "Unterputz",
+        "it": "Arriccio",
+        "lo": "ປູນສາບຊັ້ນຮອງ",
+        "pl": "Narzut",
+        "uk-UA": "Ґрунтовий шар штукатурки",
+        "ru": "Штукатурка, базовый слой",
+        "zh-TW": "水泥砂漿打底",
+        "zh-CN": "抹灰底层",
+        "ja": "下塗りモルタル"
+      },
+      "class": "Mortar",
+      "color": [
+        186,
+        182,
+        172
+      ],
+      "description": "Argamassa de cimento, cal e areia, camada de regularização (ISO 10456: cimento e areia)",
+      "density": 1800.0,
+      "thermal_conductivity": 1.0,
+      "specific_heat": 1000.0
+    },
+    {
+      "name": "Reboco",
+      "names": {
+        "en": "Finish coat plaster",
+        "es": "Revoque fino",
+        "fr": "Enduit de finition",
+        "de": "Oberputz",
+        "it": "Intonaco di finitura",
+        "lo": "ປູນສາບຊັ້ນໜ້າ",
+        "pl": "Gładź tynkowa",
+        "uk-UA": "Накривний шар штукатурки",
+        "ru": "Штукатурка, отделочный слой",
+        "zh-TW": "水泥砂漿粉光",
+        "zh-CN": "抹灰面层",
+        "ja": "上塗りモルタル"
+      },
+      "class": "Mortar",
+      "color": [
+        206,
+        202,
+        192
+      ],
+      "description": "Argamassa de cimento, cal e areia fina, camada de acabamento (ISO 10456: cimento e areia)",
+      "density": 1800.0,
+      "thermal_conductivity": 1.0,
+      "specific_heat": 1000.0
+    },
+    {
+      "name": "Reboco de cal",
+      "names": {
+        "en": "Lime plaster",
+        "es": "Revoque de cal",
+        "fr": "Enduit à la chaux",
+        "de": "Kalkputz",
+        "it": "Intonaco di calce",
+        "lo": "ປູນສາບປູນຂາວ",
+        "pl": "Tynk wapienny",
+        "uk-UA": "Вапняна штукатурка",
+        "ru": "Известковая штукатурка",
+        "zh-TW": "石灰粉刷",
+        "zh-CN": "石灰砂浆抹灰",
+        "ja": "しっくい塗り"
+      },
+      "class": "Mortar",
+      "color": [
+        214,
+        210,
+        200
+      ],
+      "description": "Argamassa de cal e areia (ISO 10456: cal e areia)",
+      "density": 1600.0,
+      "thermal_conductivity": 0.8,
+      "specific_heat": 1000.0
+    },
+    {
+      "name": "Argamassa de assentamento",
+      "names": {
+        "en": "Masonry mortar",
+        "es": "Mortero de albañilería",
+        "fr": "Mortier de hourdage",
+        "de": "Mauermörtel",
+        "it": "Malta da muratura",
+        "lo": "ປູນກໍ່ດິນຈີ່",
+        "pl": "Zaprawa murarska",
+        "uk-UA": "Кладковий розчин",
+        "ru": "Кладочный раствор",
+        "zh-TW": "砌磚砂漿",
+        "zh-CN": "砌筑砂浆",
+        "ja": "組積用モルタル"
+      },
+      "class": "Mortar",
+      "color": [
+        176,
+        172,
+        162
+      ],
+      "description": "Argamassa de cimento, cal e areia para alvenaria (ISO 10456: cimento e areia)",
+      "density": 1800.0,
+      "thermal_conductivity": 1.0,
+      "specific_heat": 1000.0
+    },
+    {
+      "name": "Contrapiso",
+      "names": {
+        "en": "Screed",
+        "es": "Mortero de nivelación",
+        "fr": "Chape",
+        "de": "Zementestrich",
+        "it": "Massetto",
+        "lo": "ປູນປັບລະດັບພື້ນ",
+        "pl": "Wylewka cementowa",
+        "uk-UA": "Цементна стяжка",
+        "ru": "Стяжка",
+        "zh-TW": "地坪水泥砂漿打底",
+        "zh-CN": "地面找平层",
+        "ja": "床下地モルタル"
+      },
+      "class": "Mortar",
+      "color": [
+        160,
+        158,
+        150
+      ],
+      "description": "Argamassa de cimento e areia para regularização de pisos (ISO 10456: cimento e areia)",
+      "density": 1800.0,
+      "thermal_conductivity": 1.0,
+      "specific_heat": 1000.0
+    },
+    {
+      "name": "Argamassa colante cimentícia",
+      "names": {
+        "en": "Cementitious tile adhesive",
+        "es": "Adhesivo cementoso",
+        "fr": "Mortier-colle",
+        "de": "Zementärer Fliesenkleber",
+        "it": "Adesivo cementizio per piastrelle",
+        "lo": "ກາວຊີມັງຕິດກະເບື້ອງ",
+        "pl": "Zaprawa klejowa cementowa",
+        "uk-UA": "Цементний плитковий клей",
+        "ru": "Цементный плиточный клей",
+        "zh-TW": "水泥基磁磚黏著劑",
+        "zh-CN": "水泥基瓷砖胶",
+        "ja": "セメント系タイル接着剤"
+      },
+      "class": "Mortar",
+      "color": [
+        190,
+        190,
+        186
+      ],
+      "description": "Adesivo cimentício para placas cerâmicas (ISO 13007-1, tipo C); valores do modelo da classe"
+    },
+    {
+      "name": "Rejunte cimentício cinza",
+      "names": {
+        "en": "Grey cementitious grout",
+        "es": "Mortero de rejuntado gris",
+        "fr": "Mortier de jointoiement gris",
+        "de": "Zementärer Fugenmörtel grau",
+        "it": "Stucco cementizio grigio",
+        "lo": "ຢາແນວກະເບື້ອງຊີມັງ ສີເທົາ",
+        "pl": "Fuga cementowa szara",
+        "uk-UA": "Цементна затирка сіра",
+        "ru": "Серая цементная затирка",
+        "zh-TW": "灰色水泥基填縫劑",
+        "zh-CN": "灰色水泥基填缝剂",
+        "ja": "セメント系目地材 グレー"
+      },
+      "class": "Mortar",
+      "color": [
+        150,
+        150,
+        150
+      ],
+      "description": "Argamassa de rejuntamento cimentícia (ISO 13007-3, tipo CG); valores do modelo da classe"
+    },
+    {
+      "name": "Gesso liso",
+      "names": {
+        "en": "Gypsum plaster finish",
+        "es": "Enlucido de yeso",
+        "fr": "Enduit plâtre lissé",
+        "de": "Gipsputz",
+        "it": "Intonaco di gesso",
+        "lo": "ປູນສາບຍິບຊຳ",
+        "pl": "Tynk gipsowy",
+        "uk-UA": "Гіпсова штукатурка",
+        "ru": "Гипсовая отделочная штукатурка",
+        "zh-TW": "石膏抹面",
+        "zh-CN": "石膏抹灰",
+        "ja": "せっこうプラスター塗り"
+      },
+      "class": "Gypsum",
+      "color": [
+        242,
+        240,
+        234
+      ],
+      "description": "Revestimento de pasta de gesso (ISO 10456: reboco de gesso 1 000 kg/m³)",
+      "density": 1000.0,
+      "thermal_conductivity": 0.4,
+      "specific_heat": 1000.0
+    },
+    {
+      "name": "Gesso projetado",
+      "names": {
+        "en": "Spray-applied gypsum plaster",
+        "es": "Yeso proyectado",
+        "fr": "Plâtre projeté",
+        "de": "Gipsmaschinenputz",
+        "it": "Intonaco di gesso a spruzzo",
+        "lo": "ຍິບຊຳສີດ",
+        "pl": "Tynk gipsowy maszynowy",
+        "uk-UA": "Гіпсова штукатурка машинна",
+        "ru": "Гипсовая штукатурка машинного нанесения",
+        "zh-TW": "噴塗石膏",
+        "zh-CN": "机喷石膏抹灰",
+        "ja": "吹付けせっこうプラスター"
+      },
+      "class": "Gypsum",
+      "color": [
+        236,
+        234,
+        228
+      ],
+      "description": "Revestimento de gesso projetado (ISO 10456: reboco de gesso 1 300 kg/m³)",
+      "density": 1300.0,
+      "thermal_conductivity": 0.57,
+      "specific_heat": 1000.0
+    },
+    {
+      "name": "Chapa de gesso standard",
+      "names": {
+        "en": "Gypsum board, standard",
+        "es": "Placa de yeso estándar",
+        "fr": "Plaque de plâtre standard",
+        "de": "Gipsplatte Standard",
+        "it": "Lastra in cartongesso standard",
+        "lo": "ແຜ່ນຍິບຊຳມາດຕະຖານ",
+        "pl": "Płyta gipsowo-kartonowa standardowa",
+        "uk-UA": "Гіпсокартонний лист стандартний",
+        "ru": "Гипсокартон обычный",
+        "zh-TW": "標準石膏板",
+        "zh-CN": "普通纸面石膏板",
+        "ja": "普通せっこうボード"
+      },
+      "class": "Gypsum",
+      "color": [
+        236,
+        236,
+        233
+      ],
+      "description": "Chapa de gesso para drywall, standard (EN 520 tipo A; ISO 10456: placa de gesso)",
+      "density": 900.0,
+      "thermal_conductivity": 0.25,
+      "specific_heat": 1000.0
+    },
+    {
+      "name": "Chapa de gesso resistente à umidade",
+      "names": {
+        "en": "Gypsum board, moisture-resistant",
+        "es": "Placa de yeso resistente a la humedad",
+        "fr": "Plaque de plâtre hydrofuge",
+        "de": "Gipsplatte imprägniert",
+        "it": "Lastra in cartongesso idrorepellente",
+        "lo": "ແຜ່ນຍິບຊຳກັນຄວາມຊື້ນ",
+        "pl": "Płyta gipsowo-kartonowa wodoodporna",
+        "uk-UA": "Гіпсокартонний лист вологостійкий",
+        "ru": "Гипсокартон влагостойкий",
+        "zh-TW": "防潮石膏板",
+        "zh-CN": "耐水纸面石膏板",
+        "ja": "耐水せっこうボード"
+      },
+      "class": "Gypsum",
+      "color": [
+        176,
+        204,
+        176
+      ],
+      "description": "Chapa de gesso para drywall, resistente à umidade (EN 520 tipo H; ISO 10456: placa de gesso)",
+      "density": 900.0,
+      "thermal_conductivity": 0.25,
+      "specific_heat": 1000.0
+    },
+    {
+      "name": "Chapa de gesso resistente ao fogo",
+      "names": {
+        "en": "Gypsum board, fire-resistant",
+        "es": "Placa de yeso resistente al fuego",
+        "fr": "Plaque de plâtre résistante au feu",
+        "de": "Gipsplatte Feuerschutz",
+        "it": "Lastra in cartongesso ignifuga",
+        "lo": "ແຜ່ນຍິບຊຳກັນໄຟ",
+        "pl": "Płyta gipsowo-kartonowa ogniochronna",
+        "uk-UA": "Гіпсокартонний лист вогнестійкий",
+        "ru": "Гипсокартон огнестойкий",
+        "zh-TW": "防火石膏板",
+        "zh-CN": "耐火纸面石膏板",
+        "ja": "強化せっこうボード"
+      },
+      "class": "Gypsum",
+      "color": [
+        230,
+        184,
+        184
+      ],
+      "description": "Chapa de gesso para drywall, resistente ao fogo (EN 520 tipo F; ISO 10456: placa de gesso)",
+      "density": 900.0,
+      "thermal_conductivity": 0.25,
+      "specific_heat": 1000.0
+    },
+    {
+      "name": "Forro de gesso",
+      "names": {
+        "en": "Gypsum ceiling board",
+        "es": "Falso techo de yeso",
+        "fr": "Plafond en plâtre",
+        "de": "Gipsdeckenplatte",
+        "it": "Controsoffitto in gesso",
+        "lo": "ຝ້າຍິບຊຳ",
+        "pl": "Sufit gipsowy",
+        "uk-UA": "Гіпсова стеля",
+        "ru": "Потолочный гипсокартон",
+        "zh-TW": "石膏板天花板",
+        "zh-CN": "石膏板吊顶",
+        "ja": "せっこうボード天井"
+      },
+      "class": "Gypsum",
+      "color": [
+        244,
+        243,
+        240
+      ],
+      "description": "Placas de gesso para forro (ISO 10456: placa de gesso)",
+      "density": 900.0,
+      "thermal_conductivity": 0.25,
+      "specific_heat": 1000.0
+    }
+  ]
+}

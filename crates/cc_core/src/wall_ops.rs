@@ -204,6 +204,8 @@ pub fn line_of(e: &Element) -> Option<(DVec2, DVec2)> {
         ElementKind::Wall(w) => Some((w.start, w.end)),
         ElementKind::Beam(b) => Some((b.start, b.end)),
         ElementKind::Grid(g) => Some((g.start, g.end)),
+        ElementKind::RoomSeparator(l) => Some((l.start, l.end)),
+        ElementKind::AreaBoundary(l) => Some((l.start, l.end)),
         _ => None,
     }
 }
@@ -213,6 +215,8 @@ fn set_line(e: &mut Element, start: DVec2, end: DVec2) {
         ElementKind::Wall(w) => (w.start, w.end) = (start, end),
         ElementKind::Beam(b) => (b.start, b.end) = (start, end),
         ElementKind::Grid(g) => (g.start, g.end) = (start, end),
+        ElementKind::RoomSeparator(l) => (l.start, l.end) = (start, end),
+        ElementKind::AreaBoundary(l) => (l.start, l.end) = (start, end),
         _ => {}
     }
 }
@@ -483,12 +487,14 @@ impl EditCtx<'_> {
         if let ElementKind::Grid(g) = &mut second.kind {
             g.name = format!("{}'", g.name);
         }
-        // The part of a wall's profile past the split, from the new wall's
-        // start (the first part is cut at its new end when the edit ends).
-        if let ElementKind::Wall(w) = &mut second.kind
-            && let Some(profile) = w.profile.take()
-        {
-            w.profile = profile.refit(len, t, len - t);
+        // A wall's profile cut at the split: each part its share, from its own start
+        // (what runs on past the wall's ends stays with the part at that end).
+        let profiles = match &original.kind {
+            ElementKind::Wall(w) => w.profile.as_ref().map(|profile| profile.split(len, t)),
+            _ => None,
+        };
+        if let (ElementKind::Wall(w), Some((_, after))) = (&mut second.kind, &profiles) {
+            w.profile = after.clone();
         }
         set_line(&mut second, p, b);
         if let (Some(c), Some(bulge)) = (arc, bulge_mut(&mut second)) {
@@ -504,6 +510,9 @@ impl EditCtx<'_> {
         }
         if let Some(el) = self.element_mut(id) {
             set_line(el, a, p);
+            if let (ElementKind::Wall(w), Some((before, _))) = (&mut el.kind, &profiles) {
+                w.profile = before.clone();
+            }
             if let (Some(c), Some(bulge)) = (arc, bulge_mut(el)) {
                 *bulge = c.bulge_between(0.0, t);
             }
@@ -530,13 +539,8 @@ impl EditCtx<'_> {
     /// corners stay closed; openings keep their place.
     pub fn move_endpoint(&mut self, id: ElementId, at_start: bool, to: DVec2) -> Result<(), EditError> {
         let (a, b) = line(self.project(), id)?;
-        let from = if at_start { a } else { b };
-        let new = if at_start { (to, b) } else { (a, to) };
-        if new.0.distance(new.1) < 0.01 {
-            return Err(EditError::Degenerate);
-        }
-        let connected = connected_ends(self.project(), id, from);
-        self.apply_line(id, new);
+        let connected = connected_ends(self.project(), id, if at_start { a } else { b });
+        self.move_endpoint_alone(id, at_start, to)?;
         for (other, other_start) in connected {
             let Ok((s, e)) = line(self.project(), other) else { continue };
             let moved = if other_start { (to, e) } else { (s, to) };
@@ -544,6 +548,18 @@ impl EditCtx<'_> {
                 self.apply_line(other, moved);
             }
         }
+        Ok(())
+    }
+
+    /// [`EditContext::move_endpoint`] of `id` alone: walls whose ends met
+    /// that end stay where they are.
+    pub fn move_endpoint_alone(&mut self, id: ElementId, at_start: bool, to: DVec2) -> Result<(), EditError> {
+        let (a, b) = line(self.project(), id)?;
+        let new = if at_start { (to, b) } else { (a, to) };
+        if new.0.distance(new.1) < 0.01 {
+            return Err(EditError::Degenerate);
+        }
+        self.apply_line(id, new);
         Ok(())
     }
 
@@ -663,7 +679,9 @@ mod tests {
                         phase_demolished: None,
                         design_option: None,
                         paints: Vec::new(),
+                        side_finishes: Default::default(),
                         plugin_data: Default::default(),
+                        params: Default::default(),
                     })
                 })
                 .collect()
@@ -789,7 +807,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         });
         // Split at x = 6: the door (at 8) moves to the second wall at 2.
@@ -935,7 +955,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         });
         let outer = path(&doc.project, ids[1]).unwrap();
@@ -961,5 +983,11 @@ mod tests {
         assert_eq!(wall(&doc, ids[1]), (v(5.0, 0.0), v(4.0, 3.0)));
         assert_eq!(wall(&doc, ids[2]), (v(9.0, 9.0), v(9.0, 12.0)));
         assert_eq!(doc.edit("grip", |e| e.move_endpoint(ids[2], true, v(9.0, 12.0))), Err(EditError::Degenerate));
+        // Alone, the wall that meets the end stays.
+        doc.edit("grip", |e| e.move_endpoint_alone(ids[0], false, v(6.0, 0.0))).unwrap();
+        assert_eq!(wall(&doc, ids[0]), (v(0.0, 0.0), v(6.0, 0.0)));
+        assert_eq!(wall(&doc, ids[1]), (v(5.0, 0.0), v(4.0, 3.0)));
+        let short = doc.edit("grip", |e| e.move_endpoint_alone(ids[2], true, v(9.0, 12.0)));
+        assert_eq!(short, Err(EditError::Degenerate));
     }
 }

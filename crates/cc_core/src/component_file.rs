@@ -81,11 +81,7 @@ pub fn extract(project: &Project, component: &str) -> Result<ComponentFile, Comp
         })
         .collect();
     let Some((_, first)) = types.first() else { return Err(ComponentFileError::NotFound(component.to_string())) };
-    let used: Vec<&str> = types
-        .iter()
-        .flat_map(|(_, def)| def.items.iter().map(|i| i.material.as_str()))
-        .filter(|m| !m.is_empty())
-        .collect();
+    let used: Vec<&str> = types.iter().flat_map(|(_, def)| def.piece_materials()).filter(|m| !m.is_empty()).collect();
     Ok(ComponentFile {
         format_version: COMPONENT_FORMAT_VERSION,
         generator: format!("ConstructCraft {}", env!("CARGO_PKG_VERSION")),
@@ -183,15 +179,11 @@ fn validate(file: &ComponentFile) -> Result<(), ComponentFileError> {
             return bad(&format!("parameter '{}' is not a finite number", p.name));
         }
     }
-    for item in &def.items {
-        if item.shape.point_count() > MAX_POINTS {
-            return bad("too many profile points");
-        }
-        if let crate::ComponentShape::Mesh { vertices, faces } = &item.shape
-            && (vertices.len() > MAX_MESH_VERTICES || faces.iter().map(Vec::len).sum::<usize>() > 4 * MAX_MESH_VERTICES)
-        {
-            return bad("mesh too large");
-        }
+    if def.nesting() > crate::component_nested::MAX_NESTING {
+        return bad("too many components inside components");
+    }
+    if let Some(reason) = piece_problem(def) {
+        return bad(reason);
     }
     for t in &file.types {
         if t.name.trim().is_empty() || t.values.values().any(|v| !v.is_finite()) {
@@ -340,6 +332,21 @@ pub fn types_for(
     let materials =
         file.materials.iter().filter(|m| !project.materials.iter().any(|x| x.name == m.name)).cloned().collect();
     (types, materials)
+}
+
+/// What is too large in the pieces of `def` or of the components inside it.
+fn piece_problem(def: &ComponentDef) -> Option<&'static str> {
+    def.items.iter().find_map(|item| match &item.shape {
+        shape if shape.point_count() > MAX_POINTS => Some("too many profile points"),
+        crate::ComponentShape::Mesh { vertices, faces }
+            if vertices.len() > MAX_MESH_VERTICES
+                || faces.iter().map(Vec::len).sum::<usize>() > 4 * MAX_MESH_VERTICES =>
+        {
+            Some("mesh too large")
+        }
+        crate::ComponentShape::Nested(n) => piece_problem(&n.def),
+        _ => None,
+    })
 }
 
 #[cfg(test)]

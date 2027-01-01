@@ -282,6 +282,66 @@ fn state(s: &Session) -> String {
     ron.lines().filter(|l| !l.trim_start().starts_with("next_id:")).collect::<Vec<_>>().join("\n")
 }
 
+fn run_whole(s: &mut Session, text: &str) -> cc_engine::Result<Value> {
+    s.execute("macro_run", json!({ "text": text }))
+}
+
+#[test]
+fn a_macro_run_whole_is_one_undo_step() {
+    let mut s = Session::default();
+    s.execute("project_info_set", json!({ "name": "Mine" })).unwrap();
+    let before = state(&s);
+    let out = s.execute("macro_run", json!({ "text": HOUSE, "name": "House" })).unwrap();
+    assert_eq!(out["steps"], 4);
+    assert_eq!(out["results"].as_array().unwrap().len(), 4);
+    assert_eq!((s.doc.undo_depth(), s.doc.undo_name()), (2, Some("House")));
+    assert_eq!(s.project().walls().count(), 2);
+    let step = out["undo_step"].as_u64().unwrap();
+    // Something else changed since: undoing this run is refused.
+    s.execute("project_info_set", json!({ "name": "Theirs" })).unwrap();
+    let refused = s.execute("undo", json!({ "step": step })).unwrap_err();
+    assert_eq!(refused.code, cc_engine::ErrorCode::Rejected);
+    assert_eq!(s.project().info.name, "Theirs");
+    s.execute("undo", json!({})).unwrap();
+    s.execute("undo", json!({ "step": step })).unwrap();
+    assert_eq!(state(&s), before);
+    assert!(s.execute("undo", json!({ "step": step })).is_err());
+
+    // Queries alone leave no step, and no other step's identity is given.
+    let out = run_whole(&mut s, "{\"command\": \"elements_list\"}").unwrap();
+    assert!(out["undo_step"].is_null(), "{out}");
+}
+
+#[test]
+fn a_macro_run_whole_that_fails_changes_nothing() {
+    let mut s = Session::default();
+    s.execute("project_info_set", json!({ "name": "Mine" })).unwrap();
+    let (before, depth) = (state(&s), s.doc.undo_depth());
+    let text = "{\"command\": \"wall_create\", \"args\": {\"start\": [0, 0], \"end\": [6, 0]}}\n\
+                {\"command\": \"phase_creation_set\", \"args\": {\"phase\": PHASE}}\n\
+                {\"command\": \"window_create\", \"args\": {\"wall\": 999999}}\n";
+    let phase = s.project().last_phase().unwrap();
+    let creation = s.doc.creation_phase;
+    assert_ne!(creation, Some(phase), "the macro changes it");
+    let failed = run_whole(&mut s, &text.replace("PHASE", &phase.0.to_string())).unwrap_err();
+    assert!(failed.message.starts_with("step 3 (window_create)"), "{failed:?}");
+    assert_eq!((state(&s), s.doc.undo_depth()), (before.clone(), depth));
+    assert_eq!(s.doc.creation_phase, creation);
+    assert!(!s.doc.can_redo(), "nothing of it can come back");
+
+    // What cannot be taken back is refused before anything runs.
+    let wall = "{\"command\": \"wall_create\", \"args\": {\"start\": [0, 0], \"end\": [6, 0]}}\n";
+    let revision = s.doc.revision();
+    for command in ["project_save", "project_new", "undo", "redo", "language_set", "macro_run", "nope"] {
+        let failed = run_whole(&mut s, &format!("{wall}{{\"command\": \"{command}\"}}")).unwrap_err();
+        assert!(failed.message.contains("step 2") && failed.message.contains(command), "{failed:?}");
+        assert_eq!(s.doc.revision(), revision, "{command}");
+    }
+    assert!(run_whole(&mut s, "not json").is_err());
+    assert!(s.execute("macro_run", json!({})).is_err());
+    assert_eq!(state(&s), before);
+}
+
 #[test]
 fn steps_after_the_position_can_be_replaced() {
     let mut s = Session::default();

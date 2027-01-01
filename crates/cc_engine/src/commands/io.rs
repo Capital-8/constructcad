@@ -33,15 +33,79 @@ impl Command for IfcImport {
     fn run(self, s: &mut Session) -> Result<Value> {
         let (project, report) = guard(|| cc_ifc::import_file(&self.path, new_project()))??;
         s.replace(Document::new(project));
-        let imported: serde_json::Map<String, Value> =
-            report.imported.iter().map(|(c, n)| (refs::category_name(*c), json!(n))).collect();
-        Ok(json!({
-            "schema": report.schema,
-            "levels": report.levels,
-            "imported": imported,
-            "generic": report.generic,
-            "skipped": report.skipped,
-        }))
+        Ok(Value::Object(import_report(&report)))
+    }
+}
+
+/// What an IFC import brought in, as `ifc_import` returns it.
+fn import_report(report: &cc_ifc::ImportReport) -> serde_json::Map<String, Value> {
+    let imported: serde_json::Map<String, Value> =
+        report.imported.iter().map(|(c, n)| (refs::category_name(*c), json!(n))).collect();
+    let mut out = serde_json::Map::new();
+    out.insert("schema".into(), json!(report.schema));
+    out.insert("levels".into(), json!(report.levels));
+    out.insert("imported".into(), Value::Object(imported));
+    out.insert("generic".into(), json!(report.generic));
+    out.insert("skipped".into(), json!(report.skipped));
+    out
+}
+
+/// Import a Revit project file (.rvt), replacing the session's project. The
+/// file is converted to IFC4 by the `rvt` crate (rvt-rs, which reads Revit
+/// files without Revit) and imported as `ifc_import` imports an IFC file.
+/// The conversion runs in a separate process, stopped after `timeout`: a
+/// file that crashes or hangs the converter is an error and the open
+/// project is kept; so is a conversion stopped by the session's stop flag
+/// (`Session::set_stop_flag`, a `cancelled` error). Files saved by Revit 2023 to 2025 come across best; an
+/// element whose shape the converter cannot decode comes in as its bounding
+/// box, and parametric families, views and sheets do not come across.
+/// Returns what `ifc_import` returns, plus `revit_version` and `converted`:
+/// the building elements the converter wrote, those with a body, those that
+/// are their bounding box and its notes (in English). The result has no file
+/// yet; save it with `project_save` and a path. Only in builds with the
+/// `rvt` feature.
+#[cfg(feature = "rvt")]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RvtImport {
+    /// Path of the .rvt file.
+    pub path: PathBuf,
+    /// Seconds the conversion may take before it is stopped (default 600).
+    #[serde(default)]
+    pub timeout: Option<f64>,
+}
+
+#[cfg(feature = "rvt")]
+impl Command for RvtImport {
+    const NAME: &'static str = "rvt_import";
+    const KIND: CommandKind = CommandKind::File;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let timeout = match self.timeout {
+            None => cc_rvt::DEFAULT_TIMEOUT,
+            Some(t) => std::time::Duration::try_from_secs_f64(refs::positive(t, "timeout")?)
+                .map_err(|_| EngineError::invalid("timeout is too long"))?,
+        };
+        let len = std::fs::metadata(&self.path)?.len();
+        if len > cc_rvt::MAX_RVT_BYTES {
+            return Err(EngineError::io(t!("err-rvt-too-large", "mb" => cc_rvt::MAX_RVT_BYTES >> 20)));
+        }
+        let stop = || s.stop_requested();
+        let converted = cc_rvt::convert_in_child(&crate::rvt::converter()?, &self.path, timeout, &stop)?;
+        let (project, report) = guard(|| cc_ifc::import(&converted.ifc, new_project()))??;
+        s.replace(Document::new(project));
+        let summary = converted.summary;
+        let mut out = import_report(&report);
+        out.insert("revit_version".into(), json!(summary.revit_version));
+        out.insert(
+            "converted".into(),
+            json!({
+                "elements": summary.elements,
+                "with_geometry": summary.with_geometry,
+                "boxes": summary.boxes,
+                "notes": summary.notes,
+            }),
+        );
+        Ok(Value::Object(out))
     }
 }
 
@@ -73,8 +137,10 @@ impl Command for IfcExport {
 /// meters where the material has no texture). Exporting again gives the same
 /// names, so a program that reimports the file can keep the materials it
 /// replaced. The view's phase, design options, detail level and hidden
-/// elements apply; conceptual masses are left out. In meters, Y up. Returns
-/// the path, the elements, materials and textures written and the triangles.
+/// elements apply; conceptual masses are left out. In meters, Y up. With
+/// `draco`, meshes are compressed with Draco (KHR_draco_mesh_compression).
+/// Returns the path, the elements, materials and textures written, the
+/// triangles and the file size in bytes.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GltfExport {
@@ -83,6 +149,12 @@ pub struct GltfExport {
     /// 3D view id or name (default: the first 3D view).
     #[serde(default)]
     pub view: Option<Ref>,
+    /// Compress the meshes with Draco (KHR_draco_mesh_compression): a much
+    /// smaller file, positions kept to 1/65536 of each element's size
+    /// (about 1.5 mm over 100 m); the program reading it must support the
+    /// extension.
+    #[serde(default)]
+    pub draco: bool,
 }
 
 impl Command for GltfExport {
@@ -112,7 +184,10 @@ impl Command for GltfExport {
         let project = s.project();
         let geom = s.geom_for(id);
         let view = project.view(id).ok_or_else(|| EngineError::not_found("view"))?;
-        let out = guard(|| crate::gltf_export::export(project, geom, view))?.map_err(EngineError::invalid)?;
+        let draco = self.draco;
+        // A section box cuts away what lies outside it.
+        let geom = &*cc_geom::section_box::shown(geom, view.kind.section_box());
+        let out = guard(|| crate::gltf_export::export(project, geom, view, draco))?.map_err(EngineError::invalid)?;
         write(&self.path, &out.bytes)?;
         Ok(json!({
             "path": self.path,
@@ -121,6 +196,7 @@ impl Command for GltfExport {
             "materials": out.materials,
             "textures": out.textures,
             "triangles": out.triangles,
+            "bytes": out.bytes.len(),
         }))
     }
 }
@@ -237,12 +313,25 @@ impl Command for SheetExport {
             other => return Err(EngineError::invalid(format!("unknown format '{other}': use pdf, svg or dxf"))),
         };
         write(&self.path, &bytes)?;
-        Ok(json!({ "path": self.path, "format": format }))
+        let mut out = json!({ "path": self.path, "format": format });
+        if format == "pdf" {
+            note_refused_fonts(&mut out, &sheet.drawing);
+        }
+        Ok(out)
+    }
+}
+
+/// List in `out` the chosen fonts whose license does not let a PDF embed
+/// them (their texts are in Inter).
+fn note_refused_fonts(out: &mut Value, drawing: &cc_views::Drawing2D) {
+    let refused = cc_views::export::pdf_refused_fonts(drawing);
+    if !refused.is_empty() {
+        out["fonts_not_embedded"] = json!(refused);
     }
 }
 
 /// Export any view with a drawing (plan, elevation, section, 3D view as a
-/// hidden-line axonometric, legend, drafting view, diagram or sheet) as a
+/// hidden-line drawing in its projection, perspective or orthographic, legend, drafting view, diagram or sheet) as a
 /// PNG image, as vector SVG or PDF, or as DXF for other CAD programs (by
 /// `format`, else by the file extension). The view is drawn at its scale as
 /// printed, without temporary hiding, on a page that fits it; sheets keep
@@ -253,6 +342,9 @@ impl Command for SheetExport {
 /// lines), colors as the nearest color index and line patterns as line types.
 /// Elevations, sections and 3D views are written as their visible linework
 /// by default (see `hidden_lines`); the result then says `hidden_lines`.
+/// Texts in a chosen font are embedded in a PDF, outlines in SVG and PNG and
+/// name the font in DXF; `fonts_not_embedded` lists the fonts whose license
+/// does not let a PDF embed them (written in Inter instead).
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewExport {
@@ -283,6 +375,10 @@ const VIEW_MARGIN: f64 = 5.0;
 impl ViewExport {
     /// The view drawn on paper (millimeters) and the paper size.
     pub fn page(s: &mut Session, view: Ref) -> Result<(cc_views::Drawing2D, glam::DVec2)> {
+        Self::page_for(s, view, false)
+    }
+
+    fn page_for(s: &mut Session, view: Ref, pdf: bool) -> Result<(cc_views::Drawing2D, glam::DVec2)> {
         let id = refs::view(s.project(), &view)?;
         let kind = s.project().view(id).map(|v| (v.kind.clone(), v.scale));
         match kind {
@@ -293,7 +389,8 @@ impl ViewExport {
             Some((_, scale)) => {
                 let drawing =
                     s.printed_drawing(id).ok_or_else(|| EngineError::invalid("the view has no drawing to export"))?;
-                Ok(cc_views::export::view_on_paper(&drawing, scale, VIEW_MARGIN))
+                let layout = if pdf { cc_views::export::view_on_pdf_paper } else { cc_views::export::view_on_paper };
+                Ok(layout(&drawing, scale, VIEW_MARGIN))
             }
             None => Err(EngineError::not_found("view")),
         }
@@ -322,7 +419,7 @@ impl Command for ViewExport {
             }
             return Ok(out);
         }
-        let (drawing, paper) = Self::page(s, self.view)?;
+        let (drawing, paper) = Self::page_for(s, self.view, format == "pdf")?;
         let mut out = json!({ "path": self.path, "format": format, "paper_mm": [paper.x, paper.y] });
         let bytes = match format.as_str() {
             "png" => {
@@ -334,7 +431,10 @@ impl Command for ViewExport {
                 out["pixels"] = json!([px.x, px.y]);
                 png
             }
-            "pdf" => guard(|| cc_views::export::to_pdf(&drawing, paper))?,
+            "pdf" => {
+                note_refused_fonts(&mut out, &drawing);
+                guard(|| cc_views::export::to_pdf(&drawing, paper))?
+            }
             "svg" => guard(|| cc_views::export::to_svg(&drawing, paper))?.into_bytes(),
             other => return Err(EngineError::invalid(format!("unknown format '{other}': use png, svg, pdf or dxf"))),
         };
@@ -365,8 +465,11 @@ impl Command for ScheduleExportCsv {
             cc_views::Cell::Text(t) => t.clone(),
             cc_views::Cell::Key(k) => crate::i18n::tr(k),
         };
+        let units = s.project().units.clone();
+        let comma = cc_views::format::current().1;
+        let note = |n: &cc_views::TableNote| crate::i18n::table_note_text(n, &units, comma);
         // A BOM so spreadsheets read UTF-8 (accents) correctly.
-        let csv = format!("\u{feff}{}", cc_views::to_csv(&table, crate::i18n::tr, cell));
+        let csv = format!("\u{feff}{}", cc_views::to_csv(&table, crate::i18n::tr, cell, note));
         write(&self.path, csv.as_bytes())?;
         Ok(json!({ "path": self.path, "rows": table.rows.len() }))
     }
@@ -610,8 +713,9 @@ impl Command for ObjImport {
 /// extent. glTF is in meters with Y up. Materials take their base color
 /// times its texture's average, the texture itself (repeating as the
 /// texture coordinates say) and, when blended, their opacity; missing
-/// materials are added by name. Lines and points are ignored, and
-/// compressed meshes (Draco, meshopt) are refused.
+/// materials are added by name. Lines and points are ignored;
+/// meshes compressed with Draco (KHR_draco_mesh_compression) are decoded,
+/// those compressed with meshopt refused.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GltfImport {
@@ -725,6 +829,273 @@ impl Command for SkpComponentLoad {
         })?;
         Ok(json!({ "component": component, "types": types }))
     }
+}
+
+/// Load a glTF 2.0 model (.glb or .gltf, including Draco-compressed meshes)
+/// as one reusable component type, ready to place like any component: its
+/// faces become fixed mesh pieces (one per material) with the file's origin
+/// as the insertion point. Optional `kind`, `ifc_class` and `properties`
+/// tag the component for BIM classification, Properties and IFC4 export.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GltfComponentLoad {
+    /// Path of the .glb or .gltf file.
+    pub path: PathBuf,
+    /// Component type name (default: the file stem).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Component kind: `furniture`, `casework`, `plumbing`, `lighting`, `electrical`, or `generic` (default).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Optional IFC entity class (e.g. `IFCFURNITURE`, `IFCLIGHTFIXTURE`, `IFCSANITARYTERMINAL`).
+    #[serde(default)]
+    pub ifc_class: Option<String>,
+    /// Optional property sets (`{ "<PsetName>": { "<PropName>": <value> } }`) attached to the component type.
+    #[serde(default)]
+    pub properties: Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, Value>>>,
+}
+
+impl Command for GltfComponentLoad {
+    const NAME: &'static str = "gltf_component_load";
+    const KIND: CommandKind = CommandKind::Edit;
+    const READS_FILES: bool = true;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        s.require_read("path", &self.path)?;
+        use crate::gltf::GltfError;
+        if std::fs::metadata(&self.path)?.len() > crate::gltf::MAX_BYTES {
+            return Err(EngineError::rejected(t!("err-gltf-too-large")));
+        }
+        let bytes = std::fs::read(&self.path)?;
+        let stem = file_stem(&self.path);
+        let name = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&stem).to_string();
+        let kind = parse_component_kind(self.kind.as_deref())?;
+        let ifc = build_component_ifc(kind, self.ifc_class.as_deref(), self.properties.as_ref())?;
+        let dir = self.path.parent();
+        let mut conv = guard(|| crate::gltf::convert(&bytes, dir, &name, true))?.map_err(|e| {
+            EngineError::rejected(match e {
+                GltfError::Invalid => t!("err-gltf-invalid"),
+                GltfError::Unsupported(ext) => t!("err-gltf-compressed", "ext" => ext),
+                GltfError::MissingBuffer(uri) => t!("err-gltf-buffer", "uri" => uri),
+                GltfError::TooLarge => t!("err-gltf-too-large"),
+            })
+        })?;
+        if conv.types.is_empty() {
+            return Err(EngineError::rejected(t!("err-gltf-empty")));
+        }
+        for ty in &mut conv.types {
+            ty.def.kind = kind;
+            if let Some(ref ifc_class) = ifc {
+                ty.def.ifc = Some(ifc_class.clone());
+            }
+        }
+        let faces = conv.faces;
+        let (types, component, materials) = edit(s, t!("tx-load-component"), |e| {
+            let (types, materials) = add_skp_types(e, conv);
+            let component =
+                types.first().and_then(|id| e.project().element_type(*id)).map(|t| t.name.clone()).unwrap_or_default();
+            Ok((types.iter().map(|t| t.0).collect::<Vec<_>>(), component, materials))
+        })?;
+        Ok(json!({ "component": component, "types": types, "materials": materials, "faces": faces }))
+    }
+}
+
+/// Load a STEP part (.step or .stp: the solids and surface models of
+/// AP203, AP214 and AP242 files, an assembly's parts where it places them)
+/// as one component type, ready to place like any component. Its curved
+/// faces are tessellated within `tolerance` and scaled from the file's
+/// length unit to meters, the file's origin as the insertion point and its
+/// Z axis up; each surface color makes a material. Pipe ports are found
+/// where a circular hole in a flat face opens into a cylindrical bore of
+/// the same diameter, and each gets a connector at its center, facing out
+/// of the face (the nearest of the six connector directions), with the
+/// bore's diameter; change or remove them with `component_connector_set`
+/// and `component_connector_remove`.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StepComponentLoad {
+    /// Path of the .step or .stp file.
+    pub path: PathBuf,
+    /// Component type name (default: the file stem).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Largest distance between the triangles and the curved surfaces, meters (default 0.0002, from 0.000001 to 0.05).
+    #[serde(default)]
+    pub tolerance: Option<f64>,
+    /// Component kind: `furniture`, `casework`, `plumbing`, `lighting`, `electrical`, or `generic` (default).
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Add a connector at each pipe port found (default true).
+    #[serde(default)]
+    pub connectors: Option<bool>,
+    /// Kind of system of those connectors: `cold_water` (default), `hot_water`, `sanitary`, `vent`,
+    /// `rainwater`, `power` or `lighting`.
+    #[serde(default)]
+    pub system: Option<String>,
+}
+
+/// A length in meters as the text of an expression.
+fn meters_text(x: f64) -> String {
+    let text = format!("{:.6}", if x.abs() < 5e-7 { 0.0 } else { x });
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text.is_empty() || text == "-" { "0".into() } else { text.to_string() }
+}
+
+/// The connector direction nearest `normal`.
+fn nearest_direction(normal: glam::DVec3) -> cc_core::component::ConnectorDirection {
+    use cc_core::component::ConnectorDirection;
+    ConnectorDirection::ALL
+        .into_iter()
+        .max_by(|a, b| a.vector().dot(normal).total_cmp(&b.vector().dot(normal)))
+        .unwrap_or_default()
+}
+
+impl Command for StepComponentLoad {
+    const NAME: &'static str = "step_component_load";
+    const KIND: CommandKind = CommandKind::Edit;
+    const READS_FILES: bool = true;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        use crate::step::StepError;
+        s.require_read("path", &self.path)?;
+        let tolerance = refs::finite(self.tolerance.unwrap_or(0.0002), "tolerance")?;
+        if !(1e-6..=0.05).contains(&tolerance) {
+            return Err(EngineError::invalid("tolerance must be between 0.000001 and 0.05 meters"));
+        }
+        let kind = parse_component_kind(self.kind.as_deref())?;
+        let system = self.system.as_deref().map(super::mep::parse_kind).transpose()?.unwrap_or_default();
+        if std::fs::metadata(&self.path)?.len() > crate::step::MAX_BYTES {
+            return Err(EngineError::rejected(t!("err-step-too-large")));
+        }
+        let bytes = std::fs::read(&self.path)?;
+        let stem = file_stem(&self.path);
+        let name = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&stem).to_string();
+        let model =
+            guard(|| crate::step::convert(&String::from_utf8_lossy(&bytes), &name, tolerance))?.map_err(|e| {
+                EngineError::rejected(match e {
+                    StepError::Invalid(detail) => t!("err-step-invalid", "detail" => detail),
+                    StepError::TooLarge => t!("err-step-too-large"),
+                })
+            })?;
+        let mut conv = model.converted;
+        let Some(ty) = conv.types.first_mut() else {
+            return Err(EngineError::rejected(t!("err-step-empty")));
+        };
+        ty.def.kind = kind;
+        let mut connectors = Vec::new();
+        if self.connectors.unwrap_or(true) {
+            for (i, port) in model.ports.iter().take(crate::commands::component_connector::MAX_CONNECTORS).enumerate() {
+                let direction = nearest_direction(port.normal);
+                ty.def.connectors.push(cc_core::component::ComponentConnector {
+                    name: format!("Port{}", i + 1),
+                    system,
+                    x: meters_text(port.center.x),
+                    y: meters_text(port.center.y),
+                    z: meters_text(port.center.z),
+                    direction,
+                    diameter: meters_text(port.diameter),
+                });
+                connectors.push(json!({
+                    "name": format!("Port{}", i + 1),
+                    "position": [port.center.x, port.center.y, port.center.z],
+                    "normal": [port.normal.x, port.normal.y, port.normal.z],
+                    "direction": crate::commands::component_connector::direction_name(direction),
+                    "diameter": port.diameter,
+                }));
+            }
+        }
+        let faces = conv.faces;
+        let (types, component, materials) = edit(s, t!("tx-load-component"), |e| {
+            let (types, materials) = add_skp_types(e, conv);
+            let component =
+                types.first().and_then(|id| e.project().element_type(*id)).map(|t| t.name.clone()).unwrap_or_default();
+            Ok((types.iter().map(|t| t.0).collect::<Vec<_>>(), component, materials))
+        })?;
+        Ok(json!({
+            "component": component,
+            "types": types,
+            "materials": materials,
+            "faces": faces,
+            "solids": model.solids,
+            "skipped_faces": model.skipped,
+            "unit": model.unit,
+            "ports": model.ports.len(),
+            "connectors": connectors,
+        }))
+    }
+}
+
+fn parse_component_kind(raw: Option<&str>) -> Result<cc_core::ComponentKind> {
+    use cc_core::ComponentKind;
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(ComponentKind::Generic);
+    };
+    match s.to_ascii_lowercase().as_str() {
+        "furniture" => Ok(ComponentKind::Furniture),
+        "casework" => Ok(ComponentKind::Casework),
+        "plumbing" => Ok(ComponentKind::Plumbing),
+        "lighting" => Ok(ComponentKind::Lighting),
+        "electrical" => Ok(ComponentKind::Electrical),
+        "generic" => Ok(ComponentKind::Generic),
+        other => Err(EngineError::invalid(format!(
+            "unknown component kind \"{other}\" (expected: furniture, casework, plumbing, lighting, electrical, generic)"
+        ))),
+    }
+}
+
+fn build_component_ifc(
+    kind: cc_core::ComponentKind,
+    ifc_class: Option<&str>,
+    properties: Option<&std::collections::BTreeMap<String, std::collections::BTreeMap<String, Value>>>,
+) -> Result<Option<cc_core::component::IfcClass>> {
+    use cc_core::properties::{Atom, IfcValue, Property, PropertySet, PropertyValue};
+    let entity = ifc_class.map(str::trim).filter(|s| !s.is_empty()).map(str::to_ascii_uppercase);
+    let has_props = properties.is_some_and(|p| !p.is_empty());
+    if entity.is_none() && !has_props {
+        return Ok(None);
+    }
+    let entity = entity.unwrap_or_else(|| {
+        match kind {
+            cc_core::ComponentKind::Furniture | cc_core::ComponentKind::Casework => "IFCFURNITURE",
+            cc_core::ComponentKind::Lighting => "IFCLIGHTFIXTURE",
+            cc_core::ComponentKind::Plumbing => "IFCSANITARYTERMINAL",
+            cc_core::ComponentKind::Electrical => "IFCELECTRICAPPLIANCE",
+            _ => "IFCBUILDINGELEMENTPROXY",
+        }
+        .to_string()
+    });
+    let mut sets = Vec::new();
+    if let Some(map) = properties {
+        for (set_name, props) in map {
+            let mut items = Vec::with_capacity(props.len());
+            for (k, v) in props {
+                let val = match v {
+                    Value::String(s) => Some(IfcValue { measure: "IFCTEXT".into(), value: Atom::Text(s.clone()) }),
+                    Value::Bool(b) => Some(IfcValue { measure: "IFCBOOLEAN".into(), value: Atom::Bool(*b) }),
+                    Value::Number(n) => {
+                        if let Some(i) = n.as_i64() {
+                            Some(IfcValue { measure: "IFCINTEGER".into(), value: Atom::Integer(i) })
+                        } else {
+                            n.as_f64()
+                                .filter(|f| f.is_finite())
+                                .map(|f| IfcValue { measure: "IFCREAL".into(), value: Atom::Real(f) })
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some(val) = val {
+                    items.push(Property { name: k.clone(), value: PropertyValue::Single(Some(val)) });
+                }
+            }
+            if !items.is_empty() {
+                sets.push(PropertySet { name: set_name.clone(), quantities: false, properties: items });
+            }
+        }
+    }
+    Ok(Some(cc_core::component::IfcClass {
+        entity,
+        predefined: String::new(),
+        object_type: String::new(),
+        properties: sets,
+    }))
 }
 
 /// List the component library: the component files (.ccomp) in `folders`

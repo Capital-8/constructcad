@@ -33,7 +33,7 @@ scenes past `MAX_TRIANGLES` refused.
 | Module | Items | Summary |
 |---|---|---|
 | [`cc_raytracing`](#mod-cc_raytracing) | 2 | Photorealistic rendering of a 3D view: path tracing on the pure Rust `sort-raytracing` library, with no GPU. |
-| [`cc_raytracing::camera`](#mod-cc_raytracing-camera) | 4 | The render's camera: the 3D view's orbit camera (`CameraState`) as a pinhole camera of the path tracer, framing the picture the viewport frames (its perspective has a vertical field of view of 45°, the default of `cc_core::RenderSettings::fov_deg`) at the render's aspect. |
+| [`cc_raytracing::camera`](#mod-cc_raytracing-camera) | 4 | The render's camera: the 3D view's orbit camera (`CameraState`) as a pinhole camera of the path tracer, framing the picture the viewport frames (its perspective has a vertical field of view of 45°, the default of `cc_core::RenderSettings::fov_deg`) at the render's aspect, or as a parallel camera seeing the height the perspective sees at the target. |
 | [`cc_raytracing::environment`](#mod-cc_raytracing-environment) | 15 | The light around the model: a generated sky map with the ground below the horizon, a sun, and an optional ground plane that catches shadows. |
 | [`cc_raytracing::materials`](#mod-cc_raytracing-materials) | 12 | The path tracer's materials, made from the model's. |
 | [`cc_raytracing::render`](#mod-cc_raytracing-render) | 7 | Rendering a `RenderScene`: progressively with a callback that sees each step and may stop the render (`run`), or to the end (`render_image`), and the image it gives (`Image`). |
@@ -111,7 +111,8 @@ Run `f`, turning a panic into `RenderError::Internal`.
 The render's camera: the 3D view's orbit camera (`CameraState`) as a
 pinhole camera of the path tracer, framing the picture the viewport
 frames (its perspective has a vertical field of view of 45°, the default
-of `cc_core::RenderSettings::fov_deg`) at the render's aspect.
+of `cc_core::RenderSettings::fov_deg`) at the render's aspect, or as
+a parallel camera seeing the height the perspective sees at the target.
 
 **Items:** [`VIEWPORT_FOV_DEG`](#cc_raytracing-camera-viewport_fov_deg) · [`eye_and_forward`](#cc_raytracing-camera-eye_and_forward) · [`tracer_camera`](#cc_raytracing-camera-tracer_camera) · [`fit`](#cc_raytracing-camera-fit)
 
@@ -142,11 +143,14 @@ target, still looking along its yaw and pitch.
 ### fn `tracer_camera`
 
 ```rust
-pub(crate) fn tracer_camera(camera: &CameraState, fov_deg: f64, width: u32, height: u32, space: &Space) -> Result<Camera, RenderError>
+pub(crate) fn tracer_camera(camera: &CameraState, fov_deg: f64, (width, height): (u32, u32), reach: f64, space: &Space) -> Result<Camera, RenderError>
 ```
 
 The path tracer's camera for `camera` with a vertical field of view of
-`fov_deg` and an image of `width` × `height` pixels, in `space`.
+`fov_deg` and an image of `width` × `height` pixels, in `space`. An
+orthographic camera sees the height the perspective sees at the target,
+its rays starting `reach` behind the target (beyond the model, so none of
+it is cut away).
 
 <a id="cc_raytracing-camera-fit"></a>
 

@@ -213,3 +213,33 @@ fn a_plugin_without_handlers_costs_no_journal() {
     assert!(s.take_extension_messages().is_empty());
     assert!(s.doc.take_journal().is_none());
 }
+
+/// A macro run whole fires one event, its `undo_step` is still good after a
+/// handler's data joined the step, and a plugin command that fails in it
+/// leaves nothing to redo.
+#[test]
+fn a_macro_run_whole_with_plugins() {
+    let main = r#"
+local n = 0
+ccad.on("model_changed", function(e) n = n + 1; print(e.command .. " " .. #e.added); ccad.data.set(nil, n) end)
+ccad.command { name = "half", run = function()
+  ccad.run("wall_create", { start = {0, 5}, ["end"] = {4, 5} })
+  error("boom")
+end }
+"#;
+    let mut s = session_with(vec![load("whole", "wh", main, Limits::default()).unwrap()]);
+    let wall = |y: u32| json!({"command": "wall_create", "args": {"start": [0, y], "end": [4, y]}}).to_string();
+    let text = format!("{}\n{}", wall(0), wall(2));
+    let out = s.execute("macro_run", json!({ "text": text })).unwrap();
+    assert_eq!(s.take_extension_messages(), vec!["[wh] macro_run 2"]);
+    assert_eq!(s.doc.undo_depth(), 1);
+    assert_eq!(out["undo_step"].as_u64(), s.doc.undo_top_id());
+
+    let text = format!("{}\n{{\"command\": \"wh__half\"}}", wall(4));
+    let failed = s.execute("macro_run", json!({ "text": text })).unwrap_err();
+    assert!(failed.message.contains("step 2 (wh__half)"), "{failed:?}");
+    assert_eq!(walls(&mut s).len(), 2);
+    assert!(!s.doc.can_redo());
+    s.execute("undo", json!({ "step": out["undo_step"] })).unwrap();
+    assert!(walls(&mut s).is_empty());
+}

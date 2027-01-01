@@ -30,9 +30,15 @@ pub struct Element {
     /// Faces painted with a material of their own (see [`crate::paint`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paints: Vec<crate::paint::FacePaint>,
+    /// The finishes on the sides of a column or beam (see [`crate::member_finish`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub side_finishes: crate::member_finish::SideFinishes,
     /// Data plugins keep on the element, by plugin id (see [`crate::plugin_data`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub plugin_data: crate::plugin_data::PluginData,
+    /// Values of the project's instance parameters (see [`crate::parameter`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub params: crate::parameter::ParamValues,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,10 +49,22 @@ pub enum ElementKind {
     /// A recess in one face of its host wall (the left one; the right with
     /// `flip_facing`), as deep as its type says: see [`crate::openings`].
     Niche(Hosted),
+    /// A plain hole through its host wall (a passage with no door or
+    /// frame), as wide and tall as its type says: see
+    /// [`crate::openings::wall_opening_def`].
+    WallOpening(Hosted),
     Floor(Floor),
     Ceiling(Ceiling),
     Roof(Roof),
     Room(Room),
+    /// A line in plan that bounds rooms like a wall, with no body.
+    RoomSeparator(RoomSeparator),
+    /// A line in plan that bounds the areas of its scheme.
+    AreaBoundary(crate::area::AreaBoundary),
+    /// An area of a scheme, around a point (see [`crate::area`]).
+    Area(crate::area::Area),
+    /// The boundary of a lot on the site: a chain of lines and arcs (see [`crate::property_line`]).
+    PropertyLine(crate::property_line::PropertyLine),
     Grid(Grid),
     Dimension(Box<Dimension>),
     Text(Box<TextNote>),
@@ -77,6 +95,8 @@ pub enum ElementKind {
     Sweep(crate::profile_sweep::Sweep),
     /// A vertical opening through floors, ceilings and roofs.
     Shaft(crate::shaft::Shaft),
+    /// A marker of interior elevations in a plan (see [`crate::interior`]).
+    InteriorMarker(crate::interior::InteriorMarker),
     /// A parametric steel building: it owns the columns and beams of its frames.
     SteelBuilding(Box<crate::steel_building::SteelBuilding>),
     /// A parametric truss: it owns the beams and columns of its chords and web.
@@ -91,12 +111,16 @@ pub enum ElementKind {
     Topography(crate::topography::Topography),
     /// A building pad graded into its terrain.
     Pad(crate::pad::Pad),
+    /// A trench dug for buried pipes, or along a path (see [`crate::trench`]).
+    Trench(crate::trench::Trench),
     /// A 2D line, arc, circle or ellipse drawn in one view.
     DetailLine(crate::detail::DetailLine),
     /// A 2D area of one view filled as its type says.
     FilledRegion(crate::region::Region),
     /// A 2D area of one view that hides the model's linework under it.
     MaskingRegion(crate::region::Region),
+    /// A revision cloud: a region drawn with scalloped edges, of its `revision`.
+    RevisionCloud(crate::region::Region),
     /// The elevation of a point, written in one view.
     LevelMark(Box<crate::level_mark::LevelMark>),
     /// The count, mark, diameter, spacing and length of a reinforcement
@@ -115,10 +139,15 @@ impl Element {
             ElementKind::Door(_) => Category::Door,
             ElementKind::Window(_) => Category::Window,
             ElementKind::Niche(_) => Category::Niche,
+            ElementKind::WallOpening(_) => Category::WallOpening,
             ElementKind::Floor(_) => Category::Floor,
             ElementKind::Ceiling(_) => Category::Ceiling,
             ElementKind::Roof(_) => Category::Roof,
             ElementKind::Room(_) => Category::Room,
+            ElementKind::RoomSeparator(_) => Category::RoomSeparator,
+            ElementKind::AreaBoundary(_) => Category::AreaBoundary,
+            ElementKind::Area(_) => Category::Area,
+            ElementKind::PropertyLine(_) => Category::PropertyLine,
             ElementKind::Grid(_) => Category::Grid,
             ElementKind::Dimension(_) => Category::Dimension,
             ElementKind::Text(_) => Category::Text,
@@ -139,6 +168,7 @@ impl Element {
             ElementKind::Mass(_) => Category::Mass,
             ElementKind::Sweep(_) => Category::Sweep,
             ElementKind::Shaft(_) => Category::Shaft,
+            ElementKind::InteriorMarker(_) => Category::InteriorMarker,
             ElementKind::SteelBuilding(_) => Category::SteelBuilding,
             ElementKind::Truss(_) => Category::Truss,
             ElementKind::Bracing(_) => Category::Bracing,
@@ -146,9 +176,11 @@ impl Element {
             ElementKind::Connection(_) => Category::Connection,
             ElementKind::Topography(_) => Category::Topography,
             ElementKind::Pad(_) => Category::Pad,
+            ElementKind::Trench(_) => Category::Trench,
             ElementKind::DetailLine(_) => Category::DetailLine,
             ElementKind::FilledRegion(_) => Category::FilledRegion,
             ElementKind::MaskingRegion(_) => Category::MaskingRegion,
+            ElementKind::RevisionCloud(_) => Category::RevisionCloud,
             ElementKind::LevelMark(_) => Category::LevelMark,
             ElementKind::BarTag(_) => Category::BarTag,
             ElementKind::Pile(_) => Category::Pile,
@@ -184,7 +216,9 @@ impl Element {
             ElementKind::Text(t) => Some(t.view),
             ElementKind::CadImport(c) => Some(c.view),
             ElementKind::DetailLine(l) => Some(l.view),
-            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => Some(r.view),
+            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => {
+                Some(r.view)
+            }
             ElementKind::LevelMark(m) => Some(m.view),
             ElementKind::BarTag(t) => Some(t.view),
             ElementKind::DetailComponent(c) => Some(c.view),
@@ -200,7 +234,7 @@ impl Element {
             ElementKind::Text(t) => &mut t.view,
             ElementKind::CadImport(c) => &mut c.view,
             ElementKind::DetailLine(l) => &mut l.view,
-            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => &mut r.view,
+            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => &mut r.view,
             ElementKind::LevelMark(m) => &mut m.view,
             ElementKind::BarTag(t) => &mut t.view,
             ElementKind::DetailComponent(c) => &mut c.view,
@@ -246,14 +280,18 @@ impl Element {
 
     pub fn as_hosted(&self) -> Option<&Hosted> {
         match &self.kind {
-            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => Some(h),
+            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
+                Some(h)
+            }
             _ => None,
         }
     }
 
     pub fn as_hosted_mut(&mut self) -> Option<&mut Hosted> {
         match &mut self.kind {
-            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) => Some(h),
+            ElementKind::Door(h) | ElementKind::Window(h) | ElementKind::Niche(h) | ElementKind::WallOpening(h) => {
+                Some(h)
+            }
             _ => None,
         }
     }
@@ -270,7 +308,9 @@ impl Element {
             ElementKind::Shaft(s) => Some(&mut s.sketch),
             ElementKind::Topography(t) => Some(&mut t.sketch),
             ElementKind::Pad(p) => Some(&mut p.sketch),
-            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => Some(&mut r.sketch),
+            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => {
+                Some(&mut r.sketch)
+            }
             _ => None,
         }
     }
@@ -286,7 +326,9 @@ impl Element {
             ElementKind::Shaft(s) => s.sketch.as_ref(),
             ElementKind::Topography(t) => t.sketch.as_ref(),
             ElementKind::Pad(p) => p.sketch.as_ref(),
-            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => r.sketch.as_ref(),
+            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => {
+                r.sketch.as_ref()
+            }
             _ => None,
         }
     }
@@ -306,7 +348,9 @@ impl Element {
             ElementKind::Shaft(s) => Some((&s.outline, &[])),
             ElementKind::Topography(t) => Some((&t.boundary, &[])),
             ElementKind::Pad(p) => Some((&p.outline, &[])),
-            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => Some((&r.outline, &r.openings)),
+            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => {
+                Some((&r.outline, &r.openings))
+            }
             _ => None,
         }
     }
@@ -357,6 +401,16 @@ impl Element {
                 r.footprint.iter_mut().chain(r.holes.iter_mut().flatten()).for_each(|p| *p += delta)
             }
             ElementKind::Room(r) => r.position += delta,
+            ElementKind::RoomSeparator(l) => {
+                l.start += delta;
+                l.end += delta;
+            }
+            ElementKind::AreaBoundary(l) => {
+                l.start += delta;
+                l.end += delta;
+            }
+            ElementKind::Area(a) => a.position += delta,
+            ElementKind::PropertyLine(l) => l.translate(delta),
             ElementKind::Grid(g) => {
                 g.start += delta;
                 g.end += delta;
@@ -397,6 +451,7 @@ impl Element {
             ElementKind::Railing(r) => r.path.iter_mut().for_each(|p| *p += delta),
             ElementKind::Sweep(s) => s.path.iter_mut().for_each(|p| *p += delta),
             ElementKind::Shaft(s) => s.outline.iter_mut().for_each(|p| *p += delta),
+            ElementKind::InteriorMarker(m) => m.position += delta,
             ElementKind::SteelBuilding(b) => b.origin += delta,
             ElementKind::Truss(t) => {
                 t.start += delta;
@@ -413,6 +468,8 @@ impl Element {
                 t.points.iter_mut().for_each(|p| *p += delta.extend(0.0));
             }
             ElementKind::Pad(p) => p.outline.iter_mut().for_each(|q| *q += delta),
+            // One with pipes follows them.
+            ElementKind::Trench(t) => t.path.iter_mut().for_each(|q| *q += delta),
             ElementKind::Component(c) => c.position += delta,
             ElementKind::Pipe(s) | ElementKind::Conduit(s) | ElementKind::CableTray(s) => {
                 s.start += delta;
@@ -425,13 +482,16 @@ impl Element {
             ElementKind::Foundation(f) => f.shape.points_mut().into_iter().for_each(|p| *p += delta),
             ElementKind::CadImport(c) => c.position += delta,
             ElementKind::DetailLine(l) => l.curve.transform(&t),
-            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) => r.points_mut().for_each(|p| *p += delta),
+            ElementKind::FilledRegion(r) | ElementKind::MaskingRegion(r) | ElementKind::RevisionCloud(r) => {
+                r.points_mut().for_each(|p| *p += delta)
+            }
             ElementKind::Mass(m) => m.outline.iter_mut().chain(m.top.iter_mut().flatten()).for_each(|p| *p += delta),
             ElementKind::ShapedRebar(r) => r.points_mut().for_each(|p| *p += delta.extend(0.0)),
             // Placed by their hosts.
             ElementKind::Door(_)
             | ElementKind::Window(_)
             | ElementKind::Niche(_)
+            | ElementKind::WallOpening(_)
             | ElementKind::Rebar(_)
             | ElementKind::Valve(_)
             | ElementKind::Connection(_) => {}
@@ -533,6 +593,13 @@ pub struct Wall {
     /// [`crate::wall_spline`]); the wall then has no bulge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spline: Option<crate::wall_spline::WallSpline>,
+    /// Upright or leaning (see [`crate::wall_slant`]).
+    #[serde(default, skip_serializing_if = "crate::wall_slant::CrossSection::is_vertical")]
+    pub cross_section: crate::wall_slant::CrossSection,
+    /// A slanted wall's lean from the vertical, degrees: positive toward its
+    /// exterior (left) face, negative toward its interior face.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub slant_angle: f64,
 }
 
 impl Default for Wall {
@@ -553,6 +620,8 @@ impl Default for Wall {
             curtain: Default::default(),
             profile: None,
             spline: None,
+            cross_section: Default::default(),
+            slant_angle: 0.0,
         }
     }
 }
@@ -667,6 +736,20 @@ pub struct Hosted {
     /// Hinge at the opposite jamb.
     #[serde(default)]
     pub flip_hand: bool,
+}
+
+impl Hosted {
+    /// Set the flips so that the opening, standing on a wall running along
+    /// `from` and then moved by `t` onto a wall running along `to`, opens to
+    /// the image of the side it opened to and keeps the image of its hinge
+    /// (a mirror swaps the hand; a wall walked the other way swaps both).
+    pub fn reorient(&mut self, from: DVec2, t: &crate::PlanTransform, to: DVec2) {
+        let sign = |flip: bool| if flip { -1.0 } else { 1.0 };
+        let facing = t.apply_vector(from.perp() * sign(self.flip_facing));
+        let hand = t.apply_vector(from * sign(self.flip_hand));
+        self.flip_facing = facing.dot(to.perp()) < 0.0;
+        self.flip_hand = hand.dot(to) < 0.0;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -877,6 +960,36 @@ pub struct Room {
     pub name: String,
     /// Height of the room above its level (upper limit).
     pub height: f64,
+    /// Finish assignments for the room surfaces.
+    #[serde(default, skip_serializing_if = "crate::finish::RoomFinishes::is_empty")]
+    pub finishes: crate::finish::RoomFinishes,
+    /// The zone the room belongs to (see [`crate::zone`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<crate::ZoneId>,
+}
+
+/// A room separation line: a straight line on its level that bounds rooms
+/// exactly like a room-bounding wall (a room on either side stops at it),
+/// for spaces open to each other that are separate rooms. It has no height
+/// and no body: plans of its level draw it as a thin line, and nothing
+/// else shows or exports it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RoomSeparator {
+    pub start: DVec2,
+    pub end: DVec2,
+}
+
+impl RoomSeparator {
+    /// Shortest line kept, meters.
+    pub const MIN_LENGTH: f64 = 1e-3;
+
+    pub fn length(&self) -> f64 {
+        self.start.distance(self.end)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.start.is_finite() && self.end.is_finite() && self.length() >= Self::MIN_LENGTH
+    }
 }
 
 /// A named grid line (datum), shown in every plan, and in the elevations
@@ -997,6 +1110,9 @@ pub struct Dimension {
     /// Only a dimension that [`Dimension::can_lock`] in a plan is locked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<f64>,
+    /// Draw only the value, without dimension and witness lines (#706).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_only: bool,
 }
 
 /// How a dimension measures.
@@ -1050,6 +1166,24 @@ impl Dimension {
         self.refs.iter_mut().chain(rays.iter_mut())
     }
 
+    /// The dimension with its line moved by `delta`, its ends where they are:
+    /// away from them, or an angle's arc along its middle. `None` for a
+    /// radius or a diameter, which have no such line.
+    pub fn line_moved(&self, delta: DVec2) -> Option<Self> {
+        let offset = match self.kind {
+            DimensionKind::Angular { vertex, .. } => {
+                let ray = |p: DVec2| (p - vertex).normalize_or_zero();
+                let moved = self.offset + delta.dot((ray(self.a) + ray(self.b)).try_normalize()?);
+                if moved <= 0.0 {
+                    return None;
+                }
+                moved
+            }
+            _ => self.offset + delta.dot(self.direction()?.perp()),
+        };
+        offset.is_finite().then(|| Dimension { offset, ..self.clone() })
+    }
+
     /// Whether the dimension can be locked: a linear or aligned one whose
     /// two ends follow elements (not levels).
     pub fn can_lock(&self) -> bool {
@@ -1098,6 +1232,51 @@ pub struct Column {
     /// A load-bearing column; an architectural one (off) is cut by the walls it is joined with.
     #[serde(default = "yes")]
     pub structural: bool,
+    /// What holds a structural column at its base, where it rests on a
+    /// support (the analytical model's restraint there).
+    #[serde(default)]
+    pub base_support: BaseSupport,
+}
+
+/// The support at a column's base in the analytical model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum BaseSupport {
+    /// Translations and rotations held.
+    #[default]
+    Fixed,
+    /// Translations held, rotations free.
+    Pinned,
+}
+
+impl BaseSupport {
+    pub const ALL: [BaseSupport; 2] = [BaseSupport::Fixed, BaseSupport::Pinned];
+
+    /// The name commands and exports use.
+    pub fn code(self) -> &'static str {
+        match self {
+            BaseSupport::Fixed => "fixed",
+            BaseSupport::Pinned => "pinned",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.code().eq_ignore_ascii_case(code))
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            BaseSupport::Fixed => "base-support-fixed",
+            BaseSupport::Pinned => "base-support-pinned",
+        }
+    }
+
+    /// The degrees of freedom held, in global axes: `[ux, uy, uz, rx, ry, rz]`.
+    pub fn restraint(self) -> [bool; 6] {
+        match self {
+            BaseSupport::Fixed => [true; 6],
+            BaseSupport::Pinned => [true, true, true, false, false, false],
+        }
+    }
 }
 
 /// Which line across a beam's section its `start`-`end` location line follows.
@@ -1469,8 +1648,18 @@ pub enum RebarLayout {
     Sides { count: u32, spacing: f64 },
     /// Cross-ties of a column every `spacing` up it: a straight bar with a
     /// hook at each end from every bar of its longitudinal set that is not
-    /// at a corner, across the section to the bar opposite.
-    Ties { spacing: f64 },
+    /// at a corner, across the section to the bar opposite. With `faces`,
+    /// only from the bars on those faces of the section (their indices in
+    /// the order the column's bars are given face by face); empty for all.
+    /// In a beam, every `spacing` along it: from the bars of its bottom
+    /// set's lowest layer up to the top bar above each (or to the top
+    /// bars' height). `faces` then lists those bars, from 0 at the left of
+    /// the beam's axis; empty for all but the two at the stirrup's corners.
+    Ties {
+        spacing: f64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        faces: Vec<u32>,
+    },
     /// Horizontal bars near one face of a wall (ring bars in an arc wall),
     /// spaced up the wall by `zones` from its base. `inner` puts them inside
     /// the vertical bars of that face instead of outside them.
@@ -1638,6 +1827,43 @@ pub enum RebarLayout {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hooks: Option<StirrupHooks>,
     },
+    /// The bars of a pad footing's bottom (or `top`) mesh in one direction,
+    /// along its width, or `across` that (along its length) inside the
+    /// others: `count` of them evenly spread, or with a count of 0 as many
+    /// as keep them at most `spacing` apart. Their ends turn up (a top bar's
+    /// down) by `bend`, at most to the other face less the cover.
+    PadMesh {
+        top: bool,
+        #[serde(default)]
+        across: bool,
+        #[serde(default)]
+        count: u32,
+        spacing: f64,
+        #[serde(default)]
+        bend: f64,
+    },
+    /// The starters (dowels) of the columns standing on a pad footing: a leg
+    /// `leg` long on the bottom mesh, turned out of the column, then up to
+    /// `lap` above the column's base. One beside each vertical bar of a
+    /// column with reinforcement, or `count` around its section, `cover`
+    /// inside its faces (a count of 0: four, six in a round column).
+    PadDowels {
+        #[serde(default)]
+        count: u32,
+        leg: f64,
+        lap: f64,
+        cover: f64,
+    },
+}
+
+/// Limits of the reinforcement of pad footings.
+pub mod pad_bars {
+    /// Most mesh bars one way.
+    pub const MAX_BARS: u32 = 1000;
+    /// Most starters of a column.
+    pub const MAX_DOWELS: u32 = 200;
+    /// Longest leg or lap, meters.
+    pub const MAX_LENGTH: f64 = 10.0;
 }
 
 /// Limits of the reinforcement of pile caps and piles.
@@ -1699,6 +1925,10 @@ impl FaceBars {
 }
 
 impl RebarLayout {
+    /// Highest number of faces of a column's section listed for its ties
+    /// ([`crate::FaceBars::MAX_FACES`], the most faces bars are given by).
+    pub const MAX_TIE_FACES: usize = crate::FaceBars::MAX_FACES;
+
     /// Whether the bars run along the host (and so may be spliced).
     pub fn runs_along(&self) -> bool {
         !matches!(
@@ -1711,7 +1941,13 @@ impl RebarLayout {
                 | RebarLayout::CapSides { .. }
                 | RebarLayout::PileSpiral { .. }
                 | RebarLayout::PileTies { .. }
+                | RebarLayout::PadDowels { .. }
         )
+    }
+
+    /// Whether the set reinforces a pad footing (one that is no pile cap).
+    pub fn in_pad(&self) -> bool {
+        matches!(self, RebarLayout::PadMesh { .. } | RebarLayout::PadDowels { .. })
     }
 
     /// Whether the set is one of a pile cap's own (bottom, top or side bars).
@@ -1793,10 +2029,11 @@ impl RebarLayout {
         let spaced = |s: f64| s.is_finite() && s >= wall_bars::MIN_SPACING;
         let bend_ok = |v: f64| v.is_finite() && (0.0..=pile_bars::MAX_BEND).contains(&v);
         let length_ok = |v: f64| v.is_finite() && (0.0..=pile_bars::MAX_LENGTH).contains(&v);
+        let pad_length = |v: f64| v.is_finite() && (0.0..=pad_bars::MAX_LENGTH).contains(&v);
         match self {
             RebarLayout::Longitudinal { count, .. } => (1..=200).contains(count),
             RebarLayout::Stirrups { spacing, hooks } => spaced(*spacing) && hooks.is_none_or(|h| h.is_valid()),
-            RebarLayout::Ties { spacing } => spaced(*spacing),
+            RebarLayout::Ties { spacing, .. } => spaced(*spacing),
             RebarLayout::Sides { count, spacing } => {
                 *count <= 200 && spacing.is_finite() && (*count > 0 || spaced(*spacing))
             }
@@ -1859,6 +2096,12 @@ impl RebarLayout {
             }
             RebarLayout::PileTies { spacing, length, hooks } => {
                 spaced(*spacing) && length_ok(*length) && hooks.is_none_or(|h| h.is_valid())
+            }
+            RebarLayout::PadMesh { count, spacing, bend, .. } => {
+                *count <= pad_bars::MAX_BARS && spaced(*spacing) && pad_length(*bend)
+            }
+            RebarLayout::PadDowels { count, leg, lap, cover } => {
+                *count <= pad_bars::MAX_DOWELS && [leg, lap, cover].into_iter().all(|v| pad_length(*v))
             }
         }
     }
@@ -2111,6 +2354,11 @@ pub struct Rebar {
     /// following the whole outline.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub overlapping: bool,
+    /// Vertical legs of a beam's stirrups, an even number up to
+    /// [`Rebar::MAX_LEGS`]: the outer loop's two and two more for each closed
+    /// loop inside it, around the beam's inner bottom bars.
+    #[serde(default = "two_legs", skip_serializing_if = "is_two_legs")]
+    pub legs: u32,
     /// Heights above a column's base where its vertical bars are cut, rising:
     /// the bars of each lift start at one and run a lap past the next (empty:
     /// whole bars, or the equal lifts of `splice`).
@@ -2124,9 +2372,38 @@ pub struct Rebar {
     /// project's marking gives their shape (see [`crate::bar_marks`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bar_mark: Option<String>,
+    /// Where a beam's bars, stirrups or ties start and end, meters along
+    /// the beam from the start of its axis (none: at the beam's own end).
+    /// Inside the span they start or end right there; over a support they
+    /// go on as the whole beam's do; and below zero or past the beam's
+    /// length its bars run on into the beam that carries on in line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<f64>,
+    /// The 90° leg, meters, top and bottom bars end in where they stop
+    /// inside the span: top bars down, bottom bars up (0: straight).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub span_hook: f64,
+}
+
+fn two_legs() -> u32 {
+    2
+}
+
+fn is_two_legs(legs: &u32) -> bool {
+    *legs == two_legs()
 }
 
 impl Rebar {
+    /// Most vertical legs of a beam's stirrups.
+    pub const MAX_LEGS: u32 = 20;
+
+    /// Whether a stirrup may have `legs` vertical legs: closed loops have two each.
+    pub fn legs_are_valid(legs: u32) -> bool {
+        (2..=Self::MAX_LEGS).contains(&legs) && legs.is_multiple_of(2)
+    }
+
     /// Most heights a set's bars are cut at.
     pub const MAX_LIFTS: usize = 64;
 
@@ -2141,10 +2418,37 @@ impl Rebar {
             lap_at_joins: false,
             anchorage: None,
             overlapping: false,
+            legs: two_legs(),
             lifts: Vec::new(),
             partition: String::new(),
             bar_mark: None,
+            start: None,
+            end: None,
+            span_hook: 0.0,
         }
+    }
+
+    /// Farthest a set's `start` and `end` lie from the start of its beam, meters.
+    pub const MAX_REACH: f64 = 1000.0;
+    /// Shortest stretch of a beam a set covers, meters.
+    pub const MIN_REACH: f64 = 0.05;
+
+    /// Whether the set covers its whole host.
+    pub fn is_whole(&self) -> bool {
+        self.start.is_none() && self.end.is_none()
+    }
+
+    /// Whether `start`, `end` and `span_hook` are usable (in a beam's set).
+    pub fn extent_is_valid(&self) -> bool {
+        let at = |v: Option<f64>| v.is_none_or(|v| v.is_finite() && v.abs() <= Self::MAX_REACH);
+        let hook = self.span_hook.is_finite() && (0.0..=BarEnd::MAX_LEG).contains(&self.span_hook);
+        // Only bars near the top or bottom bend, and only where they stop in the span.
+        let bends = !self.is_whole() && matches!(self.layout, RebarLayout::Longitudinal { .. });
+        at(self.start)
+            && at(self.end)
+            && self.start.zip(self.end).is_none_or(|(a, b)| b - a >= Self::MIN_REACH)
+            && hook
+            && (self.span_hook == 0.0 || bends)
     }
 
     /// Whether the heights of `lifts` are usable: positive, finite and rising.
@@ -2353,4 +2657,47 @@ pub struct Component {
     /// Hotspots moved away from where the type has them (component frame).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub hotspots: std::collections::BTreeMap<String, [f64; 3]>,
+    /// Flipped across its own X axis (its frame's y negated) before turning:
+    /// the mirror image of the component, as the Mirror tool makes it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mirrored: bool,
+    /// The wall or ceiling it holds on to (see [`crate::component_host`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<crate::ComponentHost>,
+}
+
+impl Component {
+    /// Where the component's frame goes in plan: flipped when `mirrored`,
+    /// turned by `rotation_deg`, moved to `position`.
+    pub fn placement(&self) -> crate::PlanTransform {
+        crate::PlanTransform {
+            angle: self.rotation_deg.to_radians(),
+            mirror: self.mirrored,
+            translation: self.position,
+        }
+    }
+
+    /// A plan point of the component's frame in the world.
+    pub fn to_world(&self, local: DVec2) -> DVec2 {
+        self.placement().apply(local)
+    }
+
+    /// A plan direction of the component's frame in the world.
+    pub fn direction_to_world(&self, local: DVec2) -> DVec2 {
+        self.placement().apply_vector(local)
+    }
+
+    /// A world plan point in the component's frame.
+    pub fn to_local(&self, world: DVec2) -> DVec2 {
+        let d = DVec2::from_angle(-self.rotation_deg.to_radians()).rotate(world - self.position);
+        if self.mirrored { DVec2::new(d.x, -d.y) } else { d }
+    }
+
+    /// Move, turn or mirror the component (a mirror flips it, see [`Self::mirrored`]).
+    pub fn transform(&mut self, t: &crate::PlanTransform) {
+        // t ∘ (R(θ)·Mᵐ) = R(t(θ))·M^(m ⊕ mirror): reflecting turns θ into 2α − θ.
+        self.position = t.apply(self.position);
+        self.rotation_deg = t.apply_angle_deg(self.rotation_deg);
+        self.mirrored ^= t.mirror;
+    }
 }

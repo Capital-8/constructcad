@@ -5,14 +5,20 @@
 //! [`Document::edit`], which records a [`Transaction`] for undo/redo.
 
 pub mod arc;
+pub mod area;
 pub mod bar_marks;
 pub mod bar_tag;
+pub mod bearing;
 pub mod bracing;
 pub mod browser;
 pub mod cad;
 pub mod callout;
+pub mod clash;
 pub mod component;
+pub mod component_array;
 pub mod component_file;
+pub mod component_host;
+pub mod component_nested;
 pub mod component_ref;
 pub mod component_script;
 pub mod connection;
@@ -27,21 +33,29 @@ mod document;
 mod element;
 pub mod expr;
 pub mod fill_pattern;
+pub mod finish;
+pub mod global_param;
 pub mod graph_binding;
 pub mod graphics;
 pub mod grid;
+pub mod grid_head;
 mod ids;
+pub mod interior;
 pub mod layer_extent;
 pub mod level_head;
 pub mod level_mark;
 pub mod lightning;
+pub mod link;
 pub mod mass;
 pub mod material;
+pub mod material_library;
+pub mod member_finish;
 pub mod member_host;
 pub mod mep;
 pub mod openings;
 pub mod pad;
 pub mod paint;
+pub mod parameter;
 pub mod pat;
 mod persist;
 pub mod phase;
@@ -50,6 +64,7 @@ pub mod pipe_catalog;
 pub mod pipe_file;
 pub mod pipe_series;
 mod pipe_series_project;
+pub mod pipe_support;
 pub mod plugin_data;
 pub mod profile;
 pub mod profile_catalog;
@@ -57,15 +72,19 @@ pub mod profile_sweep;
 pub mod profiles_project;
 mod project;
 pub mod properties;
+pub mod property_line;
 pub mod ramp;
 pub mod raster;
 pub mod recovery;
 pub mod region;
 pub mod render_settings;
 mod repair;
+pub mod revision;
 pub mod roofing;
+pub mod room_colors;
 pub mod scale;
 pub mod schedule;
+pub mod section_box;
 pub mod section_props;
 pub mod shaft;
 pub mod site;
@@ -80,27 +99,35 @@ pub mod sun;
 pub mod sweep;
 pub mod tag;
 mod template_spec;
+pub mod text_font;
 pub use template_spec::Defaults;
+pub use text_font::TextFont;
 pub mod title_block;
 pub mod topography;
 pub mod transform;
+pub mod trench;
 pub mod truss;
 mod types;
 pub mod units;
 mod view;
 pub mod view_mark;
+pub mod viewport_title;
 pub mod wall_flip;
 pub mod wall_framing;
 pub mod wall_ops;
 pub mod wall_profile;
+pub mod wall_slant;
 pub mod wall_spline;
+pub mod zone;
 
 pub use cad::{CadColorMode, CadDrawing, CadImport, CadLayer, CadPrim, CadUnit};
-pub use callout::{Callout, CropBox};
+pub use callout::{BreakAxis, Callout, CropBox, CropBreak, CropEdge, CropOffsets, CropSettings};
 pub use component::{
     ComponentDef, ComponentItem, ComponentKind, ComponentParam, ComponentShape, DoorOperation, ParamKind, ResolveCtx,
     SymbolLine, WindowOperation,
 };
+pub use component_host::{ComponentHost, ComponentHosting};
+pub use component_nested::NestedComponent;
 pub use component_ref::{PlaneAxis, RefDimension, RefEqual, RefLine, RefPlane};
 pub use component_script::{Hotspot, HotspotShape, ParamChoice, ScriptEval, ScriptInput, ScriptOwner, ScriptResult};
 pub use connection::{Connection, ConnectionKind, ConnectionParams, MemberEnd};
@@ -110,30 +137,36 @@ pub use detail_component::DetailComponent;
 pub use dim_refs::{DimRef, Projection, RefAnchor, RefHeight, RefTarget};
 pub use document::{Document, EditCtx, ElementChanges, HistoryMark, Transaction};
 pub use element::{
-    AnchorHook, Anchorage, BarEnd, BarFace, Beam, BeamLateral, BeamVertical, Ceiling, Column, Component, Dimension,
-    DimensionKind, Element, ElementKind, FaceBars, Floor, Foundation, FoundationShape, Grid, Hosted, Leader,
-    LeaderSymbol, LocationLine, Railing, Ramp, Rebar, RebarLayout, Roof, RoofShape, Room, ShapedRebar, SpacingZone,
-    Splice, Stagger, Stair, StirrupHooks, TextNote, Wall, WallSide, WallTop, pile_bars, slab_bars, wall_bars,
+    AnchorHook, Anchorage, BarEnd, BarFace, BaseSupport, Beam, BeamLateral, BeamVertical, Ceiling, Column, Component,
+    Dimension, DimensionKind, Element, ElementKind, FaceBars, Floor, Foundation, FoundationShape, Grid, Hosted, Leader,
+    LeaderSymbol, LocationLine, Railing, Ramp, Rebar, RebarLayout, Roof, RoofShape, Room, RoomSeparator, ShapedRebar,
+    SpacingZone, Splice, Stagger, Stair, StirrupHooks, TextNote, Wall, WallSide, WallTop, pad_bars, pile_bars,
+    slab_bars, wall_bars,
 };
 pub use fill_pattern::{FillPattern, FillPatternKind, PatternLine};
 pub use graphics::{
-    CategoryGraphics, FillGraphics, FilterOp, FilterParam, FilterRule, FilterUse, GraphicOverride, LayerLines,
-    LineGraphics, LinePattern, TemplateIncludes, TemporaryVisibility, ViewFilter, ViewGraphics, ViewTemplate,
-    has_layer_lines,
+    CategoryGraphics, FillGraphics, FilterOp, FilterParam, FilterRule, FilterUse, GraphicOverride, LayerGraphics,
+    LayerLines, LineGraphics, LinePattern, REVEALED, TemplateIncludes, TemporaryVisibility, ViewFilter, ViewGraphics,
+    ViewTemplate, has_layer_lines,
 };
 pub use ids::{
-    BrowserSchemeId, ElementId, ElementTypeId, FillPatternId, FilterId, GroupId, LevelId, LineStyleId, OptionId,
-    OptionSetId, PhaseFilterId, PhaseId, PipeSeriesId, ProfileId, SystemId, TemplateId, Uid, ViewId,
+    AreaSchemeId, BrowserSchemeId, BuildUpId, ClashTestId, ElementId, ElementTypeId, FillPatternId, FilterId, FinishId,
+    FinishSchemeId, GlobalParamId, GroupId, LevelId, LineStyleId, LinkId, OptionId, OptionSetId, ParameterId,
+    PhaseFilterId, PhaseId, PipeSeriesId, ProfileId, RevisionId, SystemId, TemplateId, Uid, ViewId, ZoneId,
 };
 pub use lightning::{ConductorRole, LightningConductor, LpsClass};
 pub use material::{Material, MaterialClass, Pattern, PatternFill};
-pub use mep::{DeviceKind, MepData, MepSegment, MepSystem, SystemClass, SystemKind, TrayStyle, Valve, ValveKind};
+pub use mep::{
+    Buried, DeviceKind, MepData, MepSegment, MepSystem, SystemClass, SystemKind, TrayStyle, Valve, ValveKind,
+};
 pub use persist::{
     FORMAT_VERSION, PersistError, from_ron, from_ron_with_repairs, from_ron_with_repairs_localized, load,
     load_with_repairs, load_with_repairs_localized, read_to_string_limited, save, to_ron,
 };
 pub use phase::{Phase, PhaseDisplay, PhaseFilter, PhaseGraphics, PhaseState, PhaseStatus};
-pub use pipe_series::{CatalogFitting, FittingRowKind, PipeJoint, PipeMaterial, PipeSeries, PipeSize, PipeUse};
+pub use pipe_series::{
+    CatalogFitting, FittingRowKind, PipeJoint, PipeMaterial, PipeSeries, PipeSize, PipeUse, Transition,
+};
 pub use profile::{ProfilePoint, SketchPlane};
 pub use project::{
     Group, Level, Project, ProjectField, ProjectInfo, can_join_geometry, join_priority, template_default,
@@ -160,9 +193,10 @@ pub use types::{
 };
 pub use units::{AreaUnit, LengthUnit, MeasurementSystem, NumberStyle, SlopeUnit, Units, VolumeUnit};
 pub use view::{
-    CameraState, DetailLevel, Direction, Looking, MAX_PAPER_MM, MAX_SECTION_SEGMENT, MIN_PAPER_MM, MepDiscipline,
-    ShadingSettings, SheetSize, Underlay, UnderlayLevel, UnderlayPlan, View, ViewCategory, ViewKind, Viewport,
-    VisualStyle,
+    CameraProjection, CameraState, DetailLevel, Direction, Looking, MAX_PAPER_MM, MAX_SECTION_SEGMENT,
+    MAX_SPLIT_COLUMNS, MAX_SPLIT_HEIGHT, MAX_TITLE_LINE, MAX_TITLE_OFFSET, MAX_VIEW_DEPTH, MIN_PAPER_MM,
+    MIN_SPLIT_HEIGHT, MIN_TITLE_LINE, MepDiscipline, ShadingSettings, SheetSize, Underlay, UnderlayLevel, UnderlayPlan,
+    VIEW_FOV_DEG, View, ViewCategory, ViewKind, Viewport, VisualStyle, valid_view_depth,
 };
 
 pub use glam::{DVec2, DVec3};

@@ -267,7 +267,9 @@ fn pane_ui(ui: &mut Ui, state: &mut AppState, pane: Pane, rects: &mut Vec<(Pane,
     }
 }
 
-/// A header starts a drag of its panel and opens the docking menu on a right click.
+/// A header starts a drag of its panel and opens its menu on a right click:
+/// the docking choices, after the browser's organization on the browser's
+/// (always at hand there, even when the tree has no group; issue 759).
 fn header_interaction(ui: &mut Ui, state: &mut AppState, pane: Pane, header: &Response) {
     let response = ui.interact(header.rect, Id::new(("side-pane-header", pane)), Sense::click_and_drag());
     if response.drag_started() {
@@ -277,6 +279,10 @@ fn header_interaction(ui: &mut Ui, state: &mut AppState, pane: Pane, header: &Re
         ui.ctx().set_cursor_icon(CursorIcon::Grab);
     }
     response.on_hover_text(t!("panel-drag-hint")).context_menu(|ui| {
+        if pane == Pane::Browser {
+            crate::browser::organization_button(ui, state);
+            ui.separator();
+        }
         if menu(ui, state, pane) {
             ui.close();
         }

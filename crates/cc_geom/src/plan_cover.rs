@@ -62,11 +62,11 @@ impl Occluder {
         self.z + self.slope.dot(p - self.origin)
     }
 
-    /// The height of the region at its point nearest to `p`, when that is
-    /// within `margin` of it (`p` itself when inside).
-    fn height_near(&self, p: DVec2, margin: f64) -> Option<f64> {
+    /// The region's point nearest to `p` and its height there, when that
+    /// is within `margin` of it (`p` itself when inside).
+    fn height_near(&self, p: DVec2, margin: f64) -> Option<(DVec2, f64)> {
         if self.contains(p) {
-            return Some(self.height(p));
+            return Some((p, self.height(p)));
         }
         let nearest = self.edges.iter().map(|(a, b)| {
             let ab = *b - *a;
@@ -74,7 +74,7 @@ impl Occluder {
             *a + ab * if t.is_finite() { t } else { 0.0 }
         });
         let q = nearest.min_by(|x, y| x.distance_squared(p).total_cmp(&y.distance_squared(p)))?;
-        (q.distance(p) <= margin).then(|| self.height(q))
+        (q.distance(p) <= margin).then(|| (q, self.height(q)))
     }
 
     /// Whether `p` is inside the outline (even-odd).
@@ -301,8 +301,35 @@ impl PlanCover {
     /// none where a face lies over it (or, of another piece, within the
     /// margin of it all along, see [`Self::with_margin`]).
     pub fn visible(&mut self, a: DVec3, b: DVec3, own: Option<usize>) -> Vec<(DVec2, DVec2)> {
+        let at = point_along(a.truncate(), b.truncate());
+        self.seen(a, b, own).into_iter().map(|(t0, t1)| (at(t0), at(t1))).collect()
+    }
+
+    /// The edge `a..b` of piece `own` in stretches, in order from `a`, each
+    /// with whether it is seen from above (see [`Self::visible`]) or hidden
+    /// under a face.
+    pub fn split(&mut self, a: DVec3, b: DVec3, own: Option<usize>) -> Vec<(DVec2, DVec2, bool)> {
+        let at = point_along(a.truncate(), b.truncate());
+        let mut out = Vec::new();
+        let mut t = 0.0;
+        for (t0, t1) in self.seen(a, b, own) {
+            if t0 > t + 1e-9 {
+                out.push((at(t), at(t0), false));
+            }
+            out.push((at(t0), at(t1), true));
+            t = t1;
+        }
+        if t < 1.0 - 1e-9 {
+            out.push((at(t), at(1.0), false));
+        }
+        out
+    }
+
+    /// The stretches of the edge `a..b` seen from above, as parameters
+    /// along it from 0 at `a` to 1 at `b` (see [`Self::visible`]).
+    fn seen(&mut self, a: DVec3, b: DVec3, own: Option<usize>) -> Vec<(f64, f64)> {
         let (a2, b2) = (a.truncate(), b.truncate());
-        let whole = vec![(a2, b2)];
+        let whole = vec![(0.0, 1.0)];
         if self.faces.is_empty() || !a.is_finite() || !b.is_finite() || a2.distance_squared(b2) < 1e-18 {
             return whole;
         }
@@ -364,28 +391,37 @@ impl PlanCover {
             shown.push((t, 1.0));
         }
         if self.margin > 0.0 && !over.is_empty() {
-            over.retain(|&i| self.faces.get(i).is_some_and(|f| Some(f.piece) != own));
-            shown.retain(|&stretch| !self.hugs(&over, (a, b), stretch));
+            let (mine, others): (Vec<usize>, Vec<usize>) =
+                over.into_iter().partition(|&i| self.faces.get(i).is_some_and(|f| own == Some(f.piece)));
+            shown.retain(|&stretch| !self.hugs((&others, &mine), (a, b), stretch));
         }
-        shown.into_iter().map(|(t0, t1)| (a2.lerp(b2, t0), a2.lerp(b2, t1))).collect()
+        shown
     }
 
     /// Whether the stretch `t0..t1` of the edge `a..b` runs within the
-    /// margin of faces of `over` higher than it, all along.
-    fn hugs(&mut self, over: &[usize], (a, b): (DVec3, DVec3), (t0, t1): (f64, f64)) -> bool {
+    /// margin of faces of `over` higher than it, all along, where the edge's
+    /// own piece (its faces `mine`) does not lie over them: an outline its
+    /// own piece hides would not be drawn either, so the edge would leave a
+    /// gap (issue 621: a blanket over the edge of a duvet a little wider
+    /// than it).
+    fn hugs(&mut self, (over, mine): (&[usize], &[usize]), (a, b): (DVec3, DVec3), (t0, t1): (f64, f64)) -> bool {
         let length = a.truncate().distance(b.truncate()) * (t1 - t0);
         let steps = ((length / self.margin).ceil() as usize).clamp(1, MAX_MARGIN_STEPS);
-        let sides: usize = over.iter().filter_map(|&i| self.faces.get(i)).map(|f| f.edges.len()).sum();
+        let sides: usize = over.iter().chain(mine).filter_map(|&i| self.faces.get(i)).map(|f| f.edges.len()).sum();
         self.tests += (steps + 1) * sides;
         if self.tests >= MAX_TESTS {
             return false;
         }
+        let faces = &self.faces;
+        let under_mine = |q: DVec2, h: f64| {
+            mine.iter().filter_map(|&i| faces.get(i)).any(|f| f.contains(q) && f.height(q) > h + DEPTH_TOL)
+        };
         (0..=steps).all(|k| {
             let t = t0 + (t1 - t0) * k as f64 / steps as f64;
             let (p, z) = (a.truncate().lerp(b.truncate(), t), a.z + (b.z - a.z) * t);
             over.iter()
-                .filter_map(|&i| self.faces.get(i))
-                .any(|f| f.height_near(p, self.margin).is_some_and(|h| h > z + DEPTH_TOL))
+                .filter_map(|&i| faces.get(i))
+                .any(|f| f.height_near(p, self.margin).is_some_and(|(q, h)| h > z + DEPTH_TOL && !under_mine(q, h)))
         })
     }
 }
@@ -393,6 +429,15 @@ impl PlanCover {
 /// The sides of a closed outline.
 fn ring(outline: &[DVec2]) -> Vec<(DVec2, DVec2)> {
     outline.iter().copied().zip(outline.iter().copied().cycle().skip(1)).collect()
+}
+
+/// The point the fraction `t` of the way from `a` to `b`: the ends themselves at 0 and 1.
+fn point_along(a: DVec2, b: DVec2) -> impl Fn(f64) -> DVec2 {
+    move |t| match t {
+        t if t <= 0.0 => a,
+        t if t >= 1.0 => b,
+        t => a.lerp(b, t),
+    }
 }
 
 #[cfg(test)]
@@ -428,6 +473,27 @@ mod tests {
         assert_eq!(cover.visible(v(0.0, 0.0, 0.6), v(2.0, 0.0, 0.6), None).len(), 1);
         assert!((length(&cover.visible(v(0.5, 0.5, 0.6), v(1.5, 0.5, 0.6), None)) - 1.0).abs() < 1e-9);
         assert!((length(&cover.visible(v(0.5, 0.5, 0.9), v(1.5, 0.5, 0.9), None)) - 1.0).abs() < 1e-9);
+    }
+
+    /// An edge split by what lies over it: the stretches seen and hidden in
+    /// order from its start, together the whole edge.
+    #[test]
+    fn split_gives_the_hidden_stretches_too() {
+        let mut cover = PlanCover::new(1.2);
+        cover.add_faces(&boxed((1.0, 2.0), (0.0, 1.0), (0.5, 0.6)));
+        let v = |x: f64| DVec3::new(x, 0.5, 0.3);
+        let parts = cover.split(v(0.0), v(3.0), None);
+        let ends: Vec<(f64, f64, bool)> = parts.iter().map(|(a, b, seen)| (a.x, b.x, *seen)).collect();
+        assert_eq!(ends.len(), 3, "{ends:?}");
+        for ((a, b, seen), (x0, x1, shown)) in
+            ends.into_iter().zip([(0.0, 1.0, true), (1.0, 2.0, false), (2.0, 3.0, true)])
+        {
+            assert!((a - x0).abs() < 1e-9 && (b - x1).abs() < 1e-9 && seen == shown, "{a}..{b} {seen}");
+        }
+        // Wholly under the box: one hidden stretch; with nothing over it: one seen.
+        assert_eq!(cover.split(v(1.2), v(1.8), None), vec![(v(1.2).truncate(), v(1.8).truncate(), false)]);
+        let mut bare = PlanCover::new(1.2);
+        assert_eq!(bare.split(v(0.0), v(3.0), None), vec![(v(0.0).truncate(), v(3.0).truncate(), true)]);
     }
 
     /// An edge rising through a face shows from where it passes over it.
@@ -489,6 +555,29 @@ mod tests {
         let outside = circle(0.21, 48);
         let perimeter: f64 = (0..48).map(|i| outside[i].distance(outside[(i + 1) % 48])).sum();
         assert!((seen(&mut merged, &outside) - perimeter).abs() < 1e-9);
+    }
+
+    /// A blanket over a duvet a little narrower than it (issue 621): the
+    /// blanket's side, whose rounded edge is a bit lower than the duvet's top
+    /// beside it, runs within the margin of the duvet; the duvet's outline
+    /// there lies under the blanket, so the blanket's side still shows.
+    #[test]
+    fn a_margin_keeps_an_edge_whose_piece_hides_the_outline_beside_it() {
+        let rect = |x: f64, y: f64| [DVec2::new(-x, -y), DVec2::new(x, -y), DVec2::new(x, y), DVec2::new(-x, y)];
+        let mut cover = PlanCover::new(1.2).with_margin(0.025);
+        let duvet = cover.begin_piece();
+        cover.add_outline(&rect(0.45, 1.0), 0.58);
+        let blanket = cover.begin_piece();
+        cover.add_outline(&rect(0.46, 0.2), 0.6);
+        let v = |x: f64, y: f64, z: f64| DVec3::new(x, y, z);
+        let side = cover.visible(v(0.46, -0.2, 0.57), v(0.46, 0.2, 0.57), Some(blanket));
+        assert!((length(&side) - 0.4).abs() < 1e-9, "{side:?}");
+        // The duvet's side shows only beyond the blanket.
+        let under = cover.visible(v(0.45, -1.0, 0.58), v(0.45, 1.0, 0.58), Some(duvet));
+        assert!((length(&under) - 1.6).abs() < 1e-9, "{under:?}");
+        // A line of a lower piece beside the duvet still merges with its outline.
+        let lower = cover.visible(v(0.46, 0.5, 0.3), v(0.46, 0.9, 0.3), Some(duvet + 10));
+        assert!(lower.is_empty(), "{lower:?}");
     }
 
     /// A twisted face (not flat) never hides its own edges, and hides what is under it.

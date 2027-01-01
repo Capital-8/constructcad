@@ -1,5 +1,6 @@
 //! The New Project dialog: the template a new project starts from, metric
-//! or imperial, picked on one of two cards. Create goes on to
+//! or imperial, picked on one of two cards, or one of the user's template
+//! files, listed under them (see [`crate::project_template_ui`]). Create goes on to
 //! [`actions::guarded`], so the question about unsaved changes comes after
 //! the choice, and cancelling either leaves the open project as it is.
 
@@ -10,7 +11,10 @@ use crate::t;
 use crate::theme::{self, PALETTE};
 use cc_core::units::{FOOT, INCH};
 use cc_core::{AreaUnit, MeasurementSystem, SheetSize, Units, VolumeUnit};
+use cc_engine::commands::project_template;
+use cc_views::format;
 use egui::{Context, Sense, Stroke, StrokeKind, Ui, vec2};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Width of each card.
@@ -24,7 +28,47 @@ const CARD_PAD: f32 = 12.0;
 pub fn open(state: &mut AppState) {
     if state.dialogs.new_project.is_none() {
         state.dialogs.new_project = Some(state.prefs.new_project_system);
+        state.dialogs.new_project_file = None;
+        let folder = state.prefs.templates_dir();
+        state.dialogs.new_project_files = folder.map(|d| project_template::templates_in(&d)).unwrap_or_default();
     }
+}
+
+/// Height the list of template files scrolls past.
+const FILES_HEIGHT: f32 = 140.0;
+
+/// The user's template files, one picked at a time; Browse… adds one from
+/// elsewhere. Whether one was double-clicked.
+fn files(ui: &mut Ui, files: &mut Vec<PathBuf>, picked: &mut Option<PathBuf>) -> bool {
+    let mut accepted = false;
+    ui.add_space(10.0);
+    ui.label(theme::caption(t!("new-project-saved")));
+    if files.is_empty() {
+        ui.add(egui::Label::new(theme::muted(t!("new-project-saved-empty"))).wrap());
+    }
+    egui::ScrollArea::vertical().id_salt("new-project-files").max_height(FILES_HEIGHT).show(ui, |ui| {
+        for path in files.iter() {
+            let name = path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let on = picked.as_ref() == Some(path);
+            let row = egui::Button::selectable(on, name).truncate().min_size(vec2(ui.available_width(), 24.0));
+            let r = ui.add(row).on_hover_text(path.display().to_string());
+            if r.clicked() || r.double_clicked() {
+                *picked = Some(path.clone());
+                ui.memory_mut(|m| m.surrender_focus(r.id));
+            }
+            accepted |= r.double_clicked();
+        }
+    });
+    if crate::settings::button(ui, true, &t!("new-project-browse")).clicked() {
+        let filter = [project_template::EXTENSION, "ccad"];
+        if let Some(path) = rfd::FileDialog::new().add_filter(t!("file-filter-template"), &filter).pick_file() {
+            if !files.contains(&path) {
+                files.push(path.clone());
+            }
+            *picked = Some(path);
+        }
+    }
+    accepted
 }
 
 /// A template's name.
@@ -42,15 +86,15 @@ fn details(system: MeasurementSystem) -> [String; 3] {
         MeasurementSystem::Metric => [
             t!(
                 "new-project-metric-units",
-                "area" => AreaUnit::SquareMeter.symbol(),
-                "volume" => VolumeUnit::CubicMeter.symbol()
+                "area" => format::unit_symbol(AreaUnit::SquareMeter.symbol()),
+                "volume" => format::unit_symbol(VolumeUnit::CubicMeter.symbol())
             ),
             t!("new-project-scales", "scales" => "1:50, 1:100"),
             t!("new-project-metric-sheets", "size" => SheetSize::A3.label()),
         ],
         MeasurementSystem::Imperial => {
             let units = Units::imperial();
-            let length = |meters| cc_views::format::length_with(&units, false, meters);
+            let length = |meters| format::length_with(&units, false, meters);
             [
                 t!("new-project-imperial-units", "sample" => length(12.0 * FOOT + 6.5 * INCH)),
                 t!("new-project-scales", "scales" => cc_core::scale::label(MeasurementSystem::Imperial, 48)),
@@ -62,6 +106,8 @@ fn details(system: MeasurementSystem) -> [String; 3] {
 
 pub fn show(ctx: &Context, state: &mut AppState) {
     let Some(mut selected) = state.dialogs.new_project else { return };
+    let mut listed = std::mem::take(&mut state.dialogs.new_project_files);
+    let mut file = state.dialogs.new_project_file.take();
     let mut accepted = false;
     let mut create = 0;
     let response = Dialog::new("new-project", t!("new-project-title")).width(2.0 * CARD_WIDTH + CARD_GAP).show(
@@ -69,22 +115,26 @@ pub fn show(ctx: &Context, state: &mut AppState) {
         |ui| {
             ui.label(theme::muted(t!("new-project-intro")));
             ui.add_space(4.0);
-            let cards: Vec<(MeasurementSystem, Laid)> =
-                MeasurementSystem::ALL.into_iter().map(|s| (s, lay_out(ui, s, s == selected))).collect();
+            let cards: Vec<(MeasurementSystem, Laid)> = MeasurementSystem::ALL
+                .into_iter()
+                .map(|s| (s, lay_out(ui, s, file.is_none() && s == selected)))
+                .collect();
             // Both cards as tall as the taller one.
             let height = cards.iter().map(|(_, laid)| laid.height()).fold(0.0, f32::max);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = CARD_GAP;
                 for (system, laid) in cards {
-                    let r = card(ui, &laid, system == selected, height);
+                    let r = card(ui, &laid, file.is_none() && system == selected, height);
                     if r.clicked() || r.double_clicked() {
                         selected = system;
+                        file = None;
                         // Enter is the dialog's: a focused card would take it.
                         ui.memory_mut(|m| m.surrender_focus(r.id));
                     }
                     accepted |= r.double_clicked();
                 }
             });
+            accepted |= files(ui, &mut listed, &mut file);
         },
         |f| {
             create = f.primary(t!("new-project-create"));
@@ -92,6 +142,8 @@ pub fn show(ctx: &Context, state: &mut AppState) {
         },
     );
     state.dialogs.new_project = Some(selected);
+    state.dialogs.new_project_files = listed;
+    state.dialogs.new_project_file = file.clone();
     match response.clicked {
         Some(i) if i == create => accepted = true,
         Some(_) => state.dialogs.new_project = None,
@@ -100,7 +152,8 @@ pub fn show(ctx: &Context, state: &mut AppState) {
     }
     if accepted {
         state.dialogs.new_project = None;
-        actions::guarded(state, PendingAction::New(selected));
+        let action = file.map_or(PendingAction::New(selected), PendingAction::NewFromTemplate);
+        actions::guarded(state, action);
     }
 }
 

@@ -261,6 +261,7 @@ fn a_dragged_value_stays_one_step_with_the_handler_data() {
             mark: Some(mark.into()),
             comments: None,
             params: None,
+            parameters: None,
         };
         session.run_merged(42, set).unwrap();
         assert_eq!(session.doc.undo_depth(), depth + 1, "still one merged step after {mark}");

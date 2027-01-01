@@ -57,7 +57,7 @@ pub fn new_topography_type(id: ElementTypeId, material: String, system: cc_core:
 }
 
 /// The earth material for a new terrain type, added to the project when it has none.
-fn ensure_earth(e: &mut cc_core::EditCtx) -> String {
+pub(crate) fn ensure_earth(e: &mut cc_core::EditCtx) -> String {
     if let Some(name) = earth_material(e.project()) {
         return name.to_string();
     }

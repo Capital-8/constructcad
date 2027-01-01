@@ -1,5 +1,6 @@
 name = "Salas rápidas"
 description = "Salas retangulares num só passo, e totais de paredes por tipo."
+usage = "Sala retangular (aba Plugins) desenha quatro paredes, o piso e o ambiente de um retângulo que você digita, com uma porta opcional. Totais de paredes lista a quantidade e o comprimento das paredes de cada tipo. A altura e a porta padrão ficam nas Configurações abaixo."
 panel = "Salas rápidas"
 
 [button]

@@ -8,11 +8,13 @@
 use crate::shadow::{self, Catch, Shadows};
 use crate::{Drawing2D, LineStyle, cut::POCHE};
 use cc_core::{CameraState, DetailLevel, Direction, ElementId, Project, ShadingSettings, TypeData, VisualStyle};
+use cc_geom::link::LinkedModel;
 use cc_geom::polygon::signed_area;
 use cc_geom::{ModelGeometry, clip_polygon, face_plane_segments};
 use glam::{DVec2, DVec3};
 
-/// Orthographic view frame with optional clip planes.
+/// View frame with optional clip planes: orthographic, or in perspective
+/// from an eye ([`Frame::perspective`], 3D views on sheets).
 #[derive(Debug, Clone, Copy)]
 pub struct Frame {
     pub origin: DVec3,
@@ -25,19 +27,86 @@ pub struct Frame {
     pub far: Option<f64>,
     /// Keep screen x in this range.
     pub crop_x: Option<(f64, f64)>,
+    /// Seen in perspective from this eye: what lies on the plane through
+    /// the eye's target facing it is drawn at true size, as orthographic,
+    /// nearer larger and farther smaller.
+    pub eye: Option<Eye>,
 }
+
+/// The eye of a perspective [`Frame`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Eye {
+    pub position: DVec3,
+    /// Distance from the eye to the plane drawn at true size.
+    pub focal: f64,
+}
+
+/// Nothing nearer the eye than this is drawn (meters).
+const EYE_NEAR: f64 = 0.05;
+/// What a perspective [`Frame`] sees, as the 3D views do: half their
+/// vertical field of view up and down, and as far sideways as a 16:9 view
+/// shows. What lies wider out is left off.
+const EYE_HALF_VERTICAL_DEG: f64 = cc_core::VIEW_FOV_DEG * 0.5;
+const EYE_ASPECT: f64 = 16.0 / 9.0;
 
 impl Frame {
     pub fn looking(origin: DVec3, forward: DVec3) -> Self {
         let forward = forward.normalize();
         let right = forward.cross(DVec3::Z).try_normalize().unwrap_or(DVec3::X);
         let up = right.cross(forward);
-        Self { origin, right, up, forward, near: None, far: None, crop_x: None }
+        Self { origin, right, up, forward, near: None, far: None, crop_x: None, eye: None }
+    }
+
+    /// The same frame seen in perspective from `eye`, `focal` from the plane
+    /// drawn at true size; the eye's own point is drawn where it is in the
+    /// orthographic frame.
+    pub fn perspective(self, eye: DVec3, focal: f64) -> Self {
+        let focal = if focal.is_finite() { focal.max(EYE_NEAR) } else { 1.0 };
+        Self { eye: Some(Eye { position: eye, focal }), ..self }
     }
 
     pub fn project(&self, p: DVec3) -> DVec2 {
         let r = p - self.origin;
+        let flat = DVec2::new(r.dot(self.right), r.dot(self.up));
+        let Some(eye) = self.eye else { return flat };
+        let at = self.flat(eye.position);
+        // Clipping keeps what is drawn in front of the eye; a point behind it is pinned.
+        let ahead = (p - eye.position).dot(self.forward).max(EYE_NEAR * 1e-3);
+        at + (flat - at) * (eye.focal / ahead)
+    }
+
+    /// Where `p` lies on the drawing plane, seen orthographically.
+    fn flat(&self, p: DVec3) -> DVec2 {
+        let r = p - self.origin;
         DVec2::new(r.dot(self.right), r.dot(self.up))
+    }
+
+    /// The ray of the points drawn at `s`: a point on it and its direction,
+    /// one unit of depth long.
+    pub fn ray(&self, s: DVec2) -> (DVec3, DVec3) {
+        match self.eye {
+            None => (self.origin + self.right * s.x + self.up * s.y, self.forward),
+            Some(eye) => {
+                let off = (s - self.flat(eye.position)) / eye.focal;
+                (eye.position, self.forward + self.right * off.x + self.up * off.y)
+            }
+        }
+    }
+
+    /// The direction from which the frame sees `p`: the view direction, or
+    /// in perspective from the eye to `p`.
+    pub fn sight(&self, p: DVec3) -> DVec3 {
+        match self.eye {
+            None => self.forward,
+            Some(eye) => (p - eye.position).try_normalize().unwrap_or(self.forward),
+        }
+    }
+
+    /// The model point drawn at `p` that lies `depth` along the view
+    /// direction (the inverse of [`Frame::project`] and [`Frame::depth`]).
+    pub fn unproject(&self, p: DVec2, depth: f64) -> DVec3 {
+        let (from, dir) = self.ray(p);
+        from + dir * (depth - self.depth(from))
     }
 
     pub fn depth(&self, p: DVec3) -> f64 {
@@ -45,7 +114,7 @@ impl Frame {
     }
 
     /// Clip planes as (point, normal) keeping the positive side.
-    fn planes(&self) -> Vec<(DVec3, DVec3)> {
+    pub(crate) fn planes(&self) -> Vec<(DVec3, DVec3)> {
         let mut planes = Vec::new();
         if let Some(n) = self.near {
             planes.push((self.origin + self.forward * n, self.forward));
@@ -57,11 +126,21 @@ impl Frame {
             planes.push((self.origin + self.right * x0, self.right));
             planes.push((self.origin + self.right * x1, -self.right));
         }
+        if let Some(eye) = self.eye {
+            planes.push((eye.position + self.forward * EYE_NEAR, self.forward));
+            let tan_v = EYE_HALF_VERTICAL_DEG.to_radians().tan();
+            for (side, tan) in [(self.right, tan_v * EYE_ASPECT), (self.up, tan_v)] {
+                // Keeps what lies within `tan` of the view direction on that side.
+                for side in [side, -side] {
+                    planes.push((eye.position, (self.forward * tan - side).normalize()));
+                }
+            }
+        }
         planes
     }
 }
 
-fn clip_segment(a: DVec3, b: DVec3, point: DVec3, normal: DVec3) -> Option<(DVec3, DVec3)> {
+pub(crate) fn clip_segment(a: DVec3, b: DVec3, point: DVec3, normal: DVec3) -> Option<(DVec3, DVec3)> {
     let (da, db) = ((a - point).dot(normal), (b - point).dot(normal));
     match (da >= 0.0, db >= 0.0) {
         (true, true) => Some((a, b)),
@@ -119,6 +198,40 @@ pub struct Look<'a> {
     /// How light faces turned away from the light are and how dark shadows
     /// are ([`cc_core::View::shading`]).
     pub shading: ShadingSettings,
+    /// Draw the materials' surface patterns in every style that fills faces
+    /// (plans, elevations and sections), not in the textures style alone
+    /// (3D views, as they show on screen).
+    pub patterns: bool,
+    /// The linked models drawn with the model, each hiding what stands
+    /// behind it (see [`crate::links`]).
+    pub links: Links<'a>,
+}
+
+/// The linked models of a geometry that a view shows.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Links<'a> {
+    models: &'a [LinkedModel],
+    graphics: Option<&'a cc_core::ViewGraphics>,
+}
+
+impl<'a> Links<'a> {
+    /// Those of `geom` that `view` does not hide.
+    pub(crate) fn of(geom: &'a ModelGeometry, view: &'a cc_core::View) -> Self {
+        Self { models: &geom.links, graphics: Some(&view.graphics) }
+    }
+
+    /// The models shown, each with its place in [`ModelGeometry::links`].
+    pub(crate) fn shown(self) -> impl Iterator<Item = (usize, &'a LinkedModel)> {
+        let hidden = move |l: &LinkedModel| self.graphics.is_some_and(|g| g.hidden_links.contains(&l.link.id));
+        self.models.iter().enumerate().filter(move |(_, l)| l.link.visible && !hidden(l))
+    }
+}
+
+/// The same models, not models that are alike: linked ones are only told apart by where they are kept.
+impl PartialEq for Links<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.models, other.models) && self.graphics == other.graphics
+    }
 }
 
 impl<'a> Look<'a> {
@@ -131,8 +244,8 @@ impl<'a> Look<'a> {
     /// every face catches them; see [`shadow::Catch`]).
     pub fn of(
         project: &Project,
-        geom: &ModelGeometry,
-        view: &cc_core::View,
+        geom: &'a ModelGeometry,
+        view: &'a cc_core::View,
         skip: Option<&'a shadow::Skip>,
         indoors: Option<&'a shadow::Indoors>,
     ) -> Self {
@@ -144,12 +257,21 @@ impl<'a> Look<'a> {
             let bottom = geom.bounds().map(|(lo, _)| lo.z);
             let catch = match (&view.kind, indoors) {
                 (cc_core::ViewKind::FloorPlan { .. }, Some(indoors)) => Catch::Site(indoors),
-                (cc_core::ViewKind::Section { .. }, Some(indoors)) => Catch::Outdoors(indoors),
+                (cc_core::ViewKind::Section { .. } | cc_core::ViewKind::InteriorElevation { .. }, Some(indoors)) => {
+                    Catch::Outdoors(indoors)
+                }
                 _ => Catch::All,
             };
             Shadows { ground: Some(project.sun_ground_height(view, bottom)), skip, catch }
         });
         let shading = if view.kind.takes_sun() { view.shading.clamped() } else { ShadingSettings::default() };
+        // Plans draw theirs after the model (see `links::plans`).
+        let linked = matches!(
+            view.kind,
+            cc_core::ViewKind::Elevation { .. }
+                | cc_core::ViewKind::Section { .. }
+                | cc_core::ViewKind::ThreeD { analytical: false, rebar: false, .. }
+        );
         Self {
             detail: view.detail,
             style: view.style(),
@@ -157,6 +279,8 @@ impl<'a> Look<'a> {
             light,
             shadows,
             shading,
+            patterns: !matches!(view.kind, cc_core::ViewKind::ThreeD { .. }),
+            links: if linked { Links::of(geom, view) } else { Links::default() },
         }
     }
 
@@ -178,6 +302,8 @@ impl<'a> Look<'a> {
             light: None,
             shadows: None,
             shading: ShadingSettings::default(),
+            patterns: false,
+            links: Links::default(),
         }
     }
 }
@@ -202,12 +328,12 @@ fn face_color(solid: &cc_geom::Solid, face: usize, normal: DVec3, frame: &Frame,
 }
 
 /// The surface pattern of face `face` of `solid` (its paint's, when painted)
-/// over its outline `pts` (the textures style), each line with the pattern's color.
+/// over its outline `pts` (see [`Look::patterns`]), each line with the
+/// pattern's color and drawn as `element`'s.
 fn surface_lines(
     d: &mut Drawing2D,
     patterns: &cc_core::fill_pattern::FillPatterns,
-    solid: &cc_geom::Solid,
-    face: usize,
+    (solid, face, element): (&cc_geom::Solid, usize, ElementId),
     pts: &[DVec2],
     spacing: f64,
 ) {
@@ -218,18 +344,56 @@ fn surface_lines(
         }
         let pen = crate::Pen { color: Some(color), ..Default::default() };
         for (a, b) in crate::hatch::hatch_in(patterns, pattern, pts, spacing) {
-            d.prims.push(crate::Prim::Line {
-                a,
-                b,
-                style: LineStyle::Thin,
-                element: Some(solid.element),
-                pen: Some(pen),
-            });
+            d.prims.push(crate::Prim::Line { a, b, style: LineStyle::Thin, element: Some(element), pen: Some(pen) });
         }
     }
 }
 
+/// A model drawn by [`render`]: the view's own, or a linked one, whose
+/// geometry stays in its own coordinates, seen through the view's frame put
+/// in them (what it projects and its depths are the view's).
+struct Source<'a> {
+    geom: &'a ModelGeometry,
+    frame: Frame,
+    planes: Vec<(DVec3, DVec3)>,
+    /// What cuts are filled with, in sections.
+    cut: Option<CutStyle<'a>>,
+    patterns: &'a cc_core::fill_pattern::FillPatterns,
+    /// The linked model and its place in the host's links.
+    link: Option<(usize, &'a cc_core::link::ModelLink)>,
+}
+
+impl<'a> Source<'a> {
+    fn linked(index: usize, model: &'a LinkedModel, frame: &Frame, cut: Option<CutStyle<'a>>) -> Self {
+        let frame = crate::links::frame_in(&model.link, frame);
+        Self {
+            geom: &model.geom,
+            planes: frame.planes(),
+            frame,
+            cut: cut.map(|c| CutStyle { project: &model.project, ..c }),
+            patterns: &model.project.fill_patterns,
+            link: Some((index, &model.link)),
+        }
+    }
+
+    /// The id `element` is drawn with.
+    fn id(&self, element: ElementId) -> ElementId {
+        self.link.map_or(element, |(index, _)| cc_geom::link::linked_id(index, element))
+    }
+
+    /// A point and a direction of it in the view's own coordinates.
+    fn point(&self, p: DVec3) -> DVec3 {
+        self.link.map_or(p, |(_, l)| l.to_host(p))
+    }
+
+    fn dir(&self, v: DVec3) -> DVec3 {
+        self.link.map_or(v, |(_, l)| l.dir_to_host(v))
+    }
+}
+
 struct ProjectedFace {
+    /// The model it is of, among those [`render`] draws (0: the view's own).
+    source: usize,
     /// Mean depth of the vertices, used to order unrelated faces and break cycles.
     depth: f64,
     /// Plane of the face in 3D.
@@ -248,6 +412,9 @@ struct ProjectedFace {
     /// `after` (indices of the faces beside them, see [`beside`]) are painted.
     silhouettes: Vec<(DVec2, DVec2)>,
     after: Vec<usize>,
+    /// The faces that carry its surface on beyond an edge no line is drawn
+    /// along (see [`seamed`]).
+    seams: Vec<usize>,
     /// Symbol lines drawn on the face (a window's opening), in their styles.
     marks: Vec<(DVec2, DVec2, LineStyle)>,
 }
@@ -301,6 +468,128 @@ fn beside(
     found
 }
 
+/// How far (paper millimeters) a face is filled under the one that carries
+/// its surface on and is painted after it: more than a pixel of a print or a
+/// screen.
+const SEAM_REACH_MM: f64 = 0.35;
+
+/// Whether faces of these normals (`smooth`: both on curved surfaces) read as one surface.
+fn carries_on(a: DVec3, b: DVec3, smooth: bool) -> bool {
+    a.dot(b) > if smooth { cc_geom::SMOOTH_COS } else { 1.0 - 1e-9 }
+}
+
+/// Note in the faces of one solid, `faces`, standing from `first` on in the
+/// list of all, those that carry each other's surface on and may meet it on
+/// screen; `smooth` tells the faces of the solid on curved surfaces.
+fn find_seams(faces: &mut [ProjectedFace], first: usize, smooth: impl Fn(usize) -> bool) {
+    const TOUCH: f64 = 1e-6;
+    let bounds = |f: &ProjectedFace| {
+        let start = (DVec2::INFINITY, DVec2::NEG_INFINITY);
+        f.pts.iter().fold(start, |(lo, hi), p| (lo.min(*p), hi.max(*p)))
+    };
+    let mut boxes: Vec<(usize, DVec2, DVec2)> = Vec::with_capacity(faces.len());
+    boxes.extend(faces.iter().enumerate().map(|(i, f)| (i, bounds(f).0, bounds(f).1)));
+    boxes.sort_by(|a, b| a.1.x.total_cmp(&b.1.x).then(a.0.cmp(&b.0)));
+    let mut found = Vec::new();
+    for (k, &(i, lo, hi)) in boxes.iter().enumerate() {
+        // Boxes sorted by their left side: those after the first past this one's right side do not meet it.
+        for &(j, other_lo, other_hi) in boxes.iter().skip(k + 1).take_while(|b| b.1.x <= hi.x + TOUCH) {
+            if other_lo.y > hi.y + TOUCH || other_hi.y < lo.y - TOUCH {
+                continue;
+            }
+            let (Some(a), Some(b)) = (faces.get(i), faces.get(j)) else { continue };
+            if carries_on(a.normal, b.normal, smooth(a.face) && smooth(b.face)) {
+                found.push((i, j));
+            }
+        }
+    }
+    for (i, j) in found {
+        for (at, other) in [(i, j), (j, i)] {
+            if let Some(f) = faces.get_mut(at) {
+                f.seams.push(first + other);
+            }
+        }
+    }
+}
+
+/// How far the ray from `p` along the unit `dir` runs inside `poly`, at most `reach`.
+fn run_inside(poly: &[DVec2], p: DVec2, dir: DVec2, reach: f64) -> f64 {
+    let sides = poly.iter().zip(poly.iter().cycle().skip(1));
+    sides
+        .filter_map(|(a, b)| {
+            let (side, to) = (*b - *a, *a - p);
+            let cross = dir.perp_dot(side);
+            if cross.abs() < 1e-12 {
+                return None;
+            }
+            let (t, u) = (to.perp_dot(side) / cross, to.perp_dot(dir) / cross);
+            (t > 1e-9 && (-1e-9..=1.0 + 1e-9).contains(&u)).then_some(t)
+        })
+        .fold(reach, f64::min)
+}
+
+/// The outline `pts` of a face reaching `reach` into `others`, the faces
+/// that carry its surface on and are painted after it, where they share an
+/// edge. Two fills that only meet each cover a part of the pixels along
+/// their edge, and a line behind both showed there (#794); this way the
+/// first covers them whole, and the second hides what it was given more.
+fn seamed(pts: &[DVec2], others: &[&[DVec2]], reach: f64) -> Vec<DVec2> {
+    const SAME: f64 = 1e-6;
+    let mut out: Vec<DVec2> = Vec::with_capacity(pts.len() + 4);
+    let turn = if signed_area(pts) < 0.0 { 1.0 } else { -1.0 };
+    for (p, q) in pts.iter().copied().zip(pts.iter().copied().cycle().skip(1)) {
+        out.push(p);
+        let length = p.distance(q);
+        let Some(dir) = (q - p).try_normalize().filter(|_| length > SAME) else { continue };
+        let outward = dir.perp() * turn;
+        // The stretches of this side shared with the others: where each runs, and their far corners.
+        let mut shared: Vec<(f64, f64, DVec2, DVec2)> = Vec::new();
+        for other in others {
+            let n = other.len();
+            for i in 0..n {
+                let at = |k: usize| other.get((i + k) % n.max(1)).copied().unwrap_or_default();
+                let (before, r, s, after) = (at(n - 1), at(0), at(1), at(2));
+                // The shared side runs the other way in the face beside.
+                let (from, to) = ((s - p).dot(dir), (r - p).dot(dir));
+                let off = (r - p).perp_dot(dir).abs().max((s - p).perp_dot(dir).abs());
+                let (lo, hi) = (from.max(0.0), to.min(length));
+                if off > SAME || hi - lo < SAME {
+                    continue;
+                }
+                // Along the other's own side from its corner, else straight in.
+                let corner = |here: DVec2, corner: DVec2, next: DVec2| match (next - corner).try_normalize() {
+                    Some(side) if here.distance(corner) <= SAME => here + side * reach.min(corner.distance(next)),
+                    _ => here + outward * run_inside(other, here, outward, reach),
+                };
+                shared.push((lo, hi, corner(p + dir * lo, s, after), corner(p + dir * hi, r, before)));
+            }
+        }
+        shared.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut reached = 0.0;
+        for (lo, hi, a, b) in shared {
+            if lo < reached - SAME {
+                continue;
+            }
+            reached = hi;
+            out.extend([p + dir * lo, a, b, p + dir * hi]);
+        }
+    }
+    // Without the points left in the middle of a straight side, or doubled.
+    let mut clean: Vec<DVec2> = Vec::with_capacity(out.len());
+    let n = out.len();
+    for (i, &p) in out.iter().enumerate() {
+        let (Some(&before), Some(&after)) = (clean.last().or(out.last()), out.get((i + 1) % n.max(1))) else {
+            continue;
+        };
+        let (a, b) = (p - before, after - p);
+        let straight = a.perp_dot(b).abs() <= 1e-9 * a.length().max(b.length()).max(1e-3) && a.dot(b) >= 0.0;
+        if !straight {
+            clean.push(p);
+        }
+    }
+    if clean.len() >= 3 { clean } else { pts.to_vec() }
+}
+
 fn symbol_style(line: cc_core::SymbolLine) -> LineStyle {
     match line {
         cc_core::SymbolLine::Opening => LineStyle::Hidden,
@@ -317,8 +606,11 @@ pub struct CutStyle<'a> {
 }
 
 /// Render the solids a view shows through `frame`, at its detail level and
-/// in its visual style; section cuts use `cut` (else, and at the coarse
-/// level, the neutral poche; in the wireframe, only their outline).
+/// in its visual style; section cuts use `cut` (else the neutral poche; at
+/// the coarse level, a layered type's coarse fill or the poche; in the
+/// wireframe, only their outline). The linked models of `look` are drawn in
+/// the same painting, so host and links hide each other by depth (#792);
+/// their elements go by their [`cc_geom::link::linked_id`].
 pub fn render(
     geom: &ModelGeometry,
     frame: &Frame,
@@ -328,13 +620,15 @@ pub fn render(
 ) -> Drawing2D {
     let (detail, style) = (look.detail, look.style);
     let planes = frame.planes();
-    let mut faces = Vec::new();
+    // The view's model, then the linked ones.
+    let mut sources = vec![Source { geom, frame: *frame, planes: planes.clone(), cut, patterns, link: None }];
+    sources.extend(look.links.shown().map(|(i, model)| Source::linked(i, model, frame, cut)));
+    let mut faces: Vec<ProjectedFace> = Vec::new();
     let shown = |s: &&cc_geom::Solid| s.detail.shows(detail);
-    let cut = cut.filter(|_| detail.shows_layers());
     // The sun's shadows: what casts them (the model beyond the cut plane;
     // in a floor plan the whole model, which reads the site) and, where
     // the view has spaces indoors, what covers them from the sky. Either
-    // past a limit: no shadows.
+    // past a limit of its own: no shadows (and the drawing says so).
     let sun = look.light.filter(|l| style.colored() && l.length_squared() > 0.5);
     let skip = look.shadows.and_then(|s| s.skip);
     let (site, indoors) = match look.shadows.map_or(Catch::All, |s| s.catch) {
@@ -354,106 +648,126 @@ pub fn render(
         let near = frame.near.filter(|_| !site).map(|n| (frame.origin + frame.forward * n, frame.forward));
         shadow::Scene::new(geom, sun, skip, &seen, near)
     });
-    for (index, solid) in geom.solids.iter().enumerate().filter(|(_, s)| shown(s)) {
-        let edges = solid.feature_edges();
-        let seams = solid.smooth_edges();
-        let first = faces.len();
-        // Where each face of the solid is in `faces` (those the view shows).
-        let mut slots = vec![usize::MAX; solid.faces.len()];
-        for (face_index, ((face, face_edges), seams)) in solid.faces.iter().zip(edges).zip(seams).enumerate() {
-            // The wireframe sees through: faces turned away show their edges too.
-            if face.normal.dot(frame.forward) > -1e-6 && style.fills() {
+    let view = frame;
+    for (at, source) in sources.iter().enumerate() {
+        let frame = &source.frame;
+        for (index, solid) in source.geom.solids.iter().enumerate().filter(|(_, s)| shown(s)) {
+            let edges = solid.feature_edges();
+            let seams = solid.smooth_edges();
+            let first = faces.len();
+            // Where each face of the solid is in `faces` (those the view shows).
+            let mut slots = vec![usize::MAX; solid.faces.len()];
+            for (face_index, ((face, face_edges), seams)) in solid.faces.iter().zip(edges).zip(seams).enumerate() {
+                // The wireframe sees through: faces turned away show their edges too.
+                if face.normal.dot(frame.sight(face.verts.first().copied().unwrap_or_default())) > -1e-6
+                    && style.fills()
+                {
+                    continue;
+                }
+                // Where a curved surface turns away, the edge to the hidden facet is its silhouette.
+                let turned = seams.into_iter().filter(|s| s.2.dot(frame.sight(s.0)) > -1e-6).map(|(a, b, _)| (a, b));
+                let shown = |edges: Vec<(DVec3, DVec3)>| -> Vec<(DVec2, DVec2)> {
+                    edges
+                        .into_iter()
+                        .filter_map(|(a, b)| {
+                            source.planes.iter().try_fold((a, b), |(a, b), &(p, n)| clip_segment(a, b, p, n))
+                        })
+                        .map(|(a, b)| (frame.project(a), frame.project(b)))
+                        .collect()
+                };
+                let mut verts = face.verts.clone();
+                for &(p, n) in &source.planes {
+                    verts = clip_polygon(&verts, p, n);
+                }
+                if verts.len() < 3 {
+                    continue;
+                }
+                let (edges, silhouettes) = (shown(face_edges), shown(turned.collect()));
+                if let Some(slot) = slots.get_mut(face_index) {
+                    *slot = faces.len();
+                }
+                let depth = verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64;
+                faces.push(ProjectedFace {
+                    depth,
+                    source: at,
+                    normal: source.dir(face.normal),
+                    point: source.point(verts[0]),
+                    pts: verts.iter().map(|v| frame.project(*v)).collect(),
+                    verts: if scene.is_some() && at == 0 { verts } else { Vec::new() },
+                    color: face_color(solid, face_index, source.dir(face.normal), view, look),
+                    element: source.id(solid.element),
+                    solid: index,
+                    face: face_index,
+                    edges,
+                    silhouettes,
+                    after: Vec::new(),
+                    seams: Vec::new(),
+                    marks: Vec::new(),
+                });
+            }
+            if style.fills()
+                && let Some(own) = faces.get_mut(first..)
+            {
+                find_seams(own, first, |f| solid.faces.get(f).is_some_and(|f| f.smooth));
+            }
+            // The facets beside a silhouette are painted before it (a wireframe paints none).
+            if style.fills() && faces.get(first..).is_some_and(|f| f.iter().any(|f| !f.silhouettes.is_empty())) {
+                let neighbors = solid.smooth_neighbors();
+                let reach = SILHOUETTE_REACH_MM * crate::hatch::paper_unit(look.spacing);
+                for i in first..faces.len() {
+                    let after = beside(&faces, i, &slots, &neighbors, reach);
+                    if let Some(face) = faces.get_mut(i) {
+                        face.after = after;
+                    }
+                }
+            }
+        }
+        // Windows' opening symbols: unfilled faces just off their walls, so
+        // whatever stands in front hides them like any face.
+        for symbol in &source.geom.opening_symbols {
+            if symbol.normal.dot(frame.sight(symbol.outline[0])) > -1e-6 && style.fills() {
                 continue;
             }
-            // Where a curved surface turns away, the edge to the hidden facet is its silhouette.
-            let turned = seams.into_iter().filter(|s| s.2.dot(frame.forward) > -1e-6).map(|(a, b, _)| (a, b));
-            let shown = |edges: Vec<(DVec3, DVec3)>| -> Vec<(DVec2, DVec2)> {
-                edges
-                    .into_iter()
-                    .filter_map(|(a, b)| planes.iter().try_fold((a, b), |(a, b), &(p, n)| clip_segment(a, b, p, n)))
-                    .map(|(a, b)| (frame.project(a), frame.project(b)))
-                    .collect()
-            };
-            let mut verts = face.verts.clone();
-            for &(p, n) in &planes {
+            let mut verts = symbol.outline.to_vec();
+            for &(p, n) in &source.planes {
                 verts = clip_polygon(&verts, p, n);
             }
             if verts.len() < 3 {
                 continue;
             }
-            let (edges, silhouettes) = (shown(face_edges), shown(turned.collect()));
-            if let Some(slot) = slots.get_mut(face_index) {
-                *slot = faces.len();
-            }
-            let depth = verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64;
+            let marks = symbol
+                .lines
+                .iter()
+                .filter_map(|&(a, b, line)| {
+                    let (a, b) = source.planes.iter().try_fold((a, b), |(a, b), &(p, n)| clip_segment(a, b, p, n))?;
+                    Some((frame.project(a), frame.project(b), symbol_style(line)))
+                })
+                .collect();
             faces.push(ProjectedFace {
-                depth,
-                normal: face.normal,
-                point: verts[0],
+                depth: verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64,
+                source: at,
+                normal: source.dir(symbol.normal),
+                point: source.point(verts[0]),
                 pts: verts.iter().map(|v| frame.project(*v)).collect(),
-                verts: if scene.is_some() { verts } else { Vec::new() },
-                color: face_color(solid, face_index, face.normal, frame, look),
-                element: solid.element,
-                solid: index,
-                face: face_index,
-                edges,
-                silhouettes,
+                verts: Vec::new(),
+                color: None,
+                element: source.id(symbol.element),
+                solid: usize::MAX,
+                face: 0,
+                edges: Vec::new(),
+                silhouettes: Vec::new(),
                 after: Vec::new(),
-                marks: Vec::new(),
+                seams: Vec::new(),
+                marks,
             });
         }
-        // The facets beside a silhouette are painted before it (a wireframe paints none).
-        if style.fills() && faces.get(first..).is_some_and(|f| f.iter().any(|f| !f.silhouettes.is_empty())) {
-            let neighbors = solid.smooth_neighbors();
-            let reach = SILHOUETTE_REACH_MM * crate::hatch::paper_unit(look.spacing);
-            for i in first..faces.len() {
-                let after = beside(&faces, i, &slots, &neighbors, reach);
-                if let Some(face) = faces.get_mut(i) {
-                    face.after = after;
-                }
-            }
-        }
     }
-    // Windows' opening symbols: unfilled faces just off their walls, so
-    // whatever stands in front hides them like any face.
-    for symbol in &geom.opening_symbols {
-        if symbol.normal.dot(frame.forward) > -1e-6 && style.fills() {
-            continue;
-        }
-        let mut verts = symbol.outline.to_vec();
-        for &(p, n) in &planes {
-            verts = clip_polygon(&verts, p, n);
-        }
-        if verts.len() < 3 {
-            continue;
-        }
-        let marks = symbol
-            .lines
-            .iter()
-            .filter_map(|&(a, b, line)| {
-                let (a, b) = planes.iter().try_fold((a, b), |(a, b), &(p, n)| clip_segment(a, b, p, n))?;
-                Some((frame.project(a), frame.project(b), symbol_style(line)))
-            })
-            .collect();
-        faces.push(ProjectedFace {
-            depth: verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64,
-            normal: symbol.normal,
-            point: verts[0],
-            pts: verts.iter().map(|v| frame.project(*v)).collect(),
-            verts: Vec::new(),
-            color: None,
-            element: symbol.element,
-            solid: usize::MAX,
-            face: 0,
-            edges: Vec::new(),
-            silhouettes: Vec::new(),
-            after: Vec::new(),
-            marks,
-        });
-    }
-    let mut d = Drawing2D::default();
-    // The shadows on each face, and on the ground seen from above: all of
-    // them, or none when a limit was passed.
+    // Shadows to draw, but no scene to find them: a limit was passed.
+    let shadows_left_out = look.shadows.is_some() && sun.is_some() && scene.is_none();
+    let mut d = Drawing2D { shadows_left_out, ..Default::default() };
+    // The shadows on each face, and on the ground seen from above: those
+    // found before a limit was passed (the faces after it, and one whose
+    // shadows alone pass a limit, catch none; the drawing says so).
     let mut shadows: Vec<Vec<Vec<DVec2>>> = Vec::new();
     if let Some(scene) = scene.as_mut() {
         let ground = look.shadows.and_then(|s| s.ground).filter(|_| frame.forward.z < -1e-3);
@@ -472,7 +786,9 @@ pub fn render(
             .iter()
             .map(|f| {
                 // Faces that show through, and those the view hides, catch none.
-                let catches = f.color.is_some_and(|c| c[3] == 255)
+                // (Nor do linked models, which cast none.)
+                let catches = f.source == 0
+                    && f.color.is_some_and(|c| c[3] == 255)
                     && !skip.is_some_and(|k| k.hidden.contains(&f.element) || k.clear.contains(&f.element));
                 if !catches {
                     return Vec::new();
@@ -492,13 +808,11 @@ pub fn render(
                 rings.into_iter().map(|r| r.into_iter().map(|p| frame.project(p)).collect()).collect()
             })
             .collect();
-        if scene.failed() {
-            shadows.clear();
-        } else {
-            for ring in under {
-                d.fill(ring, [0, 0, 0, shadow::ground_veil(&look.shading)], None);
-            }
+        for ring in under {
+            d.fill(ring, [0, 0, 0, shadow::ground_veil(&look.shading)], None);
         }
+        let cover_lost = cover.as_ref().is_some_and(|c| c.failed() || c.left_out() > 0);
+        d.shadows_left_out |= scene.failed() || scene.left_out() > 0 || cover_lost;
     }
     if style.fills() {
         let order = paint_order(frame, &faces);
@@ -520,7 +834,8 @@ pub fn render(
         let elements: Vec<ElementId> = faces.iter().map(|f| f.element).collect();
         let mut held: Vec<usize> = Vec::new();
         let mut slots: Vec<Option<ProjectedFace>> = faces.into_iter().map(Some).collect();
-        for (i, f) in order.into_iter().filter_map(|i| Some((i, slots[i].take()?))) {
+        for i in order {
+            let Some(f) = slots.get_mut(i).and_then(Option::take) else { continue };
             // A face over a held silhouette, and not beside it, hides it: the silhouette goes first.
             held.retain(|&h| {
                 let Some((l, element)) = late.get(h).zip(elements.get(h)) else { return false };
@@ -534,6 +849,14 @@ pub fn render(
                 !hidden
             });
             if let Some(color) = f.color {
+                // Reaching under the faces that carry it on and are still to
+                // come (where it hides all: a see-through one would show twice).
+                let beside: Vec<&[DVec2]> = (f.seams.iter())
+                    .filter(|_| color[3] == 255)
+                    .filter_map(|j| Some(slots.get(*j)?.as_ref()?.pts.as_slice()))
+                    .collect();
+                let reach = SEAM_REACH_MM * crate::hatch::paper_unit(look.spacing);
+                let outline = (!beside.is_empty()).then(|| seamed(&f.pts, &beside, reach));
                 // A shadow is a veil over the face's fill, under its lines; it
                 // belongs to no element (it is neither picked nor overridden).
                 let veil = sun.map_or(0, |sun| shadow::veil(style, f.normal.dot(sun), &look.shading));
@@ -543,14 +866,15 @@ pub fn render(
                         d.fill(ring.clone(), [0, 0, 0, veil], None);
                     }
                 };
-                if style == VisualStyle::Textures
-                    && let Some(solid) = geom.solids.get(f.solid)
+                if (style == VisualStyle::Textures || look.patterns)
+                    && let Some(source) = sources.get(f.source)
+                    && let Some(solid) = source.geom.solids.get(f.solid)
                 {
-                    d.fill(f.pts.clone(), color, Some(f.element));
+                    d.fill(outline.unwrap_or_else(|| f.pts.clone()), color, Some(f.element));
                     veils(&mut d);
-                    surface_lines(&mut d, patterns, solid, f.face, &f.pts, look.spacing);
+                    surface_lines(&mut d, source.patterns, (solid, f.face, f.element), &f.pts, look.spacing);
                 } else {
-                    d.fill(f.pts, color, Some(f.element));
+                    d.fill(outline.unwrap_or(f.pts), color, Some(f.element));
                     veils(&mut d);
                 }
             }
@@ -599,9 +923,15 @@ pub fn render(
     }
 
     // Section cut: poche where loops close, heavy outline always.
-    if let Some(near) = frame.near {
+    for source in &sources {
+        let (geom, frame, planes) = (source.geom, &source.frame, &source.planes);
+        let Some(near) = frame.near else { break };
+        // At the coarse level a cut is one region: the type's coarse fill, else the poche.
+        let coarse = source.cut.filter(|_| !detail.shows_layers());
+        let cut = source.cut.filter(|_| detail.shows_layers());
         let point = frame.origin + frame.forward * near;
         for solid in geom.solids.iter().filter(shown) {
+            let id = source.id(solid.element);
             let segs: Vec<(DVec2, DVec2)> = solid
                 .faces
                 .iter()
@@ -609,31 +939,212 @@ pub fn render(
                 .filter_map(|(a, b)| planes.iter().skip(1).try_fold((a, b), |(a, b), &(p, n)| clip_segment(a, b, p, n)))
                 .map(|(a, b)| (frame.project(a), frame.project(b)))
                 .collect();
+            // A layered wall's cut shows its layers (at the medium and fine levels, as in plan).
+            let wall = geom
+                .walls
+                .get(&solid.element)
+                .filter(|g| cut.is_some() && !solid.secondary && g.curtain.is_none() && g.layers.len() > 1)
+                // (A slanted wall's cut is one region: its layers are not split along the lean.)
+                .filter(|g| g.slant == 0.0);
+            // So does a layered floor's or roof's, its thickness measured
+            // vertically (as their bodies are built), seen in an upright view.
+            let slab = cut
+                .filter(|_| !solid.secondary && frame.up.z > 0.99)
+                .and_then(|c| c.project.element(solid.element).and_then(|e| c.project.element_type(e.type_id)))
+                .and_then(|t| match &t.data {
+                    TypeData::Floor { layers } | TypeData::Roof { layers, .. } => Some(layers),
+                    _ => None,
+                })
+                .filter(|l| l.len() > 1 && l.iter().map(|l| l.thickness).sum::<f64>() > 1e-9);
             for pts in chain_loops(&segs).into_iter().filter(|_| style.fills()) {
                 match cut {
+                    Some(c) if let Some(layers) = slab => {
+                        let total: f64 = layers.iter().map(|l| l.thickness).sum();
+                        let mut fractions = vec![0.0];
+                        let mut sum = 0.0;
+                        for l in layers {
+                            sum += l.thickness;
+                            fractions.push((sum / total).min(1.0));
+                        }
+                        let (pieces, lines) = slab_layers(&pts, &fractions);
+                        for (layer, pieces) in layers.iter().zip(pieces) {
+                            for piece in pieces {
+                                let element = Some(id);
+                                crate::cut::cut_fill(&mut d, c.project, &layer.material, piece, c.spacing, element);
+                            }
+                        }
+                        let functions: Vec<_> = layers.iter().map(|l| l.function).collect();
+                        for (k, lines) in lines.into_iter().enumerate() {
+                            let pen = crate::plan::layer_pen(crate::plan::boundary_function(&functions, k));
+                            for (a, b) in lines {
+                                d.polyline_pen(&[a, b], false, LineStyle::Thin, pen, Some(id));
+                            }
+                        }
+                    }
+                    Some(c) if let Some(g) = wall => {
+                        let v_of = |s: DVec2| g.local((point + frame.right * s.x + frame.up * s.y).truncate()).1;
+                        let v: Vec<f64> = pts.iter().map(|&s| v_of(s)).collect();
+                        let functions = crate::plan::layer_functions(c.project, g);
+                        for (k, (lo, hi, material)) in g.layers.iter().enumerate() {
+                            let (lo, hi) = (lo.min(*hi), lo.max(*hi));
+                            let piece = clip_by(&pts, |s| v_of(s) - lo);
+                            let piece = clip_by(&piece, |s| hi - v_of(s));
+                            if piece.len() >= 3 && signed_area(&piece).abs() > 1e-12 {
+                                let from = d.prims.len();
+                                crate::cut::cut_fill(&mut d, c.project, material, piece, c.spacing, Some(id));
+                                crate::cut::tag_layer(&mut d, from, functions.get(k).copied());
+                            }
+                        }
+                        // The lines between layers, pens by their function as in plan.
+                        for (k, &(_, at, _)) in g.layers.iter().enumerate().take(g.layers.len() - 1) {
+                            let pen = crate::plan::layer_pen(crate::plan::boundary_function(&functions, k));
+                            for (a, b) in level_crossings(&pts, &v, at) {
+                                d.polyline_pen(&[a, b], false, LineStyle::Thin, pen, Some(id));
+                            }
+                        }
+                    }
                     Some(c) => {
                         let ty = c.project.element(solid.element).and_then(|e| c.project.element_type(e.type_id));
                         let material = ty.map_or("", |t| match &t.data {
                             TypeData::Roof { framing, .. } if solid.secondary => framing.material.as_str(),
+                            _ if solid.secondary => solid.material.as_deref().unwrap_or(""),
                             data => data.cut_material(),
                         });
-                        crate::cut::cut_fill(&mut d, c.project, material, pts, c.spacing, Some(solid.element));
+                        crate::cut::cut_fill(&mut d, c.project, material, pts, c.spacing, Some(id));
                     }
-                    None => d.cut_fill(pts, POCHE, Some(solid.element)),
+                    None => match coarse.filter(|_| !solid.secondary) {
+                        Some(c) => crate::cut::coarse_cut_fill(&mut d, c.project, solid.element, pts, c.spacing, id),
+                        None => d.cut_fill(pts, POCHE, Some(id)),
+                    },
                 }
             }
+            // The layers of a column's or beam's finish are thin beside its body.
+            let finish = solid.secondary && geom.member_finishes.contains_key(&solid.element);
+            let line = if finish { LineStyle::Thin } else { LineStyle::Cut };
             for (a, b) in segs {
-                d.line(a, b, LineStyle::Cut, Some(solid.element));
+                d.line(a, b, line, Some(id));
             }
         }
     }
     d
 }
 
+/// The layers of the cut `poly` of a slab whose layers run down from its
+/// top, `fractions` (from 0 to 1) their boundaries as parts of its height:
+/// the pieces of each layer and the lines between each two. The cut is split
+/// into vertical strips at its corners, each column between an edge below
+/// and one above shared out by height; a layer's pieces in neighbouring
+/// strips that meet become one.
+type SlabLayers = (Vec<Vec<Vec<DVec2>>>, Vec<Vec<(DVec2, DVec2)>>);
+fn slab_layers(poly: &[DVec2], fractions: &[f64]) -> SlabLayers {
+    let count = fractions.len().saturating_sub(1);
+    // Each layer's runs: points along its bottom and along its top, left to right.
+    let mut runs: Vec<Vec<(Vec<DVec2>, Vec<DVec2>)>> = vec![Vec::new(); count];
+    let mut lines: Vec<Vec<(DVec2, DVec2)>> = vec![Vec::new(); count.saturating_sub(1)];
+    let mut xs: Vec<f64> = poly.iter().map(|p| p.x).filter(|x| x.is_finite()).collect();
+    xs.sort_by(f64::total_cmp);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    let edges: Vec<(DVec2, DVec2)> =
+        (0..poly.len()).filter_map(|i| Some((*poly.get(i)?, *poly.get((i + 1) % poly.len())?))).collect();
+    let close = |p: DVec2, q: DVec2| p.distance_squared(q) < 1e-14;
+    for w in xs.windows(2) {
+        let (x0, x1) = (w[0], w[1]);
+        let mut spans: Vec<(f64, f64)> = edges
+            .iter()
+            .filter(|(a, b)| a.x.min(b.x) <= x0 + 1e-9 && a.x.max(b.x) >= x1 - 1e-9 && (a.x - b.x).abs() > 1e-9)
+            .map(|(a, b)| {
+                let y = |x: f64| a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
+                (y(x0), y(x1))
+            })
+            .collect();
+        spans.sort_by(|p, q| (p.0 + p.1).total_cmp(&(q.0 + q.1)));
+        for pair in spans.as_chunks::<2>().0 {
+            let [(b0, b1), (t0, t1)] = *pair;
+            if t0 - b0 < 1e-12 && t1 - b1 < 1e-12 {
+                continue;
+            }
+            // The points at a part `f` of the height down from the top, at both sides.
+            let at = |f: f64| (DVec2::new(x0, t0 - f * (t0 - b0)), DVec2::new(x1, t1 - f * (t1 - b1)));
+            for (k, runs) in runs.iter_mut().enumerate() {
+                let (Some(&fa), Some(&fb)) = (fractions.get(k), fractions.get(k + 1)) else { continue };
+                let ((top0, top1), (low0, low1)) = (at(fa), at(fb));
+                let open = runs.iter_mut().find(|(low, top)| {
+                    low.last().is_some_and(|&p| close(p, low0)) && top.last().is_some_and(|&p| close(p, top0))
+                });
+                match open {
+                    Some((low, top)) => {
+                        low.push(low1);
+                        top.push(top1);
+                    }
+                    None => runs.push((vec![low0, low1], vec![top0, top1])),
+                }
+            }
+            for (k, lines) in lines.iter_mut().enumerate() {
+                let Some(&f) = fractions.get(k + 1) else { continue };
+                let (a, b) = at(f);
+                lines.push((a, b));
+            }
+        }
+    }
+    let pieces = runs
+        .into_iter()
+        .map(|runs| {
+            runs.into_iter()
+                .map(|(mut low, top)| {
+                    low.extend(top.into_iter().rev());
+                    low
+                })
+                .filter(|p| signed_area(p).abs() > 1e-12)
+                .collect()
+        })
+        .collect();
+    (pieces, lines)
+}
+
+/// The part of `poly` where `side` is not negative (Sutherland-Hodgman, the
+/// side taken linear along each edge; a polygon that is not convex may come
+/// out with zero-width bridges along the boundary, which fill nothing).
+fn clip_by(poly: &[DVec2], side: impl Fn(DVec2) -> f64) -> Vec<DVec2> {
+    let sides: Vec<f64> = poly.iter().map(|&p| side(p)).collect();
+    let mut out = Vec::with_capacity(poly.len() + 2);
+    for (i, (&p, &sp)) in poly.iter().zip(&sides).enumerate() {
+        let j = (i + 1) % poly.len();
+        let (Some(&q), Some(&sq)) = (poly.get(j), sides.get(j)) else { continue };
+        if sp >= 0.0 {
+            out.push(p);
+        }
+        if (sp >= 0.0) != (sq >= 0.0) && (sp - sq).abs() > 1e-15 {
+            out.push(p + (q - p) * (sp / (sp - sq)));
+        }
+    }
+    out
+}
+
+/// The stretches of the line where `values` (one per vertex of `poly`, taken
+/// linear along its edges) equal `at` that lie inside `poly`: its crossings,
+/// sorted along the line and paired (even-odd).
+fn level_crossings(poly: &[DVec2], values: &[f64], at: f64) -> Vec<(DVec2, DVec2)> {
+    let mut hits = Vec::new();
+    for i in 0..poly.len() {
+        let j = (i + 1) % poly.len();
+        let (Some(&p), Some(&q), Some(&a), Some(&b)) = (poly.get(i), poly.get(j), values.get(i), values.get(j)) else {
+            continue;
+        };
+        // Half-open, so a vertex on the level counts once.
+        if (a >= at) != (b >= at) && (a - b).abs() > 1e-15 {
+            hits.push(p + (q - p) * ((a - at) / (a - b)));
+        }
+    }
+    let (Some(&first), Some(&last)) = (hits.first(), hits.last()) else { return Vec::new() };
+    let along = (last - first).normalize_or_zero();
+    hits.sort_by(|p, q| p.dot(along).total_cmp(&q.dot(along)));
+    hits.as_chunks::<2>().0.iter().map(|&[a, b]| (a, b)).collect()
+}
+
 /// Depth (along the view direction) of the plane of `f` under screen point `s`.
 fn depth_at(frame: &Frame, f: &ProjectedFace, s: DVec2) -> f64 {
-    let base = frame.origin + frame.right * s.x + frame.up * s.y;
-    f.normal.dot(f.point - base) / f.normal.dot(frame.forward)
+    let (base, dir) = frame.ray(s);
+    frame.depth(base) + f.normal.dot(f.point - base) / f.normal.dot(dir)
 }
 
 /// Clip a polygon by a counter-clockwise convex polygon (Sutherland-Hodgman;
@@ -672,11 +1183,13 @@ fn triangles(pts: &[DVec2]) -> Vec<[DVec2; 3]> {
         .collect()
 }
 
-/// A point strictly inside the overlap of two faces on screen: the centroid of
-/// the largest overlap between their triangles.
-fn overlap_point(a: &[[DVec2; 3]], b: &[[DVec2; 3]]) -> Option<DVec2> {
+/// A point strictly inside the overlap of two faces on screen (the centroid
+/// of the largest overlap between their triangles), and the area of their
+/// whole overlap.
+fn overlap_point(a: &[[DVec2; 3]], b: &[[DVec2; 3]]) -> Option<(DVec2, f64)> {
     const MIN_AREA: f64 = 1e-8;
     let mut best: Option<(f64, DVec2)> = None;
+    let mut total = 0.0;
     for ta in a {
         for tb in b {
             let clipped = clip_convex(ta, tb);
@@ -684,13 +1197,186 @@ fn overlap_point(a: &[[DVec2; 3]], b: &[[DVec2; 3]]) -> Option<DVec2> {
                 continue;
             }
             let area = signed_area(&clipped).abs();
+            total += area;
             if area > MIN_AREA && best.is_none_or(|(a, _)| area > a) {
                 let centroid = clipped.iter().copied().sum::<DVec2>() / clipped.len() as f64;
                 best = Some((area, centroid));
             }
         }
     }
-    best.map(|(_, p)| p)
+    best.map(|(_, p)| (p, total))
+}
+
+/// That face `front` hides part of a face, over `area` of the screen; `live`
+/// until a cycle is broken there.
+#[derive(Debug, Clone, Copy)]
+struct Hides {
+    front: usize,
+    area: f64,
+    live: bool,
+}
+
+/// The strongly connected components (Tarjan, without recursion) of the
+/// faces reached from `roots` but not `out`, over the orderings still in
+/// force: one number per face, `usize::MAX` for those not reached.
+fn components(before: &[Vec<Hides>], roots: &[usize], out: &[bool]) -> Vec<usize> {
+    const UNSEEN: usize = usize::MAX;
+    let n = before.len();
+    let (mut index, mut low, mut on) = (vec![UNSEEN; n], vec![0usize; n], vec![false; n]);
+    let mut comp = vec![UNSEEN; n];
+    let (mut stack, mut next, mut count) = (Vec::new(), 0usize, 0usize);
+    for &root in roots {
+        if out[root] || index[root] != UNSEEN {
+            continue;
+        }
+        index[root] = next;
+        low[root] = next;
+        next += 1;
+        stack.push(root);
+        on[root] = true;
+        let mut call: Vec<(usize, usize)> = vec![(root, 0)];
+        while let Some(&(v, i)) = call.last() {
+            if let Some(e) = before[v].get(i) {
+                if let Some(top) = call.last_mut() {
+                    top.1 += 1;
+                }
+                let w = e.front;
+                if !e.live || out[w] {
+                    continue;
+                }
+                if index[w] == UNSEEN {
+                    index[w] = next;
+                    low[w] = next;
+                    next += 1;
+                    stack.push(w);
+                    on[w] = true;
+                    call.push((w, 0));
+                } else if on[w] {
+                    low[v] = low[v].min(index[w]);
+                }
+            } else {
+                call.pop();
+                if let Some(&(u, _)) = call.last() {
+                    low[u] = low[u].min(low[v]);
+                }
+                if low[v] == index[v] {
+                    while let Some(w) = stack.pop() {
+                        on[w] = false;
+                        comp[w] = count;
+                        if w == v {
+                            break;
+                        }
+                    }
+                    count += 1;
+                }
+            }
+        }
+    }
+    comp
+}
+
+/// Breaks every cycle among the faces: in each, the ordering over the
+/// smallest overlap is given up, so the part drawn wrong is as small as it
+/// can be (forcing a whole face through instead can let a large roof cover a
+/// member it lies under), until none is left. Each round looks only at the
+/// faces still in a cycle.
+fn make_acyclic(before: &mut [Vec<Hides>], pending: &mut [usize]) {
+    let n = before.len();
+    // The search below finds the same cycles whatever order the faces were compared in.
+    for list in before.iter_mut() {
+        list.sort_by_key(|e| e.front);
+    }
+    // Faces known to be in no cycle any more.
+    let mut out = vec![false; n];
+    let mut roots: Vec<usize> = (0..n).collect();
+    while !roots.is_empty() && !stopped() {
+        let comp = components(before, &roots, &out);
+        let mut size = vec![0usize; n];
+        for &k in &roots {
+            if let Some(s) = size.get_mut(comp[k]) {
+                *s += 1;
+            }
+        }
+        let cyclic = |k: usize| size.get(comp[k]).is_some_and(|&s| s > 1);
+        // A search through the faces of each cycle: an ordering back to a
+        // face still on the search's path closes a cycle (that path and the
+        // ordering), whose weakest ordering is given up unless the cycle is
+        // broken already. Many cycles go in one round, not one per component:
+        // a tangle of thousands of faces (a roof's sheet, ribs and purlins
+        // seen at a slant) would take as many rounds.
+        const NEW: u8 = 0;
+        const OPEN: u8 = 1;
+        const CLOSED: u8 = 2;
+        let mut state = vec![NEW; n];
+        // The ordering the search came to each face by: its face and slot.
+        let mut parent = vec![(usize::MAX, 0usize); n];
+        // Weaker: the smaller overlap; ties go to the lower pair of faces,
+        // whatever order the lists hold them in.
+        let weaker = |a: (f64, usize, usize), b: (f64, usize, usize)| {
+            a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))).is_lt()
+        };
+        for &root in roots.iter().filter(|&&k| cyclic(k)) {
+            if state[root] != NEW {
+                continue;
+            }
+            state[root] = OPEN;
+            let mut call: Vec<(usize, usize)> = vec![(root, 0)];
+            while let Some(&(v, i)) = call.last() {
+                let Some(e) = before[v].get(i).copied() else {
+                    state[v] = CLOSED;
+                    call.pop();
+                    continue;
+                };
+                if let Some(top) = call.last_mut() {
+                    top.1 += 1;
+                }
+                let w = e.front;
+                if !e.live || comp[w] != comp[v] {
+                    continue;
+                }
+                match state[w] {
+                    NEW => {
+                        state[w] = OPEN;
+                        parent[w] = (v, i);
+                        call.push((w, 0));
+                    }
+                    OPEN => {
+                        // The cycle w → … → v → w, walked back from v.
+                        let mut weakest = ((e.area, v, w), (v, i));
+                        let mut at = v;
+                        let mut broken = false;
+                        while at != w {
+                            let (p, slot) = parent[at];
+                            let Some(pe) = before.get(p).and_then(|l| l.get(slot)) else {
+                                broken = true;
+                                break;
+                            };
+                            if !pe.live {
+                                broken = true;
+                                break;
+                            }
+                            if weaker((pe.area, p, at), weakest.0) {
+                                weakest = ((pe.area, p, at), (p, slot));
+                            }
+                            at = p;
+                        }
+                        if !broken {
+                            let (b, s) = weakest.1;
+                            let e = &mut before[b][s];
+                            e.live = false;
+                            pending[e.front] = pending[e.front].saturating_sub(1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let next: Vec<usize> = roots.iter().copied().filter(|&k| cyclic(k)).collect();
+        for &k in &roots {
+            out[k] = !cyclic(k);
+        }
+        roots = next;
+    }
 }
 
 /// Back-to-front painting order: a face is painted after every face it hides.
@@ -701,20 +1387,20 @@ fn paint_order(frame: &Frame, faces: &[ProjectedFace]) -> Vec<usize> {
         faces.iter().map(|f| f.pts.iter().fold((f.pts[0], f.pts[0]), |(lo, hi), p| (lo.min(*p), hi.max(*p)))).collect();
     let tris: Vec<Vec<[DVec2; 3]>> = faces.iter().map(|f| triangles(&f.pts)).collect();
     // `before[i]` lists the faces that must be painted after face `i`.
-    let mut before: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut before: Vec<Vec<Hides>> = vec![Vec::new(); n];
     let mut pending = vec![0usize; n];
     let mut compare = |i: usize, j: usize| {
         let (a, b) = (boxes[i], boxes[j]);
         if a.0.x >= b.1.x || b.0.x >= a.1.x || a.0.y >= b.1.y || b.0.y >= a.1.y {
             return;
         }
-        let Some(s) = overlap_point(&tris[i], &tris[j]) else { return };
+        let Some((s, area)) = overlap_point(&tris[i], &tris[j]) else { return };
         let (di, dj) = (depth_at(frame, &faces[i], s), depth_at(frame, &faces[j], s));
         if (di - dj).abs() < DEPTH_TOL {
             return;
         }
         let (back, front) = if di > dj { (i, j) } else { (j, i) };
-        before[back].push(front);
+        before[back].push(Hides { front, area, live: true });
         pending[front] += 1;
     };
     // Each pair whose boxes may overlap is compared once, the lower index
@@ -725,6 +1411,10 @@ fn paint_order(frame: &Frame, faces: &[ProjectedFace]) -> Vec<usize> {
     let (mut sweep, odd): (Vec<usize>, Vec<usize>) = (0..n).partition(|&k| finite(k));
     sweep.sort_by(|&a, &b| boxes[a].0.x.total_cmp(&boxes[b].0.x).then(a.cmp(&b)));
     for (p, &i) in sweep.iter().enumerate() {
+        // A stopped drawing is thrown away: what is left need not be compared.
+        if p % 64 == 0 && stopped() {
+            break;
+        }
         for &j in &sweep[p + 1..] {
             // This box and every later one start where this one ends or after.
             if boxes[j].0.x >= boxes[i].1.x {
@@ -738,16 +1428,7 @@ fn paint_order(frame: &Frame, faces: &[ProjectedFace]) -> Vec<usize> {
             compare(i.min(j), i.max(j));
         }
     }
-    // Kahn's algorithm, taking the farthest ready face first (the last of
-    // equally far ones). On a cycle the face waiting on the fewest others is
-    // forced (the farthest among them): forcing the farthest instead lets a
-    // large face, such as a roof with many members under it, be painted
-    // before most of what it hides.
-    let mut ready: std::collections::BinaryHeap<(Depth, usize)> =
-        (0..n).filter(|&k| pending[k] == 0).map(|k| (Depth(faces[k].depth), k)).collect();
-    let mut done = vec![false; n];
-    let mut order = Vec::with_capacity(n);
-    for _ in 0..n {
+    order_faces(faces, &mut before, &mut pending, |ready, done, _| {
         let mut next = None;
         while let Some((_, k)) = ready.pop() {
             if !done[k] {
@@ -755,6 +1436,52 @@ fn paint_order(frame: &Frame, faces: &[ProjectedFace]) -> Vec<usize> {
                 break;
             }
         }
+        next
+    })
+}
+
+thread_local! {
+    /// The flag that asks the drawing being made on this thread to stop
+    /// (see [`with_stop`]).
+    static STOP: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether the drawing being made on this thread was asked to stop.
+fn stopped() -> bool {
+    STOP.with_borrow(|s| s.as_ref().is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+/// Run `f`, which makes drawings, stopping their slow parts (comparing and
+/// ordering faces) as soon as `stop` is set: what they make then is
+/// incomplete and is to be thrown away. For drawings made on another thread
+/// that a newer one replaces (a 3D view's camera moved again).
+pub fn with_stop<R>(stop: std::sync::Arc<std::sync::atomic::AtomicBool>, f: impl FnOnce() -> R) -> R {
+    let was = STOP.with_borrow_mut(|s| s.replace(stop));
+    let out = f();
+    STOP.with_borrow_mut(|s| *s = was);
+    out
+}
+
+/// Kahn's algorithm over the orderings in `before`, taking the face `pick`
+/// chooses from those ready (the farthest, the last of equally far ones).
+/// Cycles are first broken at their smallest overlap ([`make_acyclic`]);
+/// should none be ready all the same (the drawing was stopped), the face
+/// waiting on the fewest others is forced (the farthest among them).
+fn order_faces(
+    faces: &[ProjectedFace],
+    before: &mut [Vec<Hides>],
+    pending: &mut [usize],
+    mut pick: impl FnMut(&mut std::collections::BinaryHeap<(Depth, usize)>, &[bool], &[usize]) -> Option<usize>,
+) -> Vec<usize> {
+    let n = faces.len();
+    make_acyclic(before, pending);
+    let mut ready: std::collections::BinaryHeap<(Depth, usize)> =
+        (0..n).filter(|&k| pending[k] == 0).map(|k| (Depth(faces[k].depth), k)).collect();
+    let mut done = vec![false; n];
+    let mut order = Vec::with_capacity(n);
+    while order.len() < n {
+        let next = pick(&mut ready, &done, pending);
         let forced = || {
             (0..n)
                 .filter(|&k| !done[k])
@@ -763,8 +1490,9 @@ fn paint_order(frame: &Frame, faces: &[ProjectedFace]) -> Vec<usize> {
         let Some(k) = next.or_else(forced) else { break };
         done[k] = true;
         order.push(k);
-        for &f in &before[k] {
-            if pending[f] > 0 {
+        for e in &before[k] {
+            let f = e.front;
+            if e.live && pending[f] > 0 {
                 pending[f] -= 1;
                 if pending[f] == 0 && !done[f] {
                     ready.push((Depth(faces[f].depth), f));
@@ -848,7 +1576,11 @@ fn section_frame(start: DVec2, end: DVec2, depth: f64) -> Frame {
 
 /// The frame of a 3D view's 2D form, looking along its camera.
 fn camera_frame(camera: &CameraState) -> Frame {
-    Frame::looking(DVec3::ZERO, camera.forward())
+    let frame = Frame::looking(DVec3::ZERO, camera.forward());
+    match camera.is_orthographic() {
+        true => frame,
+        false => frame.perspective(camera.eye(), camera.distance),
+    }
 }
 
 /// The frame through which a projected view (elevation, section, the 2D
@@ -858,14 +1590,35 @@ pub fn view_frame(view: &cc_core::View) -> Option<Frame> {
     match &view.kind {
         cc_core::ViewKind::Elevation { direction } => Some(elevation_frame(*direction)),
         cc_core::ViewKind::Section { start, end, depth, .. } => Some(section_frame(*start, *end, *depth)),
-        cc_core::ViewKind::ThreeD { camera, .. } => Some(camera_frame(camera)),
+        cc_core::ViewKind::ThreeD { camera, analytical, rebar, .. } => {
+            Some(camera_frame(&match *analytical || *rebar {
+                true => camera.orthographic(),
+                false => *camera,
+            }))
+        }
+        cc_core::ViewKind::InteriorElevation { .. } => crate::interior::frame(view),
         _ => None,
     }
 }
 
-pub fn elevation(project: &Project, geom: &ModelGeometry, direction: Direction, look: Look<'_>) -> Drawing2D {
-    let frame = elevation_frame(direction);
+/// An elevation looking along `direction`; with `far`, nothing deeper than
+/// that (along the view, from the plan's origin) is drawn.
+pub fn elevation(
+    project: &Project,
+    geom: &ModelGeometry,
+    direction: Direction,
+    far: Option<f64>,
+    look: Look<'_>,
+) -> Drawing2D {
+    let mut frame = elevation_frame(direction);
+    frame.far = far.filter(|f| f.is_finite());
     render(geom, &frame, None, look, &project.fill_patterns)
+}
+
+/// How deep `p` (in plan) lies along an elevation looking along `direction`.
+pub fn elevation_depth(direction: Direction, p: DVec2) -> f64 {
+    let frame = elevation_frame(direction);
+    frame.depth(DVec3::new(p.x, p.y, 0.0))
 }
 
 pub fn section(
@@ -876,10 +1629,15 @@ pub fn section(
     scale: u32,
     look: Look<'_>,
 ) -> Drawing2D {
-    let frame = section_frame(start, end, depth);
+    section_in(project, geom, &section_frame(start, end, depth), scale, look)
+}
+
+/// A section through `frame` (its near plane cuts; see [`section`]).
+pub fn section_in(project: &Project, geom: &ModelGeometry, frame: &Frame, scale: u32, look: Look<'_>) -> Drawing2D {
     let cut = CutStyle { project, spacing: crate::cut::spacing(scale) };
-    let mut d = render(geom, &frame, Some(cut), look, &project.fill_patterns);
-    existing_ground(&mut d, geom, &frame);
+    let mut d = render(geom, frame, Some(cut), look, &project.fill_patterns);
+    existing_ground(&mut d, geom, frame);
+    crate::trench::section(&mut d, project, geom, frame, scale);
     d
 }
 
@@ -924,7 +1682,10 @@ pub fn analytical(project: &Project, geom: &ModelGeometry, camera: &CameraState)
     for m in &model.members {
         let style = match m.kind {
             cc_geom::analytical::MemberKind::Column => crate::LineStyle::Cut,
-            cc_geom::analytical::MemberKind::Beam => crate::LineStyle::Projection,
+            // A rigid link drawn as the beam it belongs to.
+            cc_geom::analytical::MemberKind::Beam | cc_geom::analytical::MemberKind::Link => {
+                crate::LineStyle::Projection
+            }
         };
         // An arc member in short chords.
         let pts: Vec<DVec2> = model.points(m, cc_core::arc::ARC_STEP).iter().map(|p| frame.project(*p)).collect();
@@ -935,7 +1696,7 @@ pub fn analytical(project: &Project, geom: &ModelGeometry, camera: &CameraState)
     for n in &model.nodes {
         let p = frame.project(n.position);
         let r = 0.08;
-        let marker: Vec<DVec2> = if n.support {
+        let marker: Vec<DVec2> = if n.support.is_some() {
             vec![p, p + DVec2::new(r, -1.6 * r), p + DVec2::new(-r, -1.6 * r)]
         } else {
             (0..8).map(|i| p + DVec2::from_angle(i as f64 * std::f64::consts::FRAC_PI_4) * (r * 0.5)).collect()
@@ -945,14 +1706,38 @@ pub fn analytical(project: &Project, geom: &ModelGeometry, camera: &CameraState)
     d
 }
 
-/// The reinforcing bars seen along the camera, tagged with their sets.
-pub fn rebar(geom: &ModelGeometry, camera: &CameraState) -> Drawing2D {
+/// The reinforcing bars seen along the camera, tagged with their sets, at
+/// `scale` (1:`scale`); a leg of an open bar seen end-on (the vertical bars
+/// of a column seen from above, a starter bar's leg above its foot) is a dot
+/// as wide as the bar, at least [`crate::rebar_view::MIN_DOT`] on paper, as
+/// plans and sections draw it ([`crate::rebar_view::dot`]).
+pub fn rebar(geom: &ModelGeometry, camera: &CameraState, scale: u32) -> Drawing2D {
+    use crate::rebar_view::{END_ON, dot, dot_radius};
     let frame = camera_frame(camera);
+    let k = scale.max(1) as f64 / 1000.0;
     let mut d = Drawing2D::default();
     for set in geom.rebar.values() {
+        let r = dot_radius(set.diameter, k);
         for bar in &set.bars {
             let pts: Vec<DVec2> = bar.points.iter().map(|p| frame.project(*p)).collect();
-            d.polyline(&pts, bar.closed, crate::LineStyle::Projection, Some(set.element));
+            let mut dots: Vec<DVec2> = Vec::new();
+            if !bar.closed {
+                for (w, p) in pts.windows(2).zip(bar.points.windows(2)) {
+                    if w[0].distance(w[1]) < END_ON
+                        && p[0].distance(p[1]) > END_ON
+                        && !dots.iter().any(|q| q.distance(w[0]) < r)
+                    {
+                        dots.push(w[0]);
+                    }
+                }
+            }
+            for at in dots {
+                dot(&mut d, at, r, set.element);
+            }
+            let run: f64 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
+            if run >= END_ON {
+                d.polyline(&pts, bar.closed, crate::LineStyle::Projection, Some(set.element));
+            }
         }
     }
     d
@@ -961,6 +1746,61 @@ pub fn rebar(geom: &ModelGeometry, camera: &CameraState) -> Drawing2D {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A facet reaches under those beside it, along the stretch they share,
+    /// and stays as it was elsewhere (#794).
+    #[test]
+    fn facets_reach_under_the_next_ones() {
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64| {
+            vec![DVec2::new(x0, y0), DVec2::new(x1, y0), DVec2::new(x1, y1), DVec2::new(x0, y1)]
+        };
+        let own = rect(0.0, 0.0, 1.0, 3.0);
+        // A whole side shared: a wider rectangle, still of four corners.
+        let next = rect(1.0, 0.0, 2.0, 3.0);
+        let wider = seamed(&own, &[&next], 0.1);
+        assert_eq!(wider.len(), 4, "{wider:?}");
+        assert!((signed_area(&wider) - 3.3).abs() < 1e-9);
+        // Whichever way round they run on screen.
+        let back = |r: &[DVec2]| r.iter().rev().copied().collect::<Vec<_>>();
+        assert!((signed_area(&seamed(&back(&own), &[&back(&next)], 0.1)) + 3.3).abs() < 1e-9);
+        // Above and below an opening: two stretches of the side, the gap left.
+        let (low, high) = (rect(1.0, 0.0, 2.0, 1.0), rect(1.0, 2.0, 2.0, 3.0));
+        let split = seamed(&own, &[&high, &low], 0.1);
+        assert!((signed_area(&split) - 3.2).abs() < 1e-9, "{split:?}");
+        assert!(!cc_geom::polygon::contains(&split, DVec2::new(1.05, 1.5)));
+        // A part of a longer side, met in its middle; never past the other face.
+        let tall = rect(1.0, -1.0, 1.04, 5.0);
+        assert!((signed_area(&seamed(&own, &[&tall], 0.1)) - 3.12).abs() < 1e-9);
+        // One that only touches a corner, or stands apart, changes nothing.
+        for other in [rect(1.0, 3.0, 2.0, 4.0), rect(1.5, 0.0, 2.0, 3.0)] {
+            assert_eq!(seamed(&own, &[&other], 0.1), own);
+        }
+    }
+
+    /// A perspective 3D view draws its target where the orthographic one
+    /// does, nearer things larger and farther smaller; unproject undoes it
+    /// and the clip planes keep only what lies in front within its view.
+    #[test]
+    fn perspective_frames_shrink_with_distance() {
+        let camera = CameraState { yaw_deg: 0.0, pitch_deg: 0.0, distance: 10.0, ..Default::default() };
+        let ortho = camera_frame(&CameraState { projection: cc_core::CameraProjection::Orthographic, ..camera });
+        let frame = camera_frame(&camera);
+        assert!(ortho.eye.is_none() && frame.eye.is_some());
+        let t = camera.target;
+        assert!(frame.project(t).distance(ortho.project(t)) < 1e-9);
+        // One meter to the right of the target, nearer and farther along the view.
+        let side = |depth: f64| frame.project(t + DVec3::X + DVec3::Y * depth).x - frame.project(t).x;
+        assert!((side(0.0) - 1.0).abs() < 1e-9, "true size at the target");
+        assert!(side(-5.0) > 1.9 && side(5.0) < 0.7, "{} {}", side(-5.0), side(5.0));
+        let p = t + DVec3::new(1.5, 3.0, -0.5);
+        let back = frame.unproject(frame.project(p), frame.depth(p));
+        assert!(back.distance(p) < 1e-9);
+        let inside = |q: DVec3| frame.planes().iter().all(|&(o, n)| (q - o).dot(n) >= 0.0);
+        assert!(inside(t) && inside(p));
+        assert!(!inside(camera.eye() - DVec3::Y), "behind the eye");
+        assert!(!inside(t + DVec3::Z * 20.0), "above the view");
+        assert!(ortho.planes().is_empty());
+    }
     use crate::Prim;
     use cc_core::{Category, Document, Element, ElementKind, Wall};
 
@@ -988,7 +1828,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         });
         (doc, id)
@@ -1014,7 +1856,7 @@ mod tests {
         m.graphics.surface.foreground = cc_core::Pattern::Brick;
         m.graphics.surface.foreground_color = [90, 20, 10];
         let geom = ModelGeometry::build(&doc.project);
-        let draw = |style| elevation(&doc.project, &geom, Direction::South, Look { style, ..Look::plain() });
+        let draw = |style| elevation(&doc.project, &geom, Direction::South, None, Look { style, ..Look::plain() });
         let fills = |d: &Drawing2D| -> Vec<[u8; 4]> {
             d.prims
                 .iter()
@@ -1068,7 +1910,8 @@ mod tests {
                 })
                 .collect()
         };
-        let lit = |light| fills(&elevation(&doc.project, &geom, Direction::South, Look { light, ..Look::plain() }));
+        let lit =
+            |light| fills(&elevation(&doc.project, &geom, Direction::South, None, Look { light, ..Look::plain() }));
         let brightness =
             |c: &[[u8; 4]]| c.iter().map(|c| u32::from(c[0]) + u32::from(c[1]) + u32::from(c[2])).sum::<u32>();
         let south = lit(Some(DVec3::new(0.0, -1.0, 1.0).normalize()));
@@ -1112,7 +1955,7 @@ mod tests {
     fn south_elevation_shows_wall_face() {
         let (doc, id) = one_wall();
         let geom = ModelGeometry::build(&doc.project);
-        let d = elevation(&doc.project, &geom, Direction::South, Look::plain());
+        let d = elevation(&doc.project, &geom, Direction::South, None, Look::plain());
         assert_eq!(d.hit_test(DVec2::new(2.0, 1.5), 0.0), Some(id));
         assert_eq!(d.hit_test(DVec2::new(2.0, 3.5), 0.0), None);
     }
@@ -1190,6 +2033,8 @@ mod tests {
         let face = |verts: Vec<DVec3>| {
             let normal = (verts[1] - verts[0]).cross(verts[2] - verts[0]).normalize();
             ProjectedFace {
+                source: 0,
+                seams: Vec::new(),
                 depth: verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64,
                 normal,
                 point: verts[0],
@@ -1234,6 +2079,22 @@ mod tests {
         assert_eq!(order.last(), Some(&0), "the large face hides the members: painted last, {order:?}");
     }
 
+    /// A cycle is broken at its smallest overlap, and only there: a roof
+    /// (0) under a rib (1), the rib under a gutter (2), and the roof's edge
+    /// over a sliver of the gutter (2 hides part of 0 only by 0.01).
+    #[test]
+    fn cycles_break_at_the_smallest_overlap() {
+        let hides = |front: usize, area: f64| Hides { front, area, live: true };
+        let mut before = vec![vec![hides(1, 4.0)], vec![hides(2, 0.5)], vec![hides(0, 0.01)], vec![]];
+        let mut pending = vec![1, 1, 1, 0];
+        make_acyclic(&mut before, &mut pending);
+        assert!(before[0][0].live && before[1][0].live && !before[2][0].live);
+        assert_eq!(pending, vec![0, 1, 1, 0]);
+        // Nothing left to give up.
+        make_acyclic(&mut before, &mut pending);
+        assert_eq!(pending, vec![0, 1, 1, 0]);
+    }
+
     /// The order found with a queue of ready faces and a sweep over their
     /// boxes is the one comparing every pair and scanning every face gives,
     /// with overlaps, ties in depth and cycles among many tilted faces.
@@ -1246,7 +2107,7 @@ mod tests {
                 .map(|f| f.pts.iter().fold((f.pts[0], f.pts[0]), |(lo, hi), p| (lo.min(*p), hi.max(*p))))
                 .collect();
             let tris: Vec<Vec<[DVec2; 3]>> = faces.iter().map(|f| triangles(&f.pts)).collect();
-            let mut before: Vec<Vec<usize>> = vec![Vec::new(); n];
+            let mut before: Vec<Vec<Hides>> = vec![Vec::new(); n];
             let mut pending = vec![0usize; n];
             for i in 0..n {
                 for j in i + 1..n {
@@ -1254,35 +2115,22 @@ mod tests {
                     if a.0.x >= b.1.x || b.0.x >= a.1.x || a.0.y >= b.1.y || b.0.y >= a.1.y {
                         continue;
                     }
-                    let Some(s) = overlap_point(&tris[i], &tris[j]) else { continue };
+                    let Some((s, area)) = overlap_point(&tris[i], &tris[j]) else { continue };
                     let (di, dj) = (depth_at(frame, &faces[i], s), depth_at(frame, &faces[j], s));
                     if (di - dj).abs() < 1e-6 {
                         continue;
                     }
                     let (back, front) = if di > dj { (i, j) } else { (j, i) };
-                    before[back].push(front);
+                    before[back].push(Hides { front, area, live: true });
                     pending[front] += 1;
                 }
             }
-            let mut done = vec![false; n];
-            let mut order = Vec::with_capacity(n);
-            for _ in 0..n {
-                let ready = (0..n)
+            // Scanning every face for the farthest ready one, not a queue.
+            order_faces(faces, &mut before, &mut pending, |_, done, pending| {
+                (0..n)
                     .filter(|&k| !done[k] && pending[k] == 0)
-                    .max_by(|&x, &y| faces[x].depth.total_cmp(&faces[y].depth));
-                let forced = || {
-                    (0..n)
-                        .filter(|&k| !done[k])
-                        .min_by(|&x, &y| pending[x].cmp(&pending[y]).then(faces[y].depth.total_cmp(&faces[x].depth)))
-                };
-                let Some(k) = ready.or_else(forced) else { break };
-                done[k] = true;
-                order.push(k);
-                for &f in &before[k] {
-                    pending[f] = pending[f].saturating_sub(1);
-                }
-            }
-            order
+                    .max_by(|&x, &y| faces[x].depth.total_cmp(&faces[y].depth))
+            })
         }
         let frame = Frame::looking(DVec3::new(0.0, 0.0, 50.0), -DVec3::Z);
         let mut seed = 12345u64;
@@ -1301,6 +2149,8 @@ mod tests {
             let verts = [at(x, y), at(x + w, y), at(x + w, y + h), at(x, y + h)];
             let normal = (verts[1] - verts[0]).cross(verts[2] - verts[0]).normalize();
             faces.push(ProjectedFace {
+                source: 0,
+                seams: Vec::new(),
                 depth: verts.iter().map(|v| frame.depth(*v)).sum::<f64>() / verts.len() as f64,
                 normal,
                 point: verts[0],
@@ -1337,5 +2187,186 @@ mod tests {
             .count();
         assert!(hatch > 0);
         assert!(d.elements_in(DVec2::splat(-100.0), DVec2::splat(100.0), false).contains(&id));
+    }
+
+    #[test]
+    fn section_shows_a_layered_walls_layers_above_the_coarse_level() {
+        let (doc, id) = one_wall();
+        let geom = ModelGeometry::build(&doc.project);
+        let layers = geom.walls.get(&id).map_or(0, |g| g.layers.len());
+        assert!(layers > 1, "the template's wall has finish layers");
+        let line = (DVec2::new(2.0, 2.0), DVec2::new(2.0, -2.0));
+        let between = |d: &Drawing2D| {
+            d.prims
+                .iter()
+                .filter(|p| matches!(p, Prim::Line { style: LineStyle::Thin, element: Some(e), .. } if *e == id))
+                .count()
+        };
+        let fills = |d: &Drawing2D| {
+            d.prims.iter().filter(|p| matches!(p, Prim::Fill { cut: true, element: Some(e), .. } if *e == id)).count()
+        };
+        let medium = section(&doc.project, &geom, line, 5.0, 50, Look::plain());
+        // One fill per layer and one line between each two, across the whole height.
+        assert_eq!(fills(&medium), layers);
+        assert_eq!(between(&medium), layers - 1);
+        for p in &medium.prims {
+            if let Prim::Line { style: LineStyle::Thin, element: Some(e), a, b, .. } = p
+                && *e == id
+            {
+                assert!((a.x - b.x).abs() < 1e-9 && ((a.y - b.y).abs() - 3.0).abs() < 1e-6, "{a} {b}");
+            }
+        }
+        let coarse = section(&doc.project, &geom, line, 5.0, 50, Look { detail: DetailLevel::Coarse, ..Look::plain() });
+        assert_eq!(fills(&coarse), 1);
+        assert_eq!(between(&coarse), 0);
+    }
+
+    /// At the coarse level a wall's cut takes its type's coarse fill: the
+    /// pattern's lines over the color under them, instead of the poche.
+    #[test]
+    fn section_fills_a_coarse_cut_with_the_types_coarse_fill() {
+        let (mut doc, id) = one_wall();
+        let line = (DVec2::new(2.0, 2.0), DVec2::new(2.0, -2.0));
+        let coarse = Look { detail: DetailLevel::Coarse, ..Look::plain() };
+        let cut_fills = |d: &Drawing2D| -> Vec<[u8; 4]> {
+            d.prims
+                .iter()
+                .filter_map(|p| match p {
+                    Prim::Fill { cut: true, element: Some(e), color, .. } if *e == id => Some(*color),
+                    _ => None,
+                })
+                .collect()
+        };
+        let hatch = |d: &Drawing2D| {
+            d.prims
+                .iter()
+                .filter(|p| matches!(p, Prim::Line { style: LineStyle::Hatch, element: Some(e), .. } if *e == id))
+                .count()
+        };
+        let geom = ModelGeometry::build(&doc.project);
+        let plain = section(&doc.project, &geom, line, 5.0, 50, coarse);
+        assert_eq!(cut_fills(&plain), vec![POCHE]);
+        assert_eq!(hatch(&plain), 0);
+        let type_id = doc.project.element(id).unwrap().type_id;
+        doc.edit("t", |e| {
+            let t = e.type_mut(type_id).unwrap();
+            t.info.coarse_fill = cc_core::PatternFill {
+                foreground: cc_core::Pattern::Diagonal,
+                foreground_color: [200, 0, 0],
+                background: cc_core::Pattern::Solid,
+                background_color: [250, 220, 120],
+            };
+        });
+        let geom = ModelGeometry::build(&doc.project);
+        let filled = section(&doc.project, &geom, line, 5.0, 50, coarse);
+        assert_eq!(cut_fills(&filled), vec![[250, 220, 120, 255]]);
+        assert!(hatch(&filled) > 0);
+        // Above the coarse level the layers are drawn as before.
+        let medium = section(&doc.project, &geom, line, 5.0, 50, Look::plain());
+        assert!(cut_fills(&medium).len() > 1);
+        assert!(!cut_fills(&medium).contains(&[250, 220, 120, 255]));
+    }
+}
+
+#[cfg(test)]
+mod slab_layer_tests {
+    use super::*;
+    use crate::Prim;
+    use cc_core::{Category, Document, Element, ElementKind, Floor, Roof, RoofShape};
+
+    fn place(doc: &mut Document, category: Category, kind: ElementKind) -> (ElementId, usize) {
+        doc.edit("t", |e| {
+            let level = e.project().levels[0].id;
+            let type_id = e.project().default_type(category).unwrap();
+            let layers = e.project().element_type(type_id).unwrap().layers().len();
+            let id = ElementId(e.alloc_id());
+            e.add_element(Element {
+                id,
+                level,
+                type_id,
+                mark: String::new(),
+                comments: String::new(),
+                uid: Default::default(),
+                kind,
+                phase_created: Default::default(),
+                phase_demolished: None,
+                design_option: None,
+                paints: Vec::new(),
+                side_finishes: Default::default(),
+                plugin_data: Default::default(),
+                params: Default::default(),
+            });
+            (id, layers)
+        })
+    }
+
+    fn square() -> Vec<DVec2> {
+        vec![DVec2::new(0.0, -2.0), DVec2::new(4.0, -2.0), DVec2::new(4.0, 2.0), DVec2::new(0.0, 2.0)]
+    }
+
+    fn layer_prims(d: &Drawing2D, id: ElementId) -> (usize, Vec<(DVec2, DVec2)>) {
+        let fills =
+            d.prims.iter().filter(|p| matches!(p, Prim::Fill { cut: true, element: Some(e), .. } if *e == id)).count();
+        let lines = d
+            .prims
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Line { style: LineStyle::Thin, element: Some(e), a, b, .. } if *e == id => Some((*a, *b)),
+                _ => None,
+            })
+            .collect();
+        (fills, lines)
+    }
+
+    #[test]
+    fn a_floor_cut_in_section_shows_its_layers() {
+        let mut doc = Document::new(Project::from_template());
+        let (id, layers) = place(&mut doc, Category::Floor, ElementKind::Floor(Floor::new(square(), 0.0)));
+        assert!(layers > 1, "the template's floor has a screed over its slab");
+        let geom = ModelGeometry::build(&doc.project);
+        let line = (DVec2::new(2.0, 3.0), DVec2::new(2.0, -3.0));
+        let (fills, lines) = layer_prims(&section(&doc.project, &geom, line, 5.0, 20, Look::plain()), id);
+        assert_eq!(fills, layers);
+        assert_eq!(lines.len(), layers - 1);
+        // The line under the top layer runs level across the whole floor, its thickness below the top.
+        let ty = doc.project.element_type(doc.project.element(id).unwrap().type_id).unwrap();
+        let top = ty.layers()[0].thickness;
+        let (a, b) = lines[0];
+        assert!((a.y - b.y).abs() < 1e-9 && ((a.x - b.x).abs() - 4.0).abs() < 1e-9, "{a} {b}");
+        let floor_top = d_top(&doc, &geom, line, id);
+        assert!((floor_top - a.y - top).abs() < 1e-9, "{floor_top} {a}");
+        let coarse = Look { detail: DetailLevel::Coarse, ..Look::plain() };
+        let (fills, lines) = layer_prims(&section(&doc.project, &geom, line, 5.0, 20, coarse), id);
+        assert_eq!((fills, lines.len()), (1, 0));
+    }
+
+    /// The highest point of the element's cut outline.
+    fn d_top(doc: &Document, geom: &ModelGeometry, line: (DVec2, DVec2), id: ElementId) -> f64 {
+        let d = section(&doc.project, geom, line, 5.0, 20, Look::plain());
+        d.prims
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Line { style: LineStyle::Cut, element: Some(e), a, b, .. } if *e == id => Some(a.y.max(b.y)),
+                _ => None,
+            })
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    #[test]
+    fn a_pitched_roof_cut_in_section_shows_its_layers_along_its_slopes() {
+        let mut doc = Document::new(Project::from_template());
+        let shape = RoofShape::Gable { slope: 0.5, ridge_deg: 0.0 };
+        let (id, layers) = place(&mut doc, Category::Roof, ElementKind::Roof(Roof::new(square(), 3.0, 0.5, shape)));
+        assert!(layers > 1, "the template's roof has a covering over its deck");
+        let geom = ModelGeometry::build(&doc.project);
+        let line = (DVec2::new(2.0, 4.0), DVec2::new(2.0, -4.0));
+        let (fills, lines) = layer_prims(&section(&doc.project, &geom, line, 5.0, 20, Look::plain()), id);
+        // Both slopes of a layer meet at the ridge: one piece each.
+        assert_eq!(fills, layers);
+        assert!(!lines.is_empty());
+        for (a, b) in lines {
+            let rise = ((b.y - a.y) / (b.x - a.x)).abs();
+            assert!((rise - 0.5).abs() < 1e-6, "{a} {b}");
+        }
     }
 }

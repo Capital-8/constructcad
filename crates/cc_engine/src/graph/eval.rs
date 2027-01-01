@@ -22,9 +22,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 
 /// Commands a graph never runs: they replace the document, move in its
-/// history, change a session setting or run graphs themselves.
-const REFUSED: [&str; 7] =
-    ["project_new", "project_open", "undo", "redo", "language_set", "graph_run", "graph_release"];
+/// history, change a session setting, run graphs themselves or run macros (which
+/// may run graphs).
+const REFUSED: [&str; 8] =
+    ["project_new", "project_open", "undo", "redo", "language_set", "graph_run", "graph_release", "macro_run"];
 
 /// Lua instructions per call of a Lua node.
 const LUA_INSTRUCTIONS: u64 = 50_000_000;

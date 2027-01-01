@@ -9,7 +9,8 @@ use crate::registry::{Command, CommandKind};
 use crate::session::Session;
 use crate::t;
 use cc_core::{
-    Category, ColumnFormat, ScheduleAppearance, ScheduleDef, ScheduleField, ScheduleFilter, SortLevel, ViewId, ViewKind,
+    Category, ColumnFormat, ScheduleAppearance, ScheduleDef, ScheduleField, ScheduleFilter, SortLevel, View, ViewId,
+    ViewKind,
 };
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -26,10 +27,42 @@ fn schedule_of(s: &Session, view: &Ref) -> Result<(ViewId, Category, ScheduleDef
     }
 }
 
-/// A field by its name, as the model writes it (`Mark`, `Type`, `Length`…).
-fn field(name: &str) -> Result<ScheduleField> {
+/// A field by its name, as the model writes it (`Mark`, `Type`, `Length`…),
+/// or a project parameter's name (a built-in field's name wins).
+fn field(p: &cc_core::Project, name: &str) -> Result<ScheduleField> {
     serde_json::from_value(Value::String(name.trim().to_string()))
-        .map_err(|_| EngineError::invalid(format!("unknown field `{name}` (see `schedule_get`'s `available`)")))
+        .ok()
+        .or_else(|| p.parameter_named(name).map(|x| ScheduleField::Parameter(x.id)))
+        .ok_or_else(|| EngineError::invalid(format!("unknown field `{name}` (see `schedule_get`'s `available`)")))
+}
+
+/// `value` (a list of objects with a `field`) with each field given by a
+/// project parameter's name written as the model keeps it.
+fn parameter_fields_in(p: &cc_core::Project, value: &Value) -> Value {
+    let mut value = value.clone();
+    for item in value.as_array_mut().into_iter().flatten() {
+        if let Some(f) = item.get_mut("field")
+            && let Some(name) = f.as_str()
+            && serde_json::from_value::<ScheduleField>(Value::String(name.to_string())).is_err()
+            && let Some(x) = p.parameter_named(name)
+        {
+            *f = serde_json::to_value(ScheduleField::Parameter(x.id)).unwrap_or(Value::Null);
+        }
+    }
+    value
+}
+
+/// `value` (a list of objects with a `field`) with project parameters'
+/// fields written by their names, as `fields` shows them.
+fn parameter_names_in(p: &cc_core::Project, mut value: Value) -> Value {
+    for item in value.as_array_mut().into_iter().flatten() {
+        if let Some(f) = item.get_mut("field")
+            && let Ok(field) = serde_json::from_value::<ScheduleField>(f.clone())
+        {
+            *f = name_of(p, field);
+        }
+    }
+    value
 }
 
 /// `value` read as part of a definition, with what it is in the message.
@@ -51,21 +84,26 @@ fn numbers_as_text(filters: &Value) -> Value {
     filters
 }
 
-fn name_of(f: ScheduleField) -> Value {
-    serde_json::to_value(f).unwrap_or(Value::Null)
+/// A field's name: the model's (`Width`), or a project parameter's own.
+fn name_of(p: &cc_core::Project, f: ScheduleField) -> Value {
+    match f.parameter().and_then(|id| p.parameter(id)) {
+        Some(x) => json!(x.name),
+        None => serde_json::to_value(f).unwrap_or(Value::Null),
+    }
 }
 
 /// A definition as the queries show it: every part written out, the older
 /// single filter and sort field read as the first of `filters` and `sorting`.
-fn def_json(category: Category, def: &ScheduleDef) -> Value {
+fn def_json(p: &cc_core::Project, category: Category, def: &ScheduleDef) -> Value {
     let fields = def.fields_for(category);
+    let named = |v: Value| parameter_names_in(p, v);
     json!({
-        "fields": fields.iter().map(|f| name_of(*f)).collect::<Vec<_>>(),
-        "filters": def.all_filters(),
-        "sorting": def.all_sorting(),
+        "fields": fields.iter().map(|f| name_of(p, *f)).collect::<Vec<_>>(),
+        "filters": named(json!(def.all_filters())),
+        "sorting": named(json!(def.all_sorting())),
         "itemize": !def.collapse,
         "totals": !def.hide_totals,
-        "columns": fields.iter().map(|f| def.format_of(*f)).collect::<Vec<_>>(),
+        "columns": named(json!(fields.iter().map(|f| def.format_of(*f)).collect::<Vec<_>>())),
         "appearance": def.appearance,
         "bending": def.bending,
     })
@@ -90,10 +128,11 @@ impl Command for ScheduleGet {
     const KIND: CommandKind = CommandKind::Query;
     fn run(self, s: &mut Session) -> Result<Value> {
         let (id, category, def) = schedule_of(s, &self.view)?;
-        let mut out = def_json(category, &def);
+        let p = s.project();
+        let mut out = def_json(p, category, &def);
         out["view"] = json!(id.0);
         out["category"] = json!(category);
-        out["available"] = ScheduleField::available(category).into_iter().map(name_of).collect();
+        out["available"] = ScheduleField::available_in(p, category).into_iter().map(|f| name_of(p, f)).collect();
         Ok(out)
     }
 }
@@ -120,8 +159,13 @@ impl Command for ScheduleGet {
 /// footers and totals), `totals` shows or hides the totals row, and
 /// `appearance` is how the table is drawn on sheets and exports
 /// (`grid_lines`, `outline`, `show_title`, `show_headers`, and the
-/// `title_size`, `header_size` and `text_size` in millimeters). One undo
-/// step; returns the definition as `schedule_get` does.
+/// `title_size`, `header_size` and `text_size` in millimeters, and the
+/// `font` of its texts, `{"family", "bold", "italic"}`). A bending
+/// schedule's `bending` options change by a patch too (`partitions`,
+/// `group_by_partition`, `waste_percent`, `row_height`: the height of every
+/// row with a sketch in millimeters, 4 to 50, `null` for each row as its
+/// sketch needs). One undo step; returns the definition as `schedule_get`
+/// does.
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleSet {
@@ -147,9 +191,13 @@ pub struct ScheduleSet {
     /// Column formats, `[{"field": "Area", "heading": "Net area", "align": "Right", "total": true}, …]`: the fields named take the format given, the others keep theirs (`[]` clears every format).
     #[serde(default)]
     pub columns: Option<Value>,
-    /// How the table looks on paper: a patch over `{grid_lines, outline, show_title, show_headers, title_size, header_size, text_size}`.
+    /// How the table looks on paper: a patch over `{grid_lines, outline, show_title, show_headers, title_size, header_size, text_size, font}`.
     #[serde(default)]
     pub appearance: Option<Value>,
+    /// A bending schedule's options: a patch over `{partitions, group_by_partition, waste_percent, row_height}`
+    /// (`row_height`: millimeters, 4 to 50, or `null` for each row as its sketch needs).
+    #[serde(default)]
+    pub bending: Option<Value>,
 }
 
 impl Command for ScheduleSet {
@@ -157,15 +205,16 @@ impl Command for ScheduleSet {
     const KIND: CommandKind = CommandKind::Edit;
     fn run(self, s: &mut Session) -> Result<Value> {
         let (id, category, mut def) = schedule_of(s, &self.view)?;
-        let available = ScheduleField::available(category);
+        let p = s.project();
+        let available = ScheduleField::available_in(p, category);
         let known = |f: ScheduleField| match available.contains(&f) {
             true => Ok(f),
-            false => Err(EngineError::invalid(format!("schedules of this category have no `{}` field", name_of(f)))),
+            false => Err(EngineError::invalid(format!("schedules of this category have no `{}` field", name_of(p, f)))),
         };
         if let Some(names) = &self.fields {
             let mut fields = Vec::new();
             for name in names {
-                let f = known(field(name)?)?;
+                let f = known(field(p, name)?)?;
                 if fields.contains(&f) {
                     return Err(EngineError::invalid(format!("the field `{name}` is listed twice")));
                 }
@@ -177,7 +226,7 @@ impl Command for ScheduleSet {
             def.fields = fields;
         }
         if let Some(value) = &self.filters {
-            let filters: Vec<ScheduleFilter> = part(&numbers_as_text(value), "filters")?;
+            let filters: Vec<ScheduleFilter> = part(&numbers_as_text(&parameter_fields_in(p, value)), "filters")?;
             for f in &filters {
                 known(f.field)?;
             }
@@ -185,7 +234,7 @@ impl Command for ScheduleSet {
             (def.filters, def.filter) = (filters, None);
         }
         if let Some(value) = &self.sorting {
-            let sorting: Vec<SortLevel> = part(value, "sorting")?;
+            let sorting: Vec<SortLevel> = part(&parameter_fields_in(p, value), "sorting")?;
             for l in &sorting {
                 known(l.field)?;
             }
@@ -198,7 +247,7 @@ impl Command for ScheduleSet {
             def.hide_totals = !totals;
         }
         if let Some(value) = &self.columns {
-            let columns: Vec<ColumnFormat> = part(value, "columns")?;
+            let columns: Vec<ColumnFormat> = part(&parameter_fields_in(p, value), "columns")?;
             if columns.is_empty() {
                 def.columns.clear();
             }
@@ -212,10 +261,26 @@ impl Command for ScheduleSet {
             }
         }
         if let Some(patch) = &self.appearance {
-            let mut value = serde_json::to_value(def.appearance).unwrap_or(Value::Null);
+            let mut value = serde_json::to_value(&def.appearance).unwrap_or(Value::Null);
             super::merge(&mut value, patch);
             let appearance: ScheduleAppearance = part(&value, "appearance")?;
             def.appearance = appearance;
+        }
+        if let Some(patch) = &self.bending {
+            let Some(current) = &def.bending else {
+                return Err(EngineError::invalid("not a bending schedule (see `bending_schedule_create`)"));
+            };
+            const KEYS: [&str; 4] = ["partitions", "group_by_partition", "waste_percent", "row_height"];
+            let Some(keys) = patch.as_object() else {
+                return Err(EngineError::invalid("bending: expected an object"));
+            };
+            if let Some(k) = keys.keys().find(|k| !KEYS.contains(&k.as_str())) {
+                return Err(EngineError::invalid(format!("bending: unknown field '{k}'")));
+            }
+            let mut value = serde_json::to_value(current).unwrap_or(Value::Null);
+            super::merge(&mut value, patch);
+            let options: cc_core::BendingOptions = part(&value, "bending")?;
+            def.bending = Some(options);
         }
         if let Some(message) = def.check() {
             return Err(EngineError::invalid(message));
@@ -226,8 +291,51 @@ impl Command for ScheduleSet {
             }
             Ok(())
         })?;
-        let mut out = def_json(category, &def);
+        let mut out = def_json(s.project(), category, &def);
         out["view"] = json!(id.0);
         Ok(out)
+    }
+}
+
+/// Create the ready-made Room Finishing Schedule: a Room schedule with the
+/// room number, name and level, then each surface's finish name and measured
+/// quantity (floor, wall, ceiling areas and base length), with the finish
+/// measurement note. Like any schedule it is placed on sheets, exported and
+/// written to CSV; `schedule_set` changes its fields, grouping, sorting,
+/// totals and formatting later. Returns the new view.
+#[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RoomFinishingScheduleCreate {
+    /// View name (default: the language's).
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+impl Command for RoomFinishingScheduleCreate {
+    const NAME: &'static str = "room_finishing_schedule_create";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        use ScheduleField as F;
+        let fields = vec![
+            F::Number,
+            F::Name,
+            F::Level,
+            F::FloorFinishName,
+            F::FloorFinishArea,
+            F::WallFinishName,
+            F::WallFinishArea,
+            F::CeilingFinishName,
+            F::CeilingFinishArea,
+            F::BaseFinishName,
+            F::BaseFinishLength,
+        ];
+        let def = ScheduleDef { fields, ..Default::default() };
+        let name =
+            self.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| t!("default-room-finishing-schedule-name"));
+        let id = edit(s, t!("tx-new-view"), |e| {
+            let id = ViewId(e.alloc_id());
+            Ok(e.add_view(View::new(id, name, 1, ViewKind::Schedule { category: Category::Room, def })))
+        })?;
+        Ok(super::views::view_out(s, id))
     }
 }

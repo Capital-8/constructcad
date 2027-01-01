@@ -11,9 +11,15 @@
 //! filters beat the element's phase status overrides (see [`crate::phase`]),
 //! which beat the category. An element is hidden when it is hidden in the
 //! view, its category is hidden, or any matching filter hides it.
+//!
+//! The marks a view draws of other views (sections and elevations in plans,
+//! callouts in their parents) belong to no element: their categories
+//! ([`Category::is_view_mark`]) only show or hide them, and
+//! [`ViewGraphics::hidden_marks`] hides single ones by their view.
 
 use crate::{
-    Category, ElementId, FilterId, LayerFunction, MepDiscipline, Pattern, ScheduleField, TemplateId, View, ViewKind,
+    Category, ElementId, FilterId, LayerFunction, MepDiscipline, Pattern, ScheduleField, TemplateId, View, ViewId,
+    ViewKind,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,11 +34,19 @@ pub enum LinePattern {
     ShortDash,
     Dot,
     DashDot,
+    /// Long dash and two dots: boundaries (property lines).
+    DashDotDot,
 }
 
 impl LinePattern {
-    pub const ALL: [LinePattern; 5] =
-        [LinePattern::Solid, LinePattern::Dash, LinePattern::ShortDash, LinePattern::Dot, LinePattern::DashDot];
+    pub const ALL: [LinePattern; 6] = [
+        LinePattern::Solid,
+        LinePattern::Dash,
+        LinePattern::ShortDash,
+        LinePattern::Dot,
+        LinePattern::DashDot,
+        LinePattern::DashDotDot,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -41,6 +55,7 @@ impl LinePattern {
             LinePattern::ShortDash => "linepattern-short-dash",
             LinePattern::Dot => "linepattern-dot",
             LinePattern::DashDot => "linepattern-dash-dot",
+            LinePattern::DashDotDot => "linepattern-dash-dot-dot",
         }
     }
 
@@ -52,6 +67,7 @@ impl LinePattern {
             LinePattern::ShortDash => &[1.5, 1.0],
             LinePattern::Dot => &[0.3, 0.9],
             LinePattern::DashDot => &[6.0, 1.0, 1.0, 1.0],
+            LinePattern::DashDotDot => &[8.0, 1.0, 1.0, 1.0, 1.0, 1.0],
         }
     }
 }
@@ -163,22 +179,55 @@ impl GraphicOverride {
     }
 }
 
-/// Cut line overrides of a category's layers by their function (its
-/// subcategories): the lines of a wall's layers where plans cut them (#452).
+/// Overrides of the layers of one function where a view cuts them: their
+/// lines and, over the cut pattern of their material, their fill (#770).
 /// `None`/empty keeps the category's.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
+pub struct LayerGraphics {
+    /// RGB color of the lines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    /// Pen width of the lines on paper, millimeters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<LinePattern>,
+    #[serde(skip_serializing_if = "FillGraphics::is_empty")]
+    pub cut_fill: FillGraphics,
+}
+
+impl LayerGraphics {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The overrides of its cut lines.
+    pub fn lines(&self) -> LineGraphics {
+        LineGraphics { color: self.color, weight: self.weight, pattern: self.pattern }
+    }
+
+    pub fn set_lines(&mut self, lines: LineGraphics) {
+        (self.color, self.weight, self.pattern) = (lines.color, lines.weight, lines.pattern);
+    }
+}
+
+/// Cut line and cut fill overrides of a category's layers by their function
+/// (its subcategories): a wall's layers where plans and sections cut them
+/// (#452, #770).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LayerLines {
-    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
-    pub structure: LineGraphics,
-    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
-    pub substrate: LineGraphics,
-    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
-    pub insulation: LineGraphics,
-    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
-    pub finish: LineGraphics,
-    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
-    pub membrane: LineGraphics,
+    #[serde(skip_serializing_if = "LayerGraphics::is_empty")]
+    pub structure: LayerGraphics,
+    #[serde(skip_serializing_if = "LayerGraphics::is_empty")]
+    pub substrate: LayerGraphics,
+    #[serde(skip_serializing_if = "LayerGraphics::is_empty")]
+    pub insulation: LayerGraphics,
+    #[serde(skip_serializing_if = "LayerGraphics::is_empty")]
+    pub finish: LayerGraphics,
+    #[serde(skip_serializing_if = "LayerGraphics::is_empty")]
+    pub membrane: LayerGraphics,
 }
 
 impl LayerLines {
@@ -186,7 +235,7 @@ impl LayerLines {
         *self == Self::default()
     }
 
-    pub fn get(&self, f: LayerFunction) -> LineGraphics {
+    pub fn get(&self, f: LayerFunction) -> LayerGraphics {
         match f {
             LayerFunction::Structure => self.structure,
             LayerFunction::Substrate => self.substrate,
@@ -196,7 +245,7 @@ impl LayerLines {
         }
     }
 
-    pub fn get_mut(&mut self, f: LayerFunction) -> &mut LineGraphics {
+    pub fn get_mut(&mut self, f: LayerFunction) -> &mut LayerGraphics {
         match f {
             LayerFunction::Structure => &mut self.structure,
             LayerFunction::Substrate => &mut self.substrate,
@@ -240,7 +289,7 @@ pub struct CategoryGraphics {
     pub visible: bool,
     #[serde(default, skip_serializing_if = "GraphicOverride::is_empty")]
     pub overrides: GraphicOverride,
-    /// Its layers' cut lines by function (walls; see [`has_layer_lines`]).
+    /// Its layers' cut lines and fills by function (walls; see [`has_layer_lines`]).
     #[serde(default, skip_serializing_if = "LayerLines::is_empty")]
     pub layers: LayerLines,
 }
@@ -295,6 +344,13 @@ pub struct ViewGraphics {
     /// Elements hidden in this view.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub hidden: BTreeSet<ElementId>,
+    /// Views whose marks (section or elevation marks, callouts) are hidden
+    /// in this view (#574).
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden_marks: BTreeSet<ViewId>,
+    /// Linked models hidden in this view (#793).
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub hidden_links: BTreeSet<crate::LinkId>,
 }
 
 impl ViewGraphics {
@@ -304,6 +360,27 @@ impl ViewGraphics {
 
     pub fn category(&self, c: Category) -> CategoryGraphics {
         self.categories.get(&c).copied().unwrap_or_default()
+    }
+
+    /// Whether this view draws the mark of `view`, of `category` (see
+    /// [`View::mark_category`]): its category is shown and it is not hidden.
+    pub fn shows_mark(&self, category: Category, view: ViewId) -> bool {
+        self.category(category).visible && !self.hidden_marks.contains(&view)
+    }
+
+    /// Drop hidden marks of views that are missing or draw no mark
+    /// (`marked`); returns how many.
+    pub fn repair_hidden_marks(&mut self, marked: &dyn Fn(ViewId) -> bool) -> usize {
+        let before = self.hidden_marks.len();
+        self.hidden_marks.retain(|v| marked(*v));
+        before - self.hidden_marks.len()
+    }
+
+    /// Drop hidden linked models that are not among `links`; returns how many.
+    pub fn repair_hidden_links(&mut self, links: &[crate::link::ModelLink]) -> usize {
+        let before = self.hidden_links.len();
+        self.hidden_links.retain(|id| links.iter().any(|l| l.id == *id));
+        before - self.hidden_links.len()
     }
 
     /// Set a category's graphics (dropping the entry when it is the default).
@@ -351,6 +428,18 @@ impl ViewGraphics {
         if self.hidden.contains(&id) {
             return None;
         }
+        self.resolve_revealed(id, category, matches, phase)
+    }
+
+    /// [`Self::resolve_split`] of an element whether or not it is hidden in
+    /// the view (Reveal Hidden); categories and filters still hide it.
+    pub fn resolve_revealed(
+        &self,
+        id: ElementId,
+        category: Category,
+        matches: &mut dyn FnMut(FilterId) -> bool,
+        phase: &GraphicOverride,
+    ) -> Option<(GraphicOverride, CategoryGraphics)> {
         let cat = self.category(category);
         if !cat.visible {
             return None;
@@ -576,7 +665,7 @@ impl ViewFilter {
 pub struct TemplateIncludes {
     /// The view scale.
     pub scale: bool,
-    /// Category visibility and overrides.
+    /// Category visibility and overrides, and the linked models hidden.
     pub categories: bool,
     /// The applied filters and their overrides.
     pub filters: bool,
@@ -662,6 +751,7 @@ impl ViewTemplate {
         let mut graphics = view.graphics.clone();
         graphics.elements.clear();
         graphics.hidden.clear();
+        graphics.hidden_marks.clear();
         let mut t = Self {
             id,
             name,
@@ -699,6 +789,7 @@ impl ViewTemplate {
                 | ViewKind::CeilingPlan { .. }
                 | ViewKind::ThreeD { .. }
                 | ViewKind::Elevation { .. }
+                | ViewKind::InteriorElevation { .. }
                 | ViewKind::Section { .. }
         )
     }
@@ -714,6 +805,7 @@ impl ViewTemplate {
         }
         if inc.categories {
             view.graphics.categories = self.graphics.categories.clone();
+            view.graphics.hidden_links = self.graphics.hidden_links.clone();
         }
         if inc.filters {
             view.graphics.filters = self.graphics.filters.clone();
@@ -761,6 +853,7 @@ impl ViewTemplate {
         levels: &[crate::LevelId],
     ) -> usize {
         let mut n = self.graphics.repair(filters, Some(&|_| false));
+        n += self.graphics.repair_hidden_marks(&|_| false);
         if self.phase_filter.is_some_and(|f| !phase_filters.contains_key(&f)) {
             self.phase_filter = None;
             n += 1;
@@ -785,16 +878,34 @@ pub struct TemporaryVisibility {
     pub isolate: bool,
     pub elements: BTreeSet<ElementId>,
     pub categories: BTreeSet<Category>,
+    /// Reveal Hidden: the elements hidden in the view are drawn too, in
+    /// [`REVEALED`], and everything else faint; nothing is temporarily
+    /// hidden or isolated meanwhile.
+    #[serde(default)]
+    pub reveal_hidden: bool,
 }
+
+/// Color of what Reveal Hidden shows of the elements hidden in a view.
+pub const REVEALED: [u8; 3] = [224, 0, 200];
 
 impl TemporaryVisibility {
     pub fn is_empty(&self) -> bool {
-        self.elements.is_empty() && self.categories.is_empty()
+        !self.reveal_hidden && !self.hides_any()
+    }
+
+    /// Whether anything is temporarily hidden or isolated.
+    pub fn hides_any(&self) -> bool {
+        !(self.elements.is_empty() && self.categories.is_empty())
+    }
+
+    /// Only the Reveal Hidden state of this.
+    pub fn revealing(&self) -> Self {
+        Self { reveal_hidden: self.reveal_hidden, ..Default::default() }
     }
 
     /// Whether an element of `category` is shown.
     pub fn shows(&self, id: ElementId, category: Category) -> bool {
-        if self.is_empty() {
+        if self.reveal_hidden || !self.hides_any() {
             return true;
         }
         let listed = self.elements.contains(&id) || self.categories.contains(&category);
@@ -866,9 +977,9 @@ mod tests {
         g.elements.insert(ElementId(7), GraphicOverride { cut_lines: line([4, 4, 4]), ..Default::default() });
         let none = GraphicOverride::default();
         let (above, cat) = g.resolve_split(ElementId(7), Category::Wall, &mut |_| false, &none).unwrap();
-        let lines = above.cut_lines.or(&cat.layers.get(LayerFunction::Structure)).or(&cat.overrides.cut_lines);
+        let lines = above.cut_lines.or(&cat.layers.get(LayerFunction::Structure).lines()).or(&cat.overrides.cut_lines);
         assert_eq!((lines.color, lines.weight), (Some([4, 4, 4]), Some(0.7)));
-        let finish = above.cut_lines.or(&cat.layers.get(LayerFunction::Finish)).or(&cat.overrides.cut_lines);
+        let finish = above.cut_lines.or(&cat.layers.get(LayerFunction::Finish).lines()).or(&cat.overrides.cut_lines);
         assert_eq!(finish.weight, Some(0.25));
         // The whole element's lines are as before.
         let r = g.resolve(ElementId(7), Category::Wall, &mut |_| false).unwrap();
@@ -884,7 +995,7 @@ mod tests {
         assert_eq!(g.repair(&BTreeMap::new(), None), 3);
         assert!(!g.categories.contains_key(&Category::Door));
         assert_eq!(g.category(Category::Wall).layers.structure.weight, Some(0.7));
-        assert_eq!(g.category(Category::Wall).layers.finish, LineGraphics::default());
+        assert_eq!(g.category(Category::Wall).layers.finish, LayerGraphics::default());
         // Kept in files.
         let text = ron::to_string(&g).unwrap();
         assert!(text.contains("structure"), "{text}");

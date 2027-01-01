@@ -9,6 +9,48 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 /// The sample house, open in the editor.
+/// The first floor plan of the state's project.
+fn first_floor_plan(state: &AppState) -> cc_core::ViewId {
+    state
+        .project()
+        .views
+        .values()
+        .find(|v| matches!(v.kind, cc_core::ViewKind::FloorPlan { .. }))
+        .map(|v| v.id)
+        .unwrap()
+}
+
+/// Coloring a plan's rooms from its properties opens the colors to edit:
+/// a value's color is changed there, and Cancel undoes it all.
+#[test]
+fn room_colors_are_picked_in_the_plan_properties_and_edited_in_their_dialog() {
+    let mut state = sample_state();
+    let plan = first_floor_plan(&state);
+    state.active_view = Some(plan);
+    let depth = state.session.doc.undo_depth();
+    let command = cc_engine::commands::room_colors::RoomColorsSet {
+        view: cc_engine::Ref::Id(plan.0),
+        by: Some("number".into()),
+        ..Default::default()
+    };
+    crate::actions::run_command(&mut state, command);
+    assert!(state.project().view(plan).unwrap().room_colors.is_some());
+    crate::room_colors_ui::open(&mut state, plan);
+    let mut harness = themed_harness(state, egui::vec2(900.0, 700.0), egui::Theme::Light, |ui, state| {
+        crate::room_colors_ui::show(ui.ctx(), state)
+    });
+    harness.run();
+    harness.get_by_label(&t!("room-colors-show-legend")).click();
+    harness.run();
+    let c = harness.state().project().view(plan).unwrap().room_colors.clone().unwrap();
+    assert!(!c.legend);
+    harness.get_by_label(&t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().project().view(plan).unwrap().room_colors.as_ref().unwrap().legend);
+    assert!(harness.state().dialogs.room_colors.is_none());
+    assert_eq!(harness.state().session.doc.undo_depth(), depth + 1);
+}
+
 fn sample_state() -> AppState {
     let project = crate::home::sample_project("casa_simples").unwrap();
     let mut state = AppState::new(cc_core::Document::new(project));
@@ -24,7 +66,7 @@ fn themed_harness(
     state: AppState,
     size: egui::Vec2,
     theme: egui::Theme,
-    draw: fn(&mut egui::Ui, &mut AppState),
+    mut draw: impl FnMut(&mut egui::Ui, &mut AppState) + 'static,
 ) -> Harness<'static, AppState> {
     let mut themed = false;
     let mut harness = Harness::builder().with_size(size).build_ui_state(
@@ -116,6 +158,20 @@ fn ribbon_snapshots() {
         let mut harness = ribbon_harness(state, 1100.0);
         results.add(harness.try_snapshot(format!("ribbon_{tab:?}").to_lowercase()));
     }
+    // The wall tool's Modify | Place Wall tab with its Draw group.
+    let mut state = sample_state();
+    let wall = state.project().default_type(cc_core::Category::Wall).unwrap();
+    state.set_tool(crate::tools::Tool::Wall { type_id: wall });
+    results.add(ribbon_harness(state, 1600.0).try_snapshot("ribbon_place_wall"));
+    // The Detail Line tool: Modify | Place Detail Line with Draw and Line Style.
+    let mut state = sample_state();
+    state.set_tool(crate::tools::Tool::DetailLine);
+    results.add(ribbon_harness(state, 1600.0).try_snapshot("ribbon_place_detail_line"));
+    // A floor sketch: Modify | Create Boundary with its Draw and Mode groups.
+    let mut state = sample_state();
+    let floor = state.project().default_type(cc_core::Category::Floor).unwrap();
+    state.set_tool(crate::tools::Tool::Sketch { category: cc_core::Category::Floor, type_id: floor });
+    results.add(ribbon_harness(state, 1600.0).try_snapshot("ribbon_sketch_floor"));
     // Narrow window: the groups scroll.
     let mut state = sample_state();
     state.ribbon_tab = RibbonTab::Architecture;
@@ -129,7 +185,7 @@ fn ribbon_snapshots() {
     // The rich tooltip of an unavailable command.
     let mut state = sample_state();
     state.ribbon_tab = RibbonTab::Modify;
-    let mut harness = ribbon_harness_sized(state, egui::vec2(900.0, 300.0));
+    let mut harness = ribbon_harness_sized(state, egui::vec2(1600.0, 300.0));
     harness.get_by_label(&t!("tool-move")).hover();
     harness.run();
     results.add(harness.try_snapshot("ribbon_tooltip"));
@@ -188,6 +244,32 @@ fn icon_gallery_snapshots() {
     results.unwrap();
 }
 
+/// #564: the window has no system title bar; the ribbon's first row and
+/// the home screen carry the window buttons, and the title names the file.
+/// On macOS the system draws them, so the app draws none.
+#[test]
+fn the_title_row_has_the_window_buttons() {
+    let buttons = [t!("window-minimize"), t!("window-maximize"), t!("window-close")];
+    let own = crate::title_bar::own_buttons();
+    let state = sample_state();
+    let title = crate::title_bar::title(&state);
+    assert!(title.starts_with("ConstructCraft — "), "{title}");
+    let harness = ribbon_harness(state, 1100.0);
+    for label in &buttons {
+        let found = harness.query_by_role_and_label(Role::Button, label).is_some();
+        assert_eq!(found, own, "ribbon: {label}");
+    }
+    let mut state = sample_state();
+    state.show_home = true;
+    let harness = themed_harness(state, egui::vec2(900.0, 500.0), egui::Theme::Light, |ui, state| {
+        crate::home::show(ui, state);
+    });
+    for label in &buttons {
+        let found = harness.query_by_role_and_label(Role::Button, label).is_some();
+        assert_eq!(found, own, "home: {label}");
+    }
+}
+
 /// A ribbon wider than the window scrolls with arrows at its ends.
 #[test]
 fn narrow_ribbon_scrolls() {
@@ -201,7 +283,7 @@ fn narrow_ribbon_scrolls() {
     assert!(!harness.get_by_label(&left).accesskit_node().is_disabled(), "scrolled away from the start");
     // Wide enough, no arrows.
     let mut state = sample_state();
-    state.ribbon_tab = RibbonTab::Structure;
+    state.ribbon_tab = RibbonTab::MassingSite;
     let harness = ribbon_harness(state, 1100.0);
     assert!(harness.query_by_label(&t!("ribbon-scroll-right")).is_none());
 }
@@ -210,7 +292,10 @@ fn narrow_ribbon_scrolls() {
 /// tab's panel over the views, and running a command closes it.
 #[test]
 fn ribbon_collapses_and_peeks() {
-    let mut harness = ribbon_harness_sized(sample_state(), egui::vec2(1100.0, 220.0));
+    let mut state = sample_state();
+    // Text is in the default quick access toolbar; without it the button shows only in the panel.
+    state.prefs.quick_access = Some(Vec::new());
+    let mut harness = ribbon_harness_sized(state, egui::vec2(1100.0, 220.0));
     let tab = t!("ribbon-annotate");
     harness.get_by_label(&tab).click();
     harness.run();
@@ -316,11 +401,59 @@ fn ribbon_buttons_are_accessible() {
         let mut state = sample_state();
         state.ribbon_tab = tab;
         state.prefs.structure_material = material;
-        let harness = ribbon_harness(state, 1600.0);
+        // File is a page over the window: it needs the window's height.
+        let height = if tab == RibbonTab::File { 800.0 } else { 150.0 };
+        let mut harness = ribbon_harness_sized(state, egui::vec2(1600.0, height));
+        // Families too long for the row open as menus, and File's exports are a page: open each one.
+        let menus = [t!("group-temporary"), t!("group-documentation"), t!("group-export")];
+        let mut open = vec![None];
+        open.extend(menus.iter().map(Some));
+        for menu in open {
+            if let Some(menu) = menu {
+                let Some(button) = harness.query_by_role_and_label(Role::Button, menu) else { continue };
+                button.click();
+                harness.run();
+            }
+            for node in harness.query_all_by_role(Role::Button) {
+                let label = node.accesskit_node().label().unwrap_or_default();
+                assert!(!label.trim().is_empty(), "{tab:?}: a button without a name");
+                found.insert(label);
+            }
+        }
+    }
+    // Modify shows the commands of the selected category (and of the active sheet).
+    let mut state = sample_state();
+    let plan = state.project().views_of(cc_core::ViewCategory::FloorPlan).next().map(|v| v.id).unwrap();
+    let sweep = serde_json::json!({"path": [[0.0, 0.0], [3.0, 0.0]]});
+    let sweep = state.session.execute("sweep_create", sweep).unwrap()["id"].as_u64().unwrap();
+    let text = serde_json::json!({"view": plan.0, "position": [1.0, 1.0], "text": "A"});
+    let text = state.session.execute("text_create", text).unwrap()["id"].as_u64().unwrap();
+    let project = state.project();
+    let first = |c: cc_core::Category| project.elements_of(c).next().map(|e| e.id).unwrap();
+    let mut picks: Vec<Vec<cc_core::ElementId>> =
+        [cc_core::Category::Wall, cc_core::Category::Roof, cc_core::Category::Floor, cc_core::Category::Grid]
+            .map(|c| vec![first(c)])
+            .to_vec();
+    picks.push(vec![first(cc_core::Category::Component)]);
+    // A room: its interior elevations.
+    picks.push(vec![first(cc_core::Category::Room)]);
+    picks.push(vec![cc_core::ElementId(sweep), cc_core::ElementId(text)]);
+    // A dimension: whether it shows only its text.
+    picks.push(vec![first(cc_core::Category::Dimension)]);
+    let sheet = project.sheets_in_order()[0];
+    for pick in picks {
+        let mut state = sample_state();
+        state.session.execute("sweep_create", serde_json::json!({"path": [[0.0, 0.0], [3.0, 0.0]]})).unwrap();
+        state
+            .session
+            .execute("text_create", serde_json::json!({"view": plan.0, "position": [1.0, 1.0], "text": "A"}))
+            .unwrap();
+        state.selection = pick.into_iter().collect();
+        state.ribbon_tab = RibbonTab::Modify;
+        state.active_view = Some(sheet);
+        let harness = ribbon_harness(state, 2400.0);
         for node in harness.query_all_by_role(Role::Button) {
-            let label = node.accesskit_node().label().unwrap_or_default();
-            assert!(!label.trim().is_empty(), "{tab:?}: a button without a name");
-            found.insert(label);
+            found.insert(node.accesskit_node().label().unwrap_or_default());
         }
     }
     // The component environment shows its own ribbon.
@@ -349,6 +482,21 @@ fn ribbon_buttons_are_accessible() {
     for node in harness.query_all_by_role(Role::Button) {
         found.insert(node.accesskit_node().label().unwrap_or_default());
     }
+    // The wall tool's Modify | Place Wall tab adds its own drawing modes.
+    let mut state = sample_state();
+    let wall = state.project().default_type(cc_core::Category::Wall).unwrap();
+    state.set_tool(crate::tools::Tool::Wall { type_id: wall });
+    let harness = ribbon_harness(state, 2400.0);
+    for node in harness.query_all_by_role(Role::Button) {
+        found.insert(node.accesskit_node().label().unwrap_or_default());
+    }
+    // And the Detail Line tool's Modify | Place Detail Line tab.
+    let mut state = sample_state();
+    state.set_tool(crate::tools::Tool::DetailLine);
+    let harness = ribbon_harness(state, 2400.0);
+    for node in harness.query_all_by_role(Role::Button) {
+        found.insert(node.accesskit_node().label().unwrap_or_default());
+    }
     // So does an open sketch.
     let mut state = sample_state();
     let floor = state.project().default_type(cc_core::Category::Floor).unwrap();
@@ -368,33 +516,285 @@ fn ribbon_buttons_are_accessible() {
     for node in harness.query_all_by_role(Role::Button) {
         found.insert(node.accesskit_node().label().unwrap_or_default());
     }
+    // A selected group, and the group being edited, add the Group commands.
+    for edit in [false, true] {
+        let (mut state, g) = grouped_state();
+        crate::group_ui::select(&mut state, g);
+        if edit {
+            crate::group_ui::edit(&mut state, g);
+        }
+        state.ribbon_tab = RibbonTab::Modify;
+        let harness = ribbon_harness(state, 2400.0);
+        for node in harness.query_all_by_role(Role::Button) {
+            found.insert(node.accesskit_node().label().unwrap_or_default());
+        }
+    }
     let state = sample_state();
-    let hidden = [UiCommand::CommandPalette, UiCommand::ToggleRibbon];
+    // Zoom to Fit lives in each view's bar (and ZE), not in a tab; the
+    // Plugin Console in the Developer Tools menu (issue #714).
+    let hidden = [UiCommand::CommandPalette, UiCommand::ToggleRibbon, UiCommand::ZoomFit, UiCommand::PluginConsole];
     for command in UiCommand::all().into_iter().filter(|c| !hidden.contains(c)) {
         assert!(found.contains(&command.label(&state)), "{command:?} is not in the ribbon");
     }
 }
 
-/// The wall tool switches between straight, arc and spline walls in the options bar.
+/// Picking the wall tool opens the *Modify | Place Wall* tab, whose Draw
+/// group switches between its modes; leaving the tool goes back to the tab
+/// shown before.
 #[test]
-fn wall_tool_has_an_arc_mode() {
+fn wall_tool_draw_modes_are_in_its_modify_tab() {
+    use crate::tools::{Tool, WallMode};
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Architecture;
+    let wall_type = state.project().default_type(cc_core::Category::Wall).unwrap();
+    state.set_tool(Tool::Wall { type_id: wall_type });
+    assert_eq!(state.ribbon_tab, RibbonTab::Modify);
+    let mut harness = ribbon_harness(state, 2400.0);
+    let title =
+        format!("{} | {}", t!("ribbon-modify"), t!("ribbon-place-tool", "tool" => crate::i18n::tr("tool-wall")));
+    assert!(harness.query_by_label(&title).is_some(), "the tab names the tool");
+    assert_eq!(harness.state().wall_mode, WallMode::Line);
+    for (label, mode) in [
+        (t!("sketch-tool-arc3"), WallMode::Arc),
+        (t!("sketch-tool-rect"), WallMode::Rect),
+        (t!("sketch-tool-polygon-out"), WallMode::PolygonOut),
+        (t!("sketch-tool-ellipse"), WallMode::Ellipse),
+        (t!("sketch-tool-spline"), WallMode::Spline),
+        (t!("wall-tool-fillet"), WallMode::Fillet),
+        (t!("wall-tool-pick-lines"), WallMode::PickLines),
+        (t!("sketch-tool-line"), WallMode::Line),
+    ] {
+        harness.get_by_role_and_label(Role::Button, &label).click();
+        harness.run();
+        assert_eq!(harness.state().wall_mode, mode, "{label}");
+    }
+    harness.state_mut().set_tool(Tool::Select);
+    assert_eq!(harness.state().ribbon_tab, RibbonTab::Architecture, "back to the tab shown before");
+}
+
+/// The Component tool opens *Modify | Place Component*, whose highlighted
+/// Component group makes, loads or browses for components; leaving the tool
+/// goes back to the tab shown before.
+#[test]
+fn component_tool_opens_its_modify_tab() {
+    use crate::commands::UiCommand;
+    use crate::tools::Tool;
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Architecture;
+    let table = state.project().types_of(cc_core::Category::Component).map(|t| t.id).next().unwrap();
+    state.set_tool(Tool::Component { type_id: table });
+    assert_eq!(state.ribbon_tab, RibbonTab::Modify);
+    let mut harness = ribbon_harness(state, 2400.0);
+    let tool = crate::i18n::tr("tool-component");
+    let title = format!("{} | {}", t!("ribbon-modify"), t!("ribbon-place-tool", "tool" => tool));
+    assert!(harness.query_by_label(&title).is_some(), "the tab names the tool");
+    for command in [UiCommand::NewComponent, UiCommand::LoadComponent, UiCommand::ComponentLibrary] {
+        let label = command.label(harness.state());
+        assert!(harness.query_by_label(&label).is_some(), "{label}");
+    }
+    harness.get_by_role_and_label(Role::Button, &UiCommand::ComponentLibrary.label(harness.state())).click();
+    harness.run();
+    assert!(harness.state().dialogs.library.is_some(), "the library opens");
+    harness.state_mut().set_tool(Tool::Select);
+    assert_eq!(harness.state().ribbon_tab, RibbonTab::Architecture, "back to the tab shown before");
+}
+
+/// The Detail Line tool opens *Modify | Place Detail Line*: its Draw group
+/// picks the shape, the Line Style group the style; the options bar keeps
+/// Chain (lines) or Sides (polygons); leaving the tool goes back.
+#[test]
+fn detail_line_tool_shapes_are_in_its_modify_tab() {
+    use crate::sketch_mode::Draw;
+    use crate::tools::Tool;
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Annotate;
+    state.set_tool(Tool::DetailLine);
+    assert_eq!(state.ribbon_tab, RibbonTab::Modify);
+    let mut harness = ribbon_harness(state, 2400.0);
+    let tool = crate::i18n::tr("tool-detail-line");
+    let title = format!("{} | {}", t!("ribbon-modify"), t!("ribbon-place-tool", "tool" => tool));
+    assert!(harness.query_by_label(&title).is_some(), "the tab names the tool");
+    assert!(harness.query_by_label(&t!("label-line-style")).is_some(), "the line style group");
+    assert_eq!(harness.state().detail.draw, Draw::Line);
+    for (label, draw) in [
+        (t!("sketch-tool-rect"), Draw::Rect),
+        (t!("sketch-tool-polygon"), Draw::Polygon),
+        (t!("sketch-tool-circle"), Draw::Circle),
+        (t!("sketch-tool-arc-tangent"), Draw::ArcTangent),
+        (t!("sketch-tool-spline"), Draw::Spline),
+        (t!("sketch-tool-line"), Draw::Line),
+    ] {
+        harness.get_by_role_and_label(Role::Button, &label).click();
+        harness.run();
+        assert_eq!(harness.state().detail.draw, draw, "{label}");
+    }
+    // Fillet Arc picks lines instead of drawing; a shape button goes back to drawing.
+    harness.get_by_role_and_label(Role::Button, &t!("wall-tool-fillet")).click();
+    harness.run();
+    assert!(harness.state().detail.fillet);
+    harness.get_by_role_and_label(Role::Button, &t!("sketch-tool-line")).click();
+    harness.run();
+    assert!(!harness.state().detail.fillet);
+    // Wall-only modes stay out.
+    assert!(harness.query_by_label(&t!("wall-tool-pick-lines")).is_none());
+    harness.state_mut().set_tool(Tool::Select);
+    assert_eq!(harness.state().ribbon_tab, RibbonTab::Annotate, "back to the tab shown before");
+
+    // The options bar: Chain for lines, Sides for polygons.
+    let mut state = sample_state();
+    state.set_tool(Tool::DetailLine);
+    state.detail.draw = Draw::Polygon;
+    let mut bar = themed_harness(state, egui::vec2(1600.0, 60.0), egui::Theme::Light, |ui, state| {
+        crate::ribbon::options_bar(ui, state)
+    });
+    assert!(bar.query_by_label(&t!("sketch-sides")).is_some());
+    bar.state_mut().detail.draw = Draw::Line;
+    bar.run();
+    assert!(bar.query_by_label(&t!("sketch-chain")).is_some());
+    assert!(bar.query_by_label(&t!("opt-offset")).is_none(), "a chain is made a segment at a time");
+    // A rectangle: offset and corner radius; Fillet Arc: its own radius.
+    bar.state_mut().detail.draw = Draw::Rect;
+    bar.run();
+    assert!(bar.query_by_label(&t!("opt-offset")).is_some());
+    assert!(bar.query_by_label(&t!("opt-radius")).is_some());
+    bar.state_mut().detail.fillet = true;
+    bar.run();
+    assert!(bar.query_by_label(&t!("opt-offset")).is_none());
+    assert!(bar.query_by_label(&t!("hint-detail-fillet")).is_some());
+}
+
+/// The Detail Line tool draws polygons and splines too: a hexagon is six
+/// detail lines, Enter ends a spline as one detail line (wherever the
+/// pointer is), a tangent arc starts only at a free end, a radius rounds a
+/// rectangle's corners and places a circle in one click, and Fillet Arc
+/// rounds the corner of two lines.
+#[test]
+fn detail_line_tool_draws_polygons_and_splines() {
+    use crate::sketch_mode::Draw;
+    use cc_core::sketch::SketchCurve;
+    let mut state = sample_state();
+    let made = crate::actions::run_command(
+        &mut state,
+        cc_engine::commands::views::ViewCreate { kind: "drafting".into(), ..Default::default() },
+    );
+    let view = cc_core::ViewId(made.unwrap()["id"].as_u64().unwrap());
+    state.active_view = Some(view);
+    state.set_tool(crate::tools::Tool::DetailLine);
+    state.detail.draw = Draw::Polygon;
+    let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
+        crate::app::shortcuts(ui.ctx(), state);
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click());
+        let xf = crate::paint::Xf {
+            screen: resp.rect.center(),
+            origin: glam::DVec2::ZERO,
+            scale: 20.0,
+            turn: glam::DVec2::X,
+        };
+        let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
+        crate::detail_ui::tool(ui, &resp, &painter, state, &view, &xf);
+    });
+    harness.run();
+    let click = |h: &mut Harness<'static, AppState>, pos: egui::Pos2| {
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        h.run();
+        for pressed in [true, false] {
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            h.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers });
+            h.run();
+        }
+    };
+    let lines = |h: &Harness<'static, AppState>| -> Vec<SketchCurve> {
+        h.state()
+            .project()
+            .elements
+            .values()
+            .filter_map(|e| match &e.kind {
+                cc_core::ElementKind::DetailLine(l) if l.view == view => Some(l.curve.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    click(&mut harness, egui::pos2(150.0, 200.0));
+    click(&mut harness, egui::pos2(190.0, 200.0));
+    assert_eq!(lines(&harness).len(), 6, "{}", harness.state().message);
+
+    harness.state_mut().detail.draw = Draw::Spline;
+    harness.run();
+    for (x, y) in [(300.0, 100.0), (360.0, 140.0), (420.0, 100.0)] {
+        click(&mut harness, egui::pos2(x, y));
+    }
+    // Enter ends it even with the pointer off the view.
+    harness.input_mut().events.push(egui::Event::PointerGone);
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let made = lines(&harness);
+    assert_eq!(made.len(), 7, "{}", harness.state().message);
+    assert!(made.iter().any(|c| matches!(c, SketchCurve::Spline { .. })));
+
+    // Two chained lines A-B-C; a tangent arc starts at the free end A, not at B.
+    let (a, b, c) = (egui::pos2(100.0, 300.0), egui::pos2(200.0, 300.0), egui::pos2(200.0, 250.0));
+    harness.state_mut().detail.draw = Draw::Line;
+    harness.run();
+    for p in [a, b, c] {
+        click(&mut harness, p);
+    }
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert_eq!(lines(&harness).len(), 9, "{}", harness.state().message);
+    harness.state_mut().detail.draw = Draw::ArcTangent;
+    harness.state_mut().detail.chain = false;
+    harness.run();
+    click(&mut harness, b);
+    click(&mut harness, egui::pos2(260.0, 240.0));
+    assert_eq!(lines(&harness).len(), 9, "a joined end is no start");
+    click(&mut harness, a);
+    click(&mut harness, egui::pos2(60.0, 260.0));
+    let made = lines(&harness);
+    assert_eq!(made.len(), 10, "{}", harness.state().message);
+    assert!(made.iter().any(|c| matches!(c, SketchCurve::Arc { .. })));
+
+    // A rectangle with a corner radius: four sides and four arcs.
+    harness.state_mut().detail.draw = Draw::Rect;
+    harness.state_mut().detail.radius = 0.5;
+    harness.run();
+    click(&mut harness, egui::pos2(350.0, 250.0));
+    click(&mut harness, egui::pos2(450.0, 320.0));
+    assert_eq!(lines(&harness).len(), 18, "{}", harness.state().message);
+    // With a radius, a circle takes one click.
+    harness.state_mut().detail.draw = Draw::Circle;
+    harness.run();
+    click(&mut harness, egui::pos2(520.0, 60.0));
+    let made = lines(&harness);
+    assert_eq!(made.len(), 19, "{}", harness.state().message);
+    assert!(made.iter().any(|c| matches!(c, SketchCurve::Circle { radius, .. } if (radius - 0.5).abs() < 1e-9)));
+
+    // Fillet Arc rounds the corner B of the two lines drawn before.
+    harness.state_mut().detail.fillet = true;
+    harness.state_mut().detail.fillet_radius = 1.0;
+    harness.run();
+    click(&mut harness, egui::pos2(150.0, 300.0));
+    click(&mut harness, egui::pos2(200.0, 270.0));
+    let made = lines(&harness);
+    assert_eq!(made.len(), 20, "{}", harness.state().message);
+    let arcs = made.iter().filter(|c| matches!(c, SketchCurve::Arc { .. })).count();
+    assert_eq!(arcs, 6, "the tangent arc, four corners and the fillet");
+}
+
+/// The options bar of a shape mode shows its offset, radius and sides.
+#[test]
+fn wall_shape_modes_have_their_options() {
     use crate::tools::WallMode;
     let mut state = sample_state();
     let wall_type = state.project().default_type(cc_core::Category::Wall).unwrap();
     state.tool = crate::tools::Tool::Wall { type_id: wall_type };
-    let mut harness = themed_harness(state, egui::vec2(1600.0, 60.0), egui::Theme::Light, |ui, state| {
+    state.wall_mode = WallMode::Polygon;
+    let harness = themed_harness(state, egui::vec2(1800.0, 60.0), egui::Theme::Light, |ui, state| {
         crate::ribbon::options_bar(ui, state)
     });
-    assert_eq!(harness.state().wall_mode, WallMode::Line);
-    harness.get_by_label(&t!("wall-mode-arc")).click();
-    harness.run();
-    assert_eq!(harness.state().wall_mode, WallMode::Arc);
-    harness.get_by_label(&t!("wall-mode-spline")).click();
-    harness.run();
-    assert_eq!(harness.state().wall_mode, WallMode::Spline);
-    harness.get_by_label(&t!("wall-mode-line")).click();
-    harness.run();
-    assert_eq!(harness.state().wall_mode, WallMode::Line);
+    for key in ["opt-offset", "opt-radius", "sketch-sides", "opt-wall-join"] {
+        assert!(harness.query_by_label(&crate::i18n::tr(key)).is_some(), "{key}");
+    }
 }
 
 /// The options bar of the hosted tool over `state`, 1600 px wide.
@@ -446,10 +846,11 @@ fn place_and_read_sill(state: &mut AppState) -> f64 {
     };
     let walls = state.session.geom().walls.iter().filter(|(_, g)| clear(g));
     let (wall, g) = walls.max_by(|a, b| a.1.length.total_cmp(&b.1.length)).unwrap();
-    let (wall, point) = (*wall, g.world(g.length * 0.5, g.half));
-    let tool = state.tool.clone();
+    let placement = crate::opening_place::Placement { offset: g.length * 0.5, snapped: None, outside: false };
+    let aim = crate::place3d::Aim::Wall(crate::place3d::InWall { host: *wall, placement, side: 1.0, guide: None });
+    let crate::tools::Tool::Hosted { category, type_id } = state.tool.clone() else { panic!("a hosted tool") };
     let before = state.project().elements.len();
-    crate::tools::place_opening_3d(state, &tool, wall, point);
+    crate::place3d::click_hosted(state, category, type_id, &aim);
     assert_eq!(state.project().elements.len(), before + 1, "{}", state.message);
     let placed = state.selection.iter().next().copied().unwrap();
     state.project().element(placed).and_then(|e| e.as_hosted()).map(|h| h.sill_height).unwrap()
@@ -524,6 +925,56 @@ fn the_niche_tool_takes_a_sill_and_the_door_tool_none() {
     harness.run();
     assert!(harness.query_by_label(&t!("prop-sill")).is_none());
     assert!(harness.query_by_label(&t!("prop-flip-hand")).is_some(), "the door's options are there");
+}
+
+/// Issue #567: the Wall Opening button of the ribbon picks the tool (making
+/// the project's first wall opening type), a click on a wall places a hole
+/// there, and its width typed in the palette resizes that opening alone.
+#[test]
+fn the_wall_opening_tool_places_holes_resized_in_the_palette() {
+    use cc_core::Category;
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Architecture;
+    assert!(state.project().default_type(Category::WallOpening).is_none());
+    let mut harness = ribbon_harness(state, 1600.0);
+    let label = crate::commands::UiCommand::Place(Category::WallOpening).label(harness.state());
+    assert_eq!(label, t!("tool-wall-opening"));
+    harness.get_by_role_and_label(Role::Button, &label).click();
+    harness.run();
+    let state = harness.state_mut();
+    let ty = state.project().default_type(Category::WallOpening).expect("a wall opening type was made");
+    assert!(
+        matches!(state.tool, crate::tools::Tool::Hosted { category: Category::WallOpening, type_id } if type_id == ty)
+    );
+    let sill = place_and_read_sill(state);
+    assert!(sill.abs() < 1e-9, "from the floor: {sill}");
+    let placed = state.selection.iter().next().copied().unwrap();
+    assert!(matches!(state.project().element(placed).unwrap().kind, cc_core::ElementKind::WallOpening(_)));
+    let host = state.project().element(placed).and_then(|e| e.as_hosted()).unwrap().host;
+    assert!(state.session.geometry().walls[&host].openings.iter().any(|o| o.element == placed));
+
+    // The palette: no hand or facing, the width typed in.
+    let mut state = std::mem::replace(harness.state_mut(), sample_state());
+    state.set_tool(crate::tools::Tool::Select);
+    state.selection = [placed].into_iter().collect();
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    assert!(harness.query_by_label(&t!("prop-flip-hand")).is_none());
+    let width = length_with_unit(harness.state(), 0.9);
+    let field = harness.query_all_by_role(Role::SpinButton).find(|n| n.value().as_deref() == Some(width.as_str()));
+    field.unwrap_or_else(|| panic!("a width field showing {width}")).focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::SpinButton).find(|n| n.is_focused()).unwrap().type_text(&length_text(1.2));
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let state = harness.state_mut();
+    let new_type = state.project().element(placed).unwrap().type_id;
+    assert_ne!(new_type, ty, "a type of the new size");
+    let (w, h) = state.project().element_type(new_type).and_then(|t| t.opening_size()).unwrap();
+    assert!((w - 1.2).abs() < 1e-9 && (h - 2.1).abs() < 1e-9, "{w} x {h}");
 }
 
 /// The options bar of the window and niche tools, written as PNG files to
@@ -638,6 +1089,43 @@ fn strip_footing_tool_has_an_arc_mode() {
     harness.get_by_label(&t!("wall-mode-line")).click();
     harness.run();
     assert!(!harness.state().strip_arc);
+}
+
+/// The grid tool draws grids or, with *Pick Walls*, puts one on the wall clicked (#551).
+#[test]
+fn grid_tool_picks_walls() {
+    use crate::tools::Tool;
+    let mut state = sample_state();
+    let type_id = state.project().default_type(cc_core::Category::Grid).unwrap();
+    state.tool = Tool::Grid { type_id };
+    let mut harness = themed_harness(state, egui::vec2(1600.0, 60.0), egui::Theme::Light, |ui, state| {
+        crate::ribbon::options_bar(ui, state)
+    });
+    assert!(!harness.state().grid_pick_walls);
+    harness.get_by_label(&t!("grid-pick-walls")).click();
+    harness.run();
+    assert!(harness.state().grid_pick_walls);
+    assert!(harness.query_by_label(&t!("hint-grid-pick-walls")).is_some());
+    let mut state = harness.into_state();
+    let y = 1.37;
+    let wall = state.session.execute("wall_create", serde_json::json!({"start": [30.0, y], "end": [34.0, y]})).unwrap()
+        ["id"]
+        .as_u64()
+        .unwrap();
+    let level = state.project().element(cc_core::ElementId(wall)).unwrap().level;
+    state.active_view = state.project().views.values().find(|v| v.is_plan() && v.level() == Some(level)).map(|v| v.id);
+    let mut harness = pick_harness(state);
+    click_plan(&mut harness, [32.0, y]);
+    let selected: Vec<_> = harness.state().selection.iter().copied().collect();
+    assert_eq!(selected.len(), 1, "the new grid is selected");
+    let Some(cc_core::ElementKind::Grid(grid)) = harness.state().project().element(selected[0]).map(|e| &e.kind) else {
+        panic!("a grid is made");
+    };
+    assert!(grid.start.distance(glam::DVec2::new(29.0, y)) < 1e-9, "{grid:?}");
+    assert!(grid.end.distance(glam::DVec2::new(35.0, y)) < 1e-9, "{grid:?}");
+    // The line has its grid now: a second click says so.
+    click_plan(&mut harness, [31.0, y]);
+    assert_eq!(harness.state().message, t!("msg-grid-on-wall"));
 }
 
 /// Aligned and linear dimensions are placed singly or in a continuous chain.
@@ -848,6 +1336,69 @@ fn graphics_dialog_snapshots() {
     results.unwrap();
 }
 
+/// The Zones dialog makes a zone of the selected rooms; Cancel undoes it.
+#[test]
+fn zones_dialog_makes_a_zone_of_the_selected_rooms() {
+    let mut state = sample_state();
+    let rooms: Vec<cc_core::ElementId> = state
+        .project()
+        .elements
+        .values()
+        .filter(|e| matches!(e.kind, cc_core::ElementKind::Room(_)))
+        .map(|e| e.id)
+        .take(2)
+        .collect();
+    assert_eq!(rooms.len(), 2, "the sample has rooms");
+    state.selection = rooms.iter().copied().collect();
+    let depth = state.session.doc.undo_depth();
+    crate::zones_ui::open(&mut state);
+    let mut harness = themed_harness(state, egui::vec2(960.0, 640.0), egui::Theme::Light, |ui, state| {
+        crate::zones_ui::show(ui.ctx(), state)
+    });
+    harness.run();
+    harness.get_by_label(&t!("zone-add")).click();
+    harness.run();
+    let p = harness.state().project();
+    assert_eq!(p.zones.len(), 1);
+    assert_eq!(p.zone_rooms(p.zones[0].id).len(), 2);
+    harness.get_by_label(&t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().project().zones.is_empty());
+    assert!(harness.state().project().room_zone(rooms[0]).is_none());
+    assert_eq!(harness.state().session.doc.undo_depth(), depth);
+}
+
+/// The Revisions dialog adds revisions, numbers them by letters and
+/// issues one in one undo step; Cancel undoes it all.
+#[test]
+fn revisions_dialog_adds_and_issues_revisions() {
+    let mut state = sample_state();
+    let depth = state.session.doc.undo_depth();
+    let plan = state.project().views.values().find(|v| v.is_plan()).map(|v| v.id.0).unwrap();
+    let curves = serde_json::json!([{"kind": "rectangle", "corner": [30, 0], "opposite": [32, 2]}]);
+    state.session.execute("revision_cloud_create", serde_json::json!({"view": plan, "curves": curves})).unwrap();
+    let depth_cloud = state.session.doc.undo_depth();
+    assert!(depth_cloud > depth);
+    crate::revisions_ui::open(&mut state);
+    let mut harness = themed_harness(state, egui::vec2(1000.0, 640.0), egui::Theme::Light, |ui, state| {
+        crate::revisions_ui::show(ui.ctx(), state)
+    });
+    harness.run();
+    harness.get_by_label(&t!("rev-add")).click();
+    harness.run();
+    harness.get_by_label(&t!("rev-numbering-alphabetic")).click();
+    harness.run();
+    let p = harness.state().project();
+    assert_eq!(p.revisions.len(), 2);
+    assert_eq!(p.revision_number(p.revisions[1].id).as_deref(), Some("B"));
+    assert!(!p.revisions[1].date.is_empty(), "dated today");
+    harness.get_by_label(&t!("action-cancel")).click();
+    harness.run();
+    assert_eq!(harness.state().project().revisions.len(), 1);
+    assert_eq!(harness.state().session.doc.undo_depth(), depth_cloud);
+    assert!(harness.state().dialogs.revisions.is_none());
+}
+
 fn phases_harness(state: AppState) -> Harness<'static, AppState> {
     themed_harness(state, egui::vec2(1000.0, 640.0), egui::Theme::Light, |ui, state| {
         crate::phases_dialog::show(ui.ctx(), state)
@@ -869,6 +1420,315 @@ fn phases_dialog_adds_a_phase_and_cancel_undoes() {
     assert_eq!(harness.state().project().phases.len(), phases);
     assert_eq!(harness.state().session.doc.undo_depth(), depth);
     assert!(harness.state().dialogs.phases.is_none());
+}
+
+/// The Area Schemes dialog adds a scheme, deletes one with its plan, and
+/// Cancel undoes it all.
+#[test]
+fn area_schemes_dialog_adds_and_deletes_and_cancel_undoes() {
+    let mut state = sample_state();
+    crate::area_ui::create_plan(&mut state);
+    let depth = state.session.doc.undo_depth();
+    let views = state.project().views.len();
+    assert_eq!(state.project().area_schemes.len(), 2);
+    crate::area_ui::open_schemes(&mut state);
+    let mut harness = themed_harness(state, egui::vec2(1000.0, 700.0), egui::Theme::Light, |ui, state| {
+        crate::area_ui::show_schemes(ui.ctx(), state)
+    });
+    // The first scheme, picked when the dialog opens, has the plan.
+    let first = harness.state().project().area_schemes[0].name.clone();
+    harness.get_by_label(&t!("as-delete", "name" => first)).click();
+    harness.run();
+    assert_eq!(harness.state().project().area_schemes.len(), 1);
+    assert_eq!(harness.state().project().views.len(), views - 1);
+    harness.get_by_label(&t!("as-add")).click();
+    harness.run();
+    assert_eq!(harness.state().project().area_schemes.len(), 2);
+    harness.get_by_label(&t!("action-cancel")).click();
+    harness.run();
+    assert_eq!(harness.state().project().area_schemes.len(), 2);
+    assert_eq!(harness.state().project().views.len(), views);
+    assert_eq!(harness.state().session.doc.undo_depth(), depth);
+    assert!(harness.state().dialogs.area_schemes.is_none());
+}
+
+/// The Area Plan command makes an area plan of the active level and opens
+/// it; the area tools work only there, in its scheme, and an area's
+/// properties show its scheme and area.
+#[test]
+fn area_plans_open_and_take_the_area_tools() {
+    use crate::commands::UiCommand;
+    let mut state = sample_state();
+    let plan = state
+        .project()
+        .views
+        .values()
+        .find(|v| matches!(v.kind, cc_core::ViewKind::FloorPlan { .. }))
+        .map(|v| v.id)
+        .unwrap();
+    state.active_view = Some(plan);
+    let area = UiCommand::Place(cc_core::Category::Area);
+    assert_eq!(area.unavailable(&state), Some(t!("why-area-plan")));
+    crate::area_ui::create_plan(&mut state);
+    // The new plan is asked to open (tabs open it on the next frame).
+    let view = *state.open_requests.last().unwrap();
+    state.active_view = Some(view);
+    let scheme = state.project().view(view).unwrap().kind.area_scheme();
+    assert!(scheme.is_some());
+    assert_eq!(crate::area_ui::active_scheme(&state), scheme);
+    assert_eq!(area.unavailable(&state), None);
+    assert_eq!(UiCommand::Place(cc_core::Category::AreaBoundary).unavailable(&state), None);
+
+    // The sample house gets its gross area at once; its properties show it.
+    let id = state.project().elements.values().find(|e| e.category() == cc_core::Category::Area).map(|e| e.id).unwrap();
+    assert!(state.session.geometry().areas.contains_key(&id));
+    state.selection = [id].into_iter().collect();
+    let mut harness = themed_harness(state, egui::vec2(360.0, 900.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    let scheme_name = harness.state().project().area_schemes[0].name.clone();
+    harness.get_by_label(&scheme_name);
+}
+
+/// The legend of an area plan is dragged in the canvas, put back and hidden
+/// from its context menu, and shown again from the plan's properties.
+#[test]
+fn the_legend_of_an_area_plan_is_dragged_hidden_and_shown_again() {
+    use glam::DVec2;
+    let mut state = sample_state();
+    state.active_view = Some(first_floor_plan(&state));
+    crate::area_ui::create_plan(&mut state);
+    let view = *state.open_requests.last().unwrap();
+    state.active_view = Some(view);
+    fn corners(state: &mut AppState) -> Option<(DVec2, DVec2)> {
+        let view = state.active_view.unwrap();
+        state.drawing(view).unwrap().area_legend
+    }
+    let (lo, hi) = corners(&mut state).unwrap();
+    let origin = (lo + hi) / 2.0;
+    let size = egui::vec2(600.0, 400.0);
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let xf = crate::paint::Xf { screen: rect.center(), origin, scale: 40.0, turn: DVec2::X };
+    let mut harness = themed_harness(state, size, egui::Theme::Light, move |ui, state| {
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+        let xf = crate::paint::Xf { screen: resp.rect.center(), origin, scale: 40.0, turn: DVec2::X };
+        let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
+        let Some(drawing) = state.drawing(view.id) else { return };
+        crate::tools::handle(ui, &resp, &painter, state, &view, &xf, &drawing);
+    });
+    harness.run();
+    let press = |h: &mut Harness<'static, AppState>, pos: egui::Pos2, button: egui::PointerButton, pressed: bool| {
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        h.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() });
+        h.run();
+    };
+    let legend = |h: &Harness<'static, AppState>| h.state().project().view(view).unwrap().area_legend.clone();
+
+    // Dragged 40 points right and 80 down: 1 m and 2 m.
+    let from = xf.to_screen(origin);
+    let by = egui::vec2(40.0, 80.0);
+    press(&mut harness, from, egui::PointerButton::Primary, true);
+    for k in 1..=4 {
+        harness.input_mut().events.push(egui::Event::PointerMoved(from + by * (k as f32 / 4.0)));
+        harness.run();
+    }
+    press(&mut harness, from + by, egui::PointerButton::Primary, false);
+    let at = legend(&harness).at.unwrap();
+    assert!(at.distance(DVec2::new(lo.x + 1.0, hi.y - 2.0)) < 1e-3, "{at}");
+
+    let menu = |h: &mut Harness<'static, AppState>, pos: egui::Pos2, label: String| {
+        press(h, pos, egui::PointerButton::Secondary, true);
+        press(h, pos, egui::PointerButton::Secondary, false);
+        h.get_by_label(&label).click();
+        h.run();
+    };
+    menu(&mut harness, from + by, t!("area-legend-beside"));
+    assert_eq!(legend(&harness).at, None);
+    menu(&mut harness, from, t!("menu-hide-legend"));
+    assert!(!legend(&harness).show);
+    assert_eq!(corners(harness.state_mut()), None);
+
+    // The plan's properties show it again.
+    let mut state = sample_state();
+    crate::area_ui::create_plan(&mut state);
+    let view = *state.open_requests.last().unwrap();
+    crate::area_ui::place_legend(&mut state, view, Some(DVec2::ZERO));
+    let mut harness = themed_harness(state, egui::vec2(360.0, 300.0), egui::Theme::Light, move |ui, state| {
+        crate::area_ui::legend_rows(ui, state, view);
+    });
+    harness.run();
+    let legend = |h: &Harness<'static, AppState>| h.state().project().view(view).unwrap().area_legend.clone();
+    harness.get_by_label(&t!("area-legend-beside")).click();
+    harness.run();
+    assert_eq!(legend(&harness).at, None);
+    for shown in [false, true] {
+        harness.get_by_role(Role::CheckBox).click();
+        harness.run();
+        assert_eq!(legend(&harness).show, shown);
+    }
+}
+
+/// The Clash Detection dialog makes a test, runs it, lists the clash of a
+/// pipe through a wall and shows it: the dialog closes keeping its edits
+/// (the test made, its sets and its run), with the two elements selected.
+#[test]
+fn clash_dialog_runs_a_test_and_shows_a_clash() {
+    let mut state = sample_state();
+    let level = state.project().levels[0].id.0;
+    let args = serde_json::json!({"level": level, "start": [100, 100], "end": [106, 100], "height": 3.0});
+    let wall = cc_core::ElementId(state.session.execute("wall_create", args).unwrap()["id"].as_u64().unwrap());
+    let args = serde_json::json!({"level": level, "start": [103, 98], "end": [103, 102], "offset": 1.0});
+    let pipe = cc_core::ElementId(state.session.execute("pipe_create", args).unwrap()["id"].as_u64().unwrap());
+    let depth = state.session.doc.undo_depth();
+    crate::clash_ui::open(&mut state);
+    let mut harness = themed_harness(state, egui::vec2(1200.0, 900.0), egui::Theme::Light, |ui, state| {
+        crate::clash_ui::show(ui.ctx(), state)
+    });
+    harness.get_by_label(&t!("clash-test-add")).click();
+    harness.run();
+    let id = harness.state().project().clash_tests[0].id;
+    // Only pipes against walls: the sample house has walls that cross nothing else.
+    let set = |s: &mut AppState| {
+        let command = cc_engine::commands::clash::ClashTestSet {
+            test: cc_engine::Ref::Id(id.0),
+            a: Some(vec!["pipe".into()]),
+            b: Some(vec!["wall".into()]),
+            ..Default::default()
+        };
+        s.session.run(command).unwrap();
+    };
+    set(harness.state_mut());
+    harness.run();
+    harness.get_by_label(&t!("clash-run")).click();
+    harness.run();
+    let test = harness.state().project().clash_test(id).unwrap().clone();
+    assert_eq!(test.clashes.len(), 1);
+    assert!(test.clashes[0].is_pair(wall, pipe));
+    harness.get_by_label(&t!("clash-show")).click();
+    harness.run();
+    let state = harness.state();
+    assert!(state.dialogs.clash.is_none());
+    assert_eq!(state.selection, [wall, pipe].into_iter().collect());
+    assert_eq!(state.session.doc.undo_depth(), depth + 3);
+}
+
+/// A project saved to a file, to link (one wall along X from the origin).
+fn linked_project(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("cc_app_links_{tag}_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("structure.ccad");
+    let mut other = cc_engine::Session::default();
+    other.execute("wall_create", serde_json::json!({"start": [0, 0], "end": [4, 0]})).unwrap();
+    other.execute("project_save", serde_json::json!({"path": path})).unwrap();
+    path
+}
+
+/// The Linked Models dialog lists a link read from its file and removes
+/// it; Cancel puts it back, with the undo depth as it was.
+#[test]
+fn links_dialog_lists_and_removes_a_link() {
+    let mut state = sample_state();
+    let path = linked_project("dialog");
+    state.session.execute("link_add", serde_json::json!({"path": path, "offset": [50, 0, 0]})).unwrap();
+    assert!(!state.session.geometry().linked_solids().is_empty());
+    let depth = state.session.doc.undo_depth();
+    crate::links_ui::open(&mut state);
+    let mut harness = themed_harness(state, egui::vec2(1200.0, 800.0), egui::Theme::Light, |ui, state| {
+        crate::links_ui::show(ui.ctx(), state)
+    });
+    harness.run();
+    harness.get_by_label(&t!("links-reload")).click();
+    harness.run();
+    harness.get_by_label(&t!("links-remove", "name" => "structure")).click();
+    harness.run();
+    assert!(harness.state().project().links.is_empty());
+    harness.get_by_label(&t!("action-cancel")).click();
+    harness.run();
+    let state = harness.state();
+    assert!(state.dialogs.links.is_none());
+    assert_eq!(state.project().links.len(), 1);
+    assert_eq!(state.session.doc.undo_depth(), depth);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// Visibility/Graphics lists the linked models, each hidden in the view alone.
+#[test]
+fn a_linked_model_is_hidden_in_one_view() {
+    let mut state = sample_state();
+    let path = linked_project("view");
+    let link = state.session.execute("link_add", serde_json::json!({"path": path})).unwrap()["id"].as_u64().unwrap();
+    let view = state.project().views.values().find(|v| v.level().is_some()).unwrap().id;
+    crate::graphics_dialog::open(&mut state, crate::graphics_dialog::Target::View(view));
+    let mut harness = themed_harness(state, egui::vec2(1200.0, 800.0), egui::Theme::Light, |ui, state| {
+        crate::graphics_dialog::show(ui.ctx(), state)
+    });
+    harness.run();
+    harness.get_by_label(&t!("dlg-links")).click();
+    harness.run();
+    harness.get_by_label(&format!("{}: structure", t!("vg-visible"))).click();
+    harness.run();
+    harness.get_by_label(&t!("action-ok")).click();
+    harness.run();
+    let project = harness.state().project();
+    let hiding: Vec<_> = project.views.values().filter(|v| !v.graphics.hidden_links.is_empty()).collect();
+    assert_eq!(hiding.len(), 1);
+    assert_eq!(hiding[0].id, view);
+    assert!(hiding[0].graphics.hidden_links.contains(&cc_core::LinkId(link)));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// The Project Parameters dialog adds a parameter for the categories of
+/// the selection (Cancel takes it away, OK keeps it as one undo step), and
+/// the properties of a wall then show it and set its value.
+#[test]
+fn project_parameters_dialog_adds_a_parameter_the_properties_edit() {
+    let mut state = sample_state();
+    let level = state.project().levels[0].id.0;
+    let args = serde_json::json!({"level": level, "start": [100, 100], "end": [106, 100], "height": 3.0});
+    let wall = cc_core::ElementId(state.session.execute("wall_create", args).unwrap()["id"].as_u64().unwrap());
+    state.selection = [wall].into_iter().collect();
+    let depth = state.session.doc.undo_depth();
+    let dialog = |state: AppState| {
+        themed_harness(state, egui::vec2(1000.0, 760.0), egui::Theme::Light, |ui, state| {
+            crate::parameters_dialog::show(ui.ctx(), state)
+        })
+    };
+    crate::parameters_dialog::open(&mut state);
+    let mut harness = dialog(state);
+    harness.get_by_label(&t!("pp-add")).click();
+    harness.run();
+    assert_eq!(harness.state().project().parameters.len(), 1);
+    harness.get_by_label(&t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().project().parameters.is_empty());
+    assert_eq!(harness.state().session.doc.undo_depth(), depth);
+
+    let mut state = std::mem::replace(harness.state_mut(), sample_state());
+    crate::parameters_dialog::open(&mut state);
+    if let Some(d) = state.dialogs.parameters.as_mut() {
+        d.set_new_kind(cc_core::parameter::ParamType::YesNo);
+    }
+    let mut harness = dialog(state);
+    harness.get_by_label(&t!("pp-add")).click();
+    harness.run();
+    harness.get_by_label(&t!("action-ok")).click();
+    harness.run();
+    assert!(harness.state().dialogs.parameters.is_none());
+    assert_eq!(harness.state().session.doc.undo_depth(), depth + 1);
+    let param = harness.state().project().parameters[0].clone();
+    assert_eq!(param.categories, [cc_core::Category::Wall].into());
+    assert_eq!(param.kind, cc_core::parameter::ParamType::YesNo);
+
+    let state = std::mem::replace(harness.state_mut(), sample_state());
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1800.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    harness.get_by_label(&format!("{}: {}", param.name, t!("value-no"))).click();
+    harness.run();
+    let value = harness.state().project().element(wall).unwrap().params.get(&param.id).cloned();
+    assert_eq!(value, Some(cc_core::parameter::ParamValue::Bool(true)));
 }
 
 #[test]
@@ -1022,6 +1882,62 @@ fn the_pipe_catalog_loads_a_series_and_makes_types() {
         assert_eq!(count(harness.state()), if keep { 2 } else { 0 });
         assert_eq!(harness.state().project().pipe_series_by_code(code).is_some(), keep);
     }
+}
+
+/// Issue #696: the stock length of a series and of one of its sizes is
+/// typed in the Pipe Catalog, and Systems counts the bars to buy with it.
+#[test]
+fn stock_lengths_are_typed_and_the_bars_counted() {
+    use crate::pipe_catalog_dialog::Selection;
+    let mut state = sample_state();
+    let args = serde_json::json!({"series": "BR-PVC-ESG-R", "size": "DN 100"});
+    let t = state.session.execute("pipe_type_create", args).unwrap();
+    let args = serde_json::json!({"start": [0.0, 30.0], "end": [14.0, 30.0], "type": t["id"], "system": "sanitary"});
+    state.session.execute("pipe_create", args).unwrap();
+    let id = state.project().pipe_series_by_code("BR-PVC-ESG-R").map(|s| s.id).unwrap();
+    crate::pipe_catalog_dialog::open_on(&mut state, Some(Selection::Project(id)));
+    let mut h = pipe_catalog_harness(state);
+    h.run();
+    let stock = |s: &AppState| {
+        let x = &s.project().pipe_series[&id];
+        (x.stock, x.row("DN 100").and_then(|r| r.stock))
+    };
+    let own = format!("{} DN 100", t!("takeoff-stock"));
+    for (field, typed, want) in [
+        (t!("takeoff-stock"), "3", (Some(3.0), None)),
+        (own.clone(), "7", (Some(3.0), Some(7.0))),
+        (own, "", (Some(3.0), None)),
+    ] {
+        h.get_by_role_and_label(Role::TextInput, &field).click();
+        h.run();
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.key_press(egui::Key::Backspace);
+        h.run();
+        if !typed.is_empty() {
+            h.get_by_role_and_label(Role::TextInput, &field).type_text(typed);
+            h.run();
+        }
+        h.key_press(egui::Key::Enter);
+        h.run();
+        h.run();
+        assert_eq!(stock(h.state()), want, "{field}: {typed:?}");
+    }
+    h.get_by_role_and_label(Role::Button, &t!("action-ok")).click();
+    h.run();
+    // 14 m of 3 m bars.
+    let takeoff = cc_engine::commands::pipe_takeoff::PipeTakeoff::default();
+    let out = h.state_mut().session.run(takeoff).unwrap();
+    let row = out["pipes"].as_array().unwrap().iter().find(|r| r["type"] == t["id"]).unwrap().clone();
+    assert_eq!((&row["bars"], &row["couplings"]), (&serde_json::json!(5), &serde_json::json!(4)), "{row}");
+    let mut state = std::mem::replace(h.state_mut(), sample_state());
+    state.dialogs.systems = true;
+    let mut h = themed_harness(state, egui::vec2(1100.0, 900.0), egui::Theme::Light, |ui, state| {
+        crate::systems_dialog::show(ui.ctx(), state)
+    });
+    h.run();
+    let name = row["name"].as_str().unwrap();
+    assert!(h.query_by_label(&t!("takeoff-pipes")).is_some());
+    assert!(h.query_all_by_label(name).next().is_some(), "{name}");
 }
 
 /// A pipe type of a series picks its size from the series' rows and shows
@@ -1585,6 +2501,31 @@ fn app_harness(state: AppState) -> Harness<'static, AppState> {
     })
 }
 
+/// Backspace deletes the selection in the Select tool, since a Mac keyboard
+/// has no Delete key, but not while a drawing tool is on, where it takes
+/// back the last segment (issue #581).
+#[test]
+fn backspace_deletes_the_selection_in_the_select_tool() {
+    let mut state = sample_state();
+    let level = state.project().levels[0].id.0;
+    let args = serde_json::json!({"level": level, "start": [100, 100], "end": [106, 100], "height": 3.0});
+    let wall = cc_core::ElementId(state.session.execute("wall_create", args).unwrap()["id"].as_u64().unwrap());
+    state.selection = [wall].into_iter().collect();
+    let type_id = state.project().default_type(cc_core::Category::Wall).unwrap();
+    state.tool = crate::tools::Tool::Wall { type_id };
+    let mut harness = app_harness(state);
+    harness.run();
+    harness.key_press(egui::Key::Backspace);
+    harness.run();
+    assert!(harness.state().project().element(wall).is_some(), "a drawing tool keeps the selection");
+
+    harness.state_mut().tool = crate::tools::Tool::Select;
+    harness.run();
+    harness.key_press(egui::Key::Backspace);
+    harness.run();
+    assert!(harness.state().project().element(wall).is_none(), "Backspace deletes like Delete");
+}
+
 /// Preferences opens from the File tab and with Ctrl+,.
 #[test]
 fn preferences_open_from_the_file_tab_and_the_shortcut() {
@@ -1612,9 +2553,13 @@ fn preferences_cancel_restores_and_ok_keeps() {
     let mut harness = app_harness(state);
     let tooltips = t!("pref-detailed-tooltips");
     let ribbon = t!("pref-ribbon-collapsed");
-    harness.get_by_role_and_label(Role::CheckBox, &tooltips).click();
-    harness.get_by_role_and_label(Role::CheckBox, &ribbon).click();
-    harness.run();
+    // The switches are down the page, which scrolls.
+    for label in [&tooltips, &ribbon] {
+        harness.get_by_role_and_label(Role::CheckBox, label).scroll_to_me();
+        harness.run();
+        harness.get_by_role_and_label(Role::CheckBox, label).click();
+        harness.run();
+    }
     assert!(!harness.state().prefs.detailed_tooltips);
     assert!(harness.state().prefs.ribbon_collapsed);
     assert!(harness.state().ribbon_collapsed, "the ribbon collapses at once");
@@ -1625,6 +2570,8 @@ fn preferences_cancel_restores_and_ok_keeps() {
     assert!(!harness.state().prefs.ribbon_collapsed && !harness.state().ribbon_collapsed);
     // Again, with OK.
     crate::preferences::open(harness.state_mut(), crate::preferences::Section::Interface);
+    harness.run();
+    harness.get_by_role_and_label(Role::CheckBox, &tooltips).scroll_to_me();
     harness.run();
     harness.get_by_role_and_label(Role::CheckBox, &tooltips).click();
     harness.run();
@@ -1664,6 +2611,8 @@ fn library_manages_folders_in_preferences() {
     let dialog = harness.state().dialogs.preferences.as_ref().map(|d| d.section);
     assert_eq!(dialog, Some(crate::preferences::Section::FileLocations));
     let remove = format!("{} {}", t!("action-remove"), std::path::Path::new("/no/such/library/ccad").display());
+    harness.get_by_label(&remove).scroll_to_me();
+    harness.run();
     harness.get_by_label(&remove).click();
     harness.run();
     assert!(harness.state().prefs.library_folders.is_empty());
@@ -1698,6 +2647,54 @@ fn preferences_change_shortcuts() {
     crate::commands::set_key_overrides(&Default::default());
 }
 
+/// Issue #715: one key, three keys and Shift with a key are shortcuts too;
+/// refused keys bring back those before, and the page has keys of its own.
+#[test]
+fn preferences_take_longer_and_shifted_shortcuts() {
+    use crate::commands::UiCommand;
+    let mut state = sample_state();
+    let plan = state.project().views_of(cc_core::ViewCategory::FloorPlan).next().map(|v| v.id);
+    state.active_view = plan;
+    let mut harness = app_harness(state);
+    let text = |h: &mut Harness<'_, AppState>, t: &str| {
+        for c in t.chars() {
+            h.input_mut().events.push(egui::Event::Text(c.to_string()));
+            h.run();
+        }
+    };
+    text(&mut harness, "ks");
+    assert_eq!(
+        harness.state().dialogs.preferences.as_ref().map(|d| d.section),
+        Some(crate::preferences::Section::Shortcuts)
+    );
+    let label = UiCommand::Demolish.label(harness.state());
+    harness.query_all_by_role(Role::TextInput).find(|n| n.is_focused()).unwrap().type_text(&label);
+    harness.run();
+    harness.query_all_by_role(Role::TextInput).find(|n| n.value().as_deref() == Some("DE")).unwrap().click();
+    harness.run();
+    let custom = |h: &Harness<'_, AppState>| h.state().prefs.shortcut_keys.get("Demolish").cloned();
+    text(&mut harness, "rm");
+    assert_eq!(custom(&harness), None, "RM is the room's");
+    text(&mut harness, "t");
+    assert_eq!(custom(&harness).as_deref(), Some("RMT"));
+    let press = |h: &mut Harness<'_, AppState>, key: egui::Key| {
+        let modifiers = egui::Modifiers::SHIFT;
+        let event = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+        h.input_mut().events.extend([event(true), egui::Event::Text(key.name().into()), event(false)]);
+        h.run();
+    };
+    press(&mut harness, egui::Key::W);
+    assert_eq!(custom(&harness).as_deref(), Some("Shift+W"));
+    harness.get_by_label(&t!("action-ok")).click();
+    harness.run();
+    // In a view, Shift and the key start the command.
+    harness.state_mut().prefs.shortcut_keys = [("Measure".to_string(), "Shift+W".to_string())].into();
+    crate::commands::set_key_overrides(&harness.state().prefs.shortcut_keys);
+    press(&mut harness, egui::Key::W);
+    assert_eq!(harness.state().tool, crate::tools::Tool::Measure);
+    crate::commands::set_key_overrides(&Default::default());
+}
+
 #[test]
 fn preferences_snapshots() {
     if !snapshots_requested() {
@@ -1708,12 +2705,20 @@ fn preferences_snapshots() {
         let mut state = sample_state();
         state.prefs.library_folders = vec![std::path::PathBuf::from("/no/such/library/ccad")];
         crate::preferences::open(&mut state, section);
-        let mut harness = themed_harness(state, egui::vec2(940.0, 600.0), egui::Theme::Light, |ui, state| {
+        let mut harness = themed_harness(state, egui::vec2(1000.0, 640.0), egui::Theme::Light, |ui, state| {
             crate::preferences::show(ui.ctx(), state)
         });
         harness.run();
         results.add(harness.try_snapshot(format!("preferences_{section:?}").to_lowercase()));
     }
+    // The dark theme, on the page with the theme cards.
+    let mut state = sample_state();
+    crate::preferences::open(&mut state, crate::preferences::Section::Interface);
+    let mut harness = themed_harness(state, egui::vec2(1000.0, 640.0), egui::Theme::Dark, |ui, state| {
+        crate::preferences::show(ui.ctx(), state)
+    });
+    harness.run();
+    results.add(harness.try_snapshot("preferences_interface_dark"));
     results.unwrap();
 }
 
@@ -1729,7 +2734,7 @@ fn macro_menu_lists_the_macros_folder() {
     let mut state = sample_state();
     state.ribbon_tab = RibbonTab::Manage;
     state.prefs.macro_folder = Some(dir.clone());
-    let mut harness = ribbon_harness_sized(state, egui::vec2(1300.0, 400.0));
+    let mut harness = ribbon_harness_sized(state, egui::vec2(1600.0, 400.0));
     harness.get_by_role_and_label(Role::Button, &t!("action-macro-run")).click();
     harness.run();
     assert!(harness.query_by_label("walls").is_some());
@@ -1740,7 +2745,7 @@ fn macro_menu_lists_the_macros_folder() {
     // Without a folder: a hint and Browse….
     let mut state = sample_state();
     state.ribbon_tab = RibbonTab::Manage;
-    let mut harness = ribbon_harness_sized(state, egui::vec2(1300.0, 400.0));
+    let mut harness = ribbon_harness_sized(state, egui::vec2(1600.0, 400.0));
     harness.get_by_role_and_label(Role::Button, &t!("action-macro-run")).click();
     harness.run();
     assert!(harness.query_by_label(&t!("macro-no-folder")).is_some());
@@ -2037,6 +3042,48 @@ fn a_view_dragged_from_the_browser_lands_on_the_sheet() {
     assert!(center.cmpge(glam::DVec2::ZERO).all() && center.cmple(paper).all(), "{center} on {paper}");
 }
 
+/// A side of a placed view's crop dragged on its sheet (issue #655): the
+/// view gets that crop with Crop View on, the other sides stay where they
+/// were on the sheet, and one undo puts both back.
+#[test]
+fn a_viewport_is_cropped_by_its_sides_on_the_sheet() {
+    let mut state = sample_state();
+    let project = state.project();
+    let sheet = project
+        .views
+        .values()
+        .find(|v| matches!(v.kind, cc_core::ViewKind::Sheet { .. }))
+        .map(|v| v.id)
+        .expect("the sample has a sheet");
+    let view = project
+        .views
+        .values()
+        .find(|v| v.level().is_some() && crate::actions::sheet_of(project, v.id).is_none())
+        .map(|v| v.id)
+        .expect("a plan on no sheet");
+    crate::actions::place_on_sheet_at(&mut state, sheet, view, glam::DVec2::new(300.0, 200.0));
+    let placed = |state: &mut AppState| {
+        state.sheet(sheet).and_then(|s| s.viewports.iter().find(|p| p.view == view).cloned()).expect("placed")
+    };
+    let before = placed(&mut state);
+    let crop = before.crop.expect("a plan's crop is dragged on the sheet");
+    assert!(state.project().view(view).unwrap().crop.is_none(), "no crop of its own yet");
+    let depth = state.session.doc.undo_depth();
+    // The right side, 20 mm in.
+    let to = crate::sheet::crop_side_moved(crop.paper, 2, glam::DVec2::new(crop.paper.max.x - 20.0, 0.0));
+    crate::sheet::crop_from_sheet(&mut state, sheet, before.index, crop, 2, to);
+    assert_eq!(state.session.doc.undo_depth(), depth + 1, "one undo step");
+    let v = state.project().view(view).unwrap().clone();
+    assert!(v.crop.is_some() && v.crop_settings.active, "Crop View on with the view's own crop");
+    let after = placed(&mut state).crop.expect("still cropped");
+    assert!((after.paper.min.x - crop.paper.min.x).abs() < 1e-6, "the left side stays: {after:?} {crop:?}");
+    assert!((after.paper.min.y - crop.paper.min.y).abs() < 1e-6, "the bottom stays: {after:?} {crop:?}");
+    assert!((after.paper.max.x - (crop.paper.max.x - 20.0)).abs() < 1e-6, "{after:?} {crop:?}");
+    state.session.doc.undo();
+    assert!(state.project().view(view).unwrap().crop.is_none());
+    assert_eq!(placed(&mut state).center, before.center);
+}
+
 /// The home screen in both themes, the Open button under the pointer: the
 /// sidebar buttons take the theme's colors (they stayed white in the dark
 /// theme, their light text unreadable).
@@ -2285,7 +3332,12 @@ fn sketches_take_typed_lengths() {
     let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
         crate::app::shortcuts(ui.ctx(), state);
         let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click());
-        let xf = crate::paint::Xf { screen: resp.rect.center(), origin: glam::DVec2::ZERO, scale: 20.0 };
+        let xf = crate::paint::Xf {
+            screen: resp.rect.center(),
+            origin: glam::DVec2::ZERO,
+            scale: 20.0,
+            turn: glam::DVec2::X,
+        };
         let raw = resp.hover_pos().map(|p| xf.to_world(p));
         let snapped = raw.map(|r| crate::tools::Snap::plain(r, false));
         let Some(mut s) = state.sketch.take() else { return };
@@ -2390,6 +3442,49 @@ fn from_walls_follows_the_chosen_wall_face() {
     });
     assert!(harness.query_all_by_label(&t!("sketch-wall-face")).next().is_some(), "the wall face option");
     assert!(harness.query_all_by_role(Role::ComboBox).next().is_some(), "the list of faces");
+}
+
+/// Issue #496: lines *From Walls* added move when the wall face changes,
+/// except those changed since; undo brings them back.
+#[test]
+fn from_walls_lines_follow_a_new_wall_face() {
+    use cc_core::LocationLine::{CoreExterior, FinishExterior};
+    let mut state = sample_state();
+    let level = state.project().walls().map(|(e, _)| e.level).next().unwrap();
+    let plan = state.project().views_of(cc_core::ViewCategory::FloorPlan).find(|v| v.level() == Some(level));
+    state.active_view = plan.map(|v| v.id);
+    let floor = state.project().default_type(cc_core::Category::Floor).unwrap();
+    state.set_tool(crate::tools::Tool::Sketch { category: cc_core::Category::Floor, type_id: floor });
+    let area = |state: &AppState| {
+        let sketch = cc_core::sketch::Sketch { curves: state.sketch.as_ref().unwrap().curves.clone() };
+        cc_geom::polygon::area(&sketch.profile().expect("a closed outline").outline)
+    };
+    let expected = |state: &AppState, face| {
+        cc_geom::polygon::area(&cc_engine::walls_loop_at(state.project(), level, face).unwrap())
+    };
+    crate::sketch_mode::set_wall_face(&mut state, FinishExterior);
+    crate::sketch_mode::pick_walls(&mut state);
+    assert!((area(&state) - expected(&state, FinishExterior)).abs() < 1e-9);
+    // A new face moves the lines: the outline is the core faces' loop now.
+    crate::sketch_mode::set_wall_face(&mut state, CoreExterior);
+    assert!((area(&state) - expected(&state, CoreExterior)).abs() < 1e-9, "{}", area(&state));
+    // And back again.
+    crate::sketch_mode::set_wall_face(&mut state, FinishExterior);
+    assert!((area(&state) - expected(&state, FinishExterior)).abs() < 1e-9);
+    // Undo brings the core faces back, and a new face still moves them.
+    state.sketch.as_mut().unwrap().undo();
+    assert!((area(&state) - expected(&state, CoreExterior)).abs() < 1e-9);
+    crate::sketch_mode::set_wall_face(&mut state, FinishExterior);
+    assert!((area(&state) - expected(&state, FinishExterior)).abs() < 1e-9);
+    // A line the user moved stays where it was put.
+    let s = state.sketch.as_mut().unwrap();
+    let cc_core::sketch::SketchCurve::Line { a, .. } = &mut s.curves[0] else { panic!("a line") };
+    *a += glam::DVec2::new(0.0, 0.0001);
+    let edited = s.curves[0].clone();
+    crate::sketch_mode::set_wall_face(&mut state, CoreExterior);
+    let s = state.sketch.as_ref().unwrap();
+    assert_eq!(s.curves[0], edited);
+    assert!(s.curves[1..].iter().all(|c| s.from_walls[0].contains(c)), "the others moved");
 }
 
 /// A piece of the component environment is sketched in the same sketch as
@@ -2772,6 +3867,7 @@ fn several_walls_share_constraints_and_identity_data() {
             params: Some(top),
             mark: None,
             comments: None,
+            parameters: None,
         })
         .unwrap();
     let free = serde_json::json!({ "top": "Unconnected", "height": 2.5 });
@@ -2783,6 +3879,7 @@ fn several_walls_share_constraints_and_identity_data() {
             params: Some(free),
             mark: None,
             comments: None,
+            parameters: None,
         })
         .unwrap();
     let heights: Vec<f64> = walls
@@ -3051,7 +4148,79 @@ fn form_field(state: &AppState, name: &str) -> crate::plugin_form::Field {
     form.fields().iter().find(|f| f.name == name).cloned().expect("the field")
 }
 
-/// *Plugin Commands* opens the example plugin's command in its form: the
+/// The Plugins window tells how to use a plugin (issue #714): its own
+/// `usage` text, each command by its title with where the ribbon has it and
+/// its name for scripts, and *Run*, which opens the command's form in place
+/// of the window.
+#[test]
+fn the_plugins_window_tells_how_to_use_a_plugin() {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+    let mut state = state_with_plugins(examples);
+    crate::plugins_ui::open(&mut state);
+    state.plugins.selected = Some("quick_rooms".into());
+    let mut harness = app_harness(state);
+    harness.run();
+    assert!(harness.query_by_label(&t!("plug-usage")).is_some());
+    assert!(harness.query_by_label_contains("desenha quatro paredes").is_some(), "the plugin's usage, translated");
+    let place = t!("plug-where", "place" => format!("{} › Salas rápidas › Sala retangular", t!("ribbon-plugins")));
+    assert!(harness.query_by_label(&place).is_some(), "where its button is");
+    let script = t!("plug-script-name", "name" => "quick_rooms__rectangle_room");
+    assert!(harness.query_by_label(&script).is_some(), "its name for scripts");
+    let runs = harness.query_all_by_role_and_label(Role::Button, &t!("plug-run")).count();
+    assert_eq!(runs, harness.state().plugins.listed[0].commands.len(), "one Run per command");
+    let first = harness.state().plugins.listed[0].commands[0].0.clone();
+    harness.query_all_by_role_and_label(Role::Button, &t!("plug-run")).next().unwrap().click();
+    harness.run();
+    assert!(!harness.state().plugins.open, "the window steps aside");
+    let title = harness.state().plugins.command_title(&first).unwrap().to_string();
+    assert!(harness.query_by_label(&title).is_some(), "the form of {first} opens");
+
+    // A plugin turned off has no commands to run.
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+    let mut state = sample_state();
+    state.prefs.plugin_folder = Some(examples);
+    state.prefs.plugins_off.insert("quick_rooms".into());
+    crate::plugins_ui::load(&mut state);
+    crate::plugins_ui::open(&mut state);
+    state.plugins.selected = Some("quick_rooms".into());
+    let mut harness = app_harness(state);
+    harness.run();
+    assert!(harness.query_by_label(&t!("plug-no-commands")).is_some());
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("plug-run")).is_none());
+}
+
+/// *Manage → Plugins* has *Plugins…* and *Developer Tools*, a menu with the
+/// console, Reload Plugins and the plugin commands; it no longer repeats
+/// *Plugins…* (issue #714).
+#[test]
+fn the_developer_tools_menu_holds_the_console_and_reload() {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+    let mut state = state_with_plugins(examples);
+    state.ribbon_tab = RibbonTab::Manage;
+    let mut harness = themed_harness(state, egui::vec2(1800.0, 800.0), egui::Theme::Light, |ui, state| {
+        crate::ribbon::ribbon(ui, state);
+        crate::dialogs::show(ui.ctx(), state);
+    });
+    assert!(
+        harness.query_by_role_and_label(Role::Button, &t!("action-plugin-console")).is_none(),
+        "the console is in the menu, not a button of its own"
+    );
+    harness.get_by_role_and_label(Role::Button, &t!("action-plugin-dev-tools")).click();
+    harness.run();
+    assert_eq!(harness.query_all_by_label(&t!("action-plugins")).count(), 1, "Plugins… only once, in the ribbon");
+    assert!(harness.query_by_label(&t!("plug-menu-commands")).is_some());
+    assert!(harness.query_by_label("Sala retangular").is_some(), "the commands by title");
+    harness.get_by_label(&t!("action-plugin-console")).click();
+    harness.run();
+    assert!(harness.state().plugins.console.open);
+    harness.get_by_role_and_label(Role::Button, &t!("action-plugin-dev-tools")).click();
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("plug-reload")).click();
+    harness.run();
+    assert_eq!(harness.state().message, t!("plug-reloaded"));
+}
+
+/// *Developer Tools* opens the example plugin's command in its form: the
 /// lengths typed, Run creates the room as one undo step and shows what it
 /// returned; Run Again goes back to the form with the values kept.
 #[test]
@@ -3068,7 +4237,7 @@ fn plugin_commands_open_their_form_from_the_ribbon() {
         crate::ribbon::ribbon(ui, state);
         crate::dialogs::show(ui.ctx(), state);
     });
-    harness.get_by_role_and_label(Role::Button, &t!("action-plugin-commands")).click();
+    harness.get_by_role_and_label(Role::Button, &t!("action-plugin-dev-tools")).click();
     harness.run();
     // The menu and the form show the command's title in the language (the
     // tests run in pt-BR, the reference language); its lengths are typed in
@@ -3320,12 +4489,17 @@ const PICK_SIZE: egui::Vec2 = egui::vec2(900.0, 640.0);
 /// The active plan over the whole window with its tools, the dialogs over
 /// it and the keyboard shortcuts, as the app runs them.
 fn pick_harness(state: AppState) -> Harness<'static, AppState> {
-    themed_harness(state, PICK_SIZE, egui::Theme::Light, |ui, state| {
+    pick_harness_at(state, PICK_ORIGIN)
+}
+
+/// [`pick_harness`] centered on the drawing point `origin`.
+fn pick_harness_at(state: AppState, origin: glam::DVec2) -> Harness<'static, AppState> {
+    themed_harness(state, PICK_SIZE, egui::Theme::Light, move |ui, state| {
         state.sync();
         state.hint.begin_frame();
         crate::app::shortcuts(ui.ctx(), state);
         let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
-        let xf = crate::paint::Xf { screen: resp.rect.center(), origin: PICK_ORIGIN, scale: PICK_SCALE };
+        let xf = crate::paint::Xf { screen: resp.rect.center(), origin, scale: PICK_SCALE, turn: glam::DVec2::X };
         if let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned())
             && let Some(drawing) = state.drawing(view.id)
         {
@@ -3338,8 +4512,13 @@ fn pick_harness(state: AppState) -> Harness<'static, AppState> {
 
 /// A click at the plan point `p` of the pick harness.
 fn click_plan(harness: &mut Harness<'static, AppState>, p: [f64; 2]) {
+    click_at(harness, PICK_ORIGIN, p);
+}
+
+/// A click at the drawing point `p` of a pick harness centered on `origin`.
+fn click_at(harness: &mut Harness<'static, AppState>, origin: glam::DVec2, p: [f64; 2]) {
     let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, PICK_SIZE);
-    let xf = crate::paint::Xf { screen: rect.center(), origin: PICK_ORIGIN, scale: PICK_SCALE };
+    let xf = crate::paint::Xf { screen: rect.center(), origin, scale: PICK_SCALE, turn: glam::DVec2::X };
     let pos = xf.to_screen(glam::DVec2::from(p));
     harness.input_mut().events.push(egui::Event::PointerMoved(pos));
     harness.run();
@@ -3353,6 +4532,213 @@ fn click_plan(harness: &mut Harness<'static, AppState>, p: [f64; 2]) {
         });
         harness.run();
     }
+}
+
+/// The pipes of the project as (start, end, start elevation, end elevation) in plan, rounded to cm.
+fn pipe_runs(state: &AppState) -> Vec<([i64; 2], [i64; 2], i64, i64)> {
+    let cm = |v: f64| (v * 100.0).round() as i64;
+    state
+        .project()
+        .elements
+        .values()
+        .filter_map(|e| match &e.kind {
+            cc_core::ElementKind::Pipe(s) => {
+                Some(([cm(s.start.x), cm(s.start.y)], [cm(s.end.x), cm(s.end.y)], cm(s.start_offset), cm(s.end_offset)))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_spot_slope_command_places_slope_marks_on_the_terrain() {
+    let mut state = sample_state();
+    let level = state.project().levels.first().map(|l| l.id).unwrap();
+    let plan = state.project().views.values().find(|v| v.is_plan() && v.level() == Some(level)).unwrap().id;
+    state.active_view = Some(plan);
+    // Terrain away from the house falling 1 m over 10 m toward +x.
+    let points = serde_json::json!([[30, 0, 1], [40, 0, 0], [40, 10, 0], [30, 10, 1]]);
+    let boundary = serde_json::json!([[30, 0], [40, 0], [40, 10], [30, 10]]);
+    state.session.execute("topography_create", serde_json::json!({"points": points, "boundary": boundary})).unwrap();
+    crate::commands::run(&mut state, &egui::Context::default(), crate::commands::UiCommand::SpotSlope);
+    assert!(matches!(state.tool, crate::tools::Tool::LevelMark { .. }));
+    let mut harness = pick_harness(state);
+    harness.run();
+    click_plan(&mut harness, [35.0, 5.0]);
+    let marks: Vec<_> = harness
+        .state()
+        .project()
+        .elements
+        .values()
+        .filter_map(|e| match &e.kind {
+            cc_core::ElementKind::LevelMark(m) => Some((e.id, m.spot)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    assert_eq!(marks[0].1, cc_core::level_mark::SpotKind::Slope);
+    let got = harness.state_mut().session.execute("element_get", serde_json::json!({"id": marks[0].0 .0})).unwrap();
+    assert!(got["derived"]["slope"].as_f64().is_some_and(|v| (v - 0.1).abs() < 1e-6), "{got}");
+}
+
+#[test]
+fn the_pipe_tool_joins_runs_at_other_elevations_with_vertical_runs() {
+    let mut state = sample_state();
+    let level = state.project().levels.first().map(|l| l.id).unwrap();
+    let plan = state.project().views.values().find(|v| v.is_plan() && v.level() == Some(level)).unwrap().id;
+    state.active_view = Some(plan);
+    let system = state.session.execute("system_create", serde_json::json!({"kind": "cold_water"})).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    // A pipe 0.60 m above the level, away from the house.
+    state
+        .session
+        .execute(
+            "pipe_create",
+            serde_json::json!({"start": [32.0, 2.0], "end": [36.0, 2.0], "offset": 0.6, "system": system}),
+        )
+        .unwrap();
+    let type_id = state.project().default_type(cc_core::Category::Pipe).unwrap();
+    state.tool = crate::tools::Tool::Pipe { type_id };
+    state.mep.system = Some(cc_core::SystemId(system));
+    state.mep.offset = Some(2.5);
+    let mut harness = pick_harness(state);
+    harness.run();
+    // Starting on the end of the pipe at 2.50 m: a riser from it, then the run.
+    click_plan(&mut harness, [36.0, 2.0]);
+    assert_eq!(harness.state().mep.chain, Some(0.6));
+    click_plan(&mut harness, [40.0, 2.0]);
+    let runs = pipe_runs(harness.state());
+    assert!(runs.contains(&([3600, 200], [3600, 200], 60, 250)), "{runs:?}");
+    assert!(runs.contains(&([3600, 200], [4000, 200], 250, 250)), "{runs:?}");
+    // A new elevation, clicking the last point again: only the vertical run.
+    harness.state_mut().mep.rise = Some(1.0);
+    click_plan(&mut harness, [40.0, 2.0]);
+    assert!(pipe_runs(harness.state()).contains(&([4000, 200], [4000, 200], 250, 100)));
+    assert_eq!(harness.state().mep.chain, Some(1.0));
+    // A run at 2.50 m ending over the first pipe goes down to it there.
+    harness.state_mut().interaction.anchor = None;
+    harness.state_mut().mep.offset = Some(2.5);
+    click_plan(&mut harness, [34.0, 6.0]);
+    assert_eq!(harness.state().mep.chain, None);
+    click_plan(&mut harness, [34.0, 2.0]);
+    let runs = pipe_runs(harness.state());
+    assert!(runs.contains(&([3400, 600], [3400, 200], 250, 250)), "{runs:?}");
+    assert!(runs.contains(&([3400, 200], [3400, 200], 250, 60)), "{runs:?}");
+    assert_eq!(runs.len(), 6);
+    // The network joins them: a tee on the first pipe where the riser lands.
+    let geom = harness.state().session.geom();
+    let tee = geom.mep.fittings.iter().any(|f| {
+        matches!(f.kind, cc_geom::mep_net::FittingKind::Tee)
+            && f.point.truncate().distance(glam::dvec2(34.0, 2.0)) < 0.02
+    });
+    assert!(tee, "{:?}", geom.mep.fittings);
+}
+
+#[test]
+fn pipe_tags_and_fitting_labels_are_dragged_in_a_plumbing_plan() {
+    let mut state = sample_state();
+    let run = |state: &mut AppState, name: &str, args: serde_json::Value| state.session.execute(name, args).unwrap();
+    let plan = run(&mut state, "view_create", serde_json::json!({"kind": "plumbing_plan"}))["id"].as_u64().unwrap();
+    let plan = cc_core::ViewId(plan);
+    run(&mut state, "view_set", serde_json::json!({"view": plan.0, "fitting_tags": true}));
+    let pipe = |state: &mut AppState, a: [f64; 2], b: [f64; 2]| {
+        let args = serde_json::json!({"start": a, "end": b, "offset": 0.6, "system": "cold_water"});
+        cc_core::ElementId(run(state, "pipe_create", args)["id"].as_u64().unwrap())
+    };
+    let first = pipe(&mut state, [32.0, 2.0], [38.0, 2.0]);
+    let second = pipe(&mut state, [38.0, 2.0], [38.0, 6.0]);
+    state.active_view = Some(plan);
+    state.tool = crate::tools::Tool::Select;
+    let mut harness = pick_harness(state);
+    harness.run();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, PICK_SIZE);
+    let xf = crate::paint::Xf { screen: rect.center(), origin: PICK_ORIGIN, scale: PICK_SCALE, turn: glam::DVec2::X };
+    let drag = |h: &mut Harness<'static, AppState>, from: egui::Pos2, by: egui::Vec2| {
+        let button = egui::PointerButton::Primary;
+        h.input_mut().events.push(egui::Event::PointerMoved(from));
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: from,
+            button,
+            pressed: true,
+            modifiers: Default::default(),
+        });
+        h.run();
+        for k in 1..=4 {
+            h.input_mut().events.push(egui::Event::PointerMoved(from + by * (k as f32 / 4.0)));
+            h.run();
+        }
+        let pos = from + by;
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos,
+            button,
+            pressed: false,
+            modifiers: Default::default(),
+        });
+        h.run();
+    };
+    // The pipe's tag moves 1 m to the right; the pipe stays.
+    let tag = harness.state_mut().drawing(plan).unwrap().tags.iter().find(|t| t.element == first).copied().unwrap();
+    drag(&mut harness, xf.to_screen(tag.center), egui::vec2(20.0, 0.0));
+    let placement = harness.state().project().view(plan).unwrap().tags.get(&first).copied().unwrap_or_default();
+    assert!((placement.offset - glam::DVec2::new(1.0, 0.0)).length() < 1e-6, "{placement:?}");
+    assert!(pipe_runs(harness.state()).contains(&([3200, 200], [3800, 200], 60, 60)));
+    // The elbow's label moves by the runs meeting there.
+    let key = cc_core::tag::fitting_key(&[first, second]);
+    let label = harness.state_mut().drawing(plan).unwrap().fitting_tags.iter().find(|t| t.key == key).cloned();
+    let label = label.unwrap_or_else(|| panic!("no label of fitting {key}"));
+    drag(&mut harness, xf.to_screen(label.tag.center), egui::vec2(20.0, 0.0));
+    let moved = harness.state().project().view(plan).unwrap().fitting_placements.get(&key).copied().unwrap_or_default();
+    assert!((moved.offset - glam::DVec2::new(1.0, 0.0)).length() < 1e-6, "{moved:?}");
+}
+
+#[test]
+fn the_pipe_tool_draws_vertical_runs_in_a_section() {
+    let mut state = sample_state();
+    let system = state.session.execute("system_create", serde_json::json!({"kind": "cold_water"})).unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    // A pipe 0.60 m above the ground level, 3 m behind a section looking south.
+    state
+        .session
+        .execute(
+            "pipe_create",
+            serde_json::json!({"start": [32.0, 2.0], "end": [36.0, 2.0], "offset": 0.6, "system": system}),
+        )
+        .unwrap();
+    let section = state
+        .session
+        .execute("view_create", serde_json::json!({"kind": "section", "start": [30.0, 5.0], "end": [42.0, 5.0]}))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let view = state.project().view(cc_core::ViewId(section)).cloned().unwrap();
+    let frame = cc_views::view_frame(&view).unwrap();
+    let ground = state.project().levels.iter().map(|l| state.project().level_elevation(l.id)).fold(f64::MAX, f64::min);
+    let at = |x: f64, y: f64, z: f64| frame.project(glam::dvec3(x, y, ground + z)).to_array();
+    state.active_view = Some(view.id);
+    let type_id = state.project().default_type(cc_core::Category::Pipe).unwrap();
+    state.tool = crate::tools::Tool::Pipe { type_id };
+    state.mep.system = Some(cc_core::SystemId(system));
+    // Clicks land where they are (no snap to the level lines of the section).
+    state.prefs.snaps.enabled = false;
+    let origin = glam::DVec2::from(at(36.0, 2.0, 1.5));
+    let mut harness = pick_harness_at(state, origin);
+    harness.run();
+    // From the end of the pipe straight up, then across at 2.50 m.
+    click_at(&mut harness, origin, at(36.0, 2.0, 0.6));
+    click_at(&mut harness, origin, at(36.0, 2.0, 2.5));
+    click_at(&mut harness, origin, at(40.0, 2.0, 2.5));
+    // (The harness's clicks may land a few pixels off in height: compare within 15 cm.)
+    let runs = pipe_runs(harness.state());
+    let riser = runs.iter().find(|r| r.0 == [3600, 200] && r.1 == [3600, 200]);
+    let Some(&(_, _, 60, top)) = riser else { panic!("no riser from the pipe: {runs:?}") };
+    assert!((top - 250).abs() <= 15, "{runs:?}");
+    assert!(runs.contains(&([3600, 200], [4000, 200], top, top)), "{runs:?}");
+    // The riser joins the pipe: an elbow at its foot and one at its top.
+    let geom = harness.state().session.geom();
+    let elbows = geom.mep.fittings.iter().filter(|f| matches!(f.kind, cc_geom::mep_net::FittingKind::Elbow { .. }));
+    assert_eq!(elbows.count(), 2, "{:?}", geom.mep.fittings);
 }
 
 /// The sample house with the form plugin, a wall and a column away from
@@ -4100,7 +5486,12 @@ fn section_marks_are_picked_flipped_and_moved() {
     let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
         crate::app::shortcuts(ui.ctx(), state);
         let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
-        let xf = crate::paint::Xf { screen: resp.rect.center(), origin: glam::DVec2::ZERO, scale: 20.0 };
+        let xf = crate::paint::Xf {
+            screen: resp.rect.center(),
+            origin: glam::DVec2::ZERO,
+            scale: 20.0,
+            turn: glam::DVec2::X,
+        };
         if let Some(drawing) = state.active_view.and_then(|plan| state.drawing(plan)) {
             crate::section_mark::select(ui, &resp, &painter, state, &xf, &drawing);
         }
@@ -4134,6 +5525,46 @@ fn section_marks_are_picked_flipped_and_moved() {
     let (_, s, e) = section_of(harness.state()).unwrap();
     let shift = glam::DVec2::new(2.0, 0.0);
     assert!(s.distance(end + shift) < 1e-6 && e.distance(start + shift) < 1e-6, "{s} {e}");
+}
+
+/// With Shift, a section's end grip stays on the section's own line, at any
+/// angle: the line gets longer and the cut keeps its plane.
+#[test]
+fn shift_holds_a_section_end_on_its_line() {
+    let mut state = sample_state();
+    let plan = state.project().views.values().find(|v| v.level().is_some()).map(|v| v.id).unwrap();
+    let section = state.project().views.values().find(|v| matches!(v.kind, cc_core::ViewKind::Section { .. }));
+    let section = section.expect("the sample's section").id;
+    let (start, end) = (glam::DVec2::new(-8.0, -4.0), glam::DVec2::new(0.0, 0.0));
+    let args = serde_json::json!({"view": section.0, "params": {"start": start.to_array(), "end": end.to_array()}});
+    state.session.execute("view_set", args).unwrap();
+    state.active_view = Some(plan);
+    state.section_selection = Some(section);
+    let mut h = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+        let (screen, origin) = (resp.rect.center(), glam::DVec2::ZERO);
+        let xf = crate::paint::Xf { screen, origin, scale: 20.0, turn: glam::DVec2::X };
+        if let Some(drawing) = state.active_view.and_then(|plan| state.drawing(plan)) {
+            crate::section_mark::select(ui, &resp, &painter, state, &xf, &drawing);
+        }
+    });
+    h.run();
+    h.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    let from = egui::pos2(300.0, 200.0);
+    spline_press(&mut h, from, true);
+    // Off the line, to the right and down.
+    for k in 1..=4 {
+        h.input_mut().events.push(egui::Event::PointerMoved(from + egui::vec2(25.0 * k as f32, 5.0 * k as f32)));
+        h.run();
+    }
+    spline_press(&mut h, from + egui::vec2(100.0, 20.0), false);
+    let cc_core::ViewKind::Section { start: a, end: b, .. } = h.state().project().view(section).unwrap().kind else {
+        panic!("a section")
+    };
+    assert!(a.distance(start) < 1e-9, "the other end stays: {a}");
+    let dir = (end - start).normalize();
+    assert!((b - start).perp_dot(dir).abs() < 1e-6, "on its line: {b}");
+    assert!(b.distance(start) > end.distance(start) + 1.0, "longer: {b}");
 }
 
 /// Issue #149: the Detail Line tool works in views that hold drawings; its
@@ -4257,7 +5688,12 @@ fn callouts_are_drawn_resized_and_opened() {
     state.set_tool(crate::tools::Tool::Callout);
     let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
         let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
-        let xf = crate::paint::Xf { screen: resp.rect.center(), origin: glam::DVec2::ZERO, scale: 20.0 };
+        let xf = crate::paint::Xf {
+            screen: resp.rect.center(),
+            origin: glam::DVec2::ZERO,
+            scale: 20.0,
+            turn: glam::DVec2::X,
+        };
         let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
         if state.tool == crate::tools::Tool::Callout {
             crate::callout_ui::tool(ui, &resp, &painter, state, &view, &xf);
@@ -4309,6 +5745,54 @@ fn callouts_are_drawn_resized_and_opened() {
         press(&mut harness, side, false);
     }
     assert_eq!(harness.state().open_requests.last(), Some(&detail));
+}
+
+/// A double click on a section mark or an elevation marker in a plan opens its view.
+#[test]
+fn double_clicking_section_and_elevation_marks_opens_their_views() {
+    let mut state = sample_state();
+    let plan = state.project().views.values().find(|v| v.level().is_some()).map(|v| v.id).unwrap();
+    state.active_view = Some(plan);
+    let made = state
+        .session
+        .execute("view_create", serde_json::json!({"kind": "section", "start": [-2.0, 2.0], "end": [6.0, 2.0]}));
+    let section = cc_core::ViewId(made.unwrap()["id"].as_u64().unwrap());
+    let drawing = state.drawing(plan).unwrap();
+    let head = drawing.sections.iter().find(|h| h.view == section).map(|h| h.start).expect("the section's mark");
+    let mark = *drawing.marks.first().expect("an elevation marker in the sample's plan");
+    let mut harness = themed_harness(state, egui::vec2(800.0, 600.0), egui::Theme::Light, |ui, state| {
+        let (resp, _) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+        let xf = crate::paint::Xf {
+            screen: resp.rect.center(),
+            origin: glam::DVec2::ZERO,
+            scale: 20.0,
+            turn: glam::DVec2::X,
+        };
+        if let Some(drawing) = state.active_view.and_then(|v| state.drawing(v)) {
+            crate::section_mark::open(&resp, state, &xf, &drawing);
+        }
+    });
+    harness.run();
+    harness.ctx.options_mut(|o| o.input_options.max_double_click_delay = 60.0);
+    let screen = |p: glam::DVec2| egui::pos2(400.0 + p.x as f32 * 20.0, 300.0 - p.y as f32 * 20.0);
+    let double_click = |h: &mut Harness<'static, AppState>, pos: egui::Pos2| {
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                h.input_mut().events.push(egui::Event::PointerMoved(pos));
+                let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+                h.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers });
+                h.run();
+            }
+        }
+    };
+    double_click(&mut harness, screen(head));
+    assert_eq!(harness.state().open_requests.last(), Some(&section));
+    // Wait out the double click before the next one.
+    harness.ctx.options_mut(|o| o.input_options.max_double_click_delay = 0.0);
+    harness.run();
+    harness.ctx.options_mut(|o| o.input_options.max_double_click_delay = 60.0);
+    double_click(&mut harness, screen(mark.center));
+    assert_eq!(harness.state().open_requests.last(), Some(&mark.view));
 }
 
 /// While a file is read on the worker thread, a dialog shows what is read
@@ -4638,6 +6122,21 @@ fn every_dialog_keeps_its_body_inside() {
     let mut opens: Vec<(String, Open)> = vec![
         ("project info".into(), Box::new(|s| s.dialogs.project_info = true)),
         ("units".into(), Box::new(|s| s.dialogs.units = true)),
+        ("measurements".into(), Box::new(crate::measurements_dialog::open)),
+        (
+            "global parameters".into(),
+            Box::new(|s| {
+                let _ = s.session.run(cc_engine::commands::global_params::GlobalParamCreate {
+                    name: "ceiling".into(),
+                    kind: None,
+                    value: Some(2.8),
+                    formula: None,
+                    group: Some("Heights".into()),
+                    description: None,
+                });
+                crate::global_params_ui::open(s);
+            }),
+        ),
         ("levels".into(), Box::new(|s| s.dialogs.levels = true)),
         ("materials".into(), Box::new(|s| s.dialogs.materials = true)),
         ("about".into(), Box::new(|s| s.dialogs.about = true)),
@@ -4646,18 +6145,102 @@ fn every_dialog_keeps_its_body_inside() {
         ("lightning check".into(), Box::new(|s| s.dialogs.lps_check = true)),
         ("cabling".into(), Box::new(|s| s.dialogs.cabling = true)),
         ("error".into(), Box::new(|s| s.dialogs.error = Some("The file could not be read. ".repeat(12)))),
+        (
+            "fonts".into(),
+            Box::new(|s| {
+                s.dialogs.fonts = Some("Fonts this computer lacks: Architects Daughter, Source Serif. ".repeat(4))
+            }),
+        ),
         ("design options".into(), Box::new(crate::design_options_ui::open)),
         ("browser organization".into(), Box::new(crate::browser_org_dialog::open)),
         ("line styles".into(), Box::new(crate::line_styles_dialog::open)),
         ("tag types".into(), Box::new(crate::tag_type_ui::open_list)),
         ("fill patterns".into(), Box::new(crate::fill_patterns_dialog::open)),
         ("pipe catalog".into(), Box::new(crate::pipe_catalog_dialog::open)),
+        ("finish manager".into(), Box::new(crate::finish_manager::open)),
+        ("material library".into(), Box::new(crate::material_library_dialog::open)),
         ("phases".into(), Box::new(crate::phases_dialog::open)),
+        ("zones".into(), Box::new(crate::zones_ui::open)),
+        ("revisions".into(), Box::new(crate::revisions_ui::open)),
+        (
+            "room colors".into(),
+            Box::new(|s: &mut AppState| {
+                let plan = first_floor_plan(s);
+                let by = Some("name".to_string());
+                let command = cc_engine::commands::room_colors::RoomColorsSet {
+                    view: cc_engine::Ref::Id(plan.0),
+                    by,
+                    ..Default::default()
+                };
+                s.session.run(command).unwrap();
+                crate::room_colors_ui::open(s, plan);
+            }),
+        ),
+        ("area-schemes".into(), Box::new(crate::area_ui::open_schemes)),
+        ("project parameters".into(), Box::new(crate::parameters_dialog::open)),
+        (
+            "clash detection".into(),
+            Box::new(|s| {
+                let name = "A clash test with a rather long name to show in the list";
+                s.session.execute("clash_test_create", serde_json::json!({"name": name})).unwrap();
+                s.session.execute("clash_test_run", serde_json::json!({"test": name})).unwrap();
+                crate::clash_ui::open(s);
+            }),
+        ),
+        (
+            "linked models".into(),
+            Box::new(|s| {
+                let path = linked_project("every");
+                let name = "A linked model with a rather long name to show in the list";
+                s.session.execute("link_add", serde_json::json!({"path": path, "name": name})).unwrap();
+                s.session.execute("link_add", serde_json::json!({"path": path, "name": "Gone"})).unwrap();
+                // A file that is not there any more: the row says it was not read.
+                std::fs::remove_file(&path).unwrap();
+                s.session.reload_links();
+                crate::links_ui::open(s);
+            }),
+        ),
         ("filters".into(), Box::new(crate::graphics_dialog::open_filters)),
         ("view templates".into(), Box::new(crate::graphics_dialog::open_templates)),
         ("new project".into(), Box::new(crate::new_project_dialog::open)),
+        ("save as template".into(), Box::new(crate::project_template_ui::open)),
         ("new component".into(), Box::new(crate::new_component_dialog::open)),
         ("component library".into(), Box::new(crate::library::open)),
+        (
+            "gltf export".into(),
+            Box::new(|s| s.dialogs.gltf_export = Some(std::path::PathBuf::from("a rather long project name.glb"))),
+        ),
+        ("obj import".into(), Box::new(|s| s.dialogs.obj_import = Some(std::path::PathBuf::from("a model.obj")))),
+        ("gltf import".into(), Box::new(|s| s.dialogs.obj_import = Some(std::path::PathBuf::from("a model.glb")))),
+        ("grid frame".into(), Box::new(crate::grid_frame_ui::open)),
+        (
+            "property line".into(),
+            Box::new(|s| {
+                crate::property_line_ui::open(s);
+                if let Some(d) = s.dialogs.property_line.as_mut() {
+                    // A long table scrolls, and a refused bearing shows in the summary.
+                    let row = d.rows[0].clone();
+                    d.rows.extend(std::iter::repeat_n(row, 30));
+                    d.rows[2].bearing = "not a bearing".into();
+                    d.error = Some("The property line could not be made. ".repeat(6));
+                }
+            }),
+        ),
+        (
+            "group rename".into(),
+            Box::new(|s| {
+                let g = make_group(s, "A group with a rather long name to rename");
+                crate::group_ui::open_rename(s, g);
+                if let Some(d) = s.dialogs.group_rename.as_mut() {
+                    d.error = Some(t!("msg-group-name-taken", "name" => d.name.clone()));
+                }
+            }),
+        ),
+        ("steel building".into(), Box::new(crate::steel_building_ui::open)),
+        (
+            "wall framing".into(),
+            Box::new(|s| crate::wall_framing_ui::open(s, cc_core::wall_framing::FramingSystem::Wood)),
+        ),
         ("macro restart".into(), Box::new(|s| crate::macro_ui::ask(s, true))),
         ("macro discard".into(), Box::new(|s| crate::macro_ui::ask(s, false))),
         (
@@ -4667,7 +6250,7 @@ fn every_dialog_keeps_its_body_inside() {
             }),
         ),
     ];
-    for section in [Section::General, Section::Interface, Section::FileLocations, Section::Saving, Section::Shortcuts] {
+    for section in Section::ALL {
         opens.push((format!("preferences {section:?}"), Box::new(move |s| crate::preferences::open(s, section))));
     }
     // A plugin command's form with every kind of field (a wall selected), as
@@ -4978,12 +6561,73 @@ fn new_asks_for_the_template() {
     assert_eq!(state.project().info.uid, imperial, "kept until the changes are answered");
 }
 
+/// Issue #633: a template saved to the templates folder is listed by New
+/// Project, and Create starts a project from it, with no file of its own.
+#[test]
+fn new_lists_the_saved_templates() {
+    use crate::state::PendingAction;
+    let dir = std::env::temp_dir().join(format!("ccad-ui-templates-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut state = sample_state();
+    state.prefs.templates_folder = Some(dir.clone());
+    crate::project_template_ui::write(&mut state, &dir.join("Office"), false);
+    assert!(state.dialogs.error.is_none(), "{:?}", state.dialogs.error);
+    let uid = state.project().info.uid;
+    assert!(!state.project().elements.is_empty());
+    let mut harness = themed_harness(state, egui::vec2(1000.0, 700.0), egui::Theme::Light, |ui, state| {
+        crate::dialogs::show(ui.ctx(), state);
+    });
+    crate::commands::run(harness.state_mut(), &egui::Context::default(), crate::commands::UiCommand::New);
+    harness.run();
+    harness.get_by_label("Office").click();
+    harness.run();
+    assert_eq!(harness.state().dialogs.new_project_file, Some(dir.join("Office.cctpl")));
+    harness.get_by_role_and_label(Role::Button, &t!("new-project-create")).click();
+    harness.run();
+    let state = harness.state_mut();
+    assert!(state.project().info.uid != uid && state.project().elements.is_empty());
+    assert!(state.session.doc.path.is_none() && !state.session.doc.is_dirty() && !state.show_home);
+    // A template that is gone is an error, and the project stays.
+    let uid = state.project().info.uid;
+    crate::actions::run_pending(state, PendingAction::NewFromTemplate(dir.join("gone.cctpl")));
+    assert!(state.dialogs.error.is_some() && state.project().info.uid == uid);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Issue #688: the Pipe Catalog adds and removes a series' transitions.
+#[test]
+fn the_pipe_catalog_edits_transitions() {
+    use crate::pipe_catalog_dialog::Selection;
+    let mut state = sample_state();
+    let series: Vec<_> = state.project().pipe_series.values().map(|s| (s.id, s.code.clone())).collect();
+    let ((id, _), (_, other)) = (series[0].clone(), series[1].clone());
+    crate::pipe_catalog_dialog::open_on(&mut state, Some(Selection::Project(id)));
+    let mut harness = pipe_catalog_harness(state);
+    harness.run();
+    harness.get_by_label_contains(&t!("pipe-transitions")).click();
+    harness.run();
+    let dialog = harness.state_mut().dialogs.pipe_catalog.as_mut().unwrap();
+    dialog.transition = (other.clone(), "Adapter".into());
+    harness.run();
+    harness.get_by_label(&t!("pipe-transition-add")).click();
+    harness.run();
+    let to = |h: &Harness<'static, AppState>| -> Vec<(String, String)> {
+        let series = h.state().project().pipe_series_by_id(id).unwrap();
+        series.transitions.iter().map(|x| (x.to.clone(), x.name.clone())).collect()
+    };
+    assert_eq!(to(&harness), [(other, "Adapter".to_string())]);
+    harness.run();
+    let remove = format!("{} ", t!("action-remove"));
+    harness.get_by_label_contains(&remove).click();
+    harness.run();
+    assert!(to(&harness).is_empty());
+}
+
 /// Issue #159: the Detail Line tool takes typed values after the first
 /// point, like the sketches: a circle's radius, a line's length; Enter
 /// places them and Esc drops the value first.
 #[test]
 fn detail_lines_take_typed_lengths() {
-    use crate::detail_ui::DetailMode;
     use cc_core::sketch::SketchCurve;
     let mut state = sample_state();
     let made = crate::actions::run_command(
@@ -4993,12 +6637,17 @@ fn detail_lines_take_typed_lengths() {
     let view = cc_core::ViewId(made.unwrap()["id"].as_u64().unwrap());
     state.active_view = Some(view);
     state.set_tool(crate::tools::Tool::DetailLine);
-    state.detail.mode = DetailMode::Circle;
+    state.detail.draw = crate::sketch_mode::Draw::Circle;
     // The app's keys and the tool on a canvas, 20 points per meter around the origin.
     let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
         crate::app::shortcuts(ui.ctx(), state);
         let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click());
-        let xf = crate::paint::Xf { screen: resp.rect.center(), origin: glam::DVec2::ZERO, scale: 20.0 };
+        let xf = crate::paint::Xf {
+            screen: resp.rect.center(),
+            origin: glam::DVec2::ZERO,
+            scale: 20.0,
+            turn: glam::DVec2::X,
+        };
         let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
         crate::detail_ui::tool(ui, &resp, &painter, state, &view, &xf);
     });
@@ -5044,7 +6693,8 @@ fn detail_lines_take_typed_lengths() {
     assert!((radius - 2.0).abs() < 1e-9, "{radius}");
 
     // Esc drops the typed value before the first point.
-    harness.state_mut().detail.mode = DetailMode::Line;
+    harness.state_mut().detail.draw = crate::sketch_mode::Draw::Line;
+    harness.state_mut().detail.chain = false;
     let start = center + egui::vec2(0.0, 100.0);
     pointer(&mut harness, start, true);
     pointer(&mut harness, start + egui::vec2(40.0, 0.0), false);
@@ -5132,6 +6782,39 @@ fn graphics_dialog_hides_imported_cad() {
     assert!(!drawn(harness.state_mut()));
 }
 
+/// The *Colors* property of an imported drawing offers a color of the
+/// user's choice (#789), with its color button under it.
+#[test]
+fn an_imported_drawing_takes_a_custom_color() {
+    let mut state = sample_state();
+    let plan = state.project().views_of(cc_core::ViewCategory::FloorPlan).next().unwrap().id;
+    state.active_view = Some(plan);
+    let dir = std::env::temp_dir().join(format!("ccad-ui-cad-color-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("lines.dxf");
+    let dxf = "  0\nSECTION\n  2\nENTITIES\n  0\nLINE\n  8\nA\n 10\n0\n 20\n0\n 30\n0\n 11\n4\n 21\n0\n 31\n0\n  0\nENDSEC\n  0\nEOF\n";
+    std::fs::write(&path, dxf).unwrap();
+    crate::cad_ui::import_cad_path(&mut state, path);
+    crate::jobs::wait(&mut state);
+    let id = *state.selection.iter().next().expect("the import is selected");
+    let import = move |s: &AppState| match &s.project().element(id).unwrap().kind {
+        cc_core::ElementKind::CadImport(c) => c.clone(),
+        _ => panic!("not an imported drawing"),
+    };
+    let mut harness = themed_harness(state, egui::vec2(420.0, 680.0), egui::Theme::Light, move |ui, state| {
+        let c = import(state);
+        crate::cad_ui::props(ui, state, id, &c);
+    });
+    assert!(harness.query_by_role(egui::accesskit::Role::ColorWell).is_none());
+    harness.get_by_value(&t!("cad-color-grey")).click();
+    harness.run();
+    harness.get_by_label(&t!("cad-color-custom")).click();
+    harness.run();
+    let custom = cc_core::CadColorMode::Custom(cc_core::CadColorMode::DEFAULT_CUSTOM);
+    assert_eq!(import(harness.state()).color_mode, custom);
+    harness.get_by_role(egui::accesskit::Role::ColorWell);
+}
+
 /// The Profile Manager (*Structure → Profiles*): *Import from catalog*
 /// brings IPE profiles in, which OK keeps as one undo step; deleting one a
 /// beam type uses, with another taking its place, is undone by Cancel.
@@ -5140,7 +6823,7 @@ fn profile_manager_imports_and_cancels() {
     use cc_engine::Ref;
     use cc_engine::commands::profiles::ProfileTypeCreate;
     let mut state = sample_state();
-    state.ribbon_tab = RibbonTab::Structure;
+    state.ribbon_tab = RibbonTab::Manage;
     let depth = state.session.doc.undo_depth();
     let mut harness = app_harness(state);
     harness.get_by_role_and_label(Role::Button, &t!("cmd-profiles")).click();
@@ -5178,7 +6861,13 @@ fn profile_manager_imports_and_cancels() {
     assert_eq!(users(&harness), vec![beam]);
     harness.get_by_role_and_label(Role::Button, &t!("cmd-profiles")).click();
     harness.run();
-    harness.get_by_label("IPE 200").click();
+    // The list names each profile with its material: "IPE 200 (Steel)".
+    let row = harness
+        .query_all_by_role(Role::Button)
+        .map(|n| n.accesskit_node().label().unwrap_or_default())
+        .find(|l| l.starts_with("IPE 200 ("))
+        .expect("IPE 200 in the list");
+    harness.get_by_role_and_label(Role::Button, &row).click();
     harness.run();
     assert_eq!(harness.state().dialogs.profiles.as_ref().and_then(|d| d.selected), Some(ipe));
     harness.get_by_role_and_label(Role::Button, &t!("profiles-delete")).click();
@@ -5584,6 +7273,72 @@ fn schedule_heading_fields_keep_their_width() {
     harness.run();
     let widths: Vec<f32> = harness.query_all_by_role(Role::TextInput).map(|n| n.rect().width()).collect();
     assert!(!widths.is_empty() && widths.iter().all(|w| *w > 150.0), "{widths:?}");
+}
+
+/// The menu of the browser's header opens Browser Organization, even when
+/// the scheme in use leaves the tree without a group (issue #759).
+#[test]
+fn the_browser_header_opens_its_organization() {
+    let mut state = sample_state();
+    let create = cc_engine::commands::browser::BrowserSchemeCreate {
+        name: "Flat".into(),
+        group_by: Some(Vec::new()),
+        ..Default::default()
+    };
+    crate::actions::run_command(&mut state, create);
+    assert!(state.project().browser_tree().iter().all(|n| matches!(n, cc_core::browser::Node::View(_))));
+    let mut harness = themed_harness(state, egui::vec2(1200.0, 800.0), egui::Theme::Light, |ui, state| {
+        crate::side_panels::show(ui, state);
+    });
+    harness.run();
+    harness.get_by_label(&crate::side_panels::Pane::Browser.title()).click_secondary();
+    harness.run();
+    harness.get_by_label(&format!("{}…", t!("action-browser-organization"))).click();
+    harness.run();
+    assert!(harness.state().dialogs.browser_org.is_some());
+}
+
+/// Browser Organization is in the menu of the browser's header alone, not
+/// in one of the groups of the tree (issue #759).
+#[test]
+fn a_browser_group_does_not_offer_the_organization() {
+    let mut harness = themed_harness(sample_state(), egui::vec2(1200.0, 800.0), egui::Theme::Light, |ui, state| {
+        crate::side_panels::show(ui, state);
+    });
+    harness.run();
+    let entry = format!("{}…", t!("action-browser-organization"));
+    let group = format!("{}  ", crate::i18n::tr(cc_core::ViewCategory::FloorPlan.key()));
+    harness.get_by_label(&group).click_secondary();
+    harness.run();
+    assert!(harness.query_by_label(&entry).is_none());
+    harness.get_by_label(&crate::side_panels::Pane::Browser.title()).click_secondary();
+    harness.run();
+    assert!(harness.query_by_label(&entry).is_some());
+}
+
+/// The properties of a plan tell its discipline (issue #758).
+#[test]
+fn a_plan_tells_its_discipline() {
+    use crate::i18n::tr;
+    let plans = [
+        ("floor_plan", "discipline-architecture"),
+        ("structural_plan", "discipline-structure"),
+        ("plumbing_plan", "discipline-plumbing"),
+    ];
+    for (kind, discipline) in plans {
+        let mut state = sample_state();
+        let level = state.project().levels[0].id.0;
+        let made = state.session.execute("view_create", serde_json::json!({"kind": kind, "level": level})).unwrap();
+        state.active_view = Some(cc_core::ViewId(made["id"].as_u64().unwrap()));
+        state.selection.clear();
+        let mut harness = themed_harness(state, egui::vec2(420.0, 1600.0), egui::Theme::Light, |ui, state| {
+            crate::properties::show(ui, state);
+        });
+        harness.run();
+        for (_, key) in plans {
+            assert_eq!(harness.query_all_by_label(&tr(key)).count(), usize::from(key == discipline), "{kind}: {key}");
+        }
+    }
 }
 
 /// The project browser follows the organization scheme in use (issue #278):
@@ -6872,7 +8627,7 @@ fn tab_cycles_the_preselection_on_the_canvas() {
         state.hint.begin_frame();
         let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
         let Some(origin) = ORIGIN.get().copied() else { return };
-        let xf = crate::paint::Xf { screen: resp.rect.center(), origin, scale: 20.0 };
+        let xf = crate::paint::Xf { screen: resp.rect.center(), origin, scale: 20.0, turn: glam::DVec2::X };
         let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
         let Some(drawing) = state.drawing(view.id) else { return };
         crate::tools::handle(ui, &resp, &painter, state, &view, &xf, &drawing);
@@ -6898,9 +8653,12 @@ fn tab_cycles_the_preselection_on_the_canvas() {
     let hint = |h: &Harness<'static, AppState>| h.state().hint.shown().map(str::to_string);
     let index = |h: &Harness<'static, AppState>| h.state().interaction.tab.cycle.map(|c| c.index);
 
-    // Over the wall: it is pre-selected, and the canvas takes Tab next frame.
+    // Over the wall: it is pre-selected, the status bar says Tab steps through
+    // what else is there, and the canvas takes Tab next frame.
     point(&mut harness, center);
-    assert_eq!(hint(&harness), Some(wall_text.clone()));
+    // Five candidates are under the pointer: the wall, its chain and what lies there.
+    let tab_hint = t!("status-preselect-tab", "label" => wall_text.clone(), "count" => 5);
+    assert_eq!(hint(&harness), Some(tab_hint.clone()));
     assert!(harness.state().interaction.tab.armed.is_some());
     assert_eq!(index(&harness), None);
     // Tab: the chain, counted among the candidates.
@@ -6925,7 +8683,7 @@ fn tab_cycles_the_preselection_on_the_canvas() {
     assert_eq!(index(&harness), None);
     // Back over the wall: the wall again, with no count.
     point(&mut harness, center);
-    assert_eq!((index(&harness), hint(&harness)), (None, Some(wall_text.clone())));
+    assert_eq!((index(&harness), hint(&harness)), (None, Some(tab_hint.clone())));
     // A click on the chain selects all its walls and ends the cycle.
     tab(&mut harness, 1);
     click(&mut harness, center);
@@ -6969,7 +8727,7 @@ fn tags_and_bubbles_are_dragged_turned_and_hidden_on_the_canvas() {
                 _ => None,
             })
             .unwrap_or_default();
-        crate::paint::Xf { screen: rect.center(), origin, scale: 20.0 }
+        crate::paint::Xf { screen: rect.center(), origin, scale: 20.0, turn: glam::DVec2::X }
     }
     let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
         let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
@@ -7124,8 +8882,8 @@ fn edit_wall_profile_follows_the_selected_wall() {
 
 /// Issue #306: the wall's profile opens on its nominal rectangle in the
 /// profile canvas; a sloped top finishes in one undo step and leaves the
-/// sketch; Cancel changes nothing; an outline past the wall's end stays open
-/// with the reason; *Reset Profile* takes the profile off.
+/// sketch; Cancel changes nothing; an outline too far past the wall's end
+/// stays open with the reason; *Reset Profile* takes the profile off.
 #[test]
 fn a_wall_profile_is_sketched_in_its_own_canvas() {
     use glam::DVec2;
@@ -7161,9 +8919,10 @@ fn a_wall_profile_is_sketched_in_its_own_canvas() {
     assert!(wall_profile(harness.state(), wall).is_none());
     assert_eq!(harness.state().session.doc.undo_depth(), depth);
 
-    // Past the wall's end: refused, the sketch stays with the reason.
+    // Too far past the wall's end (a little past it is a profile, #545): refused, the sketch stays with the reason.
     assert!(crate::wall_profile_ui::open(harness.state_mut(), wall));
-    let past = [DVec2::ZERO, DVec2::new(7.0, 0.0), DVec2::new(7.0, 3.0), DVec2::new(0.0, 3.0)];
+    let far = 6.0 + cc_core::wall_profile::MAX_PAST + 1.0;
+    let past = [DVec2::ZERO, DVec2::new(far, 0.0), DVec2::new(far, 3.0), DVec2::new(0.0, 3.0)];
     harness.state_mut().sketch.as_mut().unwrap().curves = cc_core::sketch::Sketch::from_polygons(&past, &[]).curves;
     harness.run();
     harness.get_by_role_and_label(Role::Button, &t!("sketch-finish-mode")).click();
@@ -7249,7 +9008,8 @@ fn spline_canvas(state: AppState, theme: egui::Theme) -> Harness<'static, AppSta
     themed_harness(state, egui::vec2(600.0, 400.0), theme, |ui, state| {
         crate::app::shortcuts(ui.ctx(), state);
         let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
-        let xf = crate::paint::Xf { screen: resp.rect.center(), origin: SPLINE_ORIGIN, scale: 100.0 };
+        let xf =
+            crate::paint::Xf { screen: resp.rect.center(), origin: SPLINE_ORIGIN, scale: 100.0, turn: glam::DVec2::X };
         let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
         let Some(drawing) = state.drawing(view.id) else { return };
         crate::tools::handle(ui, &resp, &painter, state, &view, &xf, &drawing);
@@ -7258,7 +9018,12 @@ fn spline_canvas(state: AppState, theme: egui::Theme) -> Harness<'static, AppSta
 
 /// The screen point of `p` (meters from [`SPLINE_ORIGIN`]) in [`spline_canvas`].
 fn spline_screen(p: [f64; 2]) -> egui::Pos2 {
-    let xf = crate::paint::Xf { screen: egui::pos2(300.0, 200.0), origin: SPLINE_ORIGIN, scale: 100.0 };
+    let xf = crate::paint::Xf {
+        screen: egui::pos2(300.0, 200.0),
+        origin: SPLINE_ORIGIN,
+        scale: 100.0,
+        turn: glam::DVec2::X,
+    };
     xf.to_screen(SPLINE_ORIGIN + glam::DVec2::from(p))
 }
 
@@ -7403,6 +9168,68 @@ fn spline_wall(state: &mut AppState) -> cc_core::ElementId {
     cc_core::ElementId(state.session.execute("wall_create", args).unwrap()["id"].as_u64().unwrap())
 }
 
+/// Dragging an end grip moves the selected wall alone; with Alt the wall
+/// joined there goes along. Over the grip a label says so.
+#[test]
+fn an_end_grip_moves_joined_walls_only_with_alt() {
+    let alt = egui::Modifiers::ALT;
+    for (held, follows) in [(egui::Modifiers::NONE, false), (alt, true)] {
+        let mut state = spline_state();
+        let at = |x: f64, y: f64| (SPLINE_ORIGIN + glam::DVec2::new(x, y)).to_array();
+        let mut wall = |a: [f64; 2], b: [f64; 2]| {
+            let made = state.session.execute("wall_create", serde_json::json!({"start": a, "end": b})).unwrap();
+            cc_core::ElementId(made["id"].as_u64().unwrap())
+        };
+        let (picked, joined) = (wall(at(-2.0, 0.0), at(0.0, 0.0)), wall(at(0.0, 0.0), at(0.0, 1.5)));
+        state.set_tool(crate::tools::Tool::Select);
+        state.selection = [picked].into_iter().collect();
+        let mut h = spline_canvas(state, egui::Theme::Light);
+        let line = |h: &Harness<'static, AppState>, id| {
+            let (a, b) = h.state().project().element(id).and_then(cc_core::wall_ops::line_of).unwrap();
+            (a - SPLINE_ORIGIN, b - SPLINE_ORIGIN)
+        };
+        let labelled = |h: &Harness<'static, AppState>| {
+            let tip = crate::i18n::tr("tip-drag-joined");
+            h.output().shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == tip))
+        };
+        // The label waits until the pointer has rested on the grip for 1.5 s.
+        let rest = |h: &mut Harness<'static, AppState>, seconds: f64| {
+            let until = h.ctx.input(|i| i.time) + seconds;
+            while h.ctx.input(|i| i.time) < until {
+                h.step();
+            }
+        };
+        h.input_mut().events.push(egui::Event::PointerMoved(spline_screen([0.0, 0.0])));
+        rest(&mut h, 1.0);
+        assert!(!labelled(&h), "not yet");
+        rest(&mut h, 1.0);
+        assert!(labelled(&h), "the label over the joined end");
+        spline_hover(&mut h, [-2.0, 0.0]);
+        rest(&mut h, 2.0);
+        assert!(!labelled(&h), "none over the free end");
+        h.input_mut().events.push(egui::Event::PointerMoved(spline_screen([0.0, 0.0])));
+        rest(&mut h, 1.0);
+        assert!(!labelled(&h), "coming back starts over");
+
+        h.input_mut().events.push(egui::Event::ModifiersChanged(held));
+        let depth = h.state().session.doc.undo_depth();
+        let from = spline_screen([0.0, 0.0]);
+        spline_press(&mut h, from, true);
+        for k in 1..=4 {
+            h.input_mut().events.push(egui::Event::PointerMoved(from + egui::vec2(20.0 * k as f32, 0.0)));
+            h.run();
+        }
+        spline_press(&mut h, from + egui::vec2(80.0, 0.0), false);
+        assert_eq!(h.state().session.doc.undo_depth(), depth + 1);
+        let end = line(&h, picked).1;
+        assert!(end.x > 0.5 && end.y.abs() < 1e-6, "the selected wall is longer: {end}");
+        let (start, far) = line(&h, joined);
+        let expected = if follows { end } else { glam::DVec2::ZERO };
+        assert!(start.distance(expected) < 1e-6, "Alt {follows}: {start}");
+        assert!(far.distance(glam::DVec2::new(0.0, 1.5)) < 1e-6, "{far}");
+    }
+}
+
 /// The Select tool shows a grip on each point a selected spline wall passes
 /// through; dragging one moves it with its handles, in one undo step.
 #[test]
@@ -7477,6 +9304,51 @@ fn a_spline_walls_palette_shows_its_length_only() {
     assert!(harness.query_by_label(&length).is_some(), "{length}");
     assert_eq!(spins(&harness), straight_spins - 1, "no arc angle");
     assert!(harness.query_by_label(&t!("section-wall-profile")).is_none());
+}
+
+/// Issue #546: a wall's palette picks its cross-section; slanted, it shows
+/// its angle from the vertical, which leans the wall.
+#[test]
+fn a_walls_palette_slants_it() {
+    use cc_core::wall_slant::CrossSection;
+    let mut state = sample_state();
+    let level = state.project().levels[0].id.0;
+    let args = serde_json::json!({"level": level, "start": [100, 110], "end": [106, 110]});
+    let wall = cc_core::ElementId(state.session.execute("wall_create", args).unwrap()["id"].as_u64().unwrap());
+    state.set_tool(crate::tools::Tool::Select);
+    state.selection = [wall].into_iter().collect();
+    let the_wall =
+        |h: &Harness<'static, AppState>| h.state().project().element(wall).unwrap().as_wall().unwrap().clone();
+    let mut harness = wall_palette_harness(state);
+    harness.run();
+    // The angle reads `0.0°` (half-degree steps); the arc angle `0°`.
+    let zero_spins = |h: &Harness<'static, AppState>| {
+        h.query_all_by_role(Role::SpinButton).filter(|n| n.value().as_deref() == Some("0.0°")).count()
+    };
+    let before = zero_spins(&harness);
+
+    let vertical = t!("wall-section-vertical");
+    let combo = harness.query_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(vertical.as_str()));
+    combo.expect("the cross-section combo").click();
+    harness.run();
+    harness.get_by_label(&t!("wall-section-slanted")).click();
+    harness.run();
+    assert_eq!(the_wall(&harness).cross_section, CrossSection::Slanted);
+    assert_eq!((before, zero_spins(&harness)), (0, 1), "the angle row");
+    // Type an angle into it.
+    harness
+        .query_all_by_role(Role::SpinButton)
+        .find(|n| n.value().as_deref() == Some("0.0°"))
+        .expect("the angle")
+        .focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::SpinButton).find(|n| n.is_focused()).unwrap().type_text("12");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let w = the_wall(&harness);
+    assert!((w.slant_angle - 12.0).abs() < 1e-9 && w.is_slanted(), "{}", w.slant_angle);
+    assert!(harness.state().session.geom().walls[&wall].slant > 0.2);
 }
 
 /// Trim/extend refuses a spline wall with the localized reason in the status bar.
@@ -7635,8 +9507,8 @@ fn idf_plugins_folder(name: &str) -> std::path::PathBuf {
     root
 }
 
-/// A plugin's exporters join the File and Insert tabs' Export groups and its
-/// importers the Insert tab's Import group; a chosen path opens the
+/// A plugin's exporters join the File tab's Export group and its importers
+/// the Insert tab's Import group; a chosen path opens the
 /// command's form with it set (its field has Browse…), or runs a command
 /// whose only parameter is the path at once.
 #[test]
@@ -7648,13 +9520,14 @@ fn plugin_exporters_and_importers_join_the_ribbon() {
     state.ribbon_tab = RibbonTab::File;
     let mut harness = wide_ribbon_harness(state);
     harness.run();
-    assert!(harness.query_by_role_and_label(Role::Button, "EnergyPlus (.idf)").is_some(), "File tab, Export");
+    harness.get_by_role_and_label(Role::Button, &t!("group-export")).click();
+    harness.run();
+    assert!(harness.query_by_role_and_label(Role::Button, "EnergyPlus (.idf)").is_some(), "File, Export page");
     assert!(harness.query_by_role_and_label(Role::Button, "Weather (.epw)").is_none(), "no Import group there");
     harness.state_mut().ribbon_tab = RibbonTab::Insert;
     harness.run();
-    for label in ["EnergyPlus (.idf)", "Plain text (.txt)", "Weather (.epw)"] {
-        assert!(harness.query_by_role_and_label(Role::Button, label).is_some(), "Insert tab: {label}");
-    }
+    assert!(harness.query_by_role_and_label(Role::Button, "Weather (.epw)").is_some(), "Insert tab, Import");
+    assert!(harness.query_by_role_and_label(Role::Button, "EnergyPlus (.idf)").is_none(), "exports only in File");
     // The dialog cannot be driven: the path it would return opens the form.
     let out = folder.join("model.idf");
     let entry = harness.state().plugins.exporters[0].clone();
@@ -7910,7 +9783,7 @@ fn level_heads_are_dragged_and_hidden_in_elevations() {
         let d = state.drawing(view).unwrap();
         let level = state.project().levels[0].id;
         let origin = d.levels.iter().find(|l| l.level == level).map(|l| l.b).unwrap_or_default();
-        crate::paint::Xf { screen: rect.center(), origin, scale: 20.0 }
+        crate::paint::Xf { screen: rect.center(), origin, scale: 20.0, turn: glam::DVec2::X }
     }
     let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
         let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
@@ -7956,6 +9829,120 @@ fn level_heads_are_dragged_and_hidden_in_elevations() {
     harness.run();
     assert!(setting(&harness).hidden);
     assert!(harness.state_mut().drawing(view).unwrap().levels.iter().all(|l| l.level != level));
+}
+
+/// An elevation in the app's canvas, 20 points a meter around the drawing's
+/// middle, with the Select tool: what a drag from a point of the drawing does.
+struct ElevationCanvas {
+    harness: Harness<'static, AppState>,
+    view: cc_core::ViewId,
+}
+
+impl ElevationCanvas {
+    fn xf(state: &mut AppState, rect: egui::Rect) -> crate::paint::Xf {
+        let view = state.active_view.unwrap();
+        let (lo, hi) = state.session.geometry().bounds().unwrap();
+        let projection = state.project().view(view).unwrap().projection().unwrap();
+        let middle = (lo + hi) / 2.0;
+        let origin = projection.project(middle.truncate(), middle.z);
+        crate::paint::Xf { screen: rect.center(), origin, scale: 20.0, turn: glam::DVec2::X }
+    }
+
+    fn new(mut state: AppState) -> Self {
+        let mut views = state.project().views.values();
+        let south = cc_core::ViewKind::Elevation { direction: cc_core::Direction::South };
+        let view = views.find(|v| v.kind == south).unwrap().id;
+        state.active_view = Some(view);
+        state.set_tool(crate::tools::Tool::Select);
+        let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
+            let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+            let xf = Self::xf(state, resp.rect);
+            let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
+            let Some(drawing) = state.drawing(view.id) else { return };
+            crate::tools::handle(ui, &resp, &painter, state, &view, &xf, &drawing);
+        });
+        harness.run();
+        Self { harness, view }
+    }
+
+    fn press(&mut self, pos: egui::Pos2, button: egui::PointerButton, pressed: bool) {
+        let h = &mut self.harness;
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        h.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() });
+        h.run();
+    }
+
+    fn at(&mut self, p: glam::DVec2) -> egui::Pos2 {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0));
+        Self::xf(self.harness.state_mut(), rect).to_screen(p)
+    }
+
+    fn drag(&mut self, from: glam::DVec2, by: egui::Vec2) {
+        let from = self.at(from);
+        self.press(from, egui::PointerButton::Primary, true);
+        for k in 1..=4 {
+            self.harness.input_mut().events.push(egui::Event::PointerMoved(from + by * (k as f32 / 4.0)));
+            self.harness.run();
+        }
+        self.press(from + by, egui::PointerButton::Primary, false);
+    }
+
+    fn view(&self) -> &cc_core::View {
+        self.harness.state().project().view(self.view).unwrap()
+    }
+}
+
+/// The tag of a window an elevation shows is dragged as in plans (issue #775).
+#[test]
+fn tags_are_dragged_in_elevations() {
+    let mut canvas = ElevationCanvas::new(sample_state());
+    let view = canvas.view;
+    let args = serde_json::json!({"view": view.0, "tagged": {"door": true, "window": true}});
+    canvas.harness.state_mut().session.execute("view_set", args).unwrap();
+    canvas.harness.run();
+    let tag = canvas.harness.state_mut().drawing(view).unwrap().tags[0];
+    canvas.drag(tag.center, egui::vec2(20.0, -40.0));
+    let offset = canvas.view().tags[&tag.element].offset;
+    assert!((offset - glam::DVec2::new(1.0, 2.0)).length() < 1e-6, "{offset}");
+}
+
+/// In an elevation a grid's bubble dragged up stretches its line and the
+/// aligned ones (Shift: alone), dragged sideways it gets an elbow, and its
+/// menu puts it back or hides the grid (issue #774).
+#[test]
+fn grid_bubbles_stretch_their_lines_in_elevations() {
+    let mut canvas = ElevationCanvas::new(sample_state());
+    let view = canvas.view;
+    let bubbles = |c: &mut ElevationCanvas| c.harness.state_mut().drawing(view).unwrap().bubbles.clone();
+    let before = bubbles(&mut canvas);
+    assert!(before.len() >= 2, "{before:?}");
+    // 30 points (1.5 m) up: every grid of the view, all aligned.
+    canvas.drag(before[0].center, egui::vec2(2.0, -30.0));
+    for (old, new) in before.iter().zip(bubbles(&mut canvas)) {
+        assert!((new.center - old.center - glam::DVec2::new(0.0, 1.5)).length() < 1e-6, "{old:?} {new:?}");
+    }
+    assert_eq!(canvas.view().grid_heads.len(), before.len());
+    // Sideways: an elbow of that bubble alone; dropped near its line, back onto it.
+    let up = bubbles(&mut canvas);
+    canvas.drag(up[0].center, egui::vec2(-20.0, 3.0));
+    let aside = bubbles(&mut canvas);
+    assert!((aside[0].center - up[0].center + glam::DVec2::X).length() < 1e-6 && aside[1] == up[1]);
+    canvas.drag(aside[0].center, egui::vec2(17.0, 0.0));
+    assert!(bubbles(&mut canvas)[0].center.distance(up[0].center) < 1e-9);
+    // The menu: reset, then hide the grid in the view.
+    let mut menu = |label: String| {
+        let p = bubbles(&mut canvas)[0];
+        let at = canvas.at(p.center);
+        canvas.press(at, egui::PointerButton::Secondary, true);
+        canvas.press(at, egui::PointerButton::Secondary, false);
+        canvas.harness.get_by_label(&label).click();
+        canvas.harness.run();
+        (p.element, bubbles(&mut canvas))
+    };
+    let (_, now) = menu(t!("action-reset-tag"));
+    assert!(now[0].center.distance(before[0].center) < 1e-9 && now[1] == up[1]);
+    let (grid, _) = menu(t!("menu-hide-grid"));
+    assert!(canvas.view().graphics.hidden.contains(&grid));
 }
 
 /// A main gable roof 10 × 8 and a wing 4 wide against its south eave (as
@@ -8084,4 +10071,3326 @@ fn flat_roofs_list_edge_overhangs() {
         .filter(|n| n.value().as_deref() == Some(roof_overhang.as_str()))
         .count();
     assert_eq!(rows, 4, "an overhang row per edge");
+}
+
+/// Plugin API 3 catalog tab renders categories, color/dimension filters, item cards, and Open Website button.
+#[test]
+fn plugin_catalog_tab_shows_categories_colors_and_details() {
+    let mut state = sample_state();
+    state.plugins.catalogs.push(cc_plugins::Catalog {
+        plugin_id: "ikea_browser".into(),
+        plugin_name: "IKEA Browser".into(),
+        id: "ikea".into(),
+        label: "IKEA".into(),
+        description: "Test catalog".into(),
+    });
+    state.prefs.plugins_network.insert("ikea_browser".into());
+    state.plugin_catalog.set_loaded(
+        "ikea_browser",
+        "ikea",
+        vec![crate::plugin_catalog::CatalogCategory { id: "st001".into(), name: "Storage".into(), count: 1 }],
+        vec!["galvanized".into()],
+        vec![crate::plugin_catalog::CatalogItem {
+            id: "00069768".into(),
+            name: "OMAR".into(),
+            subtitle: "Shelf unit".into(),
+            kind: "casework".into(),
+            article: "000.697.68".into(),
+            bytes: 211_088,
+            width: Some(0.46),
+            depth: Some(0.355),
+            height: Some(0.94),
+            colors: vec!["galvanized".into()],
+            url: "https://www.ikea.com/us/en/p/omar-shelf-unit-galvanized-00069768/".into(),
+            has_thumbnail: false,
+        }],
+    );
+    crate::library::open(&mut state);
+    if let Some(lib) = state.dialogs.library.as_mut() {
+        lib.source = crate::library::Source::PluginCatalog(0);
+        lib.catalog_selected = Some("00069768".into());
+    }
+    let mut harness = themed_harness(state, egui::vec2(1240.0, 760.0), egui::Theme::Light, |ui, state| {
+        crate::library::show(ui.ctx(), state);
+    });
+    harness.run();
+    assert!(harness.query_by_label("IKEA").is_some(), "plugin catalog tab shown");
+    assert_eq!(harness.query_all_by_label("OMAR").count(), 2, "item card and details title shown");
+    assert!(harness.query_by_label("000.697.68").is_some(), "article number shown");
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("lib-open-website")).is_some(), "Open Website shown");
+}
+
+/// With a wall selected the Modify tab is titled "Modify | Walls" and shows
+/// the wall commands; a grid shows its own and none of the wall's; nothing
+/// selected shows neither.
+#[test]
+fn modify_shows_the_selected_category_commands() {
+    let mut state = sample_state();
+    let wall = state.project().walls().next().map(|(e, _)| e.id).unwrap();
+    let grid = state.project().elements_of(cc_core::Category::Grid).next().map(|e| e.id).unwrap();
+    state.ribbon_tab = RibbonTab::Modify;
+    state.selection.insert(wall);
+    let harness = ribbon_harness(state, 2400.0);
+    let walls = crate::actions::t_category(cc_core::Category::Wall);
+    let title = format!("{} | {walls}", t!("ribbon-modify"));
+    assert!(harness.query_by_label(&title).is_some(), "the tab names the category");
+    for key in ["tool-flip-walls", "tool-attach-top", "edit-wall-profile"] {
+        assert!(harness.query_by_role_and_label(Role::Button, &crate::i18n::tr(key)).is_some(), "{key} with a wall");
+    }
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("action-align-grid-ends")).is_none());
+
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Modify;
+    state.selection.insert(grid);
+    let harness = ribbon_harness(state, 2400.0);
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("action-align-grid-ends")).is_some());
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("tool-attach-top")).is_none(), "no wall commands");
+
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Modify;
+    state.selection.extend([wall, grid]);
+    let harness = ribbon_harness(state, 2400.0);
+    let title = format!("{} | {}", t!("ribbon-modify"), t!("ribbon-modify-several"));
+    assert!(harness.query_by_label(&title).is_some(), "several categories");
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("tool-flip-walls")).is_some());
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("action-align-grid-ends")).is_some());
+
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Modify;
+    let harness = ribbon_harness(state, 2400.0);
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("ribbon-modify")).is_some());
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("tool-flip-walls")).is_none());
+}
+
+/// A right click on a wall in a plan selects it and opens its menu, which
+/// holds the wall's commands; picking Flip flips it as one undo step.
+/// A right click while a tool is active opens a menu whose *Cancel* ends
+/// the tool as Esc does (issue #486): the wall begun is dropped and the
+/// Select tool is back.
+#[test]
+fn right_click_menu_cancels_the_active_tool() {
+    let mut state = sample_state();
+    let plan = state.project().views.values().find(|v| v.is_plan()).map(|v| v.id).unwrap();
+    state.active_view = Some(plan);
+    let wall_type = state.project().default_type(cc_core::Category::Wall).unwrap();
+    state.set_tool(crate::tools::Tool::Wall { type_id: wall_type });
+    let walls = state.project().walls().count();
+    let depth = state.session.doc.undo_depth();
+    let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+        // Far from the model, so nothing snaps.
+        let xf = crate::paint::Xf {
+            screen: resp.rect.center(),
+            origin: glam::DVec2::new(-60.0, -60.0),
+            scale: 20.0,
+            turn: glam::DVec2::X,
+        };
+        let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
+        let Some(drawing) = state.drawing(view.id) else { return };
+        crate::tools::handle(ui, &resp, &painter, state, &view, &xf, &drawing);
+        crate::context_menu::tool(&resp, state, view.id);
+    });
+    harness.run();
+    let click = |h: &mut Harness<'static, AppState>, pos: egui::Pos2, button: egui::PointerButton| {
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        h.run();
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Default::default(),
+            });
+            h.run();
+        }
+    };
+    // The wall's first point.
+    click(&mut harness, egui::pos2(250.0, 200.0), egui::PointerButton::Primary);
+    assert!(!harness.state().interaction.is_idle(), "a wall begun");
+    click(&mut harness, egui::pos2(350.0, 200.0), egui::PointerButton::Secondary);
+    harness.run();
+    assert_eq!(harness.state().interaction.tool_menu, Some(plan));
+    let cancel = crate::i18n::tr("action-cancel");
+    let entry = harness
+        .query_all_by_role(Role::Button)
+        .map(|n| n.accesskit_node().label().unwrap_or_default())
+        .find(|l| l.starts_with(&cancel))
+        .expect("Cancel in the menu");
+    harness.get_by_role_and_label(Role::Button, &entry).click();
+    harness.run();
+    harness.run();
+    assert_eq!(harness.state().tool, crate::tools::Tool::Select);
+    assert!(harness.state().interaction.is_idle());
+    assert_eq!(harness.state().interaction.tool_menu, None);
+    assert_eq!(harness.state().project().walls().count(), walls, "no wall made");
+    assert_eq!(harness.state().session.doc.undo_depth(), depth);
+}
+
+#[test]
+fn right_click_opens_the_selection_menu() {
+    static ORIGIN: std::sync::OnceLock<glam::DVec2> = std::sync::OnceLock::new();
+    let mut state = sample_state();
+    // A point on a wall where a click takes the wall (no grid, opening or tag there).
+    let walls: Vec<_> = state.project().walls().map(|(e, w)| (e.id, e.level, w.start, w.end)).collect();
+    let (wall, plan, mid) = walls
+        .into_iter()
+        .flat_map(|(wall, level, a, b)| {
+            let across = (b - a).perp().normalize_or_zero();
+            (1..10).flat_map(move |k| [-0.1, 0.1].map(|off| (wall, level, a.lerp(b, k as f64 / 10.0) + across * off)))
+        })
+        .find_map(|(wall, level, at)| {
+            let p = state.project();
+            let plan = p.views.values().find(|v| v.is_plan() && v.level() == Some(level))?.id;
+            let drawing = state.drawing(plan)?;
+            let first = drawing.hits_at(at, 5.0 / 20.0).first().copied();
+            let tagged = drawing.tags.iter().any(|t| t.center.distance(at) < 2.0);
+            (first == Some(wall) && !tagged).then_some((wall, plan, at))
+        })
+        .unwrap();
+    ORIGIN.set(mid).unwrap();
+    state.active_view = Some(plan);
+    state.set_tool(crate::tools::Tool::Select);
+    let depth = state.session.doc.undo_depth();
+    let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+        let Some(origin) = ORIGIN.get().copied() else { return };
+        let xf = crate::paint::Xf { screen: resp.rect.center(), origin, scale: 20.0, turn: glam::DVec2::X };
+        let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
+        let Some(drawing) = state.drawing(view.id) else { return };
+        crate::tools::handle(ui, &resp, &painter, state, &view, &xf, &drawing);
+    });
+    harness.run();
+    let pos = egui::pos2(300.0, 200.0);
+    harness.input_mut().events.push(egui::Event::PointerMoved(pos));
+    harness.run();
+    for pressed in [true, false] {
+        let (button, modifiers) = (egui::PointerButton::Secondary, egui::Modifiers::NONE);
+        harness.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers });
+        harness.run();
+    }
+    harness.run();
+    assert_eq!(
+        harness.state().selection,
+        std::collections::BTreeSet::from([wall]),
+        "the wall under the pointer is selected"
+    );
+    assert_eq!(harness.state().interaction.element_menu, Some(plan));
+    // A menu entry's name is its label, then its shortcut.
+    let entry = |h: &Harness<'static, AppState>, key: &str| {
+        let label = crate::i18n::tr(key);
+        h.query_all_by_role(Role::Button)
+            .map(|n| n.accesskit_node().label().unwrap_or_default())
+            .find(|l| l.starts_with(&label))
+    };
+    for key in ["action-select-instances", "action-delete", "props-edit-type", "tool-attach-top"] {
+        assert!(entry(&harness, key).is_some(), "{key} in the menu");
+    }
+    let before = harness.state().project().element(wall).and_then(|e| e.as_wall()).map(|w| (w.start, w.end));
+    let flip = entry(&harness, "tool-flip-walls").unwrap();
+    harness.get_by_role_and_label(Role::Button, &flip).click();
+    harness.run();
+    harness.run();
+    let after = harness.state().project().element(wall).and_then(|e| e.as_wall()).map(|w| (w.start, w.end));
+    assert_ne!(before, after, "the wall was flipped");
+    assert_eq!(harness.state().session.doc.undo_depth(), depth + 1);
+    assert!(entry(&harness, "action-delete").is_none(), "the menu closed");
+}
+
+/// A narrow window first turns rows of large buttons into medium ones, then
+/// the last groups into menus, and scrolls only when nothing else fits; a
+/// collapsed group's menu holds its buttons.
+#[test]
+fn ribbon_compacts_before_scrolling() {
+    use crate::commands::UiCommand;
+    let state = sample_state();
+    let grid = UiCommand::Place(cc_core::Category::Grid).label(&state);
+    // Wide: as designed, no group menus.
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Architecture;
+    let harness = ribbon_harness(state, 1600.0);
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("group-datum")).is_none());
+    // Narrow: the last group is a menu and the row fits without arrows.
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Architecture;
+    let mut harness = ribbon_harness_sized(state, egui::vec2(700.0, 400.0));
+    harness.run();
+    assert!(harness.query_by_label(&t!("ribbon-scroll-right")).is_none(), "compacted, not scrolled");
+    assert!(harness.query_by_role_and_label(Role::Button, &grid).is_none(), "Grid is inside the menu");
+    harness.get_by_role_and_label(Role::Button, &t!("group-datum")).click();
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &grid).click();
+    harness.run();
+    assert!(matches!(harness.state().tool, crate::tools::Tool::Grid { .. }), "the menu's button runs");
+    // Wide again: back as designed.
+    harness.set_size(egui::vec2(1600.0, 400.0));
+    harness.run();
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("group-datum")).is_none(), "groups back");
+    assert!(harness.query_by_role_and_label(Role::Button, &grid).is_some());
+}
+
+/// A ribbon button's right-click menu adds it to the quick access toolbar;
+/// the toolbar's menu moves and removes it, and restores the default set.
+#[test]
+fn quick_access_toolbar_is_customized() {
+    use crate::commands::UiCommand;
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Manage;
+    let mut harness = ribbon_harness_sized(state, egui::vec2(1600.0, 500.0));
+    let levels = UiCommand::Levels.label(harness.state());
+    assert_eq!(harness.query_all_by_role_and_label(Role::Button, &levels).count(), 1, "only in the tab");
+    harness.get_by_role_and_label(Role::Button, &levels).click_secondary();
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("qat-add")).click();
+    harness.run();
+    let ids = harness.state().prefs.quick_access.clone().unwrap();
+    assert_eq!(ids.last().map(String::as_str), Some("Levels"));
+    assert_eq!(harness.query_all_by_role_and_label(Role::Button, &levels).count(), 2, "and in the toolbar");
+    assert_eq!(crate::ribbon::quick_access(harness.state()).last(), Some(&UiCommand::Levels));
+    // Its menu moves it left, then removes it.
+    harness.get_by_role_and_label(Role::Button, &t!("qat-customize")).click();
+    harness.run();
+    harness.get_all_by_role_and_label(Role::Button, "←").last().unwrap().click();
+    harness.run();
+    let list = crate::ribbon::quick_access(harness.state());
+    assert_eq!(list[list.len() - 2], UiCommand::Levels, "moved one place left");
+    harness.get_all_by_role_and_label(Role::Button, "×").nth(list.len() - 2).unwrap().click();
+    harness.run();
+    assert!(!crate::ribbon::quick_access(harness.state()).contains(&UiCommand::Levels));
+    harness.get_by_role_and_label(Role::Button, &t!("qat-reset")).click();
+    harness.run();
+    assert_eq!(harness.state().prefs.quick_access, None, "the default set again");
+}
+
+/// File opens a page over the window with the recent projects and, on its
+/// Export page, the export formats; Esc goes back to the tab shown before.
+#[test]
+fn file_is_a_page_over_the_window() {
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::View;
+    state.recent = vec![std::path::PathBuf::from("Z:/nowhere/old house.ccad")];
+    let mut harness = ribbon_harness_sized(state, egui::vec2(1400.0, 700.0));
+    harness.get_by_label(&t!("ribbon-file")).click();
+    harness.run();
+    assert_eq!(harness.state().ribbon_tab, RibbonTab::File);
+    assert!(harness.query_by_role_and_label(Role::Button, "old house").is_some(), "the recent projects");
+    harness.get_by_role_and_label(Role::Button, &t!("group-export")).click();
+    harness.run();
+    let ifc = crate::commands::UiCommand::ExportIfc.label(harness.state());
+    assert!(harness.query_by_role_and_label(Role::Button, &ifc).is_some(), "the export formats");
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert_eq!(harness.state().ribbon_tab, RibbonTab::View, "back to the tab shown before");
+}
+
+/// The status bar's count opens the selection's filter: unchecking a
+/// category deselects it, checking it again brings it back, and *Only*
+/// keeps that category alone.
+#[test]
+fn the_selection_is_filtered_by_category() {
+    let mut state = sample_state();
+    let walls: Vec<_> = state.project().walls().map(|(e, _)| e.id).take(2).collect();
+    let grid = state.project().elements_of(cc_core::Category::Grid).next().map(|e| e.id).unwrap();
+    state.selection = walls.iter().copied().chain([grid]).collect();
+    let mut harness = themed_harness(state, egui::vec2(900.0, 400.0), egui::Theme::Light, |ui, state| {
+        ui.add_space(300.0);
+        crate::ribbon::status_bar(ui, state);
+    });
+    harness.get_by_label(&t!("status-selected", "count" => 3)).click();
+    harness.run();
+    let wall_row = format!("{} (2)", crate::actions::t_category(cc_core::Category::Wall));
+    harness.get_by_label(&wall_row).click();
+    harness.run();
+    assert_eq!(harness.state().selection, std::collections::BTreeSet::from([grid]), "walls unchecked");
+    harness.get_by_label(&wall_row).click();
+    harness.run();
+    assert_eq!(harness.state().selection.len(), 3, "walls checked again");
+    harness.get_all_by_label(&t!("selection-filter-only")).last().unwrap().click();
+    harness.run();
+    assert_eq!(harness.state().selection, std::collections::BTreeSet::from([grid]), "only the grids");
+}
+
+/// Issue #694: the status bar's magnet opens the object snaps, which stay
+/// open while they are switched and close with a click outside.
+#[test]
+fn the_status_bar_switches_object_snaps() {
+    let state = sample_state();
+    let mut harness = themed_harness(state, egui::vec2(900.0, 500.0), egui::Theme::Light, |ui, state| {
+        ui.add_space(450.0);
+        crate::ribbon::status_bar(ui, state);
+    });
+    assert!(harness.state().prefs.snaps.midpoint && harness.state().prefs.snaps.enabled);
+    harness.get_by_role_and_label(Role::Button, &t!("pref-group-snaps")).click();
+    harness.run();
+    harness.get_by_role_and_label(Role::CheckBox, &t!("pref-snap-midpoint")).click();
+    harness.run();
+    assert!(!harness.state().prefs.snaps.midpoint);
+    harness.get_by_role_and_label(Role::CheckBox, &t!("pref-snap-enabled")).click();
+    harness.run();
+    let snaps = harness.state().prefs.snaps;
+    assert!(!snaps.enabled && snaps.endpoint && !snaps.midpoint, "the kinds are remembered");
+    spline_press(&mut harness, egui::pos2(40.0, 40.0), true);
+    spline_press(&mut harness, egui::pos2(40.0, 40.0), false);
+    harness.run();
+    assert!(harness.query_by_role_and_label(Role::CheckBox, &t!("pref-snap-enabled")).is_none(), "closed");
+}
+
+/// Issue #679: Save stands out while there are unsaved changes.
+#[test]
+fn save_stands_out_with_unsaved_changes() {
+    use egui_kittest::kittest::NodeT;
+    let state = sample_state();
+    assert!(!state.session.doc.is_dirty());
+    let mut harness = ribbon_harness(state, 1400.0);
+    let save = crate::commands::UiCommand::Save.label(harness.state());
+    let lit = |h: &Harness<'_, AppState>| {
+        let button = h.get_by_role_and_label(Role::Button, &save);
+        button.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    };
+    assert!(!lit(&harness));
+    let level = harness.state().project().levels[0].id.0;
+    let args = serde_json::json!({"level": level, "start": [100, 100], "end": [106, 100], "height": 3.0});
+    harness.state_mut().session.execute("wall_create", args).unwrap();
+    harness.run();
+    assert!(lit(&harness));
+    harness.state_mut().session.doc.mark_saved();
+    harness.run();
+    assert!(!lit(&harness), "saved");
+}
+
+/// A drafting view with two detail lines, of different styles.
+fn two_detail_lines() -> (AppState, [cc_core::ElementId; 2]) {
+    let mut state = sample_state();
+    let create = cc_engine::commands::views::ViewCreate { kind: "drafting".into(), ..Default::default() };
+    let made = crate::actions::run_command(&mut state, create).unwrap();
+    let view = cc_core::ViewId(made["id"].as_u64().unwrap());
+    state.active_view = Some(view);
+    let mut line = |style, a: [f64; 2], b: [f64; 2]| {
+        let curve = cc_core::sketch::SketchCurve::Line { a: a.into(), b: b.into() };
+        crate::detail_ui::create(&mut state, view, cc_core::LineStyleRef::BuiltIn(style), &[curve]);
+        *state.selection.iter().next().unwrap()
+    };
+    let ids = [
+        line(cc_core::DetailStyle::Thin, [0.0, 0.0], [4.0, 2.0]),
+        line(cc_core::DetailStyle::Wide, [0.0, 5.0], [4.0, 5.0]),
+    ];
+    (state, ids)
+}
+
+fn detail_line(state: &AppState, id: cc_core::ElementId) -> cc_core::DetailLine {
+    match state.project().element(id).map(|e| &e.kind) {
+        Some(cc_core::ElementKind::DetailLine(l)) => l.clone(),
+        other => panic!("a detail line: {other:?}"),
+    }
+}
+
+/// Issue #707: the line style of several detail lines is changed at once.
+#[test]
+fn detail_lines_take_a_style_together() {
+    let (mut state, ids) = two_detail_lines();
+    state.selection = ids.into_iter().collect();
+    let mut harness = themed_harness(state, egui::vec2(360.0, 900.0), egui::Theme::Light, |ui, state| {
+        egui::ScrollArea::vertical().show(ui, |ui| crate::properties::show(ui, state));
+    });
+    let depth = harness.state().session.doc.undo_depth();
+    harness.get_by_value(&t!("props-varies")).click();
+    harness.run();
+    harness.get_by_label(&crate::i18n::tr(cc_core::DetailStyle::Dashed.key())).click();
+    harness.run();
+    assert_eq!(harness.state().session.doc.undo_depth(), depth + 1, "one undo step");
+    for id in ids {
+        let style = detail_line(harness.state(), id).style;
+        assert_eq!(style, cc_core::LineStyleRef::BuiltIn(cc_core::DetailStyle::Dashed));
+    }
+}
+
+/// Issue #707: with Shift, the end of a detail line stays on the line.
+#[test]
+fn shift_holds_a_detail_line_end_on_its_line() {
+    let (mut state, [id, _]) = two_detail_lines();
+    state.selection = [id].into();
+    let mut h = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+        let (screen, origin) = (resp.rect.center(), glam::DVec2::ZERO);
+        let xf = crate::paint::Xf { screen, origin, scale: 20.0, turn: glam::DVec2::X };
+        crate::detail_ui::grips(ui, &resp, &painter, state, &xf);
+    });
+    h.run();
+    h.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    // The end at (4, 2), dragged right and down, off the line.
+    let from = egui::pos2(380.0, 160.0);
+    spline_press(&mut h, from, true);
+    for k in 1..=4 {
+        h.input_mut().events.push(egui::Event::PointerMoved(from + egui::vec2(20.0 * k as f32, 3.0 * k as f32)));
+        h.run();
+    }
+    spline_press(&mut h, from + egui::vec2(80.0, 12.0), false);
+    let cc_core::sketch::SketchCurve::Line { a, b } = detail_line(h.state(), id).curve else { panic!("a line") };
+    assert!(a.length() < 1e-9, "the other end stays: {a}");
+    assert!(b.length() > glam::DVec2::new(4.0, 2.0).length() + 0.5, "longer: {b}");
+    assert!(b.normalize().perp_dot(glam::DVec2::new(4.0, 2.0).normalize()).abs() < 1e-9, "on its line: {b}");
+}
+
+/// Issue #706: the detail lines selected are dimensioned at once, the line
+/// of the dimension is dragged away from what it measures, by its line or by
+/// its text once only that shows, and lines up with other dimensions.
+#[test]
+fn a_dimension_is_placed_at_once_and_its_line_dragged() {
+    use crate::commands::UiCommand;
+    let (mut state, [_, id]) = two_detail_lines();
+    state.selection = [id].into();
+    crate::commands::run(&mut state, &egui::Context::default(), UiCommand::DimensionLength);
+    let [dim] = state.selection.iter().copied().collect::<Vec<_>>()[..] else { panic!("one dimension selected") };
+    let placed = move |state: &AppState| match state.project().element(dim).map(|e| &e.kind) {
+        Some(cc_core::ElementKind::Dimension(d)) => (**d).clone(),
+        other => panic!("a dimension: {other:?}"),
+    };
+    let before = placed(&state);
+    assert!((before.value() - 4.0).abs() < 1e-9 && before.offset > 0.0, "{before:?}");
+    let view = before.view;
+    let mut h = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+        let (screen, origin) = (resp.rect.center(), glam::DVec2::ZERO);
+        let xf = crate::paint::Xf { screen, origin, scale: 20.0, turn: glam::DVec2::X };
+        let Some(view) = state.active_view else { return };
+        let drawing = state.session.drawing(view).unwrap_or_default();
+        crate::dim_edit::canvas(ui, &resp, &painter, state, view, &xf, 1.0, &drawing);
+    });
+    h.run();
+    let screen = |x: f64, y: f64| egui::pos2(300.0 + x as f32 * 20.0, 200.0 - y as f32 * 20.0);
+    let drag = |h: &mut Harness<'static, AppState>, from: egui::Pos2, by: egui::Vec2| {
+        spline_press(h, from, true);
+        for k in 1..=4 {
+            h.input_mut().events.push(egui::Event::PointerMoved(from + by * (k as f32 / 4.0)));
+            h.run();
+        }
+        spline_press(h, from + by, false);
+    };
+    // Up by 40 points (2 m) and sideways, which does not count.
+    let depth = h.state().session.doc.undo_depth();
+    drag(&mut h, screen(0.6, 5.0 + before.offset), egui::vec2(30.0, -40.0));
+    let after = placed(h.state());
+    assert_eq!((after.a, after.b), (before.a, before.b), "what it measures stays");
+    assert!((after.offset - before.offset - 2.0).abs() < 0.11, "{} {}", before.offset, after.offset);
+    assert_eq!(h.state().session.doc.undo_depth(), depth + 1, "one undo step");
+    // Only the text: dragged by it, though not selected.
+    crate::commands::run(h.state_mut(), &egui::Context::default(), UiCommand::DimensionTextOnly);
+    assert!(placed(h.state()).text_only);
+    h.state_mut().selection.clear();
+    h.run();
+    let drawing = h.state_mut().session.drawing(view).unwrap();
+    let area = &drawing.pick_areas.iter().find(|a| a.1 == dim).unwrap().0;
+    let middle = area.iter().sum::<glam::DVec2>() / area.len() as f64;
+    // Onto the line of a parallel dimension, from a little short of it.
+    let args = serde_json::json!({"view": view.0, "a": [5.0, 5.0], "b": [6.0, 5.0], "offset": 0.77});
+    h.state_mut().session.execute("dimension_create", args).unwrap();
+    h.run();
+    drag(&mut h, screen(middle.x, middle.y), egui::vec2(0.0, (after.offset - 0.9) as f32 * 20.0));
+    let last = placed(h.state());
+    assert!((last.offset - 0.77).abs() < 1e-6, "on the other line: {}", last.offset);
+    assert!(h.state().selection.contains(&dim));
+}
+
+/// The properties panel's search keeps the rows whose name holds the text
+/// and leaves the others out: hidden, they no longer take clicks.
+#[test]
+fn properties_are_searched_by_name() {
+    let mut state = sample_state();
+    let level = state.project().levels[0].id.0;
+    let args = serde_json::json!({"level": level, "start": [100, 100], "end": [106, 100], "height": 3.0});
+    let wall = cc_core::ElementId(state.session.execute("wall_create", args).unwrap()["id"].as_u64().unwrap());
+    let params = serde_json::json!({"id": wall.0, "params": {"structural": true}});
+    state.session.execute("element_set", params).unwrap();
+    state.selection = [wall].into_iter().collect();
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    // The search field is the first text field, above the rows.
+    harness.get_all_by_role(Role::TextInput).next().unwrap().focus();
+    harness.run();
+    harness.get_all_by_role(Role::TextInput).next().unwrap().type_text("zzzz");
+    harness.run();
+    let typed: Option<String> = harness.ctx.data(|d| d.get_temp(egui::Id::new("props-search")));
+    assert_eq!(typed.as_deref(), Some("zzzz"));
+    // The typical reinforcement button's row matches nothing: a click on it does nothing.
+    harness.get_by_label(&t!("action-rebar-typical")).click();
+    harness.run();
+    assert_eq!(harness.state().project().rebar_of(wall).count(), 0, "the hidden row took no click");
+}
+
+/// The properties panel puts a finish of the project around a selected column,
+/// and shows what its layers measure.
+#[test]
+fn a_column_takes_a_finish_from_its_panel() {
+    let mut state = sample_state();
+    let args = serde_json::json!({"name": "Column plaster", "surface": "wall", "unit": "square_metre", "build_up": {"layers": [
+        {"name": "Render", "role": "plaster", "thickness": 0.02},
+    ]}});
+    state.session.execute("finish_create", args).unwrap();
+    let args = serde_json::json!({"position": [100.0, 100.0]});
+    let id = cc_core::ElementId(state.session.execute("column_create", args).unwrap()["id"].as_u64().unwrap());
+    state.selection = [id].into_iter().collect();
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    // The first list is the one of all sides.
+    harness.get_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(&t!("value-none"))).unwrap().click();
+    harness.run();
+    harness.get_by_label("Column plaster").click();
+    harness.run();
+    assert_eq!(harness.state().project().element(id).unwrap().side_finishes.len(), 4);
+    // The app brings the geometry up to date once a frame.
+    let area = harness.state_mut().session.geometry().member_finishes[&id].area();
+    harness.run();
+    assert!(harness.query_by_label(&cc_views::format::area(area)).is_some(), "the area finished shows");
+}
+
+/// Typing in the properties search keeps the field focused: the clear button
+/// that appears beside it with the first character does not take the rest away.
+#[test]
+fn the_properties_search_keeps_its_focus() {
+    let mut harness = themed_harness(sample_state(), egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    harness.get_all_by_role(Role::TextInput).next().unwrap().focus();
+    harness.run();
+    for c in ["c", "o", "l"] {
+        harness.event(egui::Event::Text(c.into()));
+        harness.run();
+    }
+    let typed: Option<String> = harness.ctx.data(|d| d.get_temp(egui::Id::new("props-search")));
+    assert_eq!(typed.as_deref(), Some("col"));
+}
+
+/// The Material Libraries dialog loads the materials checked of a built-in
+/// library (or all of them); OK keeps them, Cancel takes them out again.
+#[test]
+fn material_libraries_load_and_cancel() {
+    let mut state = sample_state();
+    let before = state.project().materials.len();
+    crate::material_library_dialog::open(&mut state);
+    let mut harness = themed_harness(state, egui::vec2(1200.0, 900.0), egui::Theme::Light, |ui, state| {
+        crate::dialogs::show(ui.ctx(), state);
+    });
+    harness.run();
+    let concretes = format!("{} (12)", t!("material-library-br-concreto"));
+    harness.get_by_label(&concretes).click();
+    harness.run();
+    assert_eq!(
+        harness.state().dialogs.material_library.as_ref().and_then(|d| d.selected.clone()).as_deref(),
+        Some("BR-CONCRETO")
+    );
+    harness.get_by_label(&t!("mat-lib-load-all")).click();
+    harness.run();
+    assert_eq!(harness.state().project().materials.len(), before + 12);
+    assert!(harness.state().project().material("Concreto C30 (NBR 6118)").is_some());
+    harness.get_by_label(&t!("action-ok")).click();
+    harness.run();
+    assert!(harness.state().dialogs.material_library.is_none());
+    assert_eq!(harness.state().project().materials.len(), before + 12, "OK keeps them");
+
+    // Two steels checked, then Cancel: nothing stays.
+    crate::material_library_dialog::open(harness.state_mut());
+    harness.run();
+    let steels = format!("{} (12)", t!("material-library-br-aco-estrutural"));
+    harness.get_by_label(&steels).click();
+    harness.run();
+    if let Some(d) = harness.state_mut().dialogs.material_library.as_mut() {
+        d.picked = ["Aço MR250 (NBR 7007)".to_string(), "Aço ASTM A36".to_string()].into();
+    }
+    harness.run();
+    harness.get_by_label(&t!("mat-lib-load-picked", "count" => 2)).click();
+    harness.run();
+    assert_eq!(harness.state().project().materials.len(), before + 14);
+    harness.get_by_label(&t!("action-cancel")).click();
+    harness.run();
+    assert_eq!(harness.state().project().materials.len(), before + 12, "Cancel undoes the load");
+}
+
+/// Issue #497: the wall tool's Rectangle mode makes four joined walls from
+/// two corners, in one undo step, and stays for the next shape; Esc drops
+/// a first corner.
+#[test]
+fn the_wall_tool_draws_rectangles() {
+    let mut state = spline_state();
+    state.wall_mode = crate::tools::WallMode::Rect;
+    let mut harness = spline_canvas(state, egui::Theme::Light);
+    let (walls, depth) = (walls_of(harness.state()).len(), harness.state().session.doc.undo_depth());
+    spline_click(&mut harness, [-1.0, -0.5]);
+    spline_click(&mut harness, [1.0, 1.0]);
+    let state = harness.state();
+    assert!(state.message.is_empty(), "{}", state.message);
+    assert_eq!(walls_of(state).len(), walls + 4);
+    assert_eq!(state.session.doc.undo_depth(), depth + 1, "one undo step");
+    assert_eq!(state.selection.len(), 4, "the new walls are selected");
+    assert!(matches!(state.tool, crate::tools::Tool::Wall { .. }));
+    spline_click(&mut harness, [2.0, 0.0]);
+    assert!(crate::wall_draw_ui::typing(harness.state()), "a first corner");
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(!crate::wall_draw_ui::typing(harness.state()), "Esc drops it");
+    assert!(matches!(harness.state().tool, crate::tools::Tool::Wall { .. }), "the tool stays");
+    assert_eq!(walls_of(harness.state()).len(), walls + 4);
+}
+
+/// With a radius in the options bar, one click places a circle: two
+/// half-circle walls.
+#[test]
+fn a_circle_with_a_radius_takes_one_click() {
+    let mut state = spline_state();
+    state.wall_mode = crate::tools::WallMode::Circle;
+    state.wall_draw.radius = 1.0;
+    let mut harness = spline_canvas(state, egui::Theme::Light);
+    let walls = walls_of(harness.state()).len();
+    spline_click(&mut harness, [0.0, 0.0]);
+    let new = walls_of(harness.state());
+    assert_eq!(new.len(), walls + 2, "{}", harness.state().message);
+    let arcs: Vec<_> = new.iter().filter_map(|e| e.as_wall().and_then(|w| w.arc())).collect();
+    assert!(arcs.iter().filter(|a| (a.radius - 1.0).abs() < 1e-9).count() >= 2);
+}
+
+/// A sketch (a new floor) opens the main ribbon's Modify tab as *Modify |
+/// Create Boundary*, with the drawing tools, *From Walls* and Finish and
+/// Cancel; the other tabs wait, and Cancel brings back the tab shown before.
+#[test]
+fn a_sketch_opens_its_contextual_modify_tab() {
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::Architecture;
+    let floor = state.project().default_type(cc_core::Category::Floor).unwrap();
+    state.set_tool(crate::tools::Tool::Sketch { category: cc_core::Category::Floor, type_id: floor });
+    assert!(state.sketch.is_some(), "the floor tool opens a sketch");
+    let mut harness = ribbon_harness(state, 1600.0);
+    harness.run();
+    assert_eq!(harness.state().ribbon_tab, RibbonTab::Modify);
+    let title = format!("{} | {}", t!("ribbon-modify"), crate::sketch_mode::title(harness.state()));
+    assert!(harness.query_by_label(&title).is_some(), "the tab is named after the sketch");
+    use crate::commands::UiCommand;
+    for command in [UiCommand::SketchRect, UiCommand::SketchPickWalls, UiCommand::SketchFinish] {
+        let label = command.label(harness.state());
+        assert!(harness.query_by_label(&label).is_some(), "{label} is in the tab");
+    }
+    let architecture = t!("ribbon-architecture");
+    assert!(harness.get_by_label(&architecture).accesskit_node().is_disabled(), "the other tabs wait for the sketch");
+    let cancel = UiCommand::SketchCancel.label(harness.state());
+    harness.get_by_label(&cancel).click();
+    harness.run();
+    harness.run();
+    assert!(harness.state().sketch.is_none());
+    assert_eq!(harness.state().ribbon_tab, RibbonTab::Architecture, "the tab before comes back");
+}
+
+/// A room of the sample project on its first level, and the plan of that level.
+fn interior_state() -> (AppState, cc_core::ElementId, glam::DVec2) {
+    let mut state = sample_state();
+    let level = state.project().levels[0].id;
+    let plan = state.project().views.values().find(|v| v.is_plan() && v.level() == Some(level)).unwrap().id;
+    state.active_view = Some(plan);
+    let rooms: Vec<(cc_core::ElementId, glam::DVec2)> = state
+        .project()
+        .elements
+        .values()
+        .filter(|e| e.level == level)
+        .filter_map(|e| match &e.kind {
+            cc_core::ElementKind::Room(r) => Some((e.id, r.position)),
+            _ => None,
+        })
+        .collect();
+    let (room, at) = rooms.into_iter().find(|(id, _)| state.session.geom().rooms.contains_key(id)).unwrap();
+    (state, room, at)
+}
+
+/// The active plan's canvas centered on `origin`, 100 points per meter, with the app's keys.
+fn interior_canvas(state: AppState, origin: glam::DVec2) -> Harness<'static, AppState> {
+    themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, move |ui, state| {
+        crate::app::shortcuts(ui.ctx(), state);
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+        let xf = crate::paint::Xf { screen: resp.rect.center(), origin, scale: 100.0, turn: glam::DVec2::X };
+        let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
+        let Some(drawing) = state.drawing(view.id) else { return };
+        crate::tools::handle(ui, &resp, &painter, state, &view, &xf, &drawing);
+    })
+}
+
+fn interior_click(h: &mut Harness<'static, AppState>, at: egui::Pos2, times: usize) {
+    h.input_mut().events.push(egui::Event::PointerMoved(at));
+    h.run();
+    for _ in 0..times {
+        for pressed in [true, false] {
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            h.input_mut().events.push(egui::Event::PointerButton { pos: at, button, pressed, modifiers });
+            h.run();
+        }
+    }
+}
+
+/// Issue #477: the Interior Elevation tool (View tab) places a marker with
+/// its four views in the space clicked, and a double click on an arrow of
+/// the marker opens that arrow's view.
+#[test]
+fn the_interior_elevation_tool_places_a_marker_and_its_arrows_open_views() {
+    let (mut state, _, at) = interior_state();
+    state.ribbon_tab = RibbonTab::View;
+    let mut ribbon = ribbon_harness(state, 2400.0);
+    ribbon.get_by_role_and_label(Role::Button, &t!("tool-interior-elevation")).click();
+    ribbon.run();
+    assert_eq!(ribbon.state().tool, crate::tools::Tool::InteriorElevation);
+    let state = std::mem::replace(ribbon.state_mut(), sample_state());
+
+    let mut canvas = interior_canvas(state, at);
+    interior_click(&mut canvas, egui::pos2(300.0, 200.0), 1);
+    let state = canvas.state();
+    let markers: Vec<cc_core::ElementId> = state
+        .project()
+        .elements
+        .values()
+        .filter(|e| matches!(e.kind, cc_core::ElementKind::InteriorMarker(_)))
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(markers.len(), 1, "{}", state.message);
+    assert_eq!(state.project().marker_faces(markers[0]).len(), 4);
+    assert_eq!(state.selection, [markers[0]].into_iter().collect(), "the marker is selected");
+
+    // With the Select tool, a double click on the east arrow opens the east view.
+    let plan = state.active_view.unwrap();
+    let east = state
+        .project()
+        .marker_faces(markers[0])
+        .into_iter()
+        .find(|(face, ..)| *face == cc_core::interior::Face::Side(cc_core::interior::Side::East))
+        .unwrap()
+        .2;
+    canvas.state_mut().set_tool(crate::tools::Tool::Select);
+    let arrow =
+        canvas.state_mut().drawing(plan).unwrap().interior_arrows.iter().find(|a| a.view == east).copied().unwrap();
+    let xf = crate::paint::Xf { screen: egui::pos2(300.0, 200.0), origin: at, scale: 100.0, turn: glam::DVec2::X };
+    // The harness clock runs faster than a hand, so allow a slow double click.
+    canvas.ctx.options_mut(|o| o.input_options.max_double_click_delay = 60.0);
+    interior_click(&mut canvas, xf.to_screen(arrow.center), 2);
+    assert_eq!(canvas.state().open_requests.last(), Some(&east), "the east view opens");
+}
+
+/// The marker's properties take a side away (its view goes) and back (a
+/// view with the freed number); the last side cannot be taken away; a
+/// selected room's command makes its four views.
+#[test]
+fn interior_markers_set_their_sides_in_properties() {
+    let (mut state, room, _) = interior_state();
+    state.selection = [room].into_iter().collect();
+    assert!(crate::commands::UiCommand::RoomInteriorElevations.unavailable(&state).is_none());
+    crate::interior_ui::for_selected_rooms(&mut state);
+    let marker = *state.selection.iter().next().unwrap();
+    assert_eq!(state.project().marker_faces(marker).len(), 4, "{}", state.message);
+
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    let north = t!("tpl-elev-north");
+    harness.get_by_role_and_label(Role::CheckBox, &north).click();
+    harness.run();
+    let sides = harness.state().project().marker_faces(marker);
+    assert_eq!(sides.len(), 3, "{}", harness.state().message);
+    let north_face = cc_core::interior::Face::Side(cc_core::interior::Side::North);
+    assert!(sides.iter().all(|(f, ..)| *f != north_face));
+    harness.get_by_role_and_label(Role::CheckBox, &north).click();
+    harness.run();
+    let sides = harness.state().project().marker_faces(marker);
+    let (_, number, _) = sides.iter().find(|(f, ..)| *f == north_face).unwrap();
+    assert_eq!(*number, 1, "the freed number comes back");
+}
+
+/// Turning *Automatic extents* off keeps the crop the view had, which then
+/// stays as drawn.
+#[test]
+fn interior_elevations_can_keep_their_crop() {
+    let (mut state, room, _) = interior_state();
+    state.selection = [room].into_iter().collect();
+    crate::interior_ui::for_selected_rooms(&mut state);
+    let marker = *state.selection.iter().next().unwrap();
+    let view = state.project().marker_faces(marker)[0].2;
+    state.selection.clear();
+    state.active_view = Some(view);
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    assert!(harness.state().project().view(view).unwrap().crop.is_none());
+    harness.get_by_role_and_label(Role::CheckBox, &t!("prop-auto-extents")).click();
+    harness.run();
+    let v = harness.state().project().view(view).unwrap().clone();
+    assert!(matches!(v.kind, cc_core::ViewKind::InteriorElevation { auto_extents: false, .. }), "{:?}", v.kind);
+    assert!(v.crop.is_some_and(|c| c.is_valid()), "the crop it had is kept: {:?}", v.crop);
+}
+
+/// Issue #623: an interior elevation shows its crop region with a handle
+/// on each side even while its extents are automatic; dragging one gives
+/// the view its own crop and turns the automatic extents off, in one undo step.
+#[test]
+fn an_interior_elevation_crop_is_dragged_by_its_sides() {
+    let (mut state, room, _) = interior_state();
+    state.selection = [room].into_iter().collect();
+    crate::interior_ui::for_selected_rooms(&mut state);
+    let marker = *state.selection.iter().next().unwrap();
+    let view = state.project().marker_faces(marker)[0].2;
+    state.selection.clear();
+    state.active_view = Some(view);
+    state.set_tool(crate::tools::Tool::Select);
+    let auto = state.drawing(view).unwrap().crop.expect("the automatic crop");
+    let xf_of = move |rect: egui::Rect| crate::paint::Xf {
+        screen: rect.center(),
+        origin: (auto.min + auto.max) * 0.5,
+        scale: 40.0,
+        turn: glam::DVec2::X,
+    };
+    let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, move |ui, state| {
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+        let xf = xf_of(resp.rect);
+        let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
+        let Some(drawing) = state.drawing(view.id) else { return };
+        crate::tools::handle(ui, &resp, &painter, state, &view, &xf, &drawing);
+    });
+    harness.run();
+    let xf = xf_of(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0)));
+    // The right side's handle, dragged 40 points (1 m) to the left.
+    let from = xf.to_screen(glam::DVec2::new(auto.max.x, (auto.min.y + auto.max.y) * 0.5));
+    let by = egui::vec2(-40.0, 0.0);
+    let press = |h: &mut Harness<'static, AppState>, pos: egui::Pos2, pressed: bool| {
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        let button = egui::PointerButton::Primary;
+        h.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() });
+        h.run();
+    };
+    press(&mut harness, from, true);
+    for k in 1..=4 {
+        harness.input_mut().events.push(egui::Event::PointerMoved(from + by * (k as f32 / 4.0)));
+        harness.run();
+    }
+    press(&mut harness, from + by, false);
+    let v = harness.state().project().view(view).unwrap().clone();
+    assert!(matches!(v.kind, cc_core::ViewKind::InteriorElevation { auto_extents: false, .. }), "{:?}", v.kind);
+    let crop = v.crop.expect("its own crop");
+    assert!((crop.max.x - (auto.max.x - 1.0)).abs() < 0.11, "{crop:?} from {auto:?}");
+    assert!((crop.min - auto.min).length() < 1e-9, "the other sides stay: {crop:?} {auto:?}");
+    harness.state_mut().session.doc.undo();
+    let v = harness.state().project().view(view).unwrap().clone();
+    assert!(matches!(v.kind, cc_core::ViewKind::InteriorElevation { auto_extents: true, .. }));
+    assert!(v.crop.is_none(), "one undo step");
+}
+
+/// The tool's options bar picks *One per wall*: a click then makes a view
+/// per wall of the space, and the marker's properties list those walls,
+/// each with its checkbox.
+#[test]
+fn the_interior_elevation_tool_makes_a_view_per_wall() {
+    let (mut state, _, at) = interior_state();
+    state.set_tool(crate::tools::Tool::InteriorElevation);
+    let mut bar = themed_harness(state, egui::vec2(1600.0, 60.0), egui::Theme::Light, |ui, state| {
+        crate::ribbon::options_bar(ui, state)
+    });
+    bar.get_by_label(&t!("interior-mode-walls")).click();
+    bar.run();
+    assert!(bar.state().interior_walls);
+    let state = std::mem::replace(bar.state_mut(), sample_state());
+
+    let mut canvas = interior_canvas(state, at);
+    interior_click(&mut canvas, egui::pos2(300.0, 200.0), 1);
+    let state = std::mem::replace(canvas.state_mut(), sample_state());
+    let marker = *state.selection.iter().next().expect("the marker is selected");
+    let faces = state.project().marker_faces(marker);
+    assert!(faces.len() >= 3, "a view per wall: {} ({})", faces.len(), state.message);
+    assert!(faces.iter().all(|(f, ..)| matches!(f, cc_core::interior::Face::Wall(_))));
+
+    let before = faces.len();
+    let mut props = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    props.run();
+    let first = format!("{} A", t!("tool-wall"));
+    props.get_by_role_and_label(Role::CheckBox, &first).click();
+    props.run();
+    assert_eq!(props.state().project().marker_faces(marker).len(), before - 1, "{}", props.state().message);
+    let cc_core::ElementKind::InteriorMarker(m) = &props.state().project().element(marker).unwrap().kind else {
+        panic!("a marker")
+    };
+    assert_eq!(m.mode, cc_core::interior::FaceMode::walls(), "the default distance and minimum length");
+}
+
+/// What the view cube asked for, gathered over the frames of a test.
+#[derive(Default)]
+struct CubeAsked {
+    camera: cc_core::CameraState,
+    projection: Option<cc_core::CameraProjection>,
+    save_home: Option<bool>,
+    look_from: Option<glam::DVec3>,
+    home: bool,
+}
+
+/// The view cube's right-click menu offers the projections as radio items,
+/// the current one checked, the home commands and the standard directions.
+#[test]
+fn the_view_cube_menu_switches_the_projection_and_orients() {
+    let size = egui::vec2(400.0, 300.0);
+    // The cube's labels need the app's fonts, installed on the first frame.
+    let mut themed = false;
+    let mut harness = Harness::builder().with_size(size).build_ui_state(
+        move |ui, asked: &mut CubeAsked| {
+            if !themed {
+                crate::theme::apply(ui.ctx());
+                themed = true;
+                return;
+            }
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, ui.ctx().content_rect().size());
+            let a = crate::view_cube::show(ui, rect, &asked.camera, glam::DVec2::Y, false);
+            asked.projection = asked.projection.or(a.projection);
+            asked.save_home = asked.save_home.or(a.save_home);
+            asked.look_from = asked.look_from.or(a.look_from);
+            asked.home |= a.home;
+        },
+        CubeAsked::default(),
+    );
+    harness.run();
+    let right_click = |h: &mut Harness<'static, CubeAsked>| {
+        h.get_by_label(&t!("cube-hint")).click_secondary();
+        h.run();
+    };
+    right_click(&mut harness);
+    let checked = harness.get_by_label(&t!("projection-perspective")).accesskit_node().toggled();
+    assert_eq!(checked, Some(egui::accesskit::Toggled::True));
+    // Restoring the default home waits for a saved one.
+    assert!(harness.get_by_label(&t!("cube-reset-home")).accesskit_node().is_disabled());
+    harness.get_by_label(&t!("projection-orthographic")).click();
+    harness.run();
+    assert_eq!(harness.state().projection, Some(cc_core::CameraProjection::Orthographic));
+    // Saving the current view as home.
+    right_click(&mut harness);
+    harness.get_by_label(&t!("cube-save-home")).click();
+    harness.run();
+    assert_eq!(harness.state().save_home, Some(true));
+    // Orient to the top.
+    right_click(&mut harness);
+    harness.get_by_label_contains(&t!("cube-orient")).click();
+    harness.run();
+    harness.get_by_label(&t!("cube-orient-top")).click();
+    harness.run();
+    assert_eq!(harness.state().look_from, Some(glam::DVec3::Z));
+}
+
+/// Switching the projection of a 3D view is one undo step through
+/// `view_set`; the command waits for a 3D view.
+#[test]
+fn switching_the_projection_is_an_edit_of_the_3d_view() {
+    let mut state = sample_state();
+    let view = state.project().views_of(cc_core::ViewCategory::ThreeD).next().map(|v| v.id).unwrap();
+    let plan = state.project().views.values().find(|v| v.is_plan()).map(|v| v.id).unwrap();
+    state.active_view = Some(plan);
+    assert!(crate::commands::UiCommand::ToggleProjection.unavailable(&state).is_some());
+    state.active_view = Some(view);
+    assert!(crate::commands::UiCommand::ToggleProjection.unavailable(&state).is_none());
+    let projection = |s: &AppState| match &s.project().view(view).unwrap().kind {
+        cc_core::ViewKind::ThreeD { camera, .. } => camera.projection,
+        other => panic!("{other:?}"),
+    };
+    let depth = state.session.doc.undo_depth();
+    crate::view3d::toggle_projection(&mut state, view);
+    assert_eq!(projection(&state), cc_core::CameraProjection::Orthographic);
+    assert_eq!(state.session.doc.undo_depth(), depth + 1);
+    crate::view3d::toggle_projection(&mut state, view);
+    assert_eq!(projection(&state), cc_core::CameraProjection::Perspective);
+    // A saved home, then forgotten.
+    let camera = cc_core::CameraState { yaw_deg: 120.0, ..Default::default() };
+    crate::view3d::set_home(&mut state, view, Some(camera));
+    assert!(
+        matches!(state.project().view(view).unwrap().kind, cc_core::ViewKind::ThreeD { home: Some(h), .. } if h == camera)
+    );
+    crate::view3d::set_home(&mut state, view, None);
+    assert!(matches!(state.project().view(view).unwrap().kind, cc_core::ViewKind::ThreeD { home: None, .. }));
+}
+
+/// The Section Box command of a 3D view: on (around the model), off
+/// keeping the box, then around the selection, each one undo step; it
+/// waits for a 3D view.
+#[test]
+fn the_section_box_command_toggles_and_fits_the_selection() {
+    let mut state = sample_state();
+    let view = state.project().views_of(cc_core::ViewCategory::ThreeD).next().map(|v| v.id).unwrap();
+    let plan = state.project().views.values().find(|v| v.is_plan()).map(|v| v.id).unwrap();
+    state.active_view = Some(plan);
+    assert!(crate::commands::UiCommand::SectionBox.unavailable(&state).is_some());
+    state.active_view = Some(view);
+    assert!(crate::commands::UiCommand::SectionBox.unavailable(&state).is_none());
+    let section_box = |s: &AppState| s.project().view(view).unwrap().kind.section_box().copied();
+    let depth = state.session.doc.undo_depth();
+    crate::view3d::section_box_command(&mut state, view);
+    let whole = section_box(&state).unwrap();
+    assert!(whole.active);
+    assert_eq!(state.session.doc.undo_depth(), depth + 1);
+    crate::view3d::section_box_command(&mut state, view);
+    assert_eq!(section_box(&state).map(|b| b.active), Some(false));
+    let wall = state.project().elements.values().find(|e| e.category() == cc_core::Category::Wall).unwrap().id;
+    state.selection = std::collections::BTreeSet::from([wall]);
+    crate::view3d::section_box_command(&mut state, view);
+    let fitted = section_box(&state).unwrap();
+    assert!(fitted.active && fitted.half.max_element() <= whole.half.max_element() + 1e-9);
+    // Turning it off from the properties keeps the box.
+    crate::view3d::set_section_box(&mut state, view, false);
+    assert_eq!(section_box(&state), Some(cc_core::section_box::SectionBox { active: false, ..fitted }));
+}
+
+/// A view takes a scale that is not in the list (#562): *Custom…* opens a field, 1:30 typed and
+/// confirmed with Enter sets it, and the list then shows it.
+#[test]
+fn a_view_takes_a_custom_scale() {
+    let mut state = sample_state();
+    let plan = sample_view(&state, cc_core::View::is_plan);
+    state.active_view = Some(plan);
+    let draw: fn(&mut egui::Ui, &mut AppState) = |ui, state| crate::properties::show(ui, state);
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1600.0), egui::Theme::Light, draw);
+    let scale = harness.state().project().view(plan).unwrap().scale;
+    let shown = cc_core::scale::label(cc_core::MeasurementSystem::Metric, scale);
+    harness.query_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(shown.as_str())).unwrap().click();
+    harness.run();
+    harness.get_by_label(&t!("scale-custom")).click();
+    harness.run();
+    harness.run();
+    let field = harness.query_all_by_role(Role::TextInput).find(|n| n.is_focused());
+    field.expect("the custom scale field has the focus").type_text("1:30");
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().project().view(plan).unwrap().scale, 30);
+    assert!(harness.query_all_by_role(Role::ComboBox).any(|n| n.value().as_deref() == Some("1:30")));
+}
+
+/// Issue #565: the view bar of a plan sets its detail level, visual style and scale (the usual
+/// ones and any other typed in its menu); a 3D view's bar has no scale.
+#[test]
+fn the_view_bar_sets_detail_style_and_scale() {
+    use crate::i18n::tr;
+    let project = sample_state().session.doc.project;
+    let plan = project.views_of(cc_core::ViewCategory::FloorPlan).next().unwrap().id;
+    let mut harness = tabs_harness(&[plan]);
+    harness.run();
+    let view = |h: &Harness<'static, Tabs>| h.state().state.project().view(plan).unwrap().clone();
+
+    harness.get_by_label(&t!("prop-detail-level")).click();
+    harness.run();
+    harness.get_by_label(&tr(cc_core::DetailLevel::Fine.key())).click();
+    harness.run();
+    assert_eq!(view(&harness).detail, cc_core::DetailLevel::Fine);
+
+    harness.get_by_label(&t!("prop-visual-style")).click();
+    harness.run();
+    harness.get_by_label(&tr(cc_core::VisualStyle::Wireframe.key())).click();
+    harness.run();
+    assert_eq!(view(&harness).style(), cc_core::VisualStyle::Wireframe);
+
+    harness.get_by_label(&t!("prop-scale")).click();
+    harness.run();
+    harness.get_by_label("1:20").click();
+    harness.run();
+    assert_eq!(view(&harness).scale, 20);
+    // Any other scale, typed in the menu's field.
+    harness.get_by_label(&t!("prop-scale")).click();
+    harness.run();
+    harness.query_all_by_role(Role::TextInput).next().unwrap().click();
+    harness.run();
+    harness.query_all_by_role(Role::TextInput).next().unwrap().type_text("1:30");
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(view(&harness).scale, 30);
+
+    let state = sample_state();
+    let three_d = project.views_of(cc_core::ViewCategory::ThreeD).next().unwrap().id;
+    let bar = crate::canvas::ViewBar::of(&state, three_d);
+    assert!(bar.scale.is_none() && bar.detail.is_some() && bar.style.is_some());
+    let sheet = project.views_of(cc_core::ViewCategory::Sheet).next().unwrap().id;
+    let bar = crate::canvas::ViewBar::of(&state, sheet);
+    assert!(bar.scale.is_none() && bar.detail.is_none() && bar.style.is_none());
+}
+
+/// Issue #577: the home screen lists the component files used last; a click opens one in the
+/// component environment over a new project when none is open, and New Component opens its
+/// dialog.
+#[test]
+fn home_components_open_in_the_component_environment() {
+    let mut state = sample_state();
+    let dir = std::env::temp_dir().join(format!("ccad-home-components-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let door = state
+        .project()
+        .component_types()
+        .find(|t| t.category() == cc_core::Category::Door)
+        .and_then(|t| match &t.data {
+            cc_core::TypeData::Component { component, .. } => Some(component.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let path = dir.join("porta.ccomp");
+    state.session.run(cc_engine::commands::io::ComponentSave { component: door, path: path.clone() }).unwrap();
+    crate::actions::run_pending(&mut state, crate::state::PendingAction::Close);
+    state.recent_components = vec![path.clone()];
+    assert!(!state.project_open && state.show_home);
+    let draw: fn(&mut egui::Ui, &mut AppState) = |ui, state| {
+        if state.show_home {
+            crate::home::show(ui, state);
+        }
+        crate::new_component_dialog::show(ui.ctx(), state);
+    };
+    let mut harness = themed_harness(state, egui::vec2(1000.0, 700.0), egui::Theme::Light, draw);
+    harness.get_by_label("porta").click();
+    harness.run();
+    crate::jobs::wait(harness.state_mut());
+    let state = harness.state();
+    assert!(state.project_open && !state.show_home, "a new project holds it");
+    let env = state.component_env.as_ref().expect("the component environment is open");
+    assert_eq!(state.project().element_type(env.type_id).map(|t| t.category()), Some(cc_core::Category::Door));
+
+    // New Component from the home screen of an open project: its dialog, over that project.
+    let mut state = harness.into_state();
+    state.component_env = None;
+    state.show_home = true;
+    let mut harness = themed_harness(state, egui::vec2(1000.0, 700.0), egui::Theme::Light, draw);
+    harness.get_by_label(&t!("action-new-component")).click();
+    harness.run();
+    assert!(harness.state().dialogs.new_component.is_some() && !harness.state().show_home);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two walls of the sample grouped as `name`.
+fn make_group(state: &mut AppState, name: &str) -> cc_core::GroupId {
+    let walls: Vec<u64> = state.project().elements_of(cc_core::Category::Wall).map(|e| e.id.0).take(2).collect();
+    let out = state.session.execute("group_create", serde_json::json!({"ids": walls, "name": name})).unwrap();
+    cc_core::GroupId(out["id"].as_u64().unwrap())
+}
+
+/// The sample with a group of two walls named "Pair".
+fn grouped_state() -> (AppState, cc_core::GroupId) {
+    let mut state = sample_state();
+    let g = make_group(&mut state, "Pair");
+    (state, g)
+}
+
+/// The project browser's search field (issue #552) keeps the rows whose
+/// names have what is typed, groups of elements among them, opens the
+/// groups around them and says when nothing is found; clearing it brings
+/// the whole tree back.
+#[test]
+fn the_browser_search_narrows_the_tree() {
+    let (mut state, _) = grouped_state();
+    state.session.execute("view_create", serde_json::json!({"kind": "structural_plan", "name": "Formwork"})).unwrap();
+    let mut harness = themed_harness(state, egui::vec2(400.0, 1400.0), egui::Theme::Light, |ui, state| {
+        egui::ScrollArea::vertical().show(ui, |ui| crate::browser::show(ui, state));
+    });
+    harness.run();
+    let search = t!("browser-search");
+    assert!(harness.query_by_label("Formwork").is_some() && harness.query_by_label("Pair  ").is_some());
+    let rows = |h: &Harness<'_, AppState>, label: &str| h.query_all_by_label(label).count();
+    let sheets = format!("{}  ", crate::i18n::tr(cc_core::ViewCategory::Sheet.key()));
+    assert_eq!(rows(&harness, &sheets), 1);
+    harness.get_by_role_and_label(Role::TextInput, &search).focus();
+    harness.run();
+    harness.get_by_role_and_label(Role::TextInput, &search).type_text("FORM");
+    harness.run();
+    assert_eq!(harness.state().browser_search, "FORM");
+    assert!(harness.query_by_label("Formwork").is_some(), "found whatever the letter case");
+    assert_eq!(rows(&harness, &sheets), 0, "groups with nothing found are left out");
+    assert!(harness.query_by_label("Pair  ").is_none());
+    // Groups of elements are found by name too.
+    harness.state_mut().browser_search = "pai".into();
+    harness.run();
+    assert!(harness.query_by_label("Pair  ").is_some());
+    assert!(harness.query_by_label("Formwork").is_none());
+    // Nothing found says so; the button in the field clears it.
+    harness.state_mut().browser_search = "no such row".into();
+    harness.run();
+    assert!(harness.query_by_label(&t!("browser-search-none")).is_some());
+    harness.get_by_label(&t!("browser-search-clear")).click();
+    harness.run();
+    assert!(harness.state().browser_search.is_empty());
+    assert!(harness.query_by_label("Formwork").is_some() && harness.query_by_label("Pair  ").is_some());
+    assert_eq!(rows(&harness, &sheets), 1);
+}
+
+/// A group dragged from the project browser onto a plan (issue #628) is
+/// placed where it is dropped, as a new group that is selected.
+#[test]
+fn a_group_dragged_from_the_browser_is_placed_on_the_plan() {
+    let (mut state, g) = grouped_state();
+    let plan = state
+        .project()
+        .views
+        .values()
+        .find(|v| matches!(v.kind, cc_core::ViewKind::FloorPlan { .. }))
+        .map(|v| v.id)
+        .unwrap();
+    state.active_view = Some(plan);
+    let mut harness = themed_harness(state, egui::vec2(1300.0, 1500.0), egui::Theme::Light, |ui, state| {
+        state.sync();
+        let Some(view) = state.active_view else { return };
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui(egui::vec2(320.0, 1480.0), |ui| crate::browser::show(ui, state));
+            ui.allocate_ui(ui.available_size(), |ui| crate::canvas::show(ui, state, view));
+        });
+    });
+    harness.run();
+    let (groups, elements) = (harness.state().project().groups.len(), harness.state().project().elements.len());
+    let start = harness.get_by_label("Pair  ").rect().center();
+    let target = egui::pos2(900.0, 500.0);
+    let pointer = |h: &mut Harness<'static, AppState>, pos: egui::Pos2, pressed: Option<bool>| {
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        if let Some(pressed) = pressed {
+            h.input_mut().events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        h.run();
+    };
+    pointer(&mut harness, start, None);
+    pointer(&mut harness, start, Some(true));
+    for i in 1..=10 {
+        pointer(&mut harness, start + (target - start) * (i as f32 / 10.0), None);
+    }
+    // Over the plan nothing is placed until the group is dropped.
+    assert_eq!(harness.state().project().groups.len(), groups);
+    pointer(&mut harness, target, Some(false));
+    harness.run();
+    let state = harness.state();
+    assert_eq!(state.project().groups.len(), groups + 1, "a copy, as a new group");
+    assert!(state.project().elements.len() > elements);
+    let copy = state.project().groups.iter().find(|(_, x)| x.source == Some(g)).map(|(id, _)| *id).unwrap();
+    assert_eq!(state.selection, state.project().groups[&copy].members, "the copy is selected");
+    // The doors and windows of the copied walls come along.
+    assert!(state.project().groups[&copy].members.len() >= state.project().groups[&g].members.len());
+}
+
+/// The project browser lists the groups (issue #568): a click selects one,
+/// its menu renames it (in a dialog) and deletes it with its elements.
+#[test]
+fn the_browser_lists_groups_and_their_menu_acts_on_them() {
+    let (state, g) = grouped_state();
+    let mut harness = themed_harness(state, egui::vec2(400.0, 1400.0), egui::Theme::Light, |ui, state| {
+        egui::ScrollArea::vertical().show(ui, |ui| crate::browser::show(ui, state));
+        crate::dialogs::show(ui.ctx(), state);
+    });
+    harness.run();
+    assert!(harness.query_by_label(&format!("{}  ", t!("browser-groups"))).is_some(), "the Groups node");
+    harness.get_by_label("Pair  ").click();
+    harness.run();
+    let members = harness.state().project().groups[&g].members.clone();
+    assert_eq!(harness.state().selection, members, "a click selects the group");
+
+    harness.get_by_label("Pair  ").click_secondary();
+    harness.run();
+    harness.get_by_label(&format!("{}…", t!("browser-rename"))).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_some());
+    let name = t!("col-name");
+    let field = harness.get_by_role_and_label(Role::TextInput, &name);
+    field.focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.get_by_role_and_label(Role::TextInput, &t!("col-name")).type_text("Pair twin");
+    harness.run();
+    harness.get_by_label(&t!("action-ok")).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_none(), "{:?}", harness.state().dialogs.group_rename);
+    assert_eq!(harness.state().project().groups[&g].name, "Pair twin");
+
+    let before = harness.state().project().elements.len();
+    harness.get_by_label("Pair twin  ").click_secondary();
+    harness.run();
+    harness.get_by_label(&t!("browser-delete")).click();
+    harness.run();
+    assert!(harness.state().project().groups.is_empty());
+    assert!(harness.state().project().elements.len() < before, "the walls went with the group");
+    assert!(harness.query_by_label(&format!("{}  ", t!("browser-groups"))).is_none(), "no groups, no node");
+}
+
+/// With a group selected, Modify holds Edit Group, Rename Group and Place
+/// Group; Edit Group lets one member be picked and taken out, and Finish
+/// ends it. The properties palette names the group and renames it.
+#[test]
+fn the_modify_tab_edits_and_renames_the_selected_group() {
+    let (mut state, g) = grouped_state();
+    crate::group_ui::select(&mut state, g);
+    state.ribbon_tab = RibbonTab::Modify;
+    let mut harness = themed_harness(state, egui::vec2(2400.0, 760.0), egui::Theme::Light, |ui, state| {
+        crate::ribbon::ribbon(ui, state);
+        crate::dialogs::show(ui.ctx(), state);
+    });
+    for label in
+        [t!("action-edit-group"), t!("action-rename-group"), t!("action-place-group"), t!("action-add-to-group")]
+    {
+        assert!(harness.query_by_role_and_label(Role::Button, &label).is_some(), "{label}");
+    }
+    assert!(harness.query_by_role_and_label(Role::Button, &t!("action-finish-group")).is_none());
+    harness.get_by_role_and_label(Role::Button, &t!("action-rename-group")).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_some());
+    harness.get_by_label(&t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().dialogs.group_rename.is_none());
+
+    harness.get_by_role_and_label(Role::Button, &t!("action-edit-group")).click();
+    harness.run();
+    assert_eq!(crate::group_ui::editing(harness.state()), Some(g));
+    assert_eq!(harness.state().ribbon_tab, RibbonTab::Modify);
+    let member = *harness.state().project().groups[&g].members.first().unwrap();
+    harness.state_mut().selection = [member].into_iter().collect();
+    harness.state_mut().follow_selection();
+    harness.run();
+    assert_eq!(harness.state().selection.len(), 1, "a member alone");
+    harness.get_by_role_and_label(Role::Button, &t!("action-remove-from-group")).click();
+    harness.run();
+    assert!(!harness.state().project().groups[&g].members.contains(&member));
+    harness.get_by_role_and_label(Role::Button, &t!("action-finish-group")).click();
+    harness.run();
+    assert_eq!(crate::group_ui::editing(harness.state()), None);
+    assert_eq!(harness.state().selection, harness.state().project().groups[&g].members);
+}
+
+/// The properties palette names a selected group; the name is changed there.
+#[test]
+fn the_properties_palette_renames_the_selected_group() {
+    let (mut state, g) = grouped_state();
+    crate::group_ui::select(&mut state, g);
+    let mut harness = themed_harness(state, egui::vec2(360.0, 900.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    let field = harness.query_all_by_role(Role::TextInput).find(|n| n.value().as_deref() == Some("Pair"));
+    field.expect("the group's name is shown").focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::TextInput).find(|n| n.is_focused()).unwrap().type_text("Bath");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    assert_eq!(harness.state().project().groups[&g].name, "Bath");
+}
+
+/// A cabinet with a drawer that slides out by its instance parameter `Out`
+/// (grouped, with a range), a hidden instance parameter, and an action that
+/// slides the drawer; placed once.
+fn interactive_cabinet(state: &mut AppState) -> (serde_json::Value, cc_core::ElementId) {
+    let def = serde_json::json!({
+        "params": [
+            {"name": "Width", "value": 0.6},
+            {"name": "Out", "value": 0.0, "instance": true},
+            {"name": "Play", "value": 0.0, "instance": true}
+        ],
+        "items": [
+            {"name": "Body", "shape": {"Box": {
+                "x": "-Width/2", "y": "0", "z": "0", "width": "Width", "depth": "0.5", "height": "0.8"
+            }}},
+            {"name": "Drawer", "shape": {"Box": {
+                "x": "-Width/2", "y": "-0.02 - Out - Play", "z": "0.5", "width": "Width", "depth": "0.02", "height": "0.2"
+            }}}
+        ]
+    });
+    let run = |state: &mut AppState, name: &str, args: serde_json::Value| state.session.execute(name, args).unwrap();
+    let ty = run(state, "component_create", serde_json::json!({"name": "Cabinet", "def": def}))["id"].clone();
+    let set =
+        serde_json::json!({"type": ty, "name": "Out", "label": "Drawer", "group": "Fittings", "min": 0.0, "max": 0.4});
+    run(state, "component_param_set", set);
+    run(state, "component_param_set", serde_json::json!({"type": ty, "name": "Play", "hidden": true}));
+    let action = serde_json::json!({"type": ty, "name": "Slide", "label": "Slide the drawer", "param": "Out", "values": [0.0, 0.4]});
+    run(state, "component_action_add", action);
+    let placed = run(state, "component_place", serde_json::json!({"type": ty, "position": [20, 20]}));
+    (ty, cc_core::ElementId(placed["id"].as_u64().unwrap()))
+}
+
+fn override_of(state: &AppState, id: cc_core::ElementId, name: &str) -> Option<f64> {
+    match &state.project().element(id)?.kind {
+        cc_core::ElementKind::Component(c) => c.overrides.get(name).copied(),
+        _ => None,
+    }
+}
+
+/// Issue #637: a click with the Interact tool runs the component's action on
+/// the element clicked; other elements and components without an action
+/// say why nothing happens.
+#[test]
+fn the_interact_tool_runs_a_components_action() {
+    let mut state = sample_state();
+    let (ty, cabinet) = interactive_cabinet(&mut state);
+    assert_eq!(crate::interact::actions_of(&state, cabinet), Some(1));
+    let depth = state.session.doc.undo_depth();
+    crate::interact::click(&mut state, Some(cabinet));
+    assert_eq!(override_of(&state, cabinet, "Out"), Some(0.4));
+    assert_eq!(state.session.doc.undo_depth(), depth + 1, "one undo step");
+    assert_eq!(state.message, t!("msg-interacted", "action" => "Slide"));
+    crate::interact::click(&mut state, Some(cabinet));
+    assert_eq!(override_of(&state, cabinet, "Out"), Some(0.0));
+    // A click on nothing does nothing; on a wall, or on a component with no action, it says so.
+    let depth = state.session.doc.undo_depth();
+    crate::interact::click(&mut state, None);
+    let wall = state.project().elements_of(cc_core::Category::Wall).next().map(|e| e.id).unwrap();
+    assert_eq!(crate::interact::actions_of(&state, wall), None);
+    crate::interact::click(&mut state, Some(wall));
+    assert_eq!(state.message, t!("msg-interact-component"));
+    state.session.execute("component_action_delete", serde_json::json!({"type": ty, "name": "Slide"})).unwrap();
+    let depth_after_delete = state.session.doc.undo_depth();
+    crate::interact::click(&mut state, Some(cabinet));
+    assert_eq!(state.message, t!("msg-no-actions"));
+    assert_eq!(state.session.doc.undo_depth(), depth_after_delete);
+    assert_eq!(depth_after_delete, depth + 1);
+    // The command starts the tool.
+    let ctx = egui::Context::default();
+    crate::commands::run(&mut state, &ctx, crate::commands::UiCommand::Interact);
+    assert_eq!(state.tool, crate::tools::Tool::Interact);
+}
+
+/// Issue #637: a placed component's options list its instance parameters
+/// under their groups with their labels, leave the hidden ones out, and
+/// have a button per action.
+#[test]
+fn a_components_options_are_grouped_and_its_actions_are_buttons() {
+    let mut state = sample_state();
+    let (_, cabinet) = interactive_cabinet(&mut state);
+    state.selection = [cabinet].into_iter().collect();
+    let mut harness = themed_harness(state, egui::vec2(360.0, 1400.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    harness.run();
+    assert!(harness.query_by_label("Fittings").is_some(), "the group is a section");
+    assert!(harness.query_by_label("Drawer").is_some(), "the label stands for the name");
+    assert!(harness.query_by_label("Play").is_none(), "a hidden parameter is not an option");
+    assert!(harness.query_by_label(&t!("section-instance-params")).is_none(), "no ungrouped option is left");
+    assert!(harness.query_by_role_and_label(Role::Slider, "Drawer").is_some(), "a range gives a slider");
+    assert!(harness.query_by_label(&t!("section-actions")).is_some());
+    harness.get_by_label("Slide the drawer").click();
+    harness.run();
+    assert_eq!(override_of(harness.state(), cabinet, "Out"), Some(0.4));
+}
+
+/// Issue #637: the component editor lists the actions under the parameters,
+/// adds one on an instance parameter, and opens a parameter's options.
+#[test]
+fn the_component_editor_edits_actions_and_parameter_options() {
+    let mut state = sample_state();
+    let (ty, _) = interactive_cabinet(&mut state);
+    let type_id = cc_core::ElementTypeId(ty.as_u64().unwrap());
+    crate::component_env::open(&mut state, type_id);
+    if let Some(e) = state.component_env.as_mut() {
+        e.pick = Some(crate::component_env::Pick::Piece(1));
+    }
+    let mut harness = themed_harness(state, egui::vec2(700.0, 1500.0), egui::Theme::Light, |ui, state| {
+        egui::Panel::left("left").default_size(320.0).show(ui, |ui| crate::component_env::panel(ui, state));
+    });
+    harness.run();
+    let actions = |h: &Harness<'_, AppState>| match h.state().project().element_type(type_id).map(|t| &t.data) {
+        Some(cc_core::TypeData::Component { def, .. }) => def.actions.clone(),
+        _ => Vec::new(),
+    };
+    assert!(harness.query_by_label(&t!("section-actions")).is_some());
+    assert_eq!(actions(&harness).len(), 1);
+    // A new action goes on an instance parameter that has none yet, with values to step through.
+    harness.get_by_label(&format!("+ {}", t!("comp-env-add-action"))).click();
+    harness.run();
+    let list = actions(&harness);
+    assert_eq!(list.len(), 2, "{list:?}");
+    assert_eq!((list[1].param.as_str(), list[1].values.len()), ("Play", 2));
+    // A parameter's options open under its row.
+    assert!(harness.query_by_label(&t!("comp-param-hidden")).is_none());
+    harness.query_all_by_label(&t!("comp-param-options")).next().unwrap().click();
+    harness.run();
+    harness.run();
+    assert!(harness.state().message.is_empty(), "{}", harness.state().message);
+}
+
+/// Issue #566: *By Table* makes a property line from distances and
+/// bearings; *Edit Table…* reopens the table, and a course that falls short
+/// leaves the line open with its misclosure.
+#[test]
+fn property_line_table_creates_and_edits() {
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::MassingSite;
+    let lines =
+        |s: &AppState| s.project().elements_of(cc_core::Category::PropertyLine).map(|e| e.id).collect::<Vec<_>>();
+    let mut harness = app_harness(state);
+    harness.get_by_role_and_label(Role::Button, &t!("tool-property-line-table")).click();
+    harness.run();
+    assert!(harness.state().dialogs.property_line.is_some());
+    harness.get_by_label(&t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().dialogs.property_line.is_none());
+    assert!(lines(harness.state()).is_empty(), "Cancel makes nothing");
+    harness.get_by_role_and_label(Role::Button, &t!("tool-property-line-table")).click();
+    harness.run();
+    harness.get_by_label(&t!("action-ok")).click();
+    harness.run();
+    let made = lines(harness.state());
+    assert_eq!(made.len(), 1, "{}", harness.state().message);
+    let id = made[0];
+    let line = |s: &AppState| match s.project().element(id).map(|e| &e.kind) {
+        Some(cc_core::ElementKind::PropertyLine(l)) => l.clone(),
+        _ => panic!("no property line"),
+    };
+    assert!((line(harness.state()).area().unwrap() - 400.0).abs() < 1e-6);
+    // Edit the table: the last course falls 0.5 m short.
+    crate::property_line_ui::open_edit(harness.state_mut(), id);
+    harness.run();
+    if let Some(d) = harness.state_mut().dialogs.property_line.as_mut() {
+        assert_eq!(d.rows.len(), 4);
+        d.rows[3].distance = 19.5;
+    }
+    harness.run();
+    harness.get_by_label(&t!("action-ok")).click();
+    harness.run();
+    let edited = line(harness.state());
+    assert_eq!(edited.area(), None);
+    assert!((edited.closure(0.0).distance - 0.5).abs() < 1e-9);
+}
+
+/// A property line is sketched like a floor's outline, but may stay open.
+#[test]
+fn an_open_property_line_is_sketched() {
+    use crate::commands::UiCommand;
+    use cc_core::sketch::SketchCurve;
+    use glam::DVec2;
+    let mut state = sample_state();
+    let plan = state.project().views.values().find(|v| v.level().is_some()).map(|v| v.id).unwrap();
+    state.active_view = Some(plan);
+    assert_eq!(UiCommand::Place(cc_core::Category::PropertyLine).unavailable(&state), None);
+    crate::actions::activate_category_tool(&mut state, cc_core::Category::PropertyLine);
+    assert!(state.project().default_type(cc_core::Category::PropertyLine).is_some());
+    let p = |x: f64, y: f64| DVec2::new(x, y);
+    let s = state.sketch.as_mut().unwrap();
+    s.add(vec![
+        SketchCurve::Line { a: p(100.0, 0.0), b: p(130.0, 0.0) },
+        SketchCurve::Line { a: p(130.0, 0.0), b: p(130.0, 20.0) },
+    ]);
+    crate::sketch_mode::finish(&mut state);
+    assert!(state.sketch.is_none(), "{}", state.message);
+    let id = *state.selection.iter().next().unwrap();
+    let Some(cc_core::ElementKind::PropertyLine(l)) = state.project().element(id).map(|e| &e.kind) else {
+        panic!("a property line")
+    };
+    assert!(!l.is_closed());
+    assert!((l.perimeter() - 50.0).abs() < 1e-9);
+    // Edit Boundary reopens its segments.
+    assert_eq!(crate::sketch_mode::boundary_target(&state), Some(id));
+}
+
+/// A wall opening is picked by a click inside its hole in a plan; dragging
+/// its end jamb widens it with the start jamb kept, and dragging inside it
+/// moves it along the wall, each in one undo step (issue #627).
+#[test]
+fn wall_opening_jambs_are_dragged_in_a_plan() {
+    let mut state = sample_state();
+    let run = |state: &mut AppState, name: &str, args: serde_json::Value| state.session.execute(name, args).unwrap();
+    let wall =
+        run(&mut state, "wall_create", serde_json::json!({"start": [60.0, 0.0], "end": [64.0, 0.0], "height": 3.0}));
+    let wall = cc_core::ElementId(wall["id"].as_u64().unwrap());
+    let hole = run(&mut state, "wall_opening_create", serde_json::json!({"wall": wall.0, "offset": 1.0}));
+    let hole = cc_core::ElementId(hole["id"].as_u64().unwrap());
+    let level = state.project().element(wall).unwrap().level;
+    let architectural = |v: &&cc_core::View| matches!(v.kind, cc_core::ViewKind::FloorPlan { level: l, structural: false, mep: None, .. } if l == level);
+    let plan = state.project().views.values().find(architectural).map(|v| v.id).unwrap();
+    state.active_view = Some(plan);
+    state.tool = crate::tools::Tool::Select;
+    let origin = glam::DVec2::new(62.0, 0.0);
+    let mut harness = pick_harness_at(state, origin);
+    harness.run();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, PICK_SIZE);
+    let xf = crate::paint::Xf { screen: rect.center(), origin, scale: PICK_SCALE, turn: glam::DVec2::X };
+    let at = |u: f64| xf.to_screen(glam::DVec2::new(60.0 + u, 0.0));
+    let button = |h: &mut Harness<'static, AppState>, pos: egui::Pos2, pressed: bool| {
+        let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+        h.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers });
+        h.run();
+    };
+    let drag = |h: &mut Harness<'static, AppState>, from: egui::Pos2, to: egui::Pos2| {
+        h.input_mut().events.push(egui::Event::PointerMoved(from));
+        h.run();
+        button(h, from, true);
+        for k in 1..=4 {
+            h.input_mut().events.push(egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0)));
+            h.run();
+        }
+        button(h, to, false);
+    };
+    let placed = |h: &Harness<'static, AppState>| {
+        let e = h.state().project().element(hole).unwrap();
+        let width = h.state().project().element_type(e.type_id).and_then(|t| t.opening_size()).unwrap().0;
+        (e.as_hosted().unwrap().offset, width)
+    };
+
+    // A click in the gap selects the opening.
+    harness.input_mut().events.push(egui::Event::PointerMoved(at(1.0)));
+    harness.run();
+    button(&mut harness, at(1.0), true);
+    button(&mut harness, at(1.0), false);
+    assert_eq!(harness.state().selection.iter().copied().collect::<Vec<_>>(), vec![hole]);
+
+    // The end jamb from 1.45 to 2.0 m: 1.45 wide, the start jamb at 0.55 kept.
+    let steps = harness.state().session.doc.undo_depth();
+    drag(&mut harness, at(1.45), at(2.0));
+    assert_eq!(harness.state().session.doc.undo_depth(), steps + 1, "one undo step");
+    let (offset, width) = placed(&harness);
+    assert!((width - 1.45).abs() < 1e-9 && (offset - 1.275).abs() < 1e-9, "{offset} {width}");
+
+    // Dragged inside the hole 1 m along the wall: moved, same size.
+    drag(&mut harness, at(1.0), at(2.0));
+    assert_eq!(harness.state().session.doc.undo_depth(), steps + 2, "one undo step");
+    let (offset, width) = placed(&harness);
+    assert!((width - 1.45).abs() < 1e-9 && (offset - 2.275).abs() < 1e-9, "{offset} {width}");
+    assert_eq!(harness.state().selection.iter().copied().collect::<Vec<_>>(), vec![hole], "still selected");
+}
+
+/// A text type's font is chosen in Type Properties: the list offers the
+/// default, the bundled fonts and those installed; bold and italic are
+/// there only where the font has them.
+#[test]
+fn a_text_type_takes_a_font() {
+    let mut state = sample_state();
+    let text = state.project().default_type(cc_core::Category::Text).unwrap();
+    state.dialogs.type_editor = Some(text);
+    let font = |s: &AppState| match s.project().element_type(text).map(|t| &t.data) {
+        Some(cc_core::TypeData::Text { font, .. }) => font.clone(),
+        other => panic!("not a text type: {other:?}"),
+    };
+    let mut harness = type_dialog_harness(state);
+    let choose = |harness: &mut Harness<'static, AppState>, shown: &str, name: &str| {
+        let combo = harness
+            .query_all_by_role(Role::ComboBox)
+            .find(|n| n.value().as_deref() == Some(shown) || n.accesskit_node().label().as_deref() == Some(shown));
+        combo.unwrap_or_else(|| panic!("no list showing {shown}")).click();
+        harness.step();
+        harness.step();
+        harness.get_by_label(name).click();
+        harness.run();
+    };
+    let boxes = |harness: &Harness<'static, AppState>| -> Vec<bool> {
+        harness.query_all_by_role(Role::CheckBox).take(2).map(|n| !n.accesskit_node().is_disabled()).collect()
+    };
+    assert!(font(harness.state()).is_default());
+    assert_eq!(boxes(&harness), [false, false], "the default font has no bold or italic");
+    choose(&mut harness, &t!("prop-font-default"), "Source Serif 4");
+    assert_eq!(font(harness.state()).family, "Source Serif 4");
+    assert_eq!(boxes(&harness), [true, true]);
+    harness.query_all_by_role(Role::CheckBox).next().unwrap().click();
+    harness.run();
+    assert!(font(harness.state()).bold);
+    // Only a regular face: bold goes with it.
+    choose(&mut harness, "Source Serif 4", "Architects Daughter");
+    assert_eq!(font(harness.state()), cc_core::TextFont::of("Architects Daughter"));
+    assert_eq!(boxes(&harness), [false, false]);
+}
+
+/// A drawing in a chosen font: the font is loaded for the frame after the
+/// first, also one this computer lacks, and its text stands on its point.
+#[test]
+fn chosen_fonts_are_painted() {
+    let mut d = cc_views::Drawing2D::default();
+    for (i, family) in ["IBM Plex Mono", "No Such Font"].iter().enumerate() {
+        let at = glam::DVec2::new(1.0, 1.0 + i as f64);
+        let font = cc_core::TextFont { bold: true, ..cc_core::TextFont::of(family) };
+        d.styled_text(at, "iiii", 10.0, (cc_views::Anchor::LeftBottom, 0.0), None, (None, &font));
+    }
+    let widths = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = widths.clone();
+    let mut harness = Harness::builder().build_ui(move |ui| {
+        let none = std::collections::BTreeSet::new();
+        let opts = crate::paint::PaintOptions { highlight: &none, px_per_mm: 2.0, mono: None, only: None };
+        let xf = crate::paint::Xf {
+            screen: egui::Pos2::new(0.0, 400.0),
+            origin: glam::DVec2::ZERO,
+            scale: 50.0,
+            turn: glam::DVec2::X,
+        };
+        crate::paint::paint_drawing(ui.painter(), &d, &xf, &opts);
+        let bold = cc_core::TextFont { bold: true, ..cc_core::TextFont::of("IBM Plex Mono") };
+        let id = crate::drawing_fonts::font_id(ui.ctx(), &bold, 20.0);
+        let galley = ui.painter().layout_no_wrap("iiii".into(), id, egui::Color32::BLACK);
+        seen.borrow_mut().push(f64::from(galley.size().x));
+    });
+    harness.run();
+    let bold = cc_core::TextFont { bold: true, ..cc_core::TextFont::of("IBM Plex Mono") };
+    let expected = cc_views::text_fonts::width("iiii", 20.0, &bold);
+    let last = *widths.borrow().last().unwrap();
+    assert!((last - expected).abs() < 1.0, "the screen's width {last}, the drawing's {expected}");
+}
+
+/// Align picks and shows the exact line a click takes: near a wall's face
+/// the face, in the middle its center, also of a component none of whose
+/// lines are near; the reference is left out of the second pick.
+#[test]
+fn align_picks_sides_centers_and_lines() {
+    use glam::DVec2;
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e:?}"))["id"].as_u64().map(cc_core::ElementId)
+    };
+    run(&mut state, "project_new", serde_json::json!({}));
+    let plan = state.project().views.values().find(|v| v.is_plan()).map(|v| v.id).unwrap();
+    let wall = run(&mut state, "wall_create", serde_json::json!({"start": [0, 0], "end": [0, 6]})).unwrap();
+    let grid = run(&mut state, "grid_create", serde_json::json!({"start": [0, -3], "end": [0, 9]})).unwrap();
+    state.active_view = Some(plan);
+    state.session.geometry();
+    let drawing = state.drawing(plan).unwrap();
+    let edges = state.session.geom().plan_edges(wall);
+    let face = edges.iter().map(|(a, _)| a.x).fold(0.0, f64::max);
+    let tol = face * 0.3;
+    let pick = |at: DVec2, but| crate::modify::align_pick(&state, &drawing, at, tol, (but, None));
+    let (id, line) = pick(DVec2::new(face, 2.0), None).unwrap();
+    assert!(id == wall && !line.center, "{line:?}");
+    let (id, _) = pick(DVec2::new(0.0, 2.0), None).unwrap();
+    assert_eq!(id, grid, "the line is clicked first");
+    let (id, line) = pick(DVec2::new(0.0, 2.0), Some(grid)).unwrap();
+    assert!(id == wall && line.center, "{line:?}");
+}
+
+/// Once the reference is picked, Align offers only what a click can move
+/// onto it: of a window, a line across its wall, not a side along it; no
+/// arc onto a straight line, but an arc onto a concentric one.
+#[test]
+fn align_offers_only_what_a_click_can_move() {
+    use cc_core::wall_ops::Path;
+    use glam::DVec2;
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e:?}"))["id"].as_u64().map(cc_core::ElementId)
+    };
+    run(&mut state, "project_new", serde_json::json!({}));
+    let plan = state.project().views.values().find(|v| v.is_plan()).map(|v| v.id).unwrap();
+    let wall = run(&mut state, "wall_create", serde_json::json!({"start": [0, 0], "end": [8, 0]})).unwrap();
+    let window = run(&mut state, "window_create", serde_json::json!({"wall": wall.0, "point": [2, 0]})).unwrap();
+    let quarter = (std::f64::consts::FRAC_PI_2 / 4.0).tan();
+    let arc = serde_json::json!({"start": [14, 0], "end": [10, 4], "bulge": quarter});
+    let arc_wall = run(&mut state, "wall_create", arc).unwrap();
+    state.active_view = Some(plan);
+    state.session.geometry();
+    let drawing = state.drawing(plan).unwrap();
+    let sides = state.session.geom().plan_edges(window);
+    let face = sides.iter().flat_map(|(a, b)| [a.y, b.y]).fold(0.0, f64::max);
+    let tol = 0.02;
+    let pick = |at: DVec2, onto: Option<&Path>| crate::modify::align_pick(&state, &drawing, at, tol, (None, onto));
+    // On the window's side along the wall, a bit off its middle.
+    let at = DVec2::new(2.1, face);
+    let along = |l: &cc_engine::align::AlignLine| matches!(l.path, Path::Line(a, b) if (a.y - b.y).abs() < 1e-9);
+    let line = crate::modify::align_line(&state, window, at, None).unwrap();
+    assert!(along(&line), "as reference, the side along the wall: {line:?}");
+    let across = Path::Line(DVec2::new(5.0, -3.0), DVec2::new(5.0, 3.0));
+    let line = crate::modify::align_line(&state, window, at, Some(&across)).unwrap();
+    assert!(!along(&line), "a jamb or the middle: {line:?}");
+    let picked = pick(at, Some(&across));
+    assert!(picked.is_some_and(|(id, line)| id != window || !along(&line)), "{picked:?}");
+    let parallel = Path::Line(DVec2::new(0.0, 2.0), DVec2::new(8.0, 2.0));
+    assert!(crate::modify::align_line(&state, window, at, Some(&parallel)).is_none());
+    // The arc wall's location line, onto a straight line and onto a concentric arc.
+    let on_arc = DVec2::new(10.0, 0.0) + DVec2::from_angle(std::f64::consts::FRAC_PI_4) * 4.0;
+    assert_eq!(pick(on_arc, None).map(|p| p.0), Some(arc_wall));
+    assert_eq!(pick(on_arc, Some(&across)).map(|p| p.0), None);
+    let concentric = cc_core::arc::Arc::from_bulge(DVec2::new(16.0, 0.0), DVec2::new(10.0, 6.0), quarter).unwrap();
+    let (id, line) = pick(on_arc, Some(&Path::Arc(concentric))).unwrap();
+    assert!(id == arc_wall && matches!(line.path, Path::Arc(_)), "{line:?}");
+}
+
+/// Two clicks with Align in a plan: a column's center goes onto a wall's.
+#[test]
+fn align_clicks_put_a_column_on_the_middle_of_a_wall() {
+    use glam::DVec2;
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e:?}"))["id"].as_u64().map(cc_core::ElementId)
+    };
+    run(&mut state, "project_new", serde_json::json!({}));
+    let plan = state.project().views.values().find(|v| v.is_plan()).map(|v| v.id).unwrap();
+    run(&mut state, "wall_create", serde_json::json!({"start": [0, -3], "end": [0, 3]}));
+    let column = run(&mut state, "column_create", serde_json::json!({"position": [1, 0]})).unwrap();
+    state.active_view = Some(plan);
+    state.tool = crate::tools::Tool::Align;
+    let mut h = themed_harness(state, egui::vec2(800.0, 600.0), egui::Theme::Light, move |ui, state| {
+        crate::canvas::show(ui, state, plan);
+    });
+    h.run();
+    let v = h.state_mut().view2d.get_mut(&plan).unwrap();
+    (v.center, v.ppm, v.fitted) = (DVec2::ZERO, 200.0, true);
+    h.run();
+    let screen = |p: DVec2| egui::pos2(400.0 + p.x as f32 * 200.0, 300.0 - p.y as f32 * 200.0);
+    for at in [DVec2::new(0.0, 0.6), DVec2::new(1.0, 0.03)] {
+        spline_press(&mut h, screen(at), true);
+        spline_press(&mut h, screen(at), false);
+    }
+    let cc_core::ElementKind::Column(c) = &h.state().project().element(column).unwrap().kind else {
+        panic!("a column")
+    };
+    assert!(c.position.distance(DVec2::ZERO) < 1e-6, "{} {}", c.position, h.state().message);
+}
+
+/// Press an arrow key, with Shift when `far`.
+fn arrow(h: &mut Harness<'static, AppState>, key: egui::Key, far: bool) {
+    let modifiers = if far { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE };
+    h.key_press_modifiers(modifiers, key);
+    h.run();
+}
+
+/// The arrow keys move what is selected in a 2D view, pictures too: a step
+/// that follows the zoom, ten with Shift, along the screen where the view is
+/// turned on it, each press an undo step.
+#[test]
+fn arrow_keys_nudge_the_selection() {
+    use glam::DVec2;
+    let mut state = sample_state();
+    let plan = state.project().views.values().find(|v| v.is_plan()).map(|v| v.id).unwrap();
+    let file = std::env::temp_dir().join(format!("cc-nudge-{}.svg", std::process::id()));
+    std::fs::write(&file, r##"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="10mm"><rect width="20" height="10" fill="#c00"/></svg>"##)
+        .unwrap();
+    let picture = serde_json::json!({"path": file, "view": plan.0, "position": [1, 1], "width": 2});
+    let picture = state.session.execute("image_import", picture).unwrap()["id"].as_u64().unwrap();
+    let note = serde_json::json!({"view": plan.0, "position": [2, 2], "text": "Note"});
+    let note = state.session.execute("text_create", note).unwrap()["id"].as_u64().unwrap();
+    let (picture, note) = (cc_core::ElementId(picture), cc_core::ElementId(note));
+    state.active_view = Some(plan);
+    state.selection = [picture, note].into();
+    let at = |s: &AppState| {
+        let at = |id| match &s.project().element(id).unwrap().kind {
+            cc_core::ElementKind::CadImport(c) => c.placement().apply(DVec2::ZERO),
+            cc_core::ElementKind::Text(t) => t.position,
+            other => panic!("{other:?}"),
+        };
+        [at(picture), at(note)]
+    };
+    let mut h = themed_harness(state, egui::vec2(800.0, 600.0), egui::Theme::Light, move |ui, state| {
+        crate::canvas::show(ui, state, plan);
+    });
+    h.run();
+    let zoom = |h: &mut Harness<'static, AppState>, ppm: f64| {
+        let v = h.state_mut().view2d.get_mut(&plan).unwrap();
+        (v.ppm, v.fitted) = (ppm, true);
+        h.run();
+    };
+    // Far out a point on screen is 20 mm, close up 1 mm.
+    for (ppm, step) in [(50.0, 0.02), (1000.0, 0.001)] {
+        zoom(&mut h, ppm);
+        let before = at(h.state());
+        let depth = h.state().session.doc.undo_depth();
+        arrow(&mut h, egui::Key::ArrowRight, false);
+        arrow(&mut h, egui::Key::ArrowDown, true);
+        let moved = DVec2::new(step, -10.0 * step);
+        for (a, b) in before.into_iter().zip(at(h.state())) {
+            assert!((b - a).distance(moved) < 1e-9, "{ppm}: {}", b - a);
+        }
+        assert_eq!(h.state().session.doc.undo_depth(), depth + 2, "a step each");
+    }
+    assert_eq!(h.state().message, t!("msg-nudged", "distance" => "10 mm"));
+
+    // Held down: one undo step.
+    let depth = h.state().session.doc.undo_depth();
+    let before = at(h.state());
+    let down = |pressed| egui::Event::Key {
+        key: egui::Key::ArrowLeft,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for _ in 0..4 {
+        h.input_mut().events.push(down(true));
+        h.run();
+    }
+    h.input_mut().events.push(down(false));
+    h.run();
+    assert!((at(h.state())[0] - before[0]).distance(DVec2::new(-0.004, 0.0)) < 1e-9);
+    assert_eq!(h.state().session.doc.undo_depth(), depth + 1);
+
+    // With another tool the keys are not the selection's.
+    let before = at(h.state());
+    h.state_mut().tool = crate::tools::Tool::Measure;
+    arrow(&mut h, egui::Key::ArrowRight, false);
+    assert_eq!(at(h.state()), before);
+    h.state_mut().tool = crate::tools::Tool::Select;
+
+    // A view turned on screen: right is right on the screen.
+    let turn = serde_json::json!({"view": plan.0, "crop": [[-20, -20], [20, 20]], "crop_settings": {"rotation": 90}});
+    h.state_mut().session.execute("view_set", turn).unwrap();
+    let view = h.state().project().view(plan).unwrap();
+    let turned = cc_views::view_turn(view);
+    assert!(turned.distance(DVec2::X) > 1.0);
+    zoom(&mut h, 1000.0);
+    let before = at(h.state());
+    arrow(&mut h, egui::Key::ArrowRight, false);
+    let moved = at(h.state())[1] - before[1];
+    assert!(turned.rotate(moved).distance(DVec2::new(0.001, 0.0)) < 1e-9, "{moved}");
+    let _ = std::fs::remove_file(file);
+}
+
+/// A section mark selected in a plan and a view placed on a sheet are
+/// nudged too.
+#[test]
+fn arrow_keys_nudge_section_marks_and_viewports() {
+    let mut state = sample_state();
+    let views = &state.project().views;
+    let plan = views.values().find(|v| v.is_plan()).map(|v| v.id).unwrap();
+    let section = views.values().find(|v| matches!(v.kind, cc_core::ViewKind::Section { .. })).map(|v| v.id).unwrap();
+    let sheet = views.values().find_map(|v| match &v.kind {
+        cc_core::ViewKind::Sheet { viewports, .. } if !viewports.is_empty() => Some(v.id),
+        _ => None,
+    });
+    let sheet = sheet.expect("the sample has a sheet with views");
+    state.active_view = Some(plan);
+    state.section_selection = Some(section);
+    let mut h =
+        themed_harness(state, egui::vec2(800.0, 600.0), egui::Theme::Light, move |ui, state| match state.active_view {
+            Some(v) if v == sheet => crate::sheet::show(ui, state, v),
+            Some(v) => crate::canvas::show(ui, state, v),
+            None => {}
+        });
+    h.run();
+    let line = |s: &AppState| match s.project().view(section).unwrap().kind {
+        cc_core::ViewKind::Section { start, end, .. } => (start, end),
+        _ => panic!("a section"),
+    };
+    let before = line(h.state());
+    arrow(&mut h, egui::Key::ArrowUp, true);
+    let after = line(h.state());
+    let moved = after.0 - before.0;
+    assert!(moved.y > 0.0 && moved.x.abs() < 1e-9 && (after.1 - before.1).distance(moved) < 1e-9, "{moved}");
+
+    h.state_mut().active_view = Some(sheet);
+    h.state_mut().section_selection = None;
+    h.state_mut().sheet_selection = Some((sheet, 0));
+    h.run();
+    let center = |s: &AppState| match &s.project().view(sheet).unwrap().kind {
+        cc_core::ViewKind::Sheet { viewports, .. } => viewports[0].center,
+        _ => panic!("a sheet"),
+    };
+    let before = center(h.state());
+    arrow(&mut h, egui::Key::ArrowLeft, false);
+    let near = center(h.state()) - before;
+    arrow(&mut h, egui::Key::ArrowLeft, true);
+    let far = center(h.state()) - before;
+    assert!(near.x < 0.0 && near.y == 0.0 && (far.x - 11.0 * near.x).abs() < 1e-9, "{near} {far}");
+}
+
+/// The Measurements & Quantities dialog over `state`.
+fn measurements_harness(state: AppState) -> Harness<'static, AppState> {
+    themed_harness(state, egui::vec2(1000.0, 640.0), egui::Theme::Light, |ui, state| {
+        crate::measurements_dialog::show(ui.ctx(), state)
+    })
+}
+
+/// The Global Parameters dialog over `state`.
+fn global_params_harness(state: AppState) -> Harness<'static, AppState> {
+    themed_harness(state, egui::vec2(1000.0, 700.0), egui::Theme::Light, |ui, state| {
+        crate::global_params_ui::show(ui.ctx(), state)
+    })
+}
+
+#[test]
+fn global_parameters_are_created_bound_to_the_selection_and_cancelled() {
+    use cc_core::ElementKind;
+    let mut state = sample_state();
+    let wall =
+        state.project().elements.values().find(|e| matches!(e.kind, ElementKind::Wall(_))).map(|e| e.id).unwrap();
+    let height = |state: &AppState| match &state.project().element(wall).unwrap().kind {
+        ElementKind::Wall(w) => w.height,
+        _ => f64::NAN,
+    };
+    let before = height(&state);
+    let create = cc_engine::commands::global_params::GlobalParamCreate {
+        name: "ceiling".into(),
+        kind: None,
+        value: Some(2.45),
+        formula: None,
+        group: None,
+        description: None,
+    };
+    state.session.run(create).unwrap();
+    state.selection = [wall].into();
+    crate::global_params_ui::open(&mut state);
+    let mut harness = global_params_harness(state);
+    harness.run();
+    // The first parameter is selected: bind the wall's height (picked first).
+    harness.query_all_by_label(&t!("gp-bind")).next().unwrap().click();
+    harness.run();
+    assert_eq!(harness.state().project().global_params[0].bindings.len(), 1);
+    assert!((height(harness.state()) - 2.45).abs() < 1e-9, "the wall takes the parameter's value");
+    harness.get_by_role_and_label(Role::Button, &t!("gp-new")).click();
+    harness.run();
+    assert_eq!(harness.state().project().global_params[1].name, "param_1");
+    harness.get_by_role_and_label(Role::Button, &t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().dialogs.global_params.is_none());
+    assert_eq!(harness.state().project().global_params.len(), 1, "Cancel undoes the new parameter");
+    assert!(harness.state().project().global_params[0].bindings.is_empty(), "and the binding");
+    assert!((height(harness.state()) - before).abs() < 1e-9, "and the wall's height");
+}
+
+#[test]
+fn the_measurements_dialog_edits_and_cancels_the_convention() {
+    let mut state = sample_state();
+    let units = state.project().units.clone();
+    let expected = cc_views::format::area_with(&units, crate::i18n::language().decimal_comma(), 0.0);
+    crate::measurements_dialog::open(&mut state);
+    let mut harness = measurements_harness(state);
+    harness.run();
+    assert!(harness.query_all_by_label(&t!("meas-page-room-finishes")).count() >= 2, "sidebar page and title");
+    let spins: Vec<String> = harness.query_all_by_role(Role::SpinButton).filter_map(|n| n.value()).collect();
+    assert!(spins.iter().any(|v| v == &expected), "{spins:?} vs {expected}");
+
+    harness.get_by_role_and_label(Role::CheckBox, &t!("meas-deduct-walls")).click();
+    harness.run();
+    assert!(!harness.state().project().finish_measurement.deduct_openings_from_walls);
+    harness.get_by_role_and_label(Role::Button, &t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().dialogs.measurements.is_none());
+    assert!(harness.state().project().finish_measurement.deduct_openings_from_walls, "Cancel undoes the switch");
+}
+
+#[test]
+fn the_measurements_dialog_threshold_follows_project_area_units() {
+    let mut state = sample_state();
+    state
+        .session
+        .execute("units_set", serde_json::json!({"values": {"area": {"unit": "SquareFoot", "decimals": 3}}}))
+        .unwrap();
+    crate::measurements_dialog::open(&mut state);
+    let mut harness = measurements_harness(state);
+    harness.run();
+    let units = harness.state().project().units.clone();
+    let comma = crate::i18n::language().decimal_comma();
+    let spins: Vec<String> = harness.query_all_by_role(Role::SpinButton).filter_map(|n| n.value()).collect();
+    assert_eq!(spins.len(), 1, "{spins:?}");
+    assert_eq!(spins[0], cc_views::format::area_with(&units, comma, 0.0));
+    assert!(spins[0].ends_with("ft²"), "{spins:?}");
+    let number = spins[0].strip_suffix(" ft²").unwrap_or_default();
+    let fraction = number.split([',', '.']).nth(1).unwrap_or_default();
+    assert_eq!(fraction.len(), units.area.decimals as usize, "{spins:?}");
+
+    harness.query_all_by_role(Role::SpinButton).next().unwrap().focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::SpinButton).find(|n| n.is_focused()).unwrap().type_text("5.382");
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let stored = harness.state().project().finish_measurement.opening_threshold;
+    assert!((stored - 0.5).abs() < 1e-3, "{stored} m²");
+    let units = harness.state().project().units.clone();
+    let note = crate::i18n::finish_measurement_note(&harness.state().project().finish_measurement, &units, comma);
+    let shown = cc_views::format::area_with(&units, comma, stored);
+    assert!(note.contains(&shown), "{note}");
+    assert!(harness.query_all_by_label(&note).count() >= 1, "note shown: {note}");
+
+    harness.get_by_role_and_label(Role::Button, &t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().dialogs.measurements.is_none());
+    assert_eq!(harness.state().project().finish_measurement.opening_threshold, 0.0, "Cancel undoes the threshold");
+}
+
+fn finish_manager_harness(state: AppState) -> Harness<'static, AppState> {
+    themed_harness(state, egui::vec2(1180.0, 900.0), egui::Theme::Light, |ui, state| {
+        crate::finish_manager::show(ui.ctx(), state)
+    })
+}
+
+/// The Finish Manager creates a finish in its undoable session: Cancel
+/// takes it back, OK keeps it.
+#[test]
+fn the_finish_manager_creates_and_cancels() {
+    for keep in [true, false] {
+        let mut state = sample_state();
+        assert!(state.project().finish_types.is_empty());
+        crate::finish_manager::open(&mut state);
+        let mut harness = finish_manager_harness(state);
+        harness.get_by_role_and_label(Role::Button, &t!("fm-new")).click();
+        harness.run();
+        assert_eq!(harness.state().project().finish_types.len(), 1);
+        assert!(harness.state().dialogs.finishes.is_some());
+        assert!(harness.query_by_label(&t!("fm-surface")).is_some());
+        assert!(harness.query_by_label(&t!("fm-measured-in")).is_some());
+        let label = if keep { t!("action-ok") } else { t!("action-cancel") };
+        harness.get_by_role_and_label(Role::Button, &label).click();
+        harness.run();
+        assert!(harness.state().dialogs.finishes.is_none());
+        assert_eq!(harness.state().project().finish_types.len(), usize::from(keep));
+    }
+}
+
+#[test]
+fn the_finish_manager_replaces_a_finish_in_use_and_cancel_undoes_it() {
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let a = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "A finish", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let b = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "B finish", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let room = state.project().elements.values().find(|e| matches!(e.kind, cc_core::ElementKind::Room(_))).unwrap().id;
+    run(&mut state, "room_finish_set", serde_json::json!({"rooms": [room.0], "surface": "floor", "finish": a}));
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("action-delete")).click();
+    harness.run();
+    assert!(harness.query_by_label(&t!("fm-delete-in-use", "name" => "A finish")).is_some(), "replacement panel shown");
+    let (number, name) = match &harness.state().project().element(room).unwrap().kind {
+        cc_core::ElementKind::Room(r) => (r.number.clone(), r.name.clone()),
+        _ => panic!("room"),
+    };
+    let room_line = t!("fm-delete-in-use-rooms", "list" => format!("{number} — {name}"));
+    assert!(harness.query_by_label(&room_line).is_some(), "room usage line");
+    let scheme_prefix = t!("fm-delete-in-use-schemes", "list" => "\u{1}")
+        .split('\u{1}')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_string();
+    let labels: Vec<String> =
+        harness.query_all_by_role(Role::Label).filter_map(|n| n.accesskit_node().label()).collect();
+    assert!(labels.iter().all(|l| !l.starts_with(&scheme_prefix)), "no empty schemes line: {labels:?}");
+    let combo = harness
+        .query_all_by_role(Role::ComboBox)
+        .find(|n| n.value().as_deref() == Some(t!("fm-select-replacement").as_str()))
+        .expect("replacement combo");
+    combo.click();
+    harness.run();
+    harness.get_by_label("B finish").click();
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("fm-replace-delete")).click();
+    harness.run();
+    assert!(harness.state().project().finish_by_id(cc_core::FinishId(a)).is_none());
+    let room = harness.state().project().element(room).unwrap();
+    assert_eq!(
+        harness
+            .state()
+            .project()
+            .room_finish(
+                match &room.kind {
+                    cc_core::ElementKind::Room(r) => r,
+                    _ => panic!("room"),
+                },
+                &cc_core::finish::SurfaceKind::floor()
+            )
+            .map(|(id, _)| id),
+        Some(cc_core::FinishId(b))
+    );
+    // Cancel undoes the replacement and the deletion together.
+    harness.get_by_role_and_label(Role::Button, &t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().dialogs.finishes.is_none());
+    assert!(harness.state().project().finish_by_id(cc_core::FinishId(a)).is_some());
+    assert_eq!(harness.state().project().finish_users(cc_core::FinishId(a)).rooms.len(), 1);
+}
+
+#[test]
+fn the_finish_manager_schemes_cancel_and_the_measurement_link_opens_its_dialog() {
+    let mut state = sample_state();
+    state
+        .session
+        .execute("finish_create", serde_json::json!({ "name": "Tile", "surface": "floor", "unit": "square_metre"}))
+        .unwrap();
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    let create_scheme = |h: &mut Harness<'static, AppState>| {
+        h.get_by_label(&t!("fm-page-schemes")).click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, &t!("fm-new")).click();
+        h.run();
+        assert_eq!(h.state().project().finish_schemes.len(), 0, "New starts an unsaved scheme draft");
+        let combo = h
+            .query_all_by_role(Role::ComboBox)
+            .find(|n| n.value().as_deref() == Some(t!("fm-not-set").as_str()))
+            .expect("surface finish combo");
+        combo.click();
+        h.run();
+        h.get_by_label("Tile").click();
+        h.run();
+        let scheme = h.state().project().finish_schemes.values().next().unwrap();
+        assert_eq!(scheme.surfaces.len(), 1, "picking a surface commits the scheme");
+        assert_eq!(
+            scheme
+                .surfaces
+                .values()
+                .next()
+                .and_then(|id| h.state().project().finish_by_id(*id))
+                .map(|f| f.name.as_str()),
+            Some("Tile")
+        );
+    };
+    create_scheme(&mut harness);
+    harness.get_by_role_and_label(Role::Button, &t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().dialogs.finishes.is_none());
+    assert_eq!(harness.state().project().finish_schemes.len(), 0, "Cancel undoes the scheme");
+
+    crate::finish_manager::open(harness.state_mut());
+    harness.run();
+    create_scheme(&mut harness);
+    harness.get_by_role_and_label(Role::Button, &t!("cmd-measurements")).click();
+    harness.run();
+    assert!(harness.state().dialogs.finishes.is_none(), "the link leaves the Finish Manager");
+    assert_eq!(harness.state().project().finish_schemes.len(), 1, "the link keeps the scheme");
+    assert!(harness.state().dialogs.measurements.is_some(), "the link opens Measurements & Quantities");
+}
+
+#[test]
+fn the_finish_manager_links_a_project_material() {
+    let mut state = sample_state();
+    let material = state.project().materials[0].name.clone();
+    state
+        .session
+        .execute("finish_create", serde_json::json!({ "name": "Tile", "surface": "floor", "unit": "square_metre"}))
+        .unwrap();
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    let combo = harness
+        .query_all_by_role(Role::ComboBox)
+        .find(|n| n.value().as_deref() == Some(t!("fm-not-set").as_str()))
+        .expect("finish material combo");
+    combo.click();
+    harness.run();
+    harness.get_by_label(&material).click();
+    harness.run();
+    let finish = harness.state().project().finish_types.values().next().unwrap().clone();
+    assert_eq!(finish.material.as_deref(), Some(material.as_str()));
+    harness.get_by_role_and_label(Role::Button, &t!("action-cancel")).click();
+    harness.run();
+    assert!(
+        harness.state().project().finish_types.values().next().is_some_and(|f| f.material.is_none()),
+        "Cancel undoes the material link"
+    );
+}
+
+#[test]
+fn the_finish_manager_adds_a_build_up_without_an_immediate_error() {
+    let mut state = sample_state();
+    state
+        .session
+        .execute("finish_create", serde_json::json!({ "name": "Tile", "surface": "floor", "unit": "square_metre"}))
+        .unwrap();
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("fm-add-build-up")).click();
+    harness.run();
+    assert!(harness.state().dialogs.finishes.is_some());
+    let labels: Vec<String> =
+        harness.query_all_by_role(Role::Label).filter_map(|n| n.accesskit_node().label()).collect();
+    assert!(labels.iter().all(|l| !l.contains("build-up needs")), "{labels:?}");
+    harness.get_by_role_and_label(Role::Button, &t!("action-cancel")).click();
+    harness.run();
+    assert!(harness.state().dialogs.finishes.is_none());
+}
+
+#[test]
+fn the_finish_manager_keeps_its_size_across_tabs_and_empty_states() {
+    let mut state = sample_state();
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    let bounds = |h: &Harness<'static, AppState>| {
+        let title = h.get_by_label(&t!("cmd-finishes")).rect();
+        let cancel = h.get_by_role_and_label(Role::Button, &t!("action-cancel")).rect();
+        (title, cancel)
+    };
+    let (title0, cancel0) = bounds(&harness);
+    let same = |h: &Harness<'static, AppState>, what: &str| {
+        let (title, cancel) = bounds(h);
+        assert!((title.min - title0.min).length() < 0.5, "{what}: title moved {title:?} vs {title0:?}");
+        assert!((cancel.min - cancel0.min).length() < 0.5, "{what}: footer moved {cancel:?} vs {cancel0:?}");
+    };
+    harness.get_by_label(&t!("fm-page-schemes")).click();
+    harness.run();
+    same(&harness, "empty schemes tab");
+    harness.get_by_role_and_label(Role::Button, &t!("fm-new")).click();
+    harness.run();
+    same(&harness, "new scheme draft");
+    harness.get_by_label(&t!("fm-page-finishes")).click();
+    harness.run();
+    same(&harness, "finishes tab");
+    harness.get_by_role_and_label(Role::Button, &t!("fm-new")).click();
+    harness.run();
+    same(&harness, "new finish");
+}
+
+#[test]
+fn the_finish_manager_keeps_a_finish_name_edit_across_tabs() {
+    let mut state = sample_state();
+    state
+        .session
+        .execute("finish_create", serde_json::json!({ "name": "Old name", "surface": "floor", "unit": "square_metre"}))
+        .unwrap();
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    let field = harness
+        .query_all_by_role(Role::TextInput)
+        .find(|n| n.value().as_deref() == Some("Old name"))
+        .expect("finish name field");
+    field.click();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::TextInput).find(|n| n.is_focused()).unwrap().type_text("New name");
+    harness.run();
+    harness.get_by_label(&t!("fm-page-schemes")).click();
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("fm-new")).click();
+    harness.run();
+    harness.get_by_label(&t!("fm-page-finishes")).click();
+    harness.run();
+    let values: Vec<String> =
+        harness.query_all_by_role(Role::TextInput).filter_map(|n| n.value().map(|v| v.to_string())).collect();
+    assert!(values.iter().any(|v| v == "New name"), "{values:?}");
+    harness.get_by_role_and_label(Role::Button, &t!("action-ok")).click();
+    harness.run();
+    assert!(harness.state().project().finish_types.values().any(|f| f.name == "New name"), "the name was saved");
+    assert!(!harness.state().project().finish_types.values().any(|f| f.name == "Old name"), "the old name is gone");
+}
+
+#[test]
+fn the_finish_manager_lists_only_the_usage_groups_that_apply() {
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let a = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Scheme finish", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let b = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Both finish", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    run(&mut state, "finish_scheme_create", serde_json::json!({ "name": "Test scheme", "surfaces": {"floor": a}}));
+    run(&mut state, "finish_scheme_create", serde_json::json!({ "name": "Second scheme", "surfaces": {"floor": b}}));
+    let room = state.project().elements.values().find(|e| matches!(e.kind, cc_core::ElementKind::Room(_))).unwrap().id;
+    run(&mut state, "room_finish_set", serde_json::json!({"rooms": [room.0], "surface": "floor", "finish": b}));
+    let (number, name) = match &state.project().element(room).unwrap().kind {
+        cc_core::ElementKind::Room(r) => (r.number.clone(), r.name.clone()),
+        _ => panic!("room"),
+    };
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    let usage = |key: &str, list: &str| crate::i18n::tr_args(key, &[("list", list.to_string())]);
+    let usage_has =
+        |h: &Harness<'static, AppState>, key: &str, list: &str| h.query_by_label(&usage(key, list)).is_some();
+    let prefix = |key: &str| usage(key, "\u{1}").split('\u{1}').next().unwrap_or_default().trim_end().to_string();
+    // Scheme finish is used only by a scheme: just the schemes line, never "Rooms: —".
+    harness.get_by_label_contains("Scheme finish").click();
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("action-delete")).click();
+    harness.run();
+    assert!(usage_has(&harness, "fm-delete-in-use-schemes", "Test scheme"));
+    let labels: Vec<String> =
+        harness.query_all_by_role(Role::Label).filter_map(|n| n.accesskit_node().label()).collect();
+    let rooms_prefix = prefix("fm-delete-in-use-rooms");
+    assert!(labels.iter().all(|l| !l.starts_with(&rooms_prefix)), "{labels:?}");
+    harness.get_by_role_and_label(Role::Button, &t!("fm-cancel-delete")).click();
+    harness.run();
+    // Both finish is used by a room and a scheme: both lines, each with its own label.
+    harness.get_by_label_contains("Both finish").click();
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("action-delete")).click();
+    harness.run();
+    assert!(usage_has(&harness, "fm-delete-in-use-rooms", &format!("{number} — {name}")));
+    assert!(usage_has(&harness, "fm-delete-in-use-schemes", "Second scheme"));
+}
+
+#[test]
+fn the_finish_manager_replacement_refreshes_the_scheme_editor() {
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let a = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Old floor", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let b = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "New floor", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    run(&mut state, "finish_scheme_create", serde_json::json!({ "name": "Test scheme", "surfaces": {"floor": a}}));
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    harness.get_by_label_contains("Old floor").click();
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("action-delete")).click();
+    harness.run();
+    let combo = harness
+        .query_all_by_role(Role::ComboBox)
+        .find(|n| n.value().as_deref() == Some(t!("fm-select-replacement").as_str()))
+        .expect("replacement combo");
+    combo.click();
+    harness.run();
+    harness.get_by_label("New floor").click();
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("fm-replace-delete")).click();
+    harness.run();
+    harness.get_by_label(&t!("fm-page-schemes")).click();
+    harness.run();
+    harness.get_by_label("Test scheme").click();
+    harness.run();
+    let combos: Vec<String> =
+        harness.query_all_by_role(Role::ComboBox).filter_map(|n| n.value().map(|v| v.to_string())).collect();
+    assert!(combos.iter().any(|v| v == "New floor"), "scheme combos: {combos:?}");
+    let scheme =
+        harness.state().project().finish_schemes.values().find(|s| s.name == "Test scheme").expect("test scheme");
+    assert_eq!(scheme.surfaces[&cc_core::finish::SurfaceKind::floor()].0, b);
+    harness.get_by_role_and_label(Role::Button, &t!("action-cancel")).click();
+    harness.run();
+}
+
+#[test]
+fn the_finish_manager_edits_an_in_use_finish_without_changing_its_surface() {
+    use cc_core::ElementKind;
+    use cc_core::finish::SurfaceKind;
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let tile = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Old name", "description": "Old description", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let room = state.project().elements.values().find(|e| matches!(e.kind, ElementKind::Room(_))).unwrap().id;
+    run(&mut state, "room_finish_set", serde_json::json!({"rooms": [room.0], "surface": "floor", "finish": tile}));
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    let desc = harness
+        .query_all_by_role(Role::MultilineTextInput)
+        .find(|n| n.value().as_deref() == Some("Old description"))
+        .expect("description field");
+    desc.focus();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.query_all_by_role(Role::MultilineTextInput).find(|n| n.is_focused()).unwrap().type_text("New description");
+    harness.run();
+    // Clicking another field commits the description; the surface stays floor.
+    let name = harness
+        .query_all_by_role(Role::TextInput)
+        .find(|n| n.value().as_deref() == Some("Old name"))
+        .expect("name field");
+    name.click();
+    harness.run();
+    let got = harness.state().project().finish_by_id(cc_core::FinishId(tile)).unwrap().clone();
+    assert_eq!(got.description, "New description");
+    assert_eq!(got.surface, SurfaceKind::floor());
+    harness.get_by_role_and_label(Role::Button, &t!("action-ok")).click();
+    harness.run();
+    assert!(harness.state().dialogs.finishes.is_none());
+    assert_eq!(harness.state().project().finish_by_id(cc_core::FinishId(tile)).unwrap().description, "New description");
+}
+
+#[test]
+fn the_finish_manager_names_new_and_duplicated_items_uniquely() {
+    let mut state = sample_state();
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("fm-new")).click();
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("fm-new")).click();
+    harness.run();
+    let mut names: Vec<String> = harness.state().project().finish_types.values().map(|f| f.name.clone()).collect();
+    names.sort();
+    assert_eq!(names, vec![t!("finish-new-name"), format!("{} 2", t!("finish-new-name"))]);
+    harness.get_by_role_and_label(Role::Button, &t!("fm-duplicate")).click();
+    harness.run();
+    let mut names: Vec<String> = harness.state().project().finish_types.values().map(|f| f.name.clone()).collect();
+    names.sort();
+    assert_eq!(names.len(), 3);
+    assert!(names.contains(&format!("{} 2 2", t!("finish-new-name"))), "{names:?}");
+    harness.get_by_label(&t!("fm-page-schemes")).click();
+    harness.run();
+    for expected in [t!("finish-scheme-new-name"), format!("{} 2", t!("finish-scheme-new-name"))] {
+        harness.get_by_role_and_label(Role::Button, &t!("fm-new")).click();
+        harness.run();
+        let combo = harness
+            .query_all_by_role(Role::ComboBox)
+            .find(|n| n.value().as_deref() == Some(t!("fm-not-set").as_str()))
+            .expect("surface finish combo");
+        combo.click();
+        harness.run();
+        harness.get_by_label(&t!("finish-new-name")).click();
+        harness.run();
+        assert!(harness.state().project().finish_schemes.values().any(|s| s.name == expected), "{expected}");
+    }
+    harness.get_by_role_and_label(Role::Button, &t!("action-cancel")).click();
+    harness.run();
+}
+
+#[test]
+fn the_finish_manager_follows_the_project_unit_for_base_finishes() {
+    let mut state = sample_state();
+    state.session.execute("units_set", serde_json::json!({"preset": "imperial"})).unwrap();
+    state
+        .session
+        .execute("finish_create", serde_json::json!({ "name": "Tile", "surface": "floor", "unit": "square_metre"}))
+        .unwrap();
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    assert!(
+        harness.query_all_by_role(Role::ComboBox).any(|n| n.value().as_deref() == Some("ft²")),
+        "area finishes show the project's area unit"
+    );
+    let floor = t!("fm-surface-floor");
+    harness
+        .query_all_by_role(Role::ComboBox)
+        .find(|n| n.value().as_deref() == Some(floor.as_str()))
+        .expect("surface combo")
+        .click();
+    harness.run();
+    harness.get_by_label(&t!("fm-surface-base")).click();
+    harness.run();
+    let finish = harness.state().project().finish_types.values().next().unwrap().clone();
+    assert_eq!(finish.surface, cc_core::finish::SurfaceKind::base());
+    assert_eq!(finish.unit, cc_core::finish::FinishUnit::Metre, "base switches to length");
+    assert!(
+        harness.query_all_by_role(Role::ComboBox).any(|n| n.value().as_deref() == Some("ft")),
+        "base finishes show the project's length unit"
+    );
+    let base = t!("fm-surface-base");
+    harness
+        .query_all_by_role(Role::ComboBox)
+        .find(|n| n.value().as_deref() == Some(base.as_str()))
+        .expect("surface combo")
+        .click();
+    harness.run();
+    harness.get_by_label(&t!("fm-surface-floor")).click();
+    harness.run();
+    let finish = harness.state().project().finish_types.values().next().unwrap().clone();
+    assert_eq!(finish.unit, cc_core::finish::FinishUnit::SquareMetre, "area switches back to area");
+    assert!(harness.query_all_by_role(Role::ComboBox).any(|n| n.value().as_deref() == Some("ft²")));
+}
+
+/// Dragging a number of a finish (an attribute, a layer's thickness) is one
+/// undo step, and the next drag is another.
+#[test]
+fn the_finish_manager_drags_are_one_undo_step() {
+    let mut state = sample_state();
+    let finish = serde_json::json!({
+        "name": "Tile", "surface": "floor", "unit": "square_metre",
+        "attributes": [{"name": "Slip", "value": {"type": "number", "value": 10.0, "unit": ""}}],
+        "build_up": {"layers": [{"name": "Screed", "role": "screed", "thickness": 0.05}]},
+    });
+    state.session.execute("finish_create", finish).unwrap();
+    crate::finish_manager::open(&mut state);
+    // Tall enough to show the attribute and the layer without scrolling.
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    let read = |h: &Harness<'static, AppState>| {
+        let f = h.state().project().finish_types.values().next().unwrap();
+        let cc_core::finish::FinishValue::Number { value, .. } = f.attributes[0].value else { panic!("a number") };
+        (value, f.build_up.as_ref().unwrap().layers[0].thickness.unwrap())
+    };
+    let drag = |h: &mut Harness<'static, AppState>, nth: usize| {
+        let field = h.query_all_by_role(Role::SpinButton).nth(nth).expect("a number field");
+        field.scroll_to_me();
+        h.run();
+        let at = h.query_all_by_role(Role::SpinButton).nth(nth).expect("a number field").rect().center();
+        h.hover_at(at);
+        h.run();
+        h.drag_at(at);
+        h.run();
+        for step in 1..=5 {
+            h.hover_at(at + egui::vec2(8.0 * step as f32, 0.0));
+            h.run();
+        }
+        h.drop_at(at + egui::vec2(40.0, 0.0));
+        h.run();
+    };
+    let depth = harness.state().session.doc.undo_depth();
+    let before = read(&harness);
+    drag(&mut harness, 0);
+    let first = read(&harness);
+    assert!(first.0 > before.0, "the attribute was dragged: {first:?}");
+    assert_eq!(harness.state().session.doc.undo_depth(), depth + 1, "one step for the drag");
+    drag(&mut harness, 0);
+    assert!(read(&harness).0 > first.0);
+    assert_eq!(harness.state().session.doc.undo_depth(), depth + 2, "another drag is another step");
+    drag(&mut harness, 1);
+    assert!(read(&harness).1 > before.1, "the layer was dragged");
+    assert_eq!(harness.state().session.doc.undo_depth(), depth + 3);
+    harness.get_by_role_and_label(Role::Button, &t!("action-cancel")).click();
+    harness.run();
+    assert_eq!(read(&harness), before, "Cancel undoes the drags");
+}
+
+/// The only finish of a scheme can be changed but not cleared, since the
+/// engine takes no scheme without one; with two, either can be cleared.
+#[test]
+fn the_finish_manager_keeps_the_last_finish_of_a_scheme() {
+    let mut state = sample_state();
+    let mut create = |name: &str, surface: &str| {
+        let args = serde_json::json!({"name": name, "surface": surface, "unit": "square_metre"});
+        state.session.execute("finish_create", args).unwrap()["id"].as_u64().unwrap()
+    };
+    let (tile, paint) = (create("Tile", "floor"), create("Paint", "wall"));
+    let scheme = serde_json::json!({"name": "Wet", "surfaces": {"floor": tile, "wall": paint}});
+    state.session.execute("finish_scheme_create", scheme).unwrap();
+    crate::finish_manager::open(&mut state);
+    let mut harness = finish_manager_harness(state);
+    harness.run();
+    harness.get_by_label(&t!("fm-page-schemes")).click();
+    harness.run();
+    let open_combo = |h: &mut Harness<'static, AppState>, value: &str| {
+        let combo = h.query_all_by_role(Role::ComboBox).find(|n| n.value().as_deref() == Some(value));
+        combo.expect("surface combo").click();
+        h.run();
+    };
+    let unset = |h: &Harness<'static, AppState>| h.query_all_by_role_and_label(Role::Button, &t!("fm-not-set")).count();
+    let surfaces =
+        |h: &Harness<'static, AppState>| h.state().project().finish_schemes.values().next().unwrap().surfaces.len();
+    open_combo(&mut harness, "Paint");
+    assert_eq!(unset(&harness), 1, "one of two can be cleared");
+    harness.get_by_role_and_label(Role::Button, &t!("fm-not-set")).click();
+    harness.run();
+    assert_eq!(surfaces(&harness), 1);
+    open_combo(&mut harness, "Tile");
+    assert_eq!(unset(&harness), 0, "the last one cannot");
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    if harness.state().dialogs.finishes.is_some() {
+        harness.get_by_role_and_label(Role::Button, &t!("action-ok")).click();
+        harness.run();
+    }
+    assert!(harness.state().dialogs.finishes.is_none(), "OK closes the dialog");
+}
+
+/// *Trench* and *Supports* work on the selected pipes, and the panel and
+/// the type's dialog show what they made (issues #690 and #697).
+#[test]
+fn selected_pipes_get_a_trench_and_supports() {
+    use crate::commands::UiCommand;
+    let mut state = sample_state();
+    state.selection.clear();
+    assert!(UiCommand::Trench.unavailable(&state).is_some(), "nothing selected");
+    let pipe = cc_engine::commands::mep::PipeCreate {
+        start: [30.0, 30.0],
+        end: Some([36.0, 30.0]),
+        offset: Some(-0.8),
+        ..Default::default()
+    };
+    let id = state.session.run(pipe).unwrap()["id"].as_u64().unwrap();
+    state.selection = [cc_core::ElementId(id)].into();
+    assert_eq!((UiCommand::Trench.unavailable(&state), UiCommand::PipeSupports.unavailable(&state)), (None, None));
+    crate::actions::pipe_supports(&mut state);
+    let count = state.project().components_on(cc_core::ElementId(id)).count();
+    assert!(count > 1 && state.message.contains(&count.to_string()), "{}", state.message);
+    crate::actions::trench(&mut state);
+    let trench = *state.selection.iter().next().unwrap();
+    let el = state.project().element(trench).unwrap().clone();
+    assert!(matches!(el.kind, cc_core::ElementKind::Trench(_)));
+    let mut h = themed_harness(state, egui::vec2(360.0, 900.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    });
+    h.run();
+    let bedding = h.state_mut().session.geom().trenches[&trench].volumes.bedding;
+    assert!(bedding > 0.0);
+    let shown = cc_views::format::volume(bedding);
+    assert!(h.query_all_by_label(&shown).next().is_some(), "the panel shows the bedding, {shown}");
+    let mut state = std::mem::replace(h.state_mut(), sample_state());
+    state.dialogs.type_editor = Some(el.type_id);
+    let mut h = themed_harness(state, egui::vec2(900.0, 900.0), egui::Theme::Light, |ui, state| {
+        crate::type_dialog::show(ui.ctx(), state)
+    });
+    h.run();
+    assert!(h.query_all_by_label(&t!("prop-trench-pipe-depth")).next().is_some(), "the width by the pipes");
+}
+
+fn room_palette_harness(state: AppState) -> Harness<'static, AppState> {
+    themed_harness(state, egui::vec2(380.0, 1600.0), egui::Theme::Light, |ui, state| {
+        crate::properties::show(ui, state);
+    })
+}
+
+fn room_ids(state: &AppState) -> Vec<cc_core::ElementId> {
+    state
+        .project()
+        .elements
+        .values()
+        .filter(|e| matches!(e.kind, cc_core::ElementKind::Room(_)))
+        .map(|e| e.id)
+        .collect()
+}
+
+#[test]
+fn the_room_palette_assigns_schemes_and_surfaces() {
+    use cc_core::ElementKind;
+    use cc_core::finish::SurfaceKind;
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let floor = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Porcelain", "description": "Glossy white", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let vinyl = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Vinyl", "description": "qqvinyl warm grey", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Ceiling paint", "surface": "ceiling", "unit": "square_metre"}),
+    );
+    let scheme =
+        run(&mut state, "finish_scheme_create", serde_json::json!({ "name": "Standard", "surfaces": {"floor": floor}}))
+            ["id"]
+            .as_u64()
+            .unwrap();
+    let room = room_ids(&state)[0];
+    run(&mut state, "room_finish_clear", serde_json::json!({"rooms": [room.0]}));
+    state.selection = [room].into_iter().collect();
+    let mut harness = room_palette_harness(state);
+    harness.run();
+    assert!(harness.query_by_label(&t!("section-finishes")).is_some(), "the Finishes section shows");
+    let value = |h: &Harness<'static, AppState>, label: &str| {
+        h.query_by_role_and_label(Role::ComboBox, label).and_then(|n| n.value().map(|v| v.to_string()))
+    };
+    assert_eq!(value(&harness, &t!("fm-scheme")).as_deref(), Some(t!("fm-not-set").as_str()));
+    assert_eq!(value(&harness, &t!("fm-surface-floor")).as_deref(), Some(t!("fm-not-set").as_str()));
+
+    // Floor picker: filtered to floor finishes, searchable; no ceiling finish listed.
+    let floor_label = t!("fm-surface-floor");
+    let floor_combo = harness.get_by_role_and_label(Role::ComboBox, &floor_label);
+    floor_combo.click();
+    harness.run();
+    assert!(harness.query_by_label("Porcelain").is_some());
+    assert!(harness.query_by_label("Vinyl").is_some());
+    assert!(harness.query_by_label("Ceiling paint").is_none(), "only finishes of the surface");
+    let search_hint = t!("fm-search");
+    let search = harness
+        .query_all_by_role(Role::TextInput)
+        .find(|n| n.accesskit_node().placeholder() == Some(search_hint.as_str()))
+        .expect("picker search");
+    search.click();
+    harness.run();
+    harness.query_all_by_role(Role::TextInput).find(|n| n.is_focused()).unwrap().type_text("qqvinyl");
+    harness.run();
+    assert!(harness.query_by_label("Porcelain").is_none(), "filtered out");
+    harness.get_by_label("Vinyl").click();
+    harness.run();
+    let depth = harness.state().session.doc.undo_depth();
+    let finishes = |h: &Harness<'static, AppState>| match &h.state().project().element(room).unwrap().kind {
+        ElementKind::Room(r) => r.finishes.clone(),
+        _ => panic!("room"),
+    };
+    assert_eq!(finishes(&harness).surfaces.get(&SurfaceKind::floor()), Some(&cc_core::FinishId(vinyl)));
+
+    // Applying a scheme fills the surfaces; floor now resolves from the scheme.
+    harness.get_by_role_and_label(Role::ComboBox, &t!("fm-scheme")).click();
+    harness.run();
+    harness.get_by_label("Standard").click();
+    harness.run();
+    assert_eq!(harness.state().session.doc.undo_depth(), depth + 1);
+    let f = finishes(&harness);
+    assert_eq!(f.scheme, Some(cc_core::FinishSchemeId(scheme)));
+    assert!(f.surfaces.is_empty());
+    assert_eq!(value(&harness, &t!("fm-surface-floor")).as_deref(), Some("Porcelain"));
+    assert_eq!(value(&harness, &t!("fm-scheme")).as_deref(), Some("Standard"));
+
+    // A surface pick overrides only that surface; "Use scheme" clears the override.
+    harness.get_by_role_and_label(Role::ComboBox, &t!("fm-surface-floor")).click();
+    harness.run();
+    harness.get_by_label("Vinyl").click();
+    harness.run();
+    let f = finishes(&harness);
+    assert_eq!(f.scheme, Some(cc_core::FinishSchemeId(scheme)));
+    assert_eq!(f.surfaces.get(&SurfaceKind::floor()), Some(&cc_core::FinishId(vinyl)));
+    let marked = t!("fm-palette-override", "name" => "Vinyl");
+    assert_eq!(value(&harness, &t!("fm-surface-floor")), Some(marked), "an override is marked");
+    harness.get_by_role_and_label(Role::ComboBox, &t!("fm-surface-floor")).click();
+    harness.run();
+    harness.get_by_label(&t!("fm-palette-use-scheme")).click();
+    harness.run();
+    let f = finishes(&harness);
+    assert!(f.surfaces.is_empty(), "the override is gone");
+    assert_eq!(value(&harness, &t!("fm-surface-floor")).as_deref(), Some("Porcelain"));
+
+    // Clearing the Scheme row clears the scheme and its surfaces.
+    harness.get_by_role_and_label(Role::ComboBox, &t!("fm-scheme")).click();
+    harness.run();
+    harness.get_by_label(&t!("fm-not-set")).click();
+    harness.run();
+    assert!(finishes(&harness).is_empty());
+    assert_eq!(value(&harness, &t!("fm-scheme")).as_deref(), Some(t!("fm-not-set").as_str()));
+}
+
+#[test]
+fn the_room_palette_edits_several_rooms_in_one_step() {
+    use cc_core::ElementKind;
+    use cc_core::finish::{FinishSource, SurfaceKind};
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let rooms = room_ids(&state);
+    assert!(rooms.len() >= 2, "the sample has two rooms");
+    let (r1, r2) = (rooms[0], rooms[1]);
+    run(&mut state, "room_finish_clear", serde_json::json!({"rooms": [r1.0, r2.0]}));
+    let tile = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Tile", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let wood = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Wood", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let scheme = run(
+        &mut state,
+        "finish_scheme_create",
+        serde_json::json!({ "name": "Sample scheme", "surfaces": {"floor": tile}}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    run(&mut state, "room_finish_set", serde_json::json!({"rooms": [r1.0], "scheme": scheme}));
+    state.selection = [r1, r2].into_iter().collect();
+    let mut harness = room_palette_harness(state);
+    harness.run();
+    let value = |h: &Harness<'static, AppState>, label: &str| {
+        h.query_by_role_and_label(Role::ComboBox, label).and_then(|n| n.value().map(|v| v.to_string()))
+    };
+    assert_eq!(value(&harness, &t!("fm-scheme")).as_deref(), Some(t!("props-varies").as_str()));
+    assert_eq!(value(&harness, &t!("fm-surface-floor")).as_deref(), Some(t!("props-varies").as_str()));
+    assert_eq!(value(&harness, &t!("fm-surface-wall")).as_deref(), Some(t!("fm-not-set").as_str()));
+
+    // One floor pick applies to both rooms in one undo step; r1 keeps its scheme and gets an override.
+    let depth = harness.state().session.doc.undo_depth();
+    harness.get_by_role_and_label(Role::ComboBox, &t!("fm-surface-floor")).click();
+    harness.run();
+    harness.get_by_label("Wood").click();
+    harness.run();
+    assert_eq!(harness.state().session.doc.undo_depth(), depth + 1);
+    let room = |h: &Harness<'static, AppState>, id| match &h.state().project().element(id).unwrap().kind {
+        ElementKind::Room(r) => r.clone(),
+        _ => panic!("room"),
+    };
+    let (a, b) = (room(&harness, r1), room(&harness, r2));
+    assert_eq!(a.finishes.scheme, Some(cc_core::FinishSchemeId(scheme)));
+    assert_eq!(
+        a.finishes.resolved(harness.state().project(), &SurfaceKind::floor()),
+        Some((cc_core::FinishId(wood), FinishSource::Override))
+    );
+    assert_eq!(
+        b.finishes.resolved(harness.state().project(), &SurfaceKind::floor()),
+        Some((cc_core::FinishId(wood), FinishSource::Assigned))
+    );
+    // Choosing a scheme for both applies it to r2; r1, which already follows it, keeps its override.
+    let pick = |h: &mut Harness<'static, AppState>, entry: &str| {
+        h.get_by_role_and_label(Role::ComboBox, &t!("fm-scheme")).click();
+        h.run();
+        h.get_by_label(entry).click();
+        h.run();
+    };
+    pick(&mut harness, "Sample scheme");
+    let (a, b) = (room(&harness, r1), room(&harness, r2));
+    assert_eq!(a.finishes.scheme, Some(cc_core::FinishSchemeId(scheme)));
+    assert_eq!(b.finishes.scheme, Some(cc_core::FinishSchemeId(scheme)));
+    assert_eq!(a.finishes.surfaces.get(&SurfaceKind::floor()), Some(&cc_core::FinishId(wood)));
+    assert!(b.finishes.surfaces.is_empty());
+    assert_eq!(value(&harness, &t!("fm-surface-floor")).as_deref(), Some(t!("props-varies").as_str()));
+    // Clearing the overrides is an entry of its own, one undo step for both rooms.
+    let depth = harness.state().session.doc.undo_depth();
+    pick(&mut harness, &t!("fm-palette-clear-overrides"));
+    assert_eq!(harness.state().session.doc.undo_depth(), depth + 1);
+    assert!(room(&harness, r1).finishes.surfaces.is_empty() && room(&harness, r2).finishes.surfaces.is_empty());
+    assert_eq!(value(&harness, &t!("fm-surface-floor")).as_deref(), Some("Tile"));
+}
+
+#[test]
+fn the_room_palette_picker_shows_matches_after_a_search_shrinks_again() {
+    use cc_core::ElementKind;
+    use cc_core::finish::SurfaceKind;
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let tiled = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Tiled Floor", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let oak = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Oak Floor", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let scheme = run(
+        &mut state,
+        "finish_scheme_create",
+        serde_json::json!({ "name": "Test scheme", "surfaces": {"floor": tiled}}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let room = room_ids(&state)[0];
+    run(&mut state, "room_finish_clear", serde_json::json!({"rooms": [room.0]}));
+    run(&mut state, "room_finish_set", serde_json::json!({"rooms": [room.0], "scheme": scheme}));
+    run(&mut state, "room_finish_set", serde_json::json!({"rooms": [room.0], "surface": "floor", "finish": tiled}));
+    state.selection = [room].into_iter().collect();
+    let mut harness = room_palette_harness(state);
+    harness.run();
+    let floor_label = t!("fm-surface-floor");
+    harness.get_by_role_and_label(Role::ComboBox, &floor_label).click();
+    harness.run();
+    let search_hint = t!("fm-search");
+    let search = harness
+        .query_all_by_role(Role::TextInput)
+        .find(|n| n.accesskit_node().placeholder() == Some(search_hint.as_str()))
+        .expect("picker search");
+    search.click();
+    harness.run();
+    harness.query_all_by_role(Role::TextInput).find(|n| n.is_focused()).unwrap().type_text("Floor 3");
+    harness.run();
+    assert!(harness.query_by_label(&t!("fm-palette-no-match")).is_some(), "no matches while searching");
+    assert!(harness.query_by_label("Oak Floor").is_none());
+    // Removing the digit widens the results again; the fixed popup height keeps
+    // the second finish visible and clickable instead of clipped off screen.
+    harness.key_press(egui::Key::Backspace);
+    harness.run();
+    assert!(harness.query_by_label("Tiled Floor").is_some());
+    harness.get_by_label("Oak Floor").click();
+    harness.run();
+    let finishes = match &harness.state().project().element(room).unwrap().kind {
+        ElementKind::Room(r) => r.finishes.clone(),
+        _ => panic!("room"),
+    };
+    assert_eq!(finishes.surfaces.get(&SurfaceKind::floor()), Some(&cc_core::FinishId(oak)));
+}
+
+/// Picking the value a room already has in the Scheme row changes nothing:
+/// neither the finishes of a room with no scheme nor the overrides of one.
+#[test]
+fn the_room_palette_keeps_finishes_when_the_current_scheme_is_picked_again() {
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let mut finish = |name: &str| {
+        let args = serde_json::json!({ "name": name, "surface": "floor", "unit": "square_metre"});
+        run(&mut state, "finish_create", args)["id"].as_u64().unwrap()
+    };
+    let (tile, wood) = (finish("Tile"), finish("Wood"));
+    let args = serde_json::json!({ "name": "Sample scheme", "surfaces": {"floor": tile}});
+    let scheme = run(&mut state, "finish_scheme_create", args)["id"].as_u64().unwrap();
+    let rooms = room_ids(&state);
+    let (r1, r2) = (rooms[0], rooms[1]);
+    run(&mut state, "room_finish_clear", serde_json::json!({"rooms": [r1.0, r2.0]}));
+    run(&mut state, "room_finish_set", serde_json::json!({"rooms": [r1.0], "surface": "floor", "finish": wood}));
+    state.selection = [r1].into_iter().collect();
+    let mut harness = room_palette_harness(state);
+    harness.run();
+    let finishes = |h: &Harness<'static, AppState>, id| match &h.state().project().element(id).unwrap().kind {
+        cc_core::ElementKind::Room(r) => r.finishes.clone(),
+        _ => panic!("room"),
+    };
+    // The entry of an open picker: the closed boxes may show the same text.
+    let pick = |h: &mut Harness<'static, AppState>, entry: &str| {
+        h.get_by_role_and_label(Role::ComboBox, &t!("fm-scheme")).click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, entry).click();
+        h.run();
+    };
+    let unchanged = |h: &mut Harness<'static, AppState>, entry: &str| {
+        let (before, depth) = (finishes(h, r1), h.state().session.doc.undo_depth());
+        assert!(!before.surfaces.is_empty());
+        pick(h, entry);
+        assert_eq!(finishes(h, r1), before, "{entry}");
+        assert_eq!(h.state().session.doc.undo_depth(), depth, "{entry}");
+    };
+    unchanged(&mut harness, &t!("fm-not-set"));
+
+    let set = |h: &mut Harness<'static, AppState>, args: serde_json::Value| {
+        h.state_mut().session.execute("room_finish_set", args).unwrap();
+        h.run();
+    };
+    set(&mut harness, serde_json::json!({"rooms": [r1.0], "scheme": scheme}));
+    set(&mut harness, serde_json::json!({"rooms": [r1.0], "surface": "floor", "finish": wood}));
+    unchanged(&mut harness, "Sample scheme");
+
+    // With another room of no scheme, "Not set" clears the first and leaves the finishes of the other.
+    set(&mut harness, serde_json::json!({"rooms": [r2.0], "surface": "floor", "finish": wood}));
+    let other = finishes(&harness, r2);
+    harness.state_mut().selection = [r1, r2].into_iter().collect();
+    harness.run();
+    pick(&mut harness, &t!("fm-not-set"));
+    assert!(finishes(&harness, r1).is_empty());
+    assert_eq!(finishes(&harness, r2), other);
+}
+
+#[test]
+fn the_room_palette_picker_opens_unfiltered_after_escape() {
+    let mut state = sample_state();
+    for name in ["Tile", "Wood"] {
+        let args = serde_json::json!({ "name": name, "surface": "floor", "unit": "square_metre"});
+        state.session.execute("finish_create", args).unwrap();
+    }
+    let room = room_ids(&state)[0];
+    state.session.execute("room_finish_clear", serde_json::json!({"rooms": [room.0]})).unwrap();
+    state.selection = [room].into_iter().collect();
+    let mut harness = room_palette_harness(state);
+    harness.run();
+    let floor = t!("fm-surface-floor");
+    harness.get_by_role_and_label(Role::ComboBox, &floor).click();
+    harness.run();
+    let hint = t!("fm-search");
+    harness
+        .query_all_by_role(Role::TextInput)
+        .find(|n| n.accesskit_node().placeholder() == Some(hint.as_str()))
+        .expect("picker search")
+        .click();
+    harness.run();
+    harness.query_all_by_role(Role::TextInput).find(|n| n.is_focused()).unwrap().type_text("wood");
+    harness.run();
+    assert!(harness.query_by_label("Tile").is_none(), "filtered out");
+    assert!(harness.query_by_label("Wood").is_some());
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    assert!(harness.query_by_label("Wood").is_none(), "closed");
+    harness.get_by_role_and_label(Role::ComboBox, &floor).click();
+    harness.run();
+    assert!(harness.query_by_label("Tile").is_some(), "every finish shows again");
+}
+
+#[test]
+fn room_schedule_finish_cells_edit_through_the_picker() {
+    use cc_core::ElementKind;
+    use cc_core::finish::SurfaceKind;
+    let mut state = sample_state();
+    let run = |s: &mut AppState, name: &str, args: serde_json::Value| {
+        s.session.execute(name, args).unwrap_or_else(|e| panic!("{name}: {e}"))
+    };
+    let rooms = room_ids(&state);
+    let (room, other) = (rooms[0], rooms[1]);
+    run(&mut state, "room_finish_clear", serde_json::json!({"rooms": [room.0, other.0]}));
+    let tile = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Tile", "description": "Ceramic tile", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    let wood = run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Wood", "description": "Oak boards", "surface": "floor", "unit": "square_metre"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut state,
+        "finish_create",
+        serde_json::json!({ "name": "Ceiling", "surface": "ceiling", "unit": "square_metre"}),
+    );
+    let scheme =
+        run(&mut state, "finish_scheme_create", serde_json::json!({ "name": "Standard", "surfaces": {"floor": tile}}))
+            ["id"]
+            .as_u64()
+            .unwrap();
+    run(&mut state, "room_finish_set", serde_json::json!({"rooms": [room.0], "scheme": scheme}));
+    let number = match &state.project().element(room).unwrap().kind {
+        ElementKind::Room(r) => r.number.clone(),
+        _ => panic!("room"),
+    };
+    let view = run(
+        &mut state,
+        "view_create",
+        serde_json::json!({"kind": "schedule", "category": "room", "name": "Rooms"}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    run(
+        &mut state,
+        "schedule_set",
+        serde_json::json!({
+            "view": view,
+            "fields": ["Number", "Name", "FloorFinishName", "FloorFinishArea", "WallFinishName"],
+            "filters": [{"field": "Number", "op": "equals", "value": number}],
+        }),
+    );
+    let view_id = cc_core::ViewId(view);
+    state.selection.clear();
+    let mut harness = themed_harness(state, egui::vec2(1100.0, 500.0), egui::Theme::Light, move |ui, state| {
+        crate::schedule_ui::show(ui, state, view_id);
+    });
+    harness.run();
+    let floor_field = crate::properties::field_label(cc_core::ScheduleField::FloorFinishName);
+    let value_of = |h: &Harness<'static, AppState>, label: &str| {
+        h.query_all_by_role(Role::ComboBox)
+            .find(|n| n.accesskit_node().label().as_deref() == Some(label))
+            .and_then(|n| n.value().map(|v| v.to_string()))
+    };
+    // Without a finish the cell says so, and its column has room for that and the arrow.
+    let wall_field = crate::properties::field_label(cc_core::ScheduleField::WallFinishName);
+    assert_eq!(value_of(&harness, &wall_field), Some(t!("fm-not-set")));
+    // The scheme's floor finish name shows in the cell.
+    assert_eq!(value_of(&harness, &floor_field).as_deref(), Some("Tile"));
+    {
+        let combo = harness
+            .query_all_by_role(Role::ComboBox)
+            .find(|n| n.accesskit_node().label().as_deref() == Some(floor_field.as_str()))
+            .expect("floor cell picker");
+        combo.click();
+    }
+    harness.run();
+    assert!(harness.query_by_label("Wood").is_some(), "floor picker lists floor finishes");
+    assert_eq!(harness.state().selection, [room].into(), "clicking a cell selects its room");
+    assert!(harness.query_by_label("Ceiling").is_none(), "and only floor finishes");
+    harness.get_by_label("Wood").click();
+    harness.run();
+    let finishes = |h: &Harness<'static, AppState>| match &h.state().project().element(room).unwrap().kind {
+        ElementKind::Room(r) => r.finishes.clone(),
+        _ => panic!("room"),
+    };
+    let f = finishes(&harness);
+    assert_eq!(f.scheme, Some(cc_core::FinishSchemeId(scheme)));
+    assert_eq!(f.surfaces.get(&SurfaceKind::floor()), Some(&cc_core::FinishId(wood)));
+    // Picking "Use scheme" clears the override and returns the scheme finish.
+    {
+        let combo = harness
+            .query_all_by_role(Role::ComboBox)
+            .find(|n| n.accesskit_node().label().as_deref() == Some(floor_field.as_str()))
+            .expect("floor cell picker");
+        combo.click();
+    }
+    harness.run();
+    harness.get_by_label(&t!("fm-palette-use-scheme")).click();
+    harness.run();
+    let f = finishes(&harness);
+    assert!(f.surfaces.is_empty());
+    assert_eq!(f.scheme, Some(cc_core::FinishSchemeId(scheme)));
+    assert_eq!(value_of(&harness, &floor_field).as_deref(), Some("Tile"));
+}
+
+#[test]
+fn the_room_finishing_schedule_template_opens_a_room_schedule() {
+    let mut state = sample_state();
+    let view = crate::actions::new_room_finishing_schedule(&mut state).expect("the template creates a schedule");
+    assert!(state.open_requests.contains(&view), "the schedule opens");
+    let Some(cc_core::ViewKind::Schedule { category, def }) = state.project().view(view).map(|v| &v.kind) else {
+        panic!("a schedule");
+    };
+    assert_eq!(*category, cc_core::Category::Room);
+    assert!(def.fields.contains(&cc_core::ScheduleField::FloorFinishName));
+    assert!(def.fields.contains(&cc_core::ScheduleField::BaseFinishLength));
+    let table = state.session.schedule(view).expect("the schedule computes");
+    assert!(table.fields.contains(&cc_core::ScheduleField::FloorFinishName));
+    assert!(table.note.is_some(), "the finish measurement note prints");
+    let units = state.project().units.clone();
+    let expected = crate::i18n::finish_measurement_note(
+        &state.project().finish_measurement,
+        &units,
+        crate::i18n::language().decimal_comma(),
+    );
+    assert!(!expected.trim().is_empty());
+    let view_id = view;
+    let mut harness = themed_harness(state, egui::vec2(1100.0, 500.0), egui::Theme::Light, move |ui, state| {
+        crate::schedule_ui::show(ui, state, view_id);
+    });
+    harness.run();
+    let note = harness.get_by_label(&expected).rect();
+    assert!(note.bottom() <= 500.0, "the finish note is in sight under the table: {note:?}");
+}
+
+#[test]
+fn the_schedule_menu_and_browser_add_room_finishes() {
+    use cc_core::ViewKind;
+    let mut state = sample_state();
+    state.ribbon_tab = RibbonTab::View;
+    let mut harness = ribbon_harness_sized(state, egui::vec2(2400.0, 1200.0));
+    harness.run();
+    harness.get_by_role_and_label(Role::Button, &t!("view-new-schedule")).click();
+    harness.run();
+    let room_finishes = t!("cmd-finishes");
+    assert!(harness.query_by_label(&room_finishes).is_some(), "the Schedule menu lists Room Finishes");
+    harness.get_by_role_and_label(Role::Button, &room_finishes).click();
+    harness.run();
+    let created = |h: &Harness<'static, AppState>| {
+        let p = h.state().project();
+        p.views
+            .values()
+            .filter_map(|v| match &v.kind {
+                ViewKind::Schedule { category, def } if *category == cc_core::Category::Room => {
+                    Some((v.id, def.clone()))
+                }
+                _ => None,
+            })
+            .max_by_key(|(id, _)| id.0)
+            .expect("a room schedule")
+    };
+    let (id, def) = created(&harness);
+    assert_eq!(def.fields.len(), 11, "the template has all finish fields");
+    assert!(harness.state().open_requests.contains(&id), "the template opens");
+    drop(harness);
+
+    let state = sample_state();
+    let mut harness = themed_harness(state, egui::vec2(380.0, 1000.0), egui::Theme::Light, |ui, state| {
+        egui::ScrollArea::vertical().show(ui, |ui| crate::browser::show(ui, state));
+    });
+    harness.run();
+    let row = harness.get_by_label(&format!("{}  ", crate::i18n::tr(cc_core::ViewCategory::Schedule.key()))).rect();
+    let new_label = t!("browser-new");
+    let plus = harness
+        .query_all_by_role(Role::Button)
+        .find(|n| {
+            n.accesskit_node().label().as_deref() == Some(new_label.as_str())
+                && (n.rect().center().y - row.center().y).abs() < 14.0
+                && n.rect().center().x > row.right() - 60.0
+        })
+        .expect("the Schedules row's plus button");
+    plus.click();
+    harness.run();
+    assert!(harness.query_by_label(&room_finishes).is_some(), "the browser list lists Room Finishes");
+    harness.get_by_role_and_label(Role::Button, &room_finishes).click();
+    harness.run();
+    let (_, def) = created(&harness);
+    assert_eq!(def.fields.len(), 11);
 }

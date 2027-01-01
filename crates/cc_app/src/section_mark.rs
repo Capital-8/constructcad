@@ -35,6 +35,17 @@ fn mark_outline(painter: &Painter, xf: &Xf, s: &SectionHandle, color: Color32) {
     outline(painter, xf, &s.pieces, [s.start, s.end], s.radius, color);
 }
 
+/// The far clip line of a section, dashed: plans (and their exports) leave
+/// it out, so it shows only while the section is selected.
+fn far_clip(painter: &Painter, xf: &Xf, state: &AppState, view: ViewId) {
+    let Some(ViewKind::Section { start, end, depth, .. }) = state.project().view(view).map(|v| &v.kind) else {
+        return;
+    };
+    let Some((a, b)) = cc_views::section_far_line(*start, *end, *depth) else { return };
+    let line = [xf.to_screen(a), xf.to_screen(b)];
+    painter.extend(egui::Shape::dashed_line(&line, Stroke::new(1.5, HIGHLIGHT), 6.0, 4.0));
+}
+
 /// The mark as it would be with other ends.
 fn preview(painter: &Painter, xf: &Xf, s: &SectionHandle, start: DVec2, end: DVec2, segments: Option<[f64; 2]>) {
     let pieces = cc_views::section_pieces(start, end, segments, s.head);
@@ -50,6 +61,22 @@ fn segment_length(s: &SectionHandle, at_start: bool, p: DVec2) -> f64 {
     let other_piece = s.segments.map_or(0.0, |[a, b]| if at_start { b } else { a });
     let max = (length - other_piece).max(s.head);
     (p - head).dot(dir).clamp(s.head, max.min(cc_core::MAX_SECTION_SEGMENT))
+}
+
+/// A double click on a section mark or an elevation marker opens its view
+/// (also when it follows a click so closely that it counts as a triple one).
+/// Returns whether it did.
+pub fn open(resp: &Response, state: &mut AppState, xf: &Xf, drawing: &Drawing2D) -> bool {
+    if !(resp.double_clicked() || resp.triple_clicked()) {
+        return false;
+    }
+    let Some(p) = resp.hover_pos().map(|p| xf.to_world(p)) else { return false };
+    let tol = 5.0 / xf.scale.max(1e-9);
+    let view = drawing.section_at(p, tol).map(|h| h.view).or_else(|| drawing.mark_at(p).map(|m| m.view));
+    let Some(view) = view.filter(|v| state.project().view(*v).is_some()) else { return false };
+    state.interaction.drag = None;
+    state.open_view(view);
+    true
 }
 
 /// Section marks under the Select tool in a plan. Returns `true` when they
@@ -72,6 +99,7 @@ pub fn select(ui: &Ui, resp: &Response, painter: &Painter, state: &mut AppState,
     let mut grips: Vec<(Pos2, Drag)> = Vec::new();
     if let Some(s) = &current {
         mark_outline(painter, xf, s, HIGHLIGHT);
+        far_clip(painter, xf, state, s.view);
         if idle {
             for (at_start, at, fixed) in [(true, s.start, s.end), (false, s.end, s.start)] {
                 let p = xf.to_screen(at);
@@ -143,7 +171,16 @@ pub fn select(ui: &Ui, resp: &Response, painter: &Painter, state: &mut AppState,
                     moved = (d.length() > 1e-6).then_some((s.start + d, s.end + d, s.segments));
                 }
                 Part::End { at_start, fixed } => {
-                    let snap = crate::tools::snap_at(state, level, raw, Some(fixed), &[], xf.scale, shift);
+                    // Shift holds the end on the section's own line, as a wall's:
+                    // the line only gets longer or shorter and the cut stays in its plane.
+                    let moving = if at_start { s.start } else { s.end };
+                    let line = if shift { (moving - fixed).try_normalize() } else { None };
+                    let free_lock = shift && line.is_none();
+                    let snap = crate::tools::snap_at(state, level, raw, Some(fixed), &[], xf.scale, free_lock);
+                    let snap = match line {
+                        Some(dir) => crate::tools::along_line(snap, fixed, dir, crate::tools::round_step(xf.scale)),
+                        None => snap,
+                    };
                     crate::tools::draw_snap(painter, xf, snap);
                     let (a, b) = if at_start { (snap.point, fixed) } else { (fixed, snap.point) };
                     preview(painter, xf, &s, a, b, s.segments);

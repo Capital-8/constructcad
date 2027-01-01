@@ -1,25 +1,23 @@
 //! Bar tags in plans, elevations and sections (see `cc_core::bar_tag`):
 //! the text `2x 25 N1 Ø12.5 c/12 C=500` derived from the tagged set, with an
-//! optional leader, and the set's bars drawn as thin lines in that view (no
-//! view draws reinforcement otherwise, so a tag always points at its bars;
-//! bars seen end-on are dots). Sizes are paper millimeters at the view scale.
+//! optional leader, and the set's bars drawn in that view as
+//! [`crate::rebar_view`] draws them, within the view's range (cut bars and
+//! bars seen end-on are dots), so a tag always points at its bars; a view
+//! that shows all the reinforcement has drawn them already. Sizes are paper
+//! millimeters at the view scale.
 
 use crate::{Anchor, Drawing2D, LineStyle, format};
-use cc_core::bar_tag::{BarTag, DEFAULT_TEXT_SIZE};
+use cc_core::bar_tag::{BarTag, DEFAULT_TEXT_SIZE, TagMarks};
 use cc_core::{ElementId, ElementKind, Project, RebarLayout, TypeData, View};
 use cc_geom::ModelGeometry;
 use cc_geom::bar_marks::BarMarks;
-use glam::{DVec2, DVec3};
+use glam::DVec2;
 use std::collections::BTreeSet;
 
-/// Average character width, as a fraction of the text size (as text notes).
-const CHAR_WIDTH: f64 = 0.6;
 /// Nearly invisible fill that makes the text clickable.
 const PICK_AREA: [u8; 4] = [255, 255, 255, 1];
-/// Fill of leader dots and bars seen end-on.
-const DOT_FILL: [u8; 4] = [20, 20, 20, 255];
-/// Most points drawn for one set's bars.
-const MAX_POINTS: usize = 200_000;
+/// Fill of leader dots.
+const DOT_FILL: [u8; 4] = crate::rebar_view::DOT_FILL;
 
 /// The spacing of a set's bars: one, or several (zones of different spacings).
 enum Spacing {
@@ -32,7 +30,7 @@ fn spacing(project: &Project, set: ElementId) -> Option<Spacing> {
     let ElementKind::Rebar(r) = &project.element(set)?.kind else { return None };
     match &r.layout {
         RebarLayout::Stirrups { spacing, .. }
-        | RebarLayout::Ties { spacing }
+        | RebarLayout::Ties { spacing, .. }
         | RebarLayout::WallVertical { spacing, .. }
         | RebarLayout::SlabStraight { spacing, .. }
         | RebarLayout::SlabRing { spacing, .. }
@@ -41,6 +39,7 @@ fn spacing(project: &Project, set: ElementId) -> Option<Spacing> {
         | RebarLayout::CapTop { spacing, .. }
         | RebarLayout::PileTies { spacing, .. }
         | RebarLayout::PileSpiral { pitch: spacing, .. } => Some(Spacing::One(*spacing)),
+        RebarLayout::PadMesh { spacing, count: 0, .. } => Some(Spacing::One(*spacing)),
         RebarLayout::SlabTrim { spacing, count, .. } if *count > 1 => Some(Spacing::One(*spacing)),
         RebarLayout::WallHorizontal { zones, .. } => {
             let first = zones.first()?.spacing;
@@ -59,12 +58,54 @@ fn spacing_text(meters: f64) -> String {
     if format::imperial() { format::meters(meters) } else { format::trimmed(meters * 100.0, 1) }
 }
 
+/// A mark split into its text and its trailing number (`N12` → (`N`, 12)).
+fn numbered(mark: &str) -> Option<(&str, u64)> {
+    let digits = mark.len() - mark.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    if digits == 0 {
+        return None;
+    }
+    let (text, number) = mark.split_at(mark.len() - digits);
+    Some((text, number.parse().ok()?))
+}
+
+/// Marks in natural order, runs of three or more consecutive numbers with
+/// the same text joined by an en dash: `N25, N35–N48`; two in a row stay
+/// apart (`N3, N4`).
+pub fn mark_list(marks: &[&str]) -> String {
+    let mut sorted: Vec<&str> = marks.to_vec();
+    sorted.sort_by(|a, b| cc_geom::bar_marks::natural(a, b));
+    sorted.dedup();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < sorted.len() {
+        let mut j = i;
+        while let (Some(a), Some(b)) =
+            (sorted.get(j).and_then(|m| numbered(m)), sorted.get(j + 1).and_then(|m| numbered(m)))
+        {
+            if a.0 != b.0 || a.1.checked_add(1) != Some(b.1) {
+                break;
+            }
+            j += 1;
+        }
+        match j - i {
+            0 => out.push(sorted[i].to_string()),
+            1 => out.extend([sorted[i].to_string(), sorted[j].to_string()]),
+            _ => out.push(format!("{}–{}", sorted[i], sorted[j])),
+        }
+        i = j + 1;
+    }
+    out.join(", ")
+}
+
 /// The text of `tag`: its parts, from the tagged set's bars (in `geom`)
 /// and their `marks`; `None` when the set has no bars there.
 pub fn text(project: &Project, geom: &ModelGeometry, marks: &BarMarks, tag: &BarTag) -> Option<String> {
     let set = geom.rebar.get(&tag.set)?;
     let parts = tag.parts;
     let mut out: Vec<String> = Vec::new();
+    if !tag.prefix.is_empty() {
+        out.push(tag.prefix.clone());
+    }
     let mut lead = String::new();
     if tag.multiplier > 1 {
         lead = format!("{}x", tag.multiplier);
@@ -77,8 +118,14 @@ pub fn text(project: &Project, geom: &ModelGeometry, marks: &BarMarks, tag: &Bar
     }
     if parts.mark {
         let of_set = marks.of_set(tag.set);
-        if let Some(first) = of_set.first() {
-            out.push(if of_set.len() > 1 { format!("{}+", first.mark) } else { first.mark.clone() });
+        match (tag.marks, of_set.first()) {
+            (_, None) => {}
+            (TagMarks::All, Some(_)) if of_set.len() > 1 => {
+                out.push(mark_list(&of_set.iter().map(|m| m.mark.as_str()).collect::<Vec<_>>()))
+            }
+            (_, Some(first)) => {
+                out.push(if of_set.len() > 1 { format!("{}+", first.mark) } else { first.mark.clone() })
+            }
         }
     }
     if parts.diameter {
@@ -99,17 +146,10 @@ pub fn text(project: &Project, geom: &ModelGeometry, marks: &BarMarks, tag: &Bar
             _ => out.push("C=var".into()),
         }
     }
-    Some(out.join(" "))
-}
-
-/// How the view maps the model: plans from above, elevations and sections
-/// through their projection.
-fn mapping(view: &View) -> Option<Box<dyn Fn(DVec3) -> DVec2>> {
-    if view.is_plan() {
-        return Some(Box::new(|p: DVec3| p.truncate()));
+    if !tag.suffix.is_empty() {
+        out.push(tag.suffix.clone());
     }
-    let projection = view.projection()?;
-    Some(Box::new(move |p: DVec3| projection.project(p.truncate(), p.z)))
+    Some(out.join(" "))
 }
 
 /// Whether `view` takes bar tags: plans, elevations and sections.
@@ -130,45 +170,30 @@ pub fn bar_tags(d: &mut Drawing2D, project: &Project, geom: &ModelGeometry, view
     if tags.is_empty() {
         return;
     }
-    let Some(map) = mapping(view) else { return };
+    // The view's range; a view that shows the reinforcement drew the bars already.
+    let range = if view.shows_rebar() { None } else { crate::rebar_view::BarRange::of(project, view) };
     let marks = cc_geom::bar_marks::resolve(project, &geom.rebar);
     let k = view.scale.max(1) as f64 / 1000.0;
     let mut drawn = BTreeSet::new();
     for (id, type_id, tag) in tags {
         // The set's bars, once per view.
         if drawn.insert(tag.set)
-            && let Some(set) = geom.rebar.get(&tag.set)
+            && let (Some(set), Some(range)) = (geom.rebar.get(&tag.set), range.as_ref())
         {
-            let mut budget = MAX_POINTS;
-            for bar in &set.bars {
-                let pts: Vec<DVec2> = bar.points.iter().map(|p| map(*p)).collect();
-                if pts.len() > budget {
-                    break;
-                }
-                budget -= pts.len();
-                let run: f64 = pts.windows(2).map(|w| w[0].distance(w[1])).sum();
-                if run < 1e-6 {
-                    // Seen end-on: a dot.
-                    let Some(&at) = pts.first() else { continue };
-                    let r = (set.diameter / 2.0).max(0.35 * k);
-                    let dot = (0..16).map(|i| at + DVec2::from_angle(i as f64 / 16.0 * std::f64::consts::TAU) * r);
-                    d.fill(dot.collect(), DOT_FILL, Some(tag.set));
-                } else {
-                    d.polyline(&pts, bar.closed, LineStyle::Thin, Some(tag.set));
-                }
-            }
+            crate::rebar_view::draw_set(d, set, range, k, tag.set);
         }
         let Some(line) = text(project, geom, &marks, tag) else { continue };
-        let size = match project.element_type(type_id).map(|t| &t.data) {
-            Some(TypeData::BarTag { text_size }) => *text_size,
-            _ => DEFAULT_TEXT_SIZE,
+        let plain = cc_core::TextFont::default();
+        let (size, font) = match project.element_type(type_id).map(|t| &t.data) {
+            Some(TypeData::BarTag { text_size, font }) => (*text_size, font),
+            _ => (DEFAULT_TEXT_SIZE, &plain),
         };
         let angle = tag.rotation_deg.to_radians();
         let (u, v) = (DVec2::from_angle(angle), DVec2::from_angle(angle).perp());
-        let (w, h) = (line.chars().count() as f64 * size * CHAR_WIDTH * k, size * k);
+        let (w, h) = (crate::text_fonts::width(&line, size, font) * k, size * k);
         let at = tag.position;
         d.fill(vec![at, at + u * w, at + u * w + v * h, at + v * h], PICK_AREA, Some(id));
-        d.tag_text(at, line, size, Anchor::LeftBottom, angle, Some(id));
+        d.styled_text(at, line, size, (Anchor::LeftBottom, angle), Some(id), (None, font));
         if let Some(end) = tag.leader {
             // From the nearer end of the text's baseline.
             let from = if end.distance(at) <= end.distance(at + u * w) { at } else { at + u * w };
@@ -177,5 +202,18 @@ pub fn bar_tags(d: &mut Drawing2D, project: &Project, geom: &ModelGeometry, view
             let dot = (0..16).map(|i| end + DVec2::from_angle(i as f64 / 16.0 * std::f64::consts::TAU) * r);
             d.fill(dot.collect(), DOT_FILL, Some(id));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mark_list;
+
+    #[test]
+    fn mark_lists_join_runs_of_three_or_more() {
+        assert_eq!(mark_list(&["N48", "N36", "N35", "N25", "N37"]), "N25, N35–N37, N48");
+        assert_eq!(mark_list(&["N4", "N3"]), "N3, N4");
+        assert_eq!(mark_list(&["N10", "N9", "N11", "A1", "N9"]), "A1, N9–N11");
+        assert_eq!(mark_list(&["X", "N1"]), "N1, X");
     }
 }

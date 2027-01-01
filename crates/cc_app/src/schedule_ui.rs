@@ -2,13 +2,16 @@
 //! grouping, formatting, appearance) and CSV export.
 
 use crate::dialog::{Dialog, session};
+use crate::finish_picker::{SurfacePicker, surface_picker};
 use crate::i18n::tr;
 use crate::state::AppState;
 use crate::t;
 use crate::theme::{self, PALETTE};
+use cc_core::finish::SurfaceKind;
 use cc_core::graphics::FilterOp;
 use cc_core::{
-    Category, ColumnAlign, ColumnFormat, ScheduleDef, ScheduleField, ScheduleFilter, SortLevel, ViewId, ViewKind,
+    Category, ColumnAlign, ColumnFormat, ElementId, ScheduleDef, ScheduleField, ScheduleFilter, SortLevel, ViewId,
+    ViewKind,
 };
 use cc_views::Cell;
 use egui::{Context, RichText, Ui};
@@ -71,9 +74,10 @@ fn cell_text(cell: &Cell) -> String {
 
 pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId) {
     let Some(view) = state.project().view(view_id).cloned() else { return };
-    if !matches!(view.kind, ViewKind::Schedule { .. }) {
-        return;
-    }
+    let editable = match &view.kind {
+        ViewKind::Schedule { category, def } => *category == Category::Room && !def.collapse,
+        _ => return,
+    };
     // The elements the schedule's phase and phase filter show.
     let table = state.session.schedule(view_id).unwrap_or_default();
 
@@ -119,8 +123,17 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId) {
         let widths = column_widths(ui, state.session.doc.revision(), view_id, &table);
         let headers = table.header_texts(&|key| tr(key));
         let row_height = ui.spacing().interact_size.y.max(ui.text_style_height(&egui::TextStyle::Body));
+        // The note under the table keeps its place: the rows take the height left over it.
+        let note = table.note.as_ref().map(|note| {
+            let comma = crate::i18n::language().decimal_comma();
+            let text = crate::i18n::table_note_text(note, &state.project().units, comma);
+            let font = egui::TextStyle::Small.resolve(ui.style());
+            ui.painter().layout(text, font, PALETTE.text_muted, ui.available_width())
+        });
+        let note_height = note.as_ref().map_or(0.0, |n| n.size().y + ui.spacing().item_spacing.y);
+        let height = (ui.available_height() - note_height).max(0.0);
         // The header stays on top; only the rows in sight are laid out, so long schedules stay cheap.
-        egui::ScrollArea::horizontal().auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::horizontal().max_height(height).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(COLUMN_GAP, ROW_GAP);
             row_cells(ui, &widths, row_height, None, |ui, i| {
                 let h = headers.get(i).cloned().unwrap_or_default();
@@ -162,6 +175,14 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId) {
                     row_cells(ui, &widths, row_height, stripe, |ui, i| {
                         let Some(cell) = row.cells.get(i) else { return };
                         let text = cell_text(cell);
+                        if editable
+                            && let Some(field) = table.fields.get(i).copied()
+                            && let Some(surface) = finish_field_surface(field)
+                        {
+                            let id = egui::Id::new(("schedule-finish", view_id.0, row.element.0, i));
+                            clicked |= finish_cell(ui, state, id, row.element, field, &surface, selected);
+                            return;
+                        }
                         let text = if text.is_empty() && i == 0 { "—".to_string() } else { text };
                         clicked |= ui.selectable_label(selected, text).clicked();
                     });
@@ -171,7 +192,42 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId) {
                 }
             });
         });
+        if let Some(note) = note {
+            ui.label(note);
+        }
     });
+}
+
+/// The surface whose finish name column `field` shows.
+fn finish_field_surface(field: ScheduleField) -> Option<SurfaceKind> {
+    match field {
+        ScheduleField::FloorFinishName => Some(SurfaceKind::floor()),
+        ScheduleField::WallFinishName => Some(SurfaceKind::wall()),
+        ScheduleField::CeilingFinishName => Some(SurfaceKind::ceiling()),
+        ScheduleField::BaseFinishName => Some(SurfaceKind::base()),
+        _ => None,
+    }
+}
+
+/// A room schedule's finish name cell: the picker of `surface`, looking like the
+/// other cells. Returns whether it was clicked.
+fn finish_cell(
+    ui: &mut Ui,
+    state: &mut AppState,
+    id: egui::Id,
+    room: ElementId,
+    field: ScheduleField,
+    surface: &SurfaceKind,
+    selected: bool,
+) -> bool {
+    let visuals = ui.visuals_mut();
+    let fill = if selected { visuals.selection.bg_fill } else { egui::Color32::TRANSPARENT };
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+    visuals.widgets.inactive.weak_bg_fill = fill;
+    visuals.widgets.inactive.fg_stroke.color = PALETTE.text;
+    let label = crate::properties::field_label(field);
+    // The table is a document: an override shows in the tooltip, not in the cell.
+    surface_picker(ui, state, &[room.0], surface, SurfacePicker { id, label: &label, mark: false })
 }
 
 /// Space between columns and between rows of the table.
@@ -199,11 +255,16 @@ fn column_widths(ui: &Ui, revision: u64, view: ViewId, table: &cc_views::Table) 
     let measure = |text: String, font: &egui::FontId| painter.layout_no_wrap(text, font.clone(), PALETTE.text).size().x;
     // A selectable label pads its text on both sides.
     let pad = 2.0 * ui.spacing().button_padding.x;
+    let not_set = measure(t!("fm-not-set"), &body_font);
     let mut widths: Vec<f32> =
         table.header_texts(&|key| tr(key)).into_iter().map(|h| measure(h, &bold_font).max(MIN_COLUMN)).collect();
     for row in &table.rows {
         for (i, cell) in row.cells.iter().enumerate() {
-            let w = measure(cell_text(cell), &body_font) + pad;
+            let mut w = measure(cell_text(cell), &body_font) + pad;
+            // A finish cell is a picker: its arrow, and what it shows with no finish.
+            if table.fields.get(i).copied().and_then(finish_field_surface).is_some() {
+                w = w.max(not_set + pad) + ui.spacing().icon_width + ui.spacing().icon_spacing;
+            }
             if let Some(slot) = widths.get_mut(i) {
                 *slot = slot.max(w);
             } else {
@@ -332,16 +393,20 @@ fn update_merged(state: &mut AppState, view: ViewId, key: u64, f: impl FnOnce(&m
 }
 
 /// A combo of the fields of `category`; returns the field picked, when it changed.
-fn field_combo(ui: &mut Ui, salt: (&str, usize), category: Category, current: ScheduleField) -> Option<ScheduleField> {
+fn field_combo(
+    ui: &mut Ui,
+    salt: (&str, usize),
+    project: &cc_core::Project,
+    category: Category,
+    current: ScheduleField,
+) -> Option<ScheduleField> {
     let mut field = current;
-    egui::ComboBox::from_id_salt(salt).width(170.0).selected_text(crate::properties::field_label(field)).show_ui(
-        ui,
-        |ui| {
-            for f in ScheduleField::available(category) {
-                ui.selectable_value(&mut field, f, crate::properties::field_label(f));
-            }
-        },
-    );
+    let name = |f| crate::properties::field_name(project, f);
+    egui::ComboBox::from_id_salt(salt).width(170.0).selected_text(name(field)).show_ui(ui, |ui| {
+        for f in ScheduleField::available_in(project, category) {
+            ui.selectable_value(&mut field, f, name(f));
+        }
+    });
     (field != current).then_some(field)
 }
 
@@ -357,7 +422,8 @@ fn filter_page(ui: &mut Ui, state: &mut AppState, view: ViewId, category: Catego
     }
     for (i, filter) in def.filters.iter().enumerate() {
         ui.horizontal(|ui| {
-            if let Some(field) = field_combo(ui, ("schedule-filter-field", i), category, filter.field) {
+            if let Some(field) = field_combo(ui, ("schedule-filter-field", i), state.project(), category, filter.field)
+            {
                 update(state, view, |d| {
                     if let Some(f) = d.filters.get_mut(i) {
                         f.field = field;
@@ -406,7 +472,7 @@ fn filter_page(ui: &mut Ui, state: &mut AppState, view: ViewId, category: Catego
         });
     }
     ui.add_space(6.0);
-    let first = ScheduleField::available(category).into_iter().next();
+    let first = ScheduleField::available_in(state.project(), category).into_iter().next();
     let room = def.filters.len() < cc_core::schedule::MAX_FILTERS;
     if ui.add_enabled(room && first.is_some(), egui::Button::new(t!("schedule-filter-add"))).clicked()
         && let Some(field) = def.fields_for(category).first().copied().or(first)
@@ -422,7 +488,7 @@ fn sorting_page(ui: &mut Ui, state: &mut AppState, view: ViewId, category: Categ
     }
     for (i, level) in def.sorting.iter().enumerate() {
         ui.horizontal_wrapped(|ui| {
-            if let Some(field) = field_combo(ui, ("schedule-sort-field", i), category, level.field) {
+            if let Some(field) = field_combo(ui, ("schedule-sort-field", i), state.project(), category, level.field) {
                 update(state, view, |d| {
                     if let Some(l) = d.sorting.get_mut(i) {
                         l.field = field;
@@ -456,7 +522,7 @@ fn sorting_page(ui: &mut Ui, state: &mut AppState, view: ViewId, category: Categ
     let next = def
         .fields_for(category)
         .into_iter()
-        .chain(ScheduleField::available(category))
+        .chain(ScheduleField::available_in(state.project(), category))
         .find(|f| !def.sorting.iter().any(|l| l.field == *f));
     if ui.add_enabled(room && next.is_some(), egui::Button::new(t!("schedule-sort-add"))).clicked()
         && let Some(field) = next
@@ -500,7 +566,7 @@ fn formatting_page(ui: &mut Ui, state: &mut AppState, view: ViewId, category: Ca
         ui.end_row();
         for (i, field) in fields.iter().copied().enumerate() {
             let format = def.format_of(field);
-            let name = crate::properties::field_label(field);
+            let name = crate::properties::field_name(state.project(), field);
             ui.label(&name);
             let mut heading = format.heading.clone().unwrap_or_default();
             let before = heading.clone();
@@ -549,17 +615,17 @@ fn formatting_page(ui: &mut Ui, state: &mut AppState, view: ViewId, category: Ca
 /// How the table looks on sheets and exports: its rules, title and header rows and text sizes.
 fn appearance_page(ui: &mut Ui, state: &mut AppState, view: ViewId, def: &ScheduleDef) {
     use cc_core::schedule::{MAX_SCHEDULE_TEXT_SIZE, MIN_SCHEDULE_TEXT_SIZE};
-    let look = def.appearance;
-    let mut new = look;
+    let look = &def.appearance;
+    let mut new = look.clone();
     ui.checkbox(&mut new.grid_lines, t!("schedule-grid-lines"));
     ui.checkbox(&mut new.outline, t!("schedule-outline"));
     ui.checkbox(&mut new.show_title, t!("schedule-show-title"));
     ui.checkbox(&mut new.show_headers, t!("schedule-show-headers"));
-    if new != look {
+    if new != *look {
         update(state, view, |d| d.appearance = new);
     }
     ui.add_space(8.0);
-    let mut sizes = look;
+    let mut sizes = look.clone();
     let mut done = false;
     egui::Grid::new("schedule-appearance").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
         let range = MIN_SCHEDULE_TEXT_SIZE..=MAX_SCHEDULE_TEXT_SIZE;
@@ -573,21 +639,60 @@ fn appearance_page(ui: &mut Ui, state: &mut AppState, view: ViewId, def: &Schedu
             done |= r.drag_stopped() || r.lost_focus();
             ui.end_row();
         }
+        done |= crate::drawing_fonts::font_grid_rows(ui, "schedule-font", &mut sizes.font);
     });
-    if sizes != look {
+    if sizes != *look {
         update_merged(state, view, 0xa99e, |d| d.appearance = sizes);
     }
     if done {
         state.session.doc.break_merge();
     }
+    if let Some(bending) = &def.bending {
+        sketch_row(ui, state, view, bending.row_height);
+    }
     ui.add_space(8.0);
     ui.label(theme::muted(t!("schedule-appearance-hint")));
+}
+
+/// A bending schedule's height of the rows with a sketch: automatic (each
+/// as its sketch needs) or one height for all, millimeters.
+fn sketch_row(ui: &mut Ui, state: &mut AppState, view: ViewId, current: Option<f64>) {
+    use cc_core::schedule::{MAX_BENDING_ROW, MIN_BENDING_ROW};
+    ui.add_space(8.0);
+    let mut auto = current.is_none();
+    let mut height = current.unwrap_or(cc_views::bending::SKETCH_ROW);
+    let mut done = false;
+    let mut changed = false;
+    egui::Grid::new("schedule-sketch-row").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+        ui.label(theme::muted(t!("schedule-sketch-row")));
+        ui.horizontal(|ui| {
+            changed |= ui.checkbox(&mut auto, t!("schedule-sketch-row-auto")).changed();
+            let r = ui.add_enabled(
+                !auto,
+                crate::properties::paper_drag(&mut height).speed(0.1).range(MIN_BENDING_ROW..=MAX_BENDING_ROW),
+            );
+            changed |= r.changed();
+            done |= r.drag_stopped() || r.lost_focus();
+        });
+        ui.end_row();
+    });
+    let new = (!auto).then_some(height);
+    if changed && new != current {
+        update_merged(state, view, 0xb3d0, |d| {
+            if let Some(b) = &mut d.bending {
+                b.row_height = new;
+            }
+        });
+    }
+    if done || (changed && auto != current.is_none()) {
+        state.session.doc.break_merge();
+    }
 }
 
 fn body(ui: &mut Ui, state: &mut AppState, view: ViewId, category: Category, def: &ScheduleDef) {
     let chosen = def.fields_for(category);
     let available: Vec<ScheduleField> =
-        ScheduleField::available(category).into_iter().filter(|f| !chosen.contains(f)).collect();
+        ScheduleField::available_in(state.project(), category).into_iter().filter(|f| !chosen.contains(f)).collect();
     let set_fields = |state: &mut AppState, fields: Vec<ScheduleField>| update(state, view, |d| d.fields = fields);
 
     ui.columns(2, |cols| {
@@ -597,7 +702,7 @@ fn body(ui: &mut Ui, state: &mut AppState, view: ViewId, category: Category, def
             ui.set_width(ui.available_width());
             for f in &available {
                 if ui
-                    .selectable_label(false, format!("+  {}", crate::properties::field_label(*f)))
+                    .selectable_label(false, format!("+  {}", crate::properties::field_name(state.project(), *f)))
                     .on_hover_text(t!("schedule-add"))
                     .clicked()
                 {
@@ -614,7 +719,7 @@ fn body(ui: &mut Ui, state: &mut AppState, view: ViewId, category: Category, def
             let n = chosen.len();
             for (i, f) in chosen.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.label(crate::properties::field_label(*f));
+                    ui.label(crate::properties::field_name(state.project(), *f));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         if ui

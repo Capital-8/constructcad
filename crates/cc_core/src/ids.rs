@@ -28,11 +28,21 @@ id_type!(PhaseId, "PH");
 id_type!(PhaseFilterId, "PF");
 id_type!(LineStyleId, "LS");
 id_type!(OptionSetId, "OS");
+id_type!(ZoneId, "ZN");
+id_type!(RevisionId, "RV");
+id_type!(GlobalParamId, "GP");
+id_type!(AreaSchemeId, "AS");
 id_type!(OptionId, "OP");
 id_type!(FillPatternId, "FP");
 id_type!(ProfileId, "PR");
 id_type!(BrowserSchemeId, "BO");
 id_type!(PipeSeriesId, "PS");
+id_type!(FinishId, "FN");
+id_type!(FinishSchemeId, "FS");
+id_type!(BuildUpId, "BU");
+id_type!(ParameterId, "PA");
+id_type!(ClashTestId, "CT");
+id_type!(LinkId, "LK");
 
 impl Default for PhaseId {
     /// Unassigned: read as the last phase until one is given.

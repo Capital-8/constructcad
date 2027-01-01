@@ -257,7 +257,9 @@ fn arc_walls_round_trip() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         };
         let arc = Wall { start: DVec2::new(4.0, 0.0), end: DVec2::new(-4.0, 0.0), bulge: 1.0, ..Default::default() };
@@ -352,7 +354,9 @@ fn framed_beams_round_trip() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
         };
         let column = Column {
@@ -362,6 +366,7 @@ fn framed_beams_round_trip() {
             height: 3.0,
             top: WallTop::Unconnected,
             structural: true,
+            base_support: Default::default(),
         };
         add(e, Category::Column, ElementKind::Column(column));
         add(e, Category::Beam, ElementKind::Beam(Beam::new(DVec2::ZERO, DVec2::new(4.0, 0.0), 3.0)));
@@ -417,7 +422,9 @@ fn arc_beams_round_trip() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             id
         };
@@ -429,6 +436,7 @@ fn arc_beams_round_trip() {
                 height: 3.0,
                 top: WallTop::Unconnected,
                 structural: true,
+                base_support: Default::default(),
             };
             add(e, Category::Column, ElementKind::Column(column));
         }
@@ -489,7 +497,9 @@ fn floor_openings_and_foundation_slabs_round_trip() {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
+            params: Default::default(),
         };
         project.elements.insert(id, e);
     }
@@ -613,7 +623,9 @@ fn lightning_protection_and_cabling_export_with_their_classes() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             id
         };
@@ -735,6 +747,8 @@ fn roof_framing_round_trips() {
             framing.system = FramingSystem::TimberTrusses;
             framing.material = "Pinus".into();
             framing.truss_spacing = 2.4;
+            framing.truss_on_walls = true;
+            framing.battens = false;
             framing.rafter = cc_core::roofing::MemberSize::new(0.05, 0.07);
         }
     }
@@ -761,10 +775,72 @@ fn roof_framing_round_trips() {
         assert_eq!((framing.system, framing.material.as_str()), (FramingSystem::TimberTrusses, "Pinus"));
         close(framing.truss_spacing, 2.4, 1e-9, "truss spacing");
         close(framing.rafter.height, 0.07, 1e-9, "rafter height");
+        assert!(framing.truss_on_walls && framing.purlins && framing.rafters && !framing.battens);
     }
     assert!(imported.materials.iter().any(|m| m.name == "Pinus"));
-    let geom = cc_geom::ModelGeometry::build(&imported);
-    assert_eq!(geom.roof_framing.values().map(|g| g.members.len()).sum::<usize>(), members);
+    // IFC roofs come back with their overhangs in their outline, so trusses on
+    // the walls bear at the roof's edges: the members are compared without that.
+    let members = |p: &Project| -> usize {
+        let mut p = p.clone();
+        for t in p.types.values_mut() {
+            if let TypeData::Roof { framing, .. } = &mut t.data {
+                framing.truss_on_walls = false;
+            }
+        }
+        cc_geom::ModelGeometry::build(&p).roof_framing.values().map(|g| g.members.len()).sum()
+    };
+    assert_eq!(members(&imported), members(&original));
+}
+
+/// The finishes on a column's sides are coverings of it, one per layer, with
+/// their quantities; the column comes back with its own body and the layers
+/// as objects.
+#[test]
+fn side_finishes_are_coverings() {
+    let mut original = load(include_str!("fixtures/structure.ccad"));
+    let material = original.materials[0].name.clone();
+    let layer = |name: &str, thickness: f64| cc_core::finish::FinishLayer {
+        name: name.into(),
+        role: cc_core::finish::FinishLayerRole::Finish,
+        thickness: Some(thickness),
+        material: material.clone(),
+        note: String::new(),
+    };
+    let def = cc_core::finish::FinishDef {
+        id: cc_core::FinishId(900_001),
+        uid: Default::default(),
+        name: "Tiled".into(),
+        description: String::new(),
+        surface: cc_core::finish::SurfaceKind::wall(),
+        unit: cc_core::finish::FinishUnit::SquareMetre,
+        material: None,
+        attributes: Vec::new(),
+        build_up: Some(cc_core::finish::FinishBuildUp {
+            id: cc_core::BuildUpId(900_002),
+            uid: Default::default(),
+            layers: vec![layer("Render", 0.015), layer("Tile", 0.01)],
+        }),
+    };
+    let finish = def.id;
+    original.finish_types.insert(finish, def);
+    let column = original.elements.values_mut().find(|e| e.category() == Category::Column).unwrap();
+    column.side_finishes = cc_core::member_finish::MemberSide::ALL.map(|s| (s, finish)).into();
+    let column = column.id;
+    let geom = cc_geom::ModelGeometry::build(&original);
+    let parts = geom.member_finishes[&column].parts.len();
+    assert!(parts >= 2);
+    let text = export(&original, &ExportOptions { time_stamp: None, file_name: "t.ifc".into() });
+    assert_eq!(text.matches(".CLADDING.").count(), parts);
+    assert_eq!(text.matches("IFCRELCOVERSBLDGELEMENTS(").count(), 1);
+    assert!(text.contains("'Qto_CoveringBaseQuantities'") && text.contains("'Tiled'"));
+
+    let (imported, _) = import(&text, Project::from_template()).unwrap();
+    original.elements.get_mut(&column).unwrap().side_finishes.clear();
+    let plain = export(&original, &ExportOptions { time_stamp: None, file_name: "t.ifc".into() });
+    let (plain, _) = import(&plain, Project::from_template()).unwrap();
+    let count = |p: &Project, c: Category| p.elements.values().filter(|e| e.category() == c).count();
+    assert_eq!(count(&imported, Category::Column), count(&original, Category::Column));
+    assert_eq!(count(&imported, Category::Component), count(&plain, Category::Component) + parts);
 }
 
 /// Terrain: written as an `IfcGeographicElement` (`TERRAIN`) with its earth
@@ -878,7 +954,9 @@ fn curtain_project() -> Project {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
         };
         add(e, plain, Wall { start: DVec2::new(0.0, 0.0), end: DVec2::new(10.0, 0.0), ..Default::default() });
@@ -1041,7 +1119,9 @@ fn window_operations_round_trip() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         };
         let wall_type = e.project().default_type(Category::Wall).unwrap();
@@ -1105,7 +1185,9 @@ fn door_operations_round_trip() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         };
         let wall_type = e.project().default_type(Category::Wall).unwrap();
@@ -1180,7 +1262,9 @@ fn clashing_type_names_import_as_one_type() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         };
         let wall_type = e.project().default_type(Category::Wall).unwrap();
@@ -1306,6 +1390,7 @@ fn profiles_project() -> Project {
                 height: 3.0,
                 top: WallTop::Unconnected,
                 structural: true,
+                base_support: Default::default(),
             };
             let beam = Beam::new(DVec2::new(x, 10.0), DVec2::new(x + 4.0, 10.0 + 0.5 * (i % 2) as f64), 3.0);
             for (type_name, data, kind) in [
@@ -1333,7 +1418,9 @@ fn profiles_project() -> Project {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 });
             }
         }
@@ -1414,7 +1501,8 @@ fn profiles_round_trip() {
         assert_eq!(bdef.name, def.name, "profile name of {}", t.name);
         assert_eq!(bdef.material, def.material, "profile material of {}", t.name);
         let mirrored = def.name.ends_with("mirrored");
-        if parametric.contains(&def.shape.code()) && !mirrored {
+        // An annular sector is written with its arcs and read back as one.
+        if (parametric.contains(&def.shape.code()) || def.shape.code() == "annular_sector") && !mirrored {
             assert_eq!(bdef.shape, def.shape, "shape of {}", t.name);
         } else {
             assert!(matches!(bdef.shape, ProfileShape::Sketch(_)), "{} is a sketch: {:?}", t.name, bdef.shape);
@@ -1498,7 +1586,9 @@ fn add_plain(p: &mut Project, type_id: cc_core::ElementTypeId, kind: ElementKind
         phase_demolished: None,
         design_option: None,
         paints: Vec::new(),
+        side_finishes: Default::default(),
         plugin_data: Default::default(),
+        params: Default::default(),
     };
     p.elements.insert(id, e);
     id
@@ -1531,6 +1621,7 @@ fn a_column_without_a_section_keeps_its_box_and_material() {
         height: 3.0,
         top: cc_core::WallTop::Unconnected,
         structural: true,
+        base_support: Default::default(),
     };
     add_plain(&mut p, tid, ElementKind::Column(column));
     let text = export(&p, &ExportOptions::default());

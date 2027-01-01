@@ -5,30 +5,27 @@
 
 use crate::actions;
 use crate::icons::{Badge, Icon};
+use crate::key_sequence::is_typed_keys;
 use crate::ribbon::{category_icon, dimension_icon};
 use crate::state::{AppState, PendingAction};
 use crate::t;
 use crate::tools::{ComponentGroup, DimensionMode, Tool};
+use cc_core::level_mark::SpotKind;
 use cc_core::{Category, ViewCategory};
 
-/// The user's two-letter keys by command id (empty: no keys), as
+/// The user's keys by command id (empty: no keys), as
 /// Preferences → Shortcuts sets them; `preferences::sync_look` keeps it in
 /// step with the preferences.
 static KEY_OVERRIDES: std::sync::RwLock<std::collections::BTreeMap<String, String>> =
     std::sync::RwLock::new(std::collections::BTreeMap::new());
 
-/// Use `keys` (command id → two letters, or empty) as the custom shortcuts.
+/// Use `keys` (command id → typed keys, or empty) as the custom shortcuts.
 pub fn set_key_overrides(keys: &std::collections::BTreeMap<String, String>) {
     if let Ok(mut current) = KEY_OVERRIDES.write()
         && *current != *keys
     {
         current.clone_from(keys);
     }
-}
-
-/// Two ASCII capital letters, the form of the keys typed in a view.
-pub fn is_letter_keys(keys: &str) -> bool {
-    keys.len() == 2 && keys.chars().all(|c| c.is_ascii_uppercase())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,8 +35,12 @@ pub enum UiCommand {
     Open,
     Save,
     SaveAs,
+    SaveTemplate,
     CloseProject,
     ImportIfc,
+    /// Open a Revit project (.rvt) as a new project, converted to IFC first.
+    #[cfg(feature = "rvt")]
+    ImportRvt,
     /// Import a DWG or DXF drawing into the active view.
     ImportCad,
     /// Import a picture or an SVG drawing into the active view.
@@ -59,6 +60,8 @@ pub enum UiCommand {
     About,
     CheckUpdates,
     Preferences,
+    /// Preferences at its Keyboard shortcuts page.
+    KeyboardShortcuts,
     Undo,
     Redo,
     Default3D,
@@ -99,6 +102,12 @@ pub enum UiCommand {
     SketchPickWalls,
     SketchFinish,
     SketchCancel,
+    /// The wall tool's *Fillet* mode: an arc wall rounding the corner of two walls.
+    WallFillet,
+    /// The wall tool's *Pick Lines* mode: walls along detail lines and grids.
+    WallPickLines,
+    /// The Detail Line tool's *Fillet Arc*: an arc rounding the corner of two straight detail lines.
+    DetailFillet,
     /// Open the sketch of the selected floor, ceiling, roof or mass.
     EditBoundary,
     /// Open the profile of the selected sweep's type in a sketch.
@@ -159,6 +168,10 @@ pub enum UiCommand {
     ElectricalPlan,
     MepSchedules,
     MepConnect,
+    /// A trench along the selected pipes.
+    Trench,
+    /// Supports along the selected pipes.
+    PipeSupports,
     MepSizing,
     PanelDiagram,
     /// Place a communications or lightning protection device (its built-in type made on first use).
@@ -172,10 +185,21 @@ pub enum UiCommand {
     Text,
     LevelMarkPlan,
     LevelMarkSection,
+    /// Spot coordinates in plans (*Annotate → Levels*).
+    SpotCoordinates,
+    /// Spot slopes in plans (*Annotate → Levels*).
+    SpotSlope,
     AddLeader,
+    /// The whole length of the selected walls and detail lines.
+    DimensionLength,
+    /// Their segments: between openings, or between crossings.
+    DimensionSegments,
+    /// Only the text of the selected dimensions.
+    DimensionTextOnly,
     DetailLine,
     FilledRegion,
     MaskingRegion,
+    RevisionCloud,
     LineStyles,
     /// Opens the Tag Types dialog: tag and view mark types.
     TagTypes,
@@ -215,6 +239,18 @@ pub enum UiCommand {
     RemovePaint,
     Group,
     Ungroup,
+    /// Edit the selected group: its members can be picked one by one.
+    EditGroup,
+    /// End Edit Group.
+    FinishGroup,
+    /// Put the selected elements into the group (the one being edited, or
+    /// the one the selection touches).
+    AddToGroup,
+    /// Take the selected members out of the group being edited.
+    RemoveFromGroup,
+    RenameGroup,
+    /// Place copies of the selected group with clicks.
+    PlaceGroup,
     /// Explode the selected imported drawing into native 2D elements.
     Explode,
     Pin,
@@ -232,6 +268,10 @@ pub enum UiCommand {
     Section,
     /// Draw a callout: a detail view of a region of the active view.
     Callout,
+    /// Place an interior elevation marker in a space of the active plan.
+    InteriorElevation,
+    /// Interior elevations of the selected rooms, a marker at each room's point.
+    RoomInteriorElevations,
     Elevations,
     Legend,
     DraftingView,
@@ -244,10 +284,18 @@ pub enum UiCommand {
     ViewFilters,
     ViewTemplates,
     SunSettings,
+    /// Switch the active 3D view between perspective and orthographic projection.
+    ToggleProjection,
+    /// The active 3D view's section box: around the selection, else on or off.
+    SectionBox,
     /// Path trace the active 3D view in the render window.
     Render,
     OverrideGraphics,
     HideInView,
+    /// Show the elements hidden in the active view again.
+    UnhideInView,
+    /// Reveal Hidden: draw what is hidden in the active view, to pick and unhide it.
+    RevealHidden,
     TempHide,
     TempIsolate,
     TempHideCategory,
@@ -255,19 +303,41 @@ pub enum UiCommand {
     TempReset,
     TempPermanent,
     Phases,
+    Revisions,
+    /// Make an area plan of the active level and open it.
+    AreaPlan,
+    /// The project's area schemes.
+    AreaSchemes,
+    /// The Project Parameters dialog.
+    ProjectParameters,
+    /// The Clash Detection dialog.
+    ClashDetection,
+    /// The Linked Models dialog.
+    LinkedModels,
+    Zones,
     DesignOptions,
     ActiveOption,
     Demolish,
+    /// Click placed components to run their actions.
+    Interact,
     CurtainGrid,
     ProjectInfo,
     SiteLocation,
+    /// Opens the Property Line by Table dialog (distances and bearings).
+    PropertyLineTable,
     Units,
+    /// The project's measurement conventions (*Manage → Project → Measurements & Quantities*).
+    Measurements,
+    /// The project's global parameters (*Manage → Project → Global Parameters*).
+    GlobalParams,
     Levels,
     Materials,
     FillPatterns,
     Profiles,
     /// The Pipe Catalog: pipe series, their sizes and fittings, and types made from them.
     PipeCatalog,
+    /// The Finish Manager: finish definitions, packages and the measurement convention.
+    Finishes,
     MacroRecord,
     MacroRun,
     /// Open or close the macro editor.
@@ -275,7 +345,9 @@ pub enum UiCommand {
     /// Open or close the visual programming editor.
     VisualProgramming,
     Plugins,
-    PluginCommands,
+    /// The plugin developer tools menu (console, reload, every plugin
+    /// command); run from the palette, it opens or closes the console.
+    PluginDevTools,
     /// Open or close the Plugin console.
     PluginConsole,
     ToggleRibbon,
@@ -291,11 +363,12 @@ pub const DEVICE_TOOLS: [cc_core::DeviceKind; 4] = [
 ];
 
 /// Model categories placed by a tool of their own (dimensions and text have their own commands).
-const PLACED: [Category; 26] = [
+const PLACED: [Category; 31] = [
     Category::Wall,
     Category::Door,
     Category::Window,
     Category::Niche,
+    Category::WallOpening,
     Category::Floor,
     Category::Ceiling,
     Category::Roof,
@@ -304,6 +377,9 @@ const PLACED: [Category; 26] = [
     Category::Railing,
     Category::Sweep,
     Category::Room,
+    Category::RoomSeparator,
+    Category::AreaBoundary,
+    Category::Area,
     Category::Component,
     Category::Grid,
     Category::Column,
@@ -318,6 +394,7 @@ const PLACED: [Category; 26] = [
     Category::Shaft,
     Category::Topography,
     Category::Pad,
+    Category::PropertyLine,
 ];
 
 impl UiCommand {
@@ -330,8 +407,11 @@ impl UiCommand {
             Open,
             Save,
             SaveAs,
+            SaveTemplate,
             CloseProject,
             ImportIfc,
+            #[cfg(feature = "rvt")]
+            ImportRvt,
             ImportCad,
             ImportImage,
             ImportSkp,
@@ -346,6 +426,7 @@ impl UiCommand {
             About,
             CheckUpdates,
             Preferences,
+            KeyboardShortcuts,
             Undo,
             Redo,
             Default3D,
@@ -380,6 +461,9 @@ impl UiCommand {
             SketchPickWalls,
             SketchFinish,
             SketchCancel,
+            WallFillet,
+            WallPickLines,
+            DetailFillet,
             EditBoundary,
             EditProfile,
             EditWallProfile,
@@ -406,6 +490,7 @@ impl UiCommand {
         all.extend([RebarView, SteelSchedule]);
         all.extend(cc_core::connection::ConnectionKind::ALL.map(Connection));
         all.extend([StructuralPlan, NumberStructure, StructureTags]);
+        all.extend([Trench, PipeSupports]);
         all.extend([PlaceFixture, PlaceDevice, MepConnect, Systems, MepSizing, PlumbingPlan, ElectricalPlan]);
         all.extend([MepSchedules, PanelDiagram]);
         all.extend(DEVICE_TOOLS.map(PlaceDeviceOf));
@@ -415,10 +500,16 @@ impl UiCommand {
             Text,
             LevelMarkPlan,
             LevelMarkSection,
+            SpotCoordinates,
+            SpotSlope,
             AddLeader,
+            DimensionLength,
+            DimensionSegments,
+            DimensionTextOnly,
             DetailLine,
             FilledRegion,
             MaskingRegion,
+            RevisionCloud,
             LineStyles,
             TagTypes,
             BrowserOrganization,
@@ -452,6 +543,12 @@ impl UiCommand {
             RemovePaint,
             Group,
             Ungroup,
+            EditGroup,
+            FinishGroup,
+            AddToGroup,
+            RemoveFromGroup,
+            RenameGroup,
+            PlaceGroup,
             Explode,
             Pin,
             Unpin,
@@ -466,6 +563,8 @@ impl UiCommand {
             New3D,
             Section,
             Callout,
+            InteriorElevation,
+            RoomInteriorElevations,
             Elevations,
             Legend,
             DraftingView,
@@ -477,9 +576,13 @@ impl UiCommand {
             ViewFilters,
             ViewTemplates,
             SunSettings,
+            ToggleProjection,
+            SectionBox,
             Render,
             OverrideGraphics,
             HideInView,
+            UnhideInView,
+            RevealHidden,
             TempHide,
             TempIsolate,
             TempHideCategory,
@@ -487,24 +590,36 @@ impl UiCommand {
             TempReset,
             TempPermanent,
             Phases,
+            Revisions,
+            AreaPlan,
+            AreaSchemes,
+            ProjectParameters,
+            ClashDetection,
+            LinkedModels,
+            Zones,
             DesignOptions,
             ActiveOption,
             Demolish,
+            Interact,
             CurtainGrid,
             ProjectInfo,
             SiteLocation,
+            PropertyLineTable,
             Units,
+            Measurements,
+            GlobalParams,
             Levels,
             Materials,
             FillPatterns,
             Profiles,
             PipeCatalog,
+            Finishes,
             MacroRecord,
             MacroRun,
             MacroEditor,
             VisualProgramming,
             Plugins,
-            PluginCommands,
+            PluginDevTools,
             PluginConsole,
             ToggleRibbon,
             CommandPalette,
@@ -512,9 +627,16 @@ impl UiCommand {
         all
     }
 
-    /// The command a two-letter key sequence runs.
+    /// The command the typed `keys` run (`WA`, `1`, `Shift+W`).
+    #[cfg(test)]
     pub fn from_keys(keys: &str) -> Option<UiCommand> {
         Self::all().into_iter().find(|c| c.shortcut().as_deref() == Some(keys))
+    }
+
+    /// The commands with keys typed in a view, and the keys.
+    pub fn typed_keys() -> Vec<(String, UiCommand)> {
+        let keys = |c: UiCommand| c.shortcut().filter(|k| is_typed_keys(k)).map(|k| (k, c));
+        Self::all().into_iter().filter_map(keys).collect()
     }
 
     /// The command named `id` (see [`UiCommand::id`]).
@@ -528,8 +650,10 @@ impl UiCommand {
             Home => Icon::Home,
             New => Icon::New,
             Open | ImportIfc | ImportSkp | ImportObj | ImportGltf => Icon::Open,
+            #[cfg(feature = "rvt")]
+            ImportRvt => Icon::Open,
             Save => Icon::Save,
-            SaveAs => Icon::SaveAs,
+            SaveAs | SaveTemplate => Icon::SaveAs,
             CloseProject => Icon::CloseProject,
             ExportIfc | ExportGltf => Icon::Export,
             ExportPdf | ExportSvg | Sheet => Icon::Sheet,
@@ -540,6 +664,7 @@ impl UiCommand {
             About => Icon::About,
             CheckUpdates => Icon::Update,
             Preferences => Icon::Settings,
+            KeyboardShortcuts => Icon::Keyboard,
             Undo => Icon::Undo,
             Redo => Icon::Redo,
             Default3D | New3D => Icon::View3D,
@@ -570,6 +695,9 @@ impl UiCommand {
             SketchPickWalls => Icon::Wall,
             SketchFinish => Icon::Finish,
             SketchCancel => Icon::Close,
+            WallFillet => Icon::DrawFillet,
+            WallPickLines => Icon::PickLines,
+            DetailFillet => Icon::DrawFillet,
             EditBoundary => Icon::EditBoundary,
             EditProfile => Icon::EditProfile,
             EditWallProfile | ResetWallProfile => Icon::WallProfile,
@@ -622,6 +750,8 @@ impl UiCommand {
             ElectricalPlan => Icon::ElectricalPlan,
             MepSchedules => Icon::Schedule,
             MepConnect => Icon::Connect,
+            Trench => Icon::Trench,
+            PipeSupports => Icon::PipeSupports,
             MepSizing => Icon::Sizing,
             PanelDiagram => Icon::Systems,
             Dimension(mode) => dimension_icon(mode),
@@ -630,12 +760,18 @@ impl UiCommand {
             DetailComponent | CreateDetailComponent => Icon::DetailComponent,
             FilledRegion => Icon::FilledRegion,
             MaskingRegion => Icon::MaskingRegion,
+            RevisionCloud => Icon::RevisionCloud,
             LineStyles => Icon::LineStyles,
             TagTypes => Icon::TagTypes,
             BrowserOrganization => Icon::BrowserOrganization,
             LevelMarkPlan => Icon::LevelMarkPlan,
             LevelMarkSection => Icon::LevelMarkSection,
+            SpotCoordinates => Icon::SpotCoordinates,
+            SpotSlope => Icon::SpotSlope,
             AddLeader => Icon::Leader,
+            DimensionLength => Icon::DimLinear,
+            DimensionSegments => Icon::DimSegments,
+            DimensionTextOnly => Icon::DimTextOnly,
             Move => Icon::Move,
             CopyElements | ClipboardCopy => Icon::Copy,
             Rotate => Icon::Rotate,
@@ -656,6 +792,12 @@ impl UiCommand {
             JoinGeometry => Icon::JoinGeometry,
             Group => Icon::Group,
             Ungroup => Icon::Ungroup,
+            EditGroup => Icon::GroupEdit,
+            FinishGroup => Icon::Finish,
+            AddToGroup => Icon::GroupAdd,
+            RemoveFromGroup => Icon::GroupRemove,
+            RenameGroup => Icon::Rename,
+            PlaceGroup => Icon::Group,
             Explode => Icon::Explode,
             UnjoinGeometry => Icon::UnjoinGeometry,
             JoinRoof | UnjoinRoof => Icon::RoofJoin,
@@ -672,6 +814,7 @@ impl UiCommand {
             CeilingPlan => Icon::CeilingPlan,
             Section => Icon::Section,
             Callout => Icon::Callout,
+            InteriorElevation | RoomInteriorElevations => Icon::Elevation,
             Elevations => Icon::Elevation,
             Legend => Icon::Legend,
             DraftingView => Icon::DraftingView,
@@ -682,29 +825,45 @@ impl UiCommand {
             ViewFilters => Icon::Filter,
             ViewTemplates => Icon::ViewTemplate,
             SunSettings => Icon::Sun,
+            ToggleProjection => Icon::Projection,
+            SectionBox => Icon::SectionBox,
             Render => Icon::Render,
             OverrideGraphics => Icon::OverrideGraphics,
             HideInView | TempHide | TempHideCategory | TempPermanent => Icon::Hide,
             TempIsolate | TempIsolateCategory => Icon::Isolate,
             TempReset => Icon::ResetTemporary,
+            UnhideInView => Icon::Unhide,
+            RevealHidden => Icon::RevealHidden,
             Phases => Icon::Phases,
+            Revisions => Icon::Revisions,
+            AreaPlan => Icon::AreaPlan,
+            AreaSchemes => Icon::Area,
+            ProjectParameters => Icon::ProjectParameters,
+            ClashDetection => Icon::ClashDetection,
+            LinkedModels => Icon::LinkedModels,
+            Zones => Icon::Zones,
             DesignOptions => Icon::DesignOptions,
             ActiveOption => Icon::ActiveOption,
             Demolish => Icon::Demolish,
+            Interact => Icon::Interact,
             CurtainGrid => Icon::CurtainGrid,
             ProjectInfo => Icon::ProjectInfo,
             SiteLocation => Icon::SiteLocation,
+            PropertyLineTable => Icon::PropertyLineTable,
             Units => Icon::Dimension,
+            Measurements => Icon::Measure,
+            GlobalParams => Icon::GlobalParams,
             Levels => Icon::Levels,
             Materials => Icon::Materials,
             FillPatterns => Icon::FillPatterns,
             Profiles => Icon::Profiles,
             PipeCatalog => Icon::PipeCatalog,
+            Finishes => Icon::Finishes,
             MacroRecord => Icon::MacroRecord,
             MacroRun => Icon::MacroRun,
             MacroEditor => Icon::MacroEdit,
             VisualProgramming => Icon::Graph,
-            Plugins | PluginCommands | PluginConsole => Icon::Plugin,
+            Plugins | PluginDevTools | PluginConsole => Icon::Plugin,
             ToggleRibbon => Icon::ChevronUp,
             CommandPalette => Icon::Search,
         }
@@ -730,10 +889,13 @@ impl UiCommand {
             | MepSchedules
             | PanelDiagram
             | NewTitleBlock
+            | PlaceGroup
             | CreateDetailComponent => Some(Badge::New),
             ImportIfc | ImportCad | ImportImage | ImportSkp | ImportObj | ImportGltf | LoadComponent => {
                 Some(Badge::Import)
             }
+            #[cfg(feature = "rvt")]
+            ImportRvt => Some(Badge::Import),
             ExportPdf | ExportSvg | ExportImage | ExportDxf | AnalyticalExport => Some(Badge::Export),
             Delete | DetachTop | UnjoinRoof | RemovePaint | ResetWallProfile => Some(Badge::Remove),
             _ => None,
@@ -749,8 +911,11 @@ impl UiCommand {
             Open => t!("action-open"),
             Save => t!("action-save"),
             SaveAs => t!("action-save-as"),
+            SaveTemplate => t!("action-save-template"),
             CloseProject => t!("action-close-project"),
             ImportIfc => t!("action-import-ifc"),
+            #[cfg(feature = "rvt")]
+            ImportRvt => t!("action-import-rvt"),
             ImportCad => t!("action-import-cad"),
             ImportImage => t!("action-import-image"),
             ImportSkp => t!("action-import-skp"),
@@ -765,6 +930,7 @@ impl UiCommand {
             About => t!("dlg-about"),
             CheckUpdates => t!("action-check-updates"),
             Preferences => t!("action-preferences"),
+            KeyboardShortcuts => t!("pref-shortcuts"),
             Undo => t!("action-undo"),
             Redo => t!("action-redo"),
             Default3D => t!("action-default-3d"),
@@ -796,6 +962,9 @@ impl UiCommand {
             SketchPickWalls => t!("sketch-from-walls"),
             SketchFinish => t!("sketch-finish-mode"),
             SketchCancel => t!("sketch-cancel-mode"),
+            WallFillet => t!("wall-tool-fillet"),
+            WallPickLines => t!("wall-tool-pick-lines"),
+            DetailFillet => t!("wall-tool-fillet"),
             EditBoundary => t!("edit-boundary"),
             EditProfile => t!("edit-profile"),
             EditWallProfile => t!("edit-wall-profile"),
@@ -848,6 +1017,8 @@ impl UiCommand {
             ElectricalPlan => t!("action-electrical-plan"),
             MepSchedules => t!("action-mep-schedules"),
             MepConnect => t!("action-mep-connect"),
+            Trench => t!("cmd-trench"),
+            PipeSupports => t!("cmd-pipe-supports"),
             MepSizing => t!("dlg-mep-sizing"),
             PanelDiagram => t!("action-panel-diagram"),
             Dimension(mode) => crate::i18n::tr(mode.key()),
@@ -857,12 +1028,18 @@ impl UiCommand {
             CreateDetailComponent => t!("action-create-detail-component"),
             FilledRegion => t!("tool-filled-region"),
             MaskingRegion => t!("tool-masking-region"),
+            RevisionCloud => t!("tool-revision-cloud"),
             LineStyles => t!("action-line-styles"),
             TagTypes => t!("action-tag-types"),
             BrowserOrganization => t!("action-browser-organization"),
             LevelMarkPlan => t!("tool-level-mark-plan"),
             LevelMarkSection => t!("tool-level-mark-section"),
+            SpotCoordinates => t!("tool-spot-coordinates"),
+            SpotSlope => t!("tool-spot-slope"),
             AddLeader => t!("tool-add-leader"),
+            DimensionLength => t!("action-dim-length"),
+            DimensionSegments => t!("action-dim-segments"),
+            DimensionTextOnly => t!("action-dim-text-only"),
             Move => t!("tool-move"),
             CopyElements => t!("tool-copy"),
             Rotate => t!("tool-rotate"),
@@ -884,6 +1061,12 @@ impl UiCommand {
             JoinGeometry => t!("tool-join-geometry"),
             Group => t!("action-group"),
             Ungroup => t!("action-ungroup"),
+            EditGroup => t!("action-edit-group"),
+            FinishGroup => t!("action-finish-group"),
+            AddToGroup => t!("action-add-to-group"),
+            RemoveFromGroup => t!("action-remove-from-group"),
+            RenameGroup => t!("action-rename-group"),
+            PlaceGroup => t!("action-place-group"),
             Explode => t!("action-explode"),
             UnjoinGeometry => t!("tool-unjoin-geometry"),
             JoinRoof => t!("tool-join-roof"),
@@ -905,6 +1088,8 @@ impl UiCommand {
             New3D => t!("view-new-3d"),
             Section => t!("tool-section"),
             Callout => t!("tool-callout"),
+            InteriorElevation => t!("tool-interior-elevation"),
+            RoomInteriorElevations => t!("cmd-room-interior-elevations"),
             Elevations => t!("view-elevations"),
             Legend => t!("view-new-legend"),
             DraftingView => t!("view-new-drafting"),
@@ -916,9 +1101,13 @@ impl UiCommand {
             ViewFilters => t!("action-view-filters"),
             ViewTemplates => t!("action-view-templates"),
             SunSettings => t!("action-sun-settings"),
+            ToggleProjection => t!("action-toggle-projection"),
+            SectionBox => t!("action-section-box"),
             Render => t!("action-render"),
             OverrideGraphics => t!("action-override-graphics"),
             HideInView => t!("action-hide-in-view"),
+            UnhideInView => t!("action-unhide-in-view"),
+            RevealHidden => t!("action-reveal-hidden"),
             TempHide => t!("action-temp-hide"),
             TempIsolate => t!("action-temp-isolate"),
             TempHideCategory => t!("action-temp-hide-category"),
@@ -926,25 +1115,37 @@ impl UiCommand {
             TempReset => t!("action-temp-reset"),
             TempPermanent => t!("action-temp-permanent"),
             Phases => t!("action-phases"),
+            Revisions => t!("action-revisions"),
+            AreaPlan => t!("action-area-plan"),
+            AreaSchemes => t!("dlg-area-schemes"),
+            ProjectParameters => t!("action-project-parameters"),
+            ClashDetection => t!("action-clash-detection"),
+            LinkedModels => t!("action-linked-models"),
+            Zones => t!("action-zones"),
             DesignOptions => t!("action-design-options"),
             ActiveOption => crate::design_options_ui::active_label(state),
             Demolish => t!("tool-demolish"),
+            Interact => t!("tool-interact"),
             CurtainGrid => t!("tool-curtain-grid"),
             ProjectInfo => t!("dlg-project-info"),
             SiteLocation => t!("dlg-site-location"),
+            PropertyLineTable => t!("tool-property-line-table"),
             Units => t!("dlg-units"),
+            Measurements => t!("cmd-measurements"),
+            GlobalParams => t!("cmd-global-params"),
             Levels => t!("dlg-levels"),
             Materials => t!("dlg-materials"),
             FillPatterns => t!("dlg-fill-patterns"),
             Profiles => t!("cmd-profiles"),
             PipeCatalog => t!("cmd-pipe-catalog"),
+            Finishes => t!("cmd-finishes"),
             MacroRecord if state.session.is_recording() => t!("action-macro-stop"),
             MacroRecord => t!("action-macro-record"),
             MacroRun => t!("action-macro-run"),
             MacroEditor => t!("action-macro-editor"),
             VisualProgramming => t!("action-visual-programming"),
             Plugins => t!("action-plugins"),
-            PluginCommands => t!("action-plugin-commands"),
+            PluginDevTools => t!("action-plugin-dev-tools"),
             PluginConsole => t!("action-plugin-console"),
             ToggleRibbon if state.ribbon_collapsed => t!("action-ribbon-expand"),
             ToggleRibbon => t!("action-ribbon-collapse"),
@@ -975,8 +1176,11 @@ impl UiCommand {
             Open => t!("cmd-desc-open"),
             Save => t!("cmd-desc-save"),
             SaveAs => t!("cmd-desc-save-as"),
+            SaveTemplate => t!("cmd-desc-save-template"),
             CloseProject => t!("cmd-desc-close-project"),
             ImportIfc => t!("cmd-desc-import-ifc"),
+            #[cfg(feature = "rvt")]
+            ImportRvt => t!("cmd-desc-import-rvt"),
             ImportCad => t!("cmd-desc-import-cad"),
             ImportImage => t!("cmd-desc-import-image"),
             ImportSkp => t!("cmd-desc-import-skp"),
@@ -991,6 +1195,7 @@ impl UiCommand {
             About => t!("cmd-desc-about"),
             CheckUpdates => t!("cmd-desc-check-updates"),
             Preferences => t!("cmd-desc-preferences"),
+            KeyboardShortcuts => t!("cmd-desc-keyboard-shortcuts"),
             Undo => t!("cmd-desc-undo"),
             Redo => t!("cmd-desc-redo"),
             Default3D => t!("cmd-desc-default-3d"),
@@ -1022,6 +1227,9 @@ impl UiCommand {
             SketchPickWalls => t!("cmd-desc-sketch-from-walls"),
             SketchFinish => t!("cmd-desc-sketch-finish-mode"),
             SketchCancel => t!("cmd-desc-sketch-cancel-mode"),
+            WallFillet => t!("cmd-desc-wall-tool-fillet"),
+            WallPickLines => t!("cmd-desc-wall-tool-pick-lines"),
+            DetailFillet => t!("cmd-desc-detail-tool-fillet"),
             EditBoundary => t!("cmd-desc-edit-boundary"),
             EditProfile => t!("cmd-desc-edit-profile"),
             EditWallProfile => t!("cmd-desc-edit-wall-profile"),
@@ -1085,6 +1293,8 @@ impl UiCommand {
             ElectricalPlan => t!("cmd-desc-electrical-plan"),
             MepSchedules => t!("cmd-desc-mep-schedules"),
             MepConnect => t!("cmd-desc-mep-connect"),
+            Trench => t!("cmd-trench-desc"),
+            PipeSupports => t!("cmd-pipe-supports-desc"),
             MepSizing => t!("cmd-desc-mep-sizing"),
             PanelDiagram => t!("cmd-desc-panel-diagram"),
             Dimension(DimensionMode::Aligned) => t!("cmd-desc-dim-aligned"),
@@ -1099,12 +1309,18 @@ impl UiCommand {
             CreateDetailComponent => t!("cmd-desc-create-detail-component"),
             FilledRegion => t!("cmd-desc-filled-region"),
             MaskingRegion => t!("cmd-desc-masking-region"),
+            RevisionCloud => t!("cmd-desc-revision-cloud"),
             LineStyles => t!("cmd-desc-line-styles"),
             TagTypes => t!("cmd-desc-tag-types"),
             BrowserOrganization => t!("cmd-desc-browser-organization"),
             LevelMarkPlan => t!("cmd-desc-level-mark-plan"),
             LevelMarkSection => t!("cmd-desc-level-mark-section"),
+            SpotCoordinates => t!("cmd-desc-spot-coordinates"),
+            SpotSlope => t!("cmd-desc-spot-slope"),
             AddLeader => t!("hint-add-leader-button"),
+            DimensionLength => t!("cmd-desc-dim-length"),
+            DimensionSegments => t!("cmd-desc-dim-segments"),
+            DimensionTextOnly => t!("cmd-desc-dim-text-only"),
             Move => t!("cmd-desc-move"),
             CopyElements => t!("cmd-desc-copy-elements"),
             Rotate => t!("cmd-desc-rotate"),
@@ -1126,6 +1342,12 @@ impl UiCommand {
             JoinGeometry => t!("cmd-desc-join-geometry"),
             Group => t!("cmd-desc-group"),
             Ungroup => t!("cmd-desc-ungroup"),
+            EditGroup => t!("cmd-desc-edit-group"),
+            FinishGroup => t!("cmd-desc-finish-group"),
+            AddToGroup => t!("cmd-desc-add-to-group"),
+            RemoveFromGroup => t!("cmd-desc-remove-from-group"),
+            RenameGroup => t!("cmd-desc-rename-group"),
+            PlaceGroup => t!("cmd-desc-place-group"),
             Explode => t!("cmd-desc-explode"),
             UnjoinGeometry => t!("cmd-desc-unjoin-geometry"),
             JoinRoof => t!("cmd-desc-join-roof"),
@@ -1147,6 +1369,8 @@ impl UiCommand {
             New3D => t!("cmd-desc-new-3d"),
             Section => t!("cmd-desc-section"),
             Callout => t!("cmd-desc-callout"),
+            InteriorElevation => t!("cmd-desc-interior-elevation"),
+            RoomInteriorElevations => t!("cmd-desc-room-interior-elevations"),
             Elevations => t!("cmd-desc-elevations"),
             Legend => t!("cmd-desc-legend"),
             DraftingView => t!("cmd-desc-drafting"),
@@ -1158,9 +1382,13 @@ impl UiCommand {
             ViewFilters => t!("cmd-desc-view-filters"),
             ViewTemplates => t!("cmd-desc-view-templates"),
             SunSettings => t!("cmd-desc-sun-settings"),
+            ToggleProjection => t!("cmd-desc-toggle-projection"),
+            SectionBox => t!("cmd-desc-section-box"),
             Render => t!("cmd-desc-render"),
             OverrideGraphics => t!("cmd-desc-override-graphics"),
             HideInView => t!("cmd-desc-hide-in-view"),
+            UnhideInView => t!("cmd-desc-unhide-in-view"),
+            RevealHidden => t!("cmd-desc-reveal-hidden"),
             TempHide => t!("cmd-desc-temp-hide"),
             TempIsolate => t!("cmd-desc-temp-isolate"),
             TempHideCategory => t!("cmd-desc-temp-hide-category"),
@@ -1168,44 +1396,68 @@ impl UiCommand {
             TempReset => t!("cmd-desc-temp-reset"),
             TempPermanent => t!("cmd-desc-temp-permanent"),
             Phases => t!("cmd-desc-phases"),
+            Revisions => t!("cmd-desc-revisions"),
+            AreaPlan => t!("cmd-desc-area-plan"),
+            AreaSchemes => t!("cmd-desc-area-schemes"),
+            ProjectParameters => t!("cmd-desc-project-parameters"),
+            ClashDetection => t!("cmd-desc-clash-detection"),
+            LinkedModels => t!("cmd-desc-linked-models"),
+            Zones => t!("cmd-desc-zones"),
             DesignOptions => t!("cmd-desc-design-options"),
             ActiveOption => t!("hint-active-option"),
             Demolish => t!("cmd-desc-demolish"),
+            Interact => t!("cmd-desc-interact"),
             CurtainGrid => t!("cmd-desc-curtain-grid"),
             ProjectInfo => t!("cmd-desc-project-info"),
             SiteLocation => t!("cmd-desc-site-location"),
+            PropertyLineTable => t!("cmd-desc-property-line-table"),
             Units => t!("cmd-desc-units"),
+            Measurements => t!("cmd-desc-measurements"),
+            GlobalParams => t!("cmd-desc-global-params"),
             Levels => t!("cmd-desc-levels"),
             Materials => t!("cmd-desc-materials"),
             FillPatterns => t!("cmd-desc-fill-patterns"),
             Profiles => t!("cmd-profiles-desc"),
             PipeCatalog => t!("cmd-pipe-catalog-desc"),
+            Finishes => t!("cmd-finishes-desc"),
             MacroRecord => t!("hint-macro-record"),
             MacroRun => t!("hint-macro-run"),
             MacroEditor => t!("hint-macro-editor"),
             VisualProgramming => t!("cmd-desc-visual-programming"),
             Plugins => t!("cmd-desc-plugins"),
-            PluginCommands => t!("cmd-desc-plugin-commands"),
+            PluginDevTools => t!("cmd-desc-plugin-dev-tools"),
             PluginConsole => t!("cmd-desc-plugin-console"),
             ToggleRibbon => t!("cmd-desc-toggle-ribbon"),
             CommandPalette => t!("cmd-desc-command-palette"),
         }
     }
 
-    /// Keyboard shortcut: a Ctrl chord or a two-letter sequence typed in a
-    /// view; two-letter keys follow the user's choices (Preferences →
+    /// Keyboard shortcut: a Ctrl chord or keys typed in a view (see
+    /// [`crate::key_sequence`]); typed keys follow the user's choices (Preferences →
     /// Shortcuts).
     pub fn shortcut(self) -> Option<String> {
-        let default = self.default_shortcut();
-        if !self.customizable() {
-            return default.map(str::to_string);
-        }
         let custom = KEY_OVERRIDES.read().ok().and_then(|keys| keys.get(&self.id()).cloned());
+        self.keys_with(custom.as_deref())
+    }
+
+    /// The keys the command has when the user chose `custom` for it (typed
+    /// keys, or empty for none).
+    pub fn keys_with(self, custom: Option<&str>) -> Option<String> {
+        let default = self.default_shortcut().map(str::to_string);
         match custom {
-            Some(keys) if keys.is_empty() => None,
-            Some(keys) => Some(keys),
-            None => default.map(str::to_string),
+            _ if !self.customizable() => default,
+            // A key that always works stays the shortcut without letters.
+            Some("") if self.fixed_key().is_some() => default,
+            Some("") => None,
+            Some(keys) => Some(keys.to_string()),
+            None => default,
         }
+    }
+
+    /// The key that always runs the command, whatever keys the user
+    /// gives it as well: Delete deletes.
+    pub fn fixed_key(self) -> Option<&'static str> {
+        (self == UiCommand::Delete).then(|| self.default_shortcut()).flatten()
     }
 
     /// A stable name of the command, under which its custom keys are kept.
@@ -1213,10 +1465,11 @@ impl UiCommand {
         format!("{self:?}")
     }
 
-    /// Whether the user may change the keys: two-letter ones and commands
-    /// without keys (Ctrl chords, Delete and Esc are fixed).
+    /// Whether the user may change the keys: typed ones and commands
+    /// without keys, and Delete, which takes typed keys beside its own
+    /// (Ctrl chords and Esc are fixed).
     pub fn customizable(self) -> bool {
-        self.default_shortcut().is_none_or(is_letter_keys)
+        self.fixed_key().is_some() || self.default_shortcut().is_none_or(is_typed_keys)
     }
 
     /// The keys the command has before any change by the user.
@@ -1233,6 +1486,7 @@ impl UiCommand {
             Place(Category::Wall) => "WA",
             Place(Category::Door) => "DR",
             Place(Category::Window) => "WN",
+            Place(Category::WallOpening) => "WO",
             Place(Category::Floor) => "SB",
             Place(Category::Ceiling) => "FO",
             Place(Category::Roof) => "TE",
@@ -1242,6 +1496,7 @@ impl UiCommand {
             Place(Category::Shaft) => "SF",
             Place(Category::Topography) => "TS",
             Place(Category::Pad) => "PD",
+            Place(Category::PropertyLine) => "PL",
             Place(Category::Railing) => "RA",
             Place(Category::Sweep) => "SW",
             Place(Category::Room) => "RM",
@@ -1292,6 +1547,8 @@ impl UiCommand {
             ZoomFit => "ZE",
             VisibilityGraphics => "VG",
             HideInView => "EH",
+            UnhideInView => "EU",
+            RevealHidden => "RH",
             TempHide => "HH",
             TempIsolate => "HI",
             TempHideCategory => "HC",
@@ -1301,6 +1558,7 @@ impl UiCommand {
             Paint => "PA",
             ToggleRibbon => "Ctrl+F1",
             Preferences => "Ctrl+,",
+            KeyboardShortcuts => "KS",
             CommandPalette => "Ctrl+Shift+P",
             _ => return None,
         })
@@ -1313,8 +1571,11 @@ impl UiCommand {
             New => "project_new",
             Open => "project_open",
             Save | SaveAs => "project_save",
+            SaveTemplate => "project_template_save",
             VisualProgramming => "graph_run",
             ImportIfc => "ifc_import",
+            #[cfg(feature = "rvt")]
+            ImportRvt => "rvt_import",
             ImportCad => "cad_import",
             ImportImage => "image_import",
             ImportSkp => "skp_import",
@@ -1338,6 +1599,7 @@ impl UiCommand {
             Place(Category::Door) => "door_create",
             Place(Category::Window) => "window_create",
             Place(Category::Niche) => "niche_create",
+            Place(Category::WallOpening) => "wall_opening_create",
             Place(Category::Floor) => "floor_create",
             Place(Category::Ceiling) => "ceiling_create",
             Place(Category::Roof) => "roof_create",
@@ -1347,9 +1609,13 @@ impl UiCommand {
             Place(Category::Shaft) => "shaft_create",
             Place(Category::Topography) => "topography_create",
             Place(Category::Pad) => "pad_create",
+            Place(Category::PropertyLine) => "property_line_create",
             Place(Category::Railing) => "railing_create",
             Place(Category::Sweep) => "sweep_create",
             Place(Category::Room) => "room_create",
+            Place(Category::RoomSeparator) => "room_separator_create",
+            Place(Category::AreaBoundary) => "area_boundary_create",
+            Place(Category::Area) => "area_create",
             Place(Category::Grid) => "grid_create",
             Place(Category::Column) => "column_create",
             Place(Category::Beam) => "beam_create",
@@ -1370,6 +1636,8 @@ impl UiCommand {
             PlaceFixture | PlaceDevice => "component_place",
             Systems => "system_set",
             MepConnect => "mep_connect",
+            Trench => "trench_create",
+            PipeSupports => "pipe_supports_create",
             MepSizing => "mep_sizing",
             PanelDiagram => "view_create",
             PlumbingPlan | ElectricalPlan | MepSchedules => "view_create",
@@ -1413,11 +1681,14 @@ impl UiCommand {
             CreateDetailComponent => "detail_component_create",
             FilledRegion => "filled_region_create",
             MaskingRegion => "masking_region_create",
+            RevisionCloud => "revision_cloud_create",
             LineStyles => "line_styles_list",
             TagTypes => "tag_type_create",
             BrowserOrganization => "browser_schemes_list",
-            LevelMarkPlan | LevelMarkSection => "level_mark_create",
+            LevelMarkPlan | LevelMarkSection | SpotCoordinates | SpotSlope => "level_mark_create",
             AddLeader => "text_add_leader",
+            DimensionLength | DimensionSegments => "dimension_auto",
+            DimensionTextOnly => "dimension_text_only",
             Move => "elements_move",
             CopyElements | Array => "elements_copy",
             Rotate => "elements_rotate",
@@ -1437,6 +1708,10 @@ impl UiCommand {
             Measure => "measure",
             Group => "group_create",
             Ungroup => "group_ungroup",
+            AddToGroup => "group_add",
+            RemoveFromGroup => "group_remove",
+            RenameGroup => "group_rename",
+            PlaceGroup => "group_place",
             Explode => "cad_explode",
             UnjoinGeometry => "geometry_unjoin",
             JoinRoof => "roof_join",
@@ -1451,28 +1726,44 @@ impl UiCommand {
             MatchType => "elements_set_type",
             FloorPlan | CeilingPlan | New3D | Section | Legend | DraftingView | Schedule | Sheet => "view_create",
             Callout => "callout_create",
+            InteriorElevation | RoomInteriorElevations => "interior_elevations_create",
             ProjectInfo => "project_info_set",
             SiteLocation => "site_set",
+            PropertyLineTable => "property_line_create",
             VisibilityGraphics => "view_graphics_set",
             ViewFilters => "filter_set",
             ViewTemplates => "template_set",
-            SunSettings => "view_set",
+            SunSettings | ToggleProjection => "view_set",
             Render => "view_render",
+            SectionBox => "section_box_set",
             OverrideGraphics => "element_override_set",
-            HideInView => "element_hide_in_view",
-            TempHide | TempIsolate | TempHideCategory | TempIsolateCategory | TempReset => "view_temporary",
+            HideInView | UnhideInView => "element_hide_in_view",
+            TempHide | TempIsolate | TempHideCategory | TempIsolateCategory | TempReset | RevealHidden => {
+                "view_temporary"
+            }
             TempPermanent => "view_temporary_apply",
             Phases => "phase_set",
+            Revisions => "revision_set",
+            AreaPlan => "area_plan_create",
+            AreaSchemes => "area_schemes_list",
+            ProjectParameters => "parameter_set",
+            ClashDetection => "clash_test_run",
+            LinkedModels => "link_add",
+            Zones => "zone_set",
             DesignOptions => "option_set",
             ActiveOption => "option_active_set",
             Demolish => "elements_demolish",
+            Interact => "component_interact",
             CurtainGrid => "curtain_grid_set",
             Units => "units_set",
+            Measurements => "finish_measurement_get",
+            GlobalParams => "global_param_set",
             Levels => "level_set",
             Materials => "material_set",
             FillPatterns => "fill_patterns_list",
             Profiles => "profiles_list",
             PipeCatalog => "pipe_series_list",
+            Finishes => "finish_list",
             _ => return None,
         })
     }
@@ -1485,9 +1776,12 @@ impl UiCommand {
         }
         let project_open = state.project_open && !state.show_home;
         match self {
-            Home | New | Open | ImportIfc | About | CheckUpdates | Preferences | ToggleRibbon | CommandPalette => {
+            Home | New | Open | ImportIfc | About | CheckUpdates | Preferences | KeyboardShortcuts | ToggleRibbon
+            | CommandPalette => {
                 return None;
             }
+            #[cfg(feature = "rvt")]
+            ImportRvt => return None,
             _ if !project_open => return Some(t!("why-no-project")),
             _ => {}
         }
@@ -1508,6 +1802,11 @@ impl UiCommand {
             Undo | Redo if state.sketch.is_some() => None,
             Undo if !state.session.doc.can_undo() => Some(t!("why-nothing-undo")),
             Redo if !state.session.doc.can_redo() => Some(t!("why-nothing-redo")),
+            // The wall tool draws with the same shapes.
+            WallFillet | WallPickLines if !wall_drawing(state) => Some(t!("why-wall-tool")),
+            DetailFillet if !detail_drawing(state) => Some(t!("why-detail-line-tool")),
+            command if wall_drawing(state) && wall_mode(command).is_some() => None,
+            command if detail_draw(state, command).is_some() => None,
             SketchLine | SketchRect | SketchPolygon | SketchPolygonOut | SketchCircle | SketchEllipse
             | SketchSpline | SketchArc3 | SketchArcCenter | SketchArcTangent | SketchPoint | SketchPickWalls
             | SketchFinish | SketchCancel
@@ -1557,7 +1856,7 @@ impl UiCommand {
             ExportImage if actions::image_view(state).is_none() => Some(t!("hint-export-image")),
             ExportDxf if actions::image_view(state).is_none() => Some(t!("hint-export-dxf")),
             ExportGltf if actions::gltf_view(state).is_none() => Some(t!("hint-export-gltf")),
-            ImportCad | ImportImage | DetailLine | FilledRegion | MaskingRegion | DetailComponent
+            ImportCad | ImportImage | DetailLine | FilledRegion | MaskingRegion | RevisionCloud | DetailComponent
                 if crate::cad_ui::cad_view(state).is_none() =>
             {
                 Some(t!("why-cad-view"))
@@ -1570,9 +1869,16 @@ impl UiCommand {
             }
             // Pads grade a terrain of the plan's level.
             Place(Category::Pad) if !actions::terrain_on_level(state) => Some(t!("why-no-terrain")),
+            // Areas and their lines go in the scheme of the active area plan.
+            Place(Category::AreaBoundary | Category::Area) if crate::area_ui::active_scheme(state).is_none() => {
+                Some(t!("why-area-plan"))
+            }
+            Trench | PipeSupports if actions::selected_of(state, Category::Pipe).is_empty() => {
+                Some(t!("why-no-pipe-selected"))
+            }
             // Valves go on pipes.
             Place(Category::Valve) if project.elements_of(Category::Pipe).next().is_none() => Some(t!("why-no-pipes")),
-            // A project without a ramp, mass, sweep, shaft, terrain, pad, cable tray or valve type gets
+            // A project without a ramp, mass, sweep, shaft, terrain, pad, property line, cable tray, valve or wall opening type gets
             // one when the tool starts.
             Place(category)
                 if !matches!(
@@ -1583,17 +1889,33 @@ impl UiCommand {
                         | Category::Shaft
                         | Category::Topography
                         | Category::Pad
+                        | Category::PropertyLine
                         | Category::CableTray
                         | Category::Valve
+                        | Category::WallOpening
                 ) && Tool::for_category(project, category).is_none() =>
             {
                 Some(t!("msg-no-type"))
             }
             Dimension(_) if Tool::for_category(project, Category::Dimension).is_none() => Some(t!("msg-no-type")),
             Text if Tool::for_category(project, Category::Text).is_none() => Some(t!("msg-no-type")),
-            LevelMarkPlan if !active_view_is(state, cc_core::View::is_plan) => Some(t!("msg-open-plan")),
-            Callout if !active_view_is(state, |v| v.kind.croppable()) => Some(t!("why-callout-view")),
+            LevelMarkPlan | SpotCoordinates | SpotSlope if !active_view_is(state, cc_core::View::is_plan) => {
+                Some(t!("msg-open-plan"))
+            }
+            Callout if !active_view_is(state, |v| v.kind.holds_callouts()) => Some(t!("why-callout-view")),
+            InteriorElevation if !active_view_is(state, |v| matches!(v.kind, cc_core::ViewKind::FloorPlan { .. })) => {
+                Some(t!("msg-open-plan"))
+            }
+            RoomInteriorElevations if crate::interior_ui::selected_rooms(state).is_empty() => {
+                Some(t!("why-select-rooms"))
+            }
             LevelMarkSection if !active_view_is(state, |v| v.projection().is_some()) => Some(t!("why-open-section")),
+            DimensionLength | DimensionSegments if crate::dim_edit::measurable(state).is_empty() => {
+                Some(t!("why-select-walls-lines"))
+            }
+            DimensionTextOnly if crate::dim_edit::selected_text_only(state).0.is_empty() => {
+                Some(t!("why-select-dimensions"))
+            }
             AddLeader if crate::ribbon::selected_text(state).is_none() && !self.selected(state) => {
                 Some(t!("why-select-text"))
             }
@@ -1649,6 +1971,14 @@ impl UiCommand {
                 Some(t!("why-select-mass"))
             }
             Ungroup if !state.selection.iter().any(|id| project.group_of(*id).is_some()) => Some(t!("why-no-group")),
+            EditGroup | RenameGroup | PlaceGroup if crate::group_ui::target(state).is_none() => {
+                Some(t!("why-no-group"))
+            }
+            EditGroup if crate::group_ui::editing(state).is_some() => Some(t!("why-group-editing")),
+            PlaceGroup if state.active_level().is_none() => Some(t!("msg-plan-only")),
+            FinishGroup if crate::group_ui::editing(state).is_none() => Some(t!("why-group-not-editing")),
+            AddToGroup => crate::group_ui::add_refusal(state),
+            RemoveFromGroup => crate::group_ui::remove_refusal(state),
             Explode if crate::cad_ui::selected_import(state).is_none() => Some(t!("why-select-cad")),
             Paste if state.clipboard.is_empty() => Some(t!("why-clipboard-empty")),
             CreateSimilar if similar_tool(state).is_none() => Some(t!("why-create-similar")),
@@ -1657,22 +1987,27 @@ impl UiCommand {
             ZoomFit | Measure if state.active_view.is_none() => Some(t!("why-no-view")),
             CloseInactiveViews if state.open_tabs <= 1 => Some(t!("why-one-view-open")),
             VisibilityGraphics | OverrideGraphics | HideInView | TempHide | TempIsolate | TempHideCategory
-            | TempIsolateCategory | TempReset | TempPermanent
+            | TempIsolateCategory | TempReset | TempPermanent | UnhideInView | RevealHidden
                 if graphics_view(state).is_none() =>
             {
                 Some(t!("why-no-graphics-view"))
             }
-            OverrideGraphics | HideInView | TempHide | TempIsolate | TempHideCategory | TempIsolateCategory
+            OverrideGraphics | HideInView | UnhideInView | TempHide | TempIsolate | TempHideCategory
+            | TempIsolateCategory
                 if !has_sel =>
             {
                 Some(t!("msg-select-first"))
             }
-            TempReset | TempPermanent if graphics_view(state).and_then(|v| state.session.temporary(v)).is_none() => {
+            UnhideInView if !actions::hidden_selected(state) => Some(t!("why-not-hidden")),
+            TempReset | TempPermanent
+                if graphics_view(state).and_then(|v| state.session.temporary(v)).is_none_or(|t| !t.hides_any()) =>
+            {
                 Some(t!("msg-nothing-temporary"))
             }
             Demolish if phase_view(state).is_none() => Some(t!("why-no-phase-view")),
             SunSettings if !active_view_is(state, |v| v.kind.takes_sun()) => Some(t!("why-sun-view")),
             Render if !active_view_is(state, |v| v.kind.takes_render()) => Some(t!("why-render-view")),
+            ToggleProjection | SectionBox if !crate::modify3d::active_3d(state) => Some(t!("why-projection-3d")),
             ActiveOption if state.project().option_sets.is_empty() => Some(t!("why-no-option-sets")),
             Paint | RemovePaint if !crate::modify3d::active_3d(state) => Some(t!("why-paint-3d")),
             Paint if state.project().materials.is_empty() => Some(t!("why-no-materials")),
@@ -1697,6 +2032,7 @@ impl UiCommand {
         use UiCommand::*;
         let tool = &state.tool;
         match self {
+            RevealHidden => actions::revealing(state),
             Place(Category::Component) => is_component_group(state, ComponentGroup::Generic),
             Place(category) => tool.category() == Some(category) && !matches!(tool, Tool::Section | Tool::Truss { .. }),
             PlaceFixture => is_component_group(state, ComponentGroup::Fixture),
@@ -1718,6 +2054,13 @@ impl UiCommand {
                 .component_env
                 .as_ref()
                 .is_some_and(|e| matches!(e.tool, crate::component_env::EnvTool::SheetImage { .. })),
+            command if wall_drawing(state) && wall_mode(command).is_some() => {
+                wall_mode(command) == Some(state.wall_mode)
+            }
+            command if detail_draw(state, command).is_some() => {
+                !state.detail.fillet && detail_draw(state, command) == Some(state.detail.draw)
+            }
+            DetailFillet => detail_drawing(state) && state.detail.fillet,
             SketchLine | SketchRect | SketchPolygon | SketchPolygonOut | SketchCircle | SketchEllipse
             | SketchSpline | SketchArc3 | SketchArcCenter | SketchArcTangent | SketchPoint => {
                 state.sketch.as_ref().is_some_and(|s| sketch_draw(self) == Some(s.draw))
@@ -1757,8 +2100,14 @@ impl UiCommand {
             DetailComponent => matches!(tool, Tool::DetailComponent { .. }),
             FilledRegion => matches!(tool, Tool::Sketch { category: Category::FilledRegion, .. }),
             MaskingRegion => matches!(tool, Tool::Sketch { category: Category::MaskingRegion, .. }),
-            LevelMarkPlan | LevelMarkSection => matches!(tool, Tool::LevelMark { .. }),
+            RevisionCloud => matches!(tool, Tool::Sketch { category: Category::RevisionCloud, .. }),
+            LevelMarkPlan | LevelMarkSection => {
+                matches!(tool, Tool::LevelMark { .. }) && state.level_mark_spot == SpotKind::Elevation
+            }
+            SpotCoordinates => matches!(tool, Tool::LevelMark { .. }) && state.level_mark_spot == SpotKind::Coordinates,
+            SpotSlope => matches!(tool, Tool::LevelMark { .. }) && state.level_mark_spot == SpotKind::Slope,
             AddLeader => matches!(tool, Tool::AddLeader { .. }),
+            DimensionTextOnly => crate::dim_edit::selected_text_only(state).1,
             Move => *tool == Tool::Move,
             CopyElements => *tool == Tool::Copy,
             Rotate => *tool == Tool::Rotate,
@@ -1780,11 +2129,15 @@ impl UiCommand {
             Paint => *tool == Tool::Paint { remove: false },
             RemovePaint => *tool == Tool::Paint { remove: true },
             Paste => *tool == Tool::Paste,
+            PlaceGroup => matches!(tool, Tool::PlaceGroup { .. }),
+            EditGroup => crate::group_ui::editing(state).is_some(),
             MatchType => *tool == Tool::MatchType,
             Demolish => *tool == Tool::Demolish,
+            Interact => *tool == Tool::Interact,
             CurtainGrid => *tool == Tool::CurtainGrid,
             Section => *tool == Tool::Section,
             Callout => *tool == Tool::Callout,
+            InteriorElevation => *tool == Tool::InteriorElevation,
             FoundationSlab => matches!(tool, Tool::Sketch { category: Category::Foundation, .. }),
             MacroRecord => state.session.is_recording(),
             ActiveOption => state.project().active_option().is_some(),
@@ -1834,6 +2187,7 @@ fn place_label(category: Category) -> String {
         Category::Door => t!("tool-door"),
         Category::Window => t!("tool-window"),
         Category::Niche => t!("tool-niche"),
+        Category::WallOpening => t!("tool-wall-opening"),
         Category::Floor => t!("tool-floor"),
         Category::Ceiling => t!("tool-ceiling"),
         Category::Roof => t!("tool-roof"),
@@ -1842,6 +2196,9 @@ fn place_label(category: Category) -> String {
         Category::Railing => t!("tool-railing"),
         Category::Sweep => t!("tool-sweep"),
         Category::Room => t!("tool-room"),
+        Category::RoomSeparator => t!("tool-room-separator"),
+        Category::AreaBoundary => t!("tool-area-boundary"),
+        Category::Area => t!("tool-area"),
         Category::Grid => t!("tool-grid"),
         Category::Column => t!("tool-column"),
         Category::Beam => t!("tool-beam"),
@@ -1858,16 +2215,21 @@ fn place_label(category: Category) -> String {
         Category::DetailComponent => t!("tool-detail-component"),
         Category::FilledRegion => t!("tool-filled-region"),
         Category::MaskingRegion => t!("tool-masking-region"),
+        Category::RevisionCloud => t!("tool-revision-cloud"),
         Category::LevelMark => t!("tool-level-mark"),
         Category::BarTag => t!("category-bar-tag"),
         Category::Tag => t!("category-tag"),
         Category::ViewMark => t!("category-view-mark"),
+        Category::SectionMark => t!("category-section-mark"),
+        Category::ElevationMark => t!("category-elevation-mark"),
+        Category::CalloutMark => t!("category-callout-mark"),
         Category::Level => t!("category-level"),
         Category::TitleBlock => t!("category-title-block"),
         Category::Component => t!("tool-component"),
         Category::CadImport => t!("action-import-cad"),
         Category::Mass => t!("tool-mass"),
         Category::Shaft => t!("tool-shaft"),
+        Category::InteriorMarker => t!("tool-interior-elevation"),
         Category::SteelBuilding => t!("category-steel-building"),
         Category::Truss => t!("category-truss"),
         Category::Bracing => t!("category-bracing"),
@@ -1875,8 +2237,10 @@ fn place_label(category: Category) -> String {
         Category::WallFraming => t!("category-wall-framing"),
         Category::Topography => t!("tool-topography"),
         Category::Pad => t!("tool-pad"),
+        Category::PropertyLine => t!("tool-property-line"),
         // Made by commands (pile caps, `pile_create`), not drawn.
         Category::Pile => t!("category-pile"),
+        Category::Trench => t!("category-trench"),
     }
 }
 
@@ -1886,6 +2250,7 @@ fn place_description(category: Category) -> String {
         Category::Door => t!("cmd-desc-door"),
         Category::Window => t!("cmd-desc-window"),
         Category::Niche => t!("cmd-desc-niche"),
+        Category::WallOpening => t!("cmd-desc-wall-opening"),
         Category::Floor => t!("cmd-desc-floor"),
         Category::Ceiling => t!("cmd-desc-ceiling"),
         Category::Roof => t!("cmd-desc-roof"),
@@ -1894,6 +2259,9 @@ fn place_description(category: Category) -> String {
         Category::Railing => t!("cmd-desc-railing"),
         Category::Sweep => t!("cmd-desc-sweep"),
         Category::Room => t!("cmd-desc-room"),
+        Category::RoomSeparator => t!("cmd-desc-room-separator"),
+        Category::AreaBoundary => t!("cmd-desc-area-boundary"),
+        Category::Area => t!("cmd-desc-area"),
         Category::Grid => t!("cmd-desc-grid"),
         Category::Column => t!("cmd-desc-column"),
         Category::Beam => t!("cmd-desc-beam"),
@@ -1910,16 +2278,21 @@ fn place_description(category: Category) -> String {
         Category::DetailComponent => t!("cmd-desc-detail-component"),
         Category::FilledRegion => t!("cmd-desc-filled-region"),
         Category::MaskingRegion => t!("cmd-desc-masking-region"),
+        Category::RevisionCloud => t!("cmd-desc-revision-cloud"),
         Category::LevelMark => t!("cmd-desc-level-mark-plan"),
         Category::BarTag => t!("category-bar-tag"),
         Category::Tag => t!("category-tag"),
         Category::ViewMark => t!("category-view-mark"),
+        Category::SectionMark => t!("category-section-mark"),
+        Category::ElevationMark => t!("category-elevation-mark"),
+        Category::CalloutMark => t!("category-callout-mark"),
         Category::Level => t!("category-level"),
         Category::TitleBlock => t!("category-title-block"),
         Category::Component => t!("cmd-desc-component"),
         Category::CadImport => t!("cmd-desc-import-cad"),
         Category::Mass => t!("cmd-desc-mass"),
         Category::Shaft => t!("cmd-desc-shaft"),
+        Category::InteriorMarker => t!("cmd-desc-interior-elevation"),
         Category::SteelBuilding => t!("cmd-desc-steel-building"),
         Category::Truss => t!("cmd-desc-truss"),
         Category::Bracing => t!("cmd-desc-bracing"),
@@ -1927,7 +2300,9 @@ fn place_description(category: Category) -> String {
         Category::WallFraming => t!("cmd-desc-light-steel-frame"),
         Category::Topography => t!("cmd-desc-topography"),
         Category::Pad => t!("cmd-desc-pad"),
+        Category::PropertyLine => t!("cmd-desc-property-line"),
         Category::Pile => t!("category-pile"),
+        Category::Trench => t!("category-trench"),
     }
 }
 
@@ -1941,6 +2316,45 @@ pub fn invoke(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
 
 /// Run `command` (callers check availability first). Menu commands act on
 /// their most likely choice: the active level, the first elevation.
+/// The wall tool is drawing, outside a sketch: the Draw group's commands pick its mode.
+fn wall_drawing(state: &AppState) -> bool {
+    state.sketch.is_none() && matches!(state.tool, Tool::Wall { .. })
+}
+
+/// The Detail Line tool is drawing, outside a sketch: the Draw group's commands pick its shape.
+fn detail_drawing(state: &AppState) -> bool {
+    state.sketch.is_none() && state.tool == Tool::DetailLine
+}
+
+/// The shape of the Detail Line tool a Draw command picks, while that tool
+/// is active outside a sketch.
+fn detail_draw(state: &AppState, command: UiCommand) -> Option<crate::sketch_mode::Draw> {
+    if !detail_drawing(state) {
+        return None;
+    }
+    sketch_draw(command).filter(|d| crate::detail_ui::DRAWS.contains(d))
+}
+
+/// The wall tool's mode a Draw command picks.
+fn wall_mode(command: UiCommand) -> Option<crate::tools::WallMode> {
+    use crate::tools::WallMode;
+    Some(match command {
+        UiCommand::SketchLine => WallMode::Line,
+        UiCommand::SketchRect => WallMode::Rect,
+        UiCommand::SketchPolygon => WallMode::Polygon,
+        UiCommand::SketchPolygonOut => WallMode::PolygonOut,
+        UiCommand::SketchCircle => WallMode::Circle,
+        UiCommand::SketchEllipse => WallMode::Ellipse,
+        UiCommand::SketchSpline => WallMode::Spline,
+        UiCommand::SketchArc3 => WallMode::Arc,
+        UiCommand::SketchArcCenter => WallMode::ArcCenter,
+        UiCommand::SketchArcTangent => WallMode::ArcTangent,
+        UiCommand::WallFillet => WallMode::Fillet,
+        UiCommand::WallPickLines => WallMode::PickLines,
+        _ => return None,
+    })
+}
+
 /// The drawing tool a sketch command picks.
 fn sketch_draw(command: UiCommand) -> Option<crate::sketch_mode::Draw> {
     use crate::sketch_mode::Draw;
@@ -1969,6 +2383,72 @@ fn sketch_draw(command: UiCommand) -> Option<crate::sketch_mode::Draw> {
     })
 }
 
+/// The commands that edit only some categories, for what is selected: one
+/// group per selected category that has any, with the category's name, and
+/// the active sheet's title block. These are the Modify tab's highlighted
+/// groups and part of the right-click menu over a view, their only places in
+/// the ribbon.
+pub fn contextual(state: &AppState) -> Vec<(String, Vec<UiCommand>)> {
+    use UiCommand::*;
+    let project = state.project();
+    // Bounded: a box selection can hold thousands of elements.
+    let elements: Vec<&cc_core::Element> =
+        state.selection.iter().take(2000).filter_map(|id| project.element(*id)).collect();
+    let categories: std::collections::BTreeSet<Category> = elements.iter().map(|e| e.category()).collect();
+    let mut groups = Vec::new();
+    for category in categories {
+        let of = || elements.iter().filter(move |e| e.category() == category);
+        let mut list = Vec::new();
+        // An outline drawn as a sketch (floors, ceilings, roofs, pads…).
+        if of().any(|e| crate::sketch_mode::has_boundary(e)) {
+            list.push(EditBoundary);
+        }
+        list.extend_from_slice(match category {
+            Category::Wall => &[
+                FlipWalls,
+                AttachTop,
+                DetachTop,
+                EditWallProfile,
+                ResetWallProfile,
+                Place(Category::WallOpening),
+                DimensionLength,
+                DimensionSegments,
+            ][..],
+            Category::Roof => &[JoinRoof, UnjoinRoof],
+            Category::Grid => &[AlignGridEnds],
+            Category::Sweep => &[EditProfile],
+            Category::Text => &[AddLeader],
+            Category::DetailLine => &[DimensionLength, DimensionSegments],
+            Category::Dimension => &[DimensionTextOnly],
+            Category::Room => &[RoomInteriorElevations],
+            _ => &[],
+        });
+        // Components (not detail ones) open in the component editor.
+        let component = of().any(|e| {
+            matches!(
+                project.element_type(e.type_id).map(|t| &t.data),
+                Some(cc_core::TypeData::Component { def, .. }) if def.kind != cc_core::ComponentKind::Detail
+            )
+        });
+        if component {
+            list.push(EditComponent);
+        }
+        if !list.is_empty() {
+            groups.push((actions::t_category(category), list));
+        }
+    }
+    // The group being edited, or the one the selection touches.
+    if crate::group_ui::editing(state).is_some() {
+        groups.push((t!("group-group"), vec![FinishGroup, AddToGroup, RemoveFromGroup, RenameGroup]));
+    } else if crate::group_ui::target(state).is_some() {
+        groups.push((t!("group-group"), vec![EditGroup, AddToGroup, RenameGroup, PlaceGroup]));
+    }
+    if crate::title_block_env::sheet_title_block(state).is_some() {
+        groups.push((t!("prop-title-block"), vec![EditTitleBlock]));
+    }
+    groups
+}
+
 pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
     use UiCommand::*;
     // A ribbon panel shown over the views closes once a command runs.
@@ -1983,15 +2463,18 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
         SaveAs => {
             actions::save(state, true);
         }
+        SaveTemplate => crate::project_template_ui::open(state),
         CloseProject => actions::guarded(state, PendingAction::Close),
         ImportIfc => actions::guarded(state, PendingAction::ImportIfc),
+        #[cfg(feature = "rvt")]
+        ImportRvt => actions::guarded(state, PendingAction::ImportRvt),
         ImportCad => crate::cad_ui::import_cad(state),
         ImportImage => crate::cad_ui::import_image(state),
         ImportSkp => actions::import_skp(state),
         ImportObj => crate::obj_ui::import_obj(state),
         ImportGltf => crate::obj_ui::import_gltf(state),
         ExportIfc => actions::export_ifc(state),
-        ExportGltf => actions::export_gltf(state),
+        ExportGltf => crate::gltf_export_ui::open(state),
         ExportPdf => actions::export_sheet(state, actions::SheetFormat::Pdf),
         ExportSvg => actions::export_sheet(state, actions::SheetFormat::Svg),
         ExportImage => actions::export_image(state),
@@ -1999,13 +2482,14 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
         About => state.dialogs.about = true,
         CheckUpdates => state.updates.start(ctx, true),
         Preferences => crate::preferences::open(state, crate::preferences::Section::General),
+        KeyboardShortcuts => crate::preferences::open(state, crate::preferences::Section::Shortcuts),
         Undo => match state.sketch.as_mut() {
             Some(s) => s.undo(),
             None => {
                 // While a chain is drawn, undo steps it back and the tool goes on;
                 // another tool halfway through a pick undoes nothing.
                 if !crate::tools::chain_back(state) && state.interaction.is_idle() {
-                    actions::run_command(state, cc_engine::commands::project::Undo {});
+                    actions::run_command(state, cc_engine::commands::project::Undo::default());
                 }
             }
         },
@@ -2051,6 +2535,19 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
             crate::component_env::set_tool(state, crate::component_env::EnvTool::Select);
         }
         Select => state.set_tool(Tool::Select),
+        command if wall_drawing(state) && wall_mode(command).is_some() => {
+            if let Some(mode) = wall_mode(command) {
+                crate::wall_draw_ui::set_mode(state, mode);
+            }
+        }
+        command if detail_draw(state, command).is_some() => {
+            if let Some(draw) = detail_draw(state, command) {
+                state.detail.draw = draw;
+                state.detail.fillet = false;
+            }
+        }
+        DetailFillet => state.detail.fillet = true,
+        WallFillet | WallPickLines => {}
         SketchLine | SketchRect | SketchPolygon | SketchPolygonOut | SketchCircle | SketchEllipse | SketchSpline
         | SketchArc3 | SketchArcCenter | SketchArcTangent | SketchPoint => {
             if let Some(draw) = sketch_draw(command) {
@@ -2129,6 +2626,8 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
         }
         Systems => state.dialogs.systems = true,
         MepConnect => crate::actions::mep_connect(state),
+        Trench => crate::actions::trench(state),
+        PipeSupports => crate::actions::pipe_supports(state),
         MepSizing => state.dialogs.sizing = true,
         PanelDiagram => crate::actions::open_panel_diagram(state),
         PlumbingPlan => crate::actions::open_mep_plan(state, cc_core::MepDiscipline::Plumbing),
@@ -2148,6 +2647,12 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
             actions::new_schedule(state, Category::Beam);
         }
         Ungroup => crate::actions::ungroup_selection(state),
+        EditGroup => crate::group_ui::edit_target(state),
+        FinishGroup => crate::group_ui::finish(state),
+        AddToGroup => crate::group_ui::add_selection(state),
+        RemoveFromGroup => crate::group_ui::remove_selection(state),
+        RenameGroup => crate::group_ui::rename_target(state),
+        PlaceGroup => crate::group_ui::place_target(state),
         Explode => crate::cad_ui::explode_selected(state),
         Dimension(mode) => {
             if let Some(Tool::Dimension { type_id, .. }) = Tool::for_category(state.project(), Category::Dimension) {
@@ -2174,10 +2679,16 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
         CreateDetailComponent => crate::detail_component_ui::create_from_selection(state),
         FilledRegion => crate::region_ui::start(state, Category::FilledRegion),
         MaskingRegion => crate::region_ui::start(state, Category::MaskingRegion),
+        RevisionCloud => crate::region_ui::start(state, Category::RevisionCloud),
         LineStyles => crate::line_styles_dialog::open(state),
         TagTypes => crate::tag_type_ui::open_list(state),
         BrowserOrganization => crate::browser_org_dialog::open(state),
-        LevelMarkPlan | LevelMarkSection => {
+        LevelMarkPlan | LevelMarkSection | SpotCoordinates | SpotSlope => {
+            state.level_mark_spot = match command {
+                SpotCoordinates => SpotKind::Coordinates,
+                SpotSlope => SpotKind::Slope,
+                _ => SpotKind::Elevation,
+            };
             // A project gets its level mark type with its first mark.
             if Tool::for_category(state.project(), Category::LevelMark).is_none() {
                 let command = cc_engine::commands::level_mark::LevelMarkTypeCreate::default();
@@ -2258,6 +2769,17 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
             state.set_tool(Tool::Callout);
             state.message = t!("msg-callout-hint");
         }
+        InteriorElevation => {
+            state.set_tool(Tool::InteriorElevation);
+            state.message = t!("hint-interior-elevation");
+        }
+        RoomInteriorElevations => crate::interior_ui::for_selected_rooms(state),
+        DimensionLength => crate::dim_edit::auto_dimension(state, false),
+        DimensionSegments => crate::dim_edit::auto_dimension(state, true),
+        DimensionTextOnly => {
+            let (ids, all) = crate::dim_edit::selected_text_only(state);
+            crate::dim_edit::set_text_only(state, &ids, !all);
+        }
         Elevations => {
             let first = state.project().views_of(ViewCategory::Elevation).next().map(|v| v.id);
             if let Some(id) = first {
@@ -2287,8 +2809,20 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
         ViewTemplates => crate::graphics_dialog::open_templates(state),
         SunSettings => crate::sun_ui::open(state),
         Render => crate::render_ui::open(state),
+        ToggleProjection => {
+            if let Some(view) = state.active_view {
+                crate::view3d::toggle_projection(state, view);
+            }
+        }
+        SectionBox => {
+            if let Some(view) = state.active_view {
+                crate::view3d::section_box_command(state, view);
+            }
+        }
         OverrideGraphics => crate::graphics_dialog::open_overrides(state),
         HideInView => actions::hide_in_view(state),
+        UnhideInView => actions::unhide_in_view(state),
+        RevealHidden => actions::reveal_hidden(state, None),
         TempHide => actions::temporary(state, "hide"),
         TempIsolate => actions::temporary(state, "isolate"),
         TempHideCategory => actions::temporary(state, "hide_category"),
@@ -2296,29 +2830,41 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
         TempReset => actions::temporary(state, "reset"),
         TempPermanent => actions::temporary_permanent(state),
         Phases => crate::phases_dialog::open(state),
+        Revisions => crate::revisions_ui::open(state),
+        AreaPlan => crate::area_ui::create_plan(state),
+        AreaSchemes => crate::area_ui::open_schemes(state),
+        ProjectParameters => crate::parameters_dialog::open(state),
+        ClashDetection => crate::clash_ui::open(state),
+        LinkedModels => crate::links_ui::open(state),
+        Zones => crate::zones_ui::open(state),
         DesignOptions => crate::design_options_ui::open(state),
         // A menu in the ribbon; from the palette, the Design Options dialog.
         ActiveOption => crate::design_options_ui::open(state),
         Demolish => crate::phases_dialog::start_demolish(state),
+        Interact => crate::interact::start(state),
         CurtainGrid => {
             state.set_tool(Tool::CurtainGrid);
             state.message = t!("hint-curtain-grid");
         }
         ProjectInfo => state.dialogs.project_info = true,
         SiteLocation => crate::site_ui::open(state),
+        PropertyLineTable => crate::property_line_ui::open(state),
         Units => state.dialogs.units = true,
+        Measurements => crate::measurements_dialog::open(state),
+        GlobalParams => crate::global_params_ui::open(state),
         Levels => state.dialogs.levels = true,
         Materials => state.dialogs.materials = true,
         FillPatterns => crate::fill_patterns_dialog::open(state),
         Profiles => crate::profiles_dialog::open(state),
         PipeCatalog => crate::pipe_catalog_dialog::open(state),
+        Finishes => crate::finish_manager::open(state),
         MacroRecord => actions::toggle_macro_recording(state),
         MacroRun => actions::run_macro(state),
         MacroEditor => crate::macro_ui::toggle(state),
         VisualProgramming => crate::graph_ui::toggle(state),
         Plugins => crate::plugins_ui::open(state),
         // A menu in the ribbon; from the palette, the Plugins window.
-        PluginCommands => crate::plugins_ui::open(state),
+        PluginDevTools => crate::plugin_console::toggle(state),
         PluginConsole => crate::plugin_console::toggle(state),
         ToggleRibbon => state.ribbon_collapsed = !state.ribbon_collapsed,
         CommandPalette => crate::palette::toggle(state),
@@ -2608,6 +3154,28 @@ mod tests {
         invoke(&mut state, &ctx, UiCommand::TempPermanent);
         assert!(state.session.temporary(plan).is_none());
         assert!(state.project().view(plan).unwrap().graphics.hidden.contains(&wall));
+        // Reveal Hidden lets the hidden wall be picked, and Unhide shows it again.
+        state.selection = [wall].into_iter().collect();
+        assert!(UiCommand::UnhideInView.unavailable(&state).is_none());
+        state.selection.clear();
+        assert_eq!(UiCommand::UnhideInView.unavailable(&state), Some(t!("msg-select-first")));
+        assert!(!UiCommand::RevealHidden.selected(&state));
+        invoke(&mut state, &ctx, UiCommand::RevealHidden);
+        assert!(UiCommand::RevealHidden.selected(&state));
+        assert!(state.session.drawing(plan).unwrap().prims.iter().any(|p| p.element() == Some(wall)));
+        assert_eq!(UiCommand::TempReset.unavailable(&state), Some(t!("msg-nothing-temporary")));
+        let other = state.project().walls().map(|(e, _)| e.id).find(|id| *id != wall).unwrap();
+        state.selection = [other].into_iter().collect();
+        assert_eq!(UiCommand::UnhideInView.unavailable(&state), Some(t!("why-not-hidden")));
+        state.selection = [wall].into_iter().collect();
+        invoke(&mut state, &ctx, UiCommand::UnhideInView);
+        assert!(!state.project().view(plan).unwrap().graphics.hidden.contains(&wall));
+        assert!(state.selection.contains(&wall));
+        state.session.doc.undo();
+        assert!(state.project().view(plan).unwrap().graphics.hidden.contains(&wall));
+        // Leaving the mode drops what is hidden again from the selection.
+        invoke(&mut state, &ctx, UiCommand::RevealHidden);
+        assert!(state.session.temporary(plan).is_none() && state.selection.is_empty());
         // Visibility/Graphics opens on the view and Cancel undoes its edits.
         invoke(&mut state, &ctx, UiCommand::VisibilityGraphics);
         assert!(
@@ -2646,6 +3214,7 @@ mod tests {
             rotation: None,
             scale: None,
             color_mode: None,
+            color: None,
             halftone: None,
             blocks: None,
         };

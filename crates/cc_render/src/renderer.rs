@@ -3,6 +3,7 @@ use crate::sun::{self, Bounds, Light};
 use crate::textures::{LAYER_SIZE, TextureSet, mip_count};
 use crate::{Highlight, SceneMesh, Shown, Vertex, view_proj};
 use cc_core::CameraState;
+use cc_core::section_box::SectionBox;
 use std::ops::Range;
 use wgpu::util::DeviceExt;
 
@@ -27,8 +28,23 @@ pub(crate) struct Uniforms {
     /// cast shadow's (never lighter than the face; see
     /// [`cc_core::ShadingSettings`]); w the opacity of the ground's shadows.
     pub shading: [f32; 4],
-    /// xyz: where the viewer is (the edges that show only as silhouettes).
+    /// xyz: where the viewer is (the edges that show only as silhouettes),
+    /// w = 1; for an orthographic camera the direction towards it, w = 0.
     pub eye: [f32; 4],
+    /// x: 1 when the section box cuts the model.
+    pub cut: [f32; 4],
+    /// The section box's sides: the outward normal and the offset.
+    pub box_planes: [[f32; 4]; 6],
+}
+
+/// The section box's terms of [`Uniforms`]: `cut` and `box_planes`.
+pub(crate) fn box_terms(section_box: Option<&SectionBox>) -> ([f32; 4], [[f32; 4]; 6]) {
+    match section_box {
+        Some(b) if b.active && b.is_valid() => {
+            ([1.0, 0.0, 0.0, 0.0], b.planes().map(|(n, d)| [n.x as f32, n.y as f32, n.z as f32, d as f32]))
+        }
+        _ => ([0.0; 4], [[0.0; 4]; 6]),
+    }
 }
 
 /// What the unlit styles keep of a color in a cast shadow at the default
@@ -161,6 +177,8 @@ pub struct Renderer3D {
     /// The generation of the textures uploaded (see [`TextureSet::generation`]).
     textures: Option<u64>,
     buffers: Option<Buffers>,
+    /// The faces closing what the section box cuts (see [`Self::set_caps`]).
+    caps: Option<Buffers>,
     highlight: Option<HighlightBuffers>,
     targets: Option<Targets>,
     /// Camera and size of the frame in the targets, while it is current:
@@ -183,6 +201,8 @@ pub struct Renderer3D {
     /// The sun's uniforms and shadow map are those of `light` and the
     /// uploaded mesh (they do not depend on the camera or the size).
     shadows_current: bool,
+    /// The section box that cuts the model, when one is on.
+    section_box: Option<SectionBox>,
 }
 
 impl Renderer3D {
@@ -265,6 +285,7 @@ impl Renderer3D {
             bind_group,
             textures: None,
             buffers: None,
+            caps: None,
             highlight: None,
             targets: None,
             drawn: None,
@@ -276,6 +297,7 @@ impl Renderer3D {
             sun: None,
             sun_failed: false,
             shadows_current: false,
+            section_box: None,
         }
     }
 
@@ -285,6 +307,18 @@ impl Renderer3D {
     /// made again, only when the light changes.
     pub fn set_light(&mut self, light: Option<Light>) {
         if sun::replace(&mut self.light, light) {
+            self.drawn = None;
+            self.shadows_current = false;
+        }
+    }
+
+    /// Cut away what lies outside `section_box` (a 3D view's, when on;
+    /// `None`: the whole model). The frame and the shadow map are drawn
+    /// again only when it changes.
+    pub fn set_section_box(&mut self, section_box: Option<SectionBox>) {
+        let section_box = section_box.filter(|b| b.active && b.is_valid());
+        if section_box != self.section_box {
+            self.section_box = section_box;
             self.drawn = None;
             self.shadows_current = false;
         }
@@ -390,9 +424,21 @@ impl Renderer3D {
         self.highlight = None;
         self.bounds = Bounds::of(mesh.vertices.iter().map(|v| v.pos));
         self.shadows_current = false;
+        self.buffers = Self::buffers_of(device, mesh);
+    }
+
+    /// The faces closing the cuts of the section box, drawn with the base
+    /// mesh (`None`: none). Their mesh lies just inside the box, so its cut
+    /// keeps them.
+    pub fn set_caps(&mut self, device: &wgpu::Device, caps: Option<&SceneMesh>) {
+        self.drawn = None;
+        self.caps = caps.and_then(|m| Self::buffers_of(device, m));
+    }
+
+    /// A mesh's buffers, `None` when it is empty or too large for the device.
+    fn buffers_of(device: &wgpu::Device, mesh: &SceneMesh) -> Option<Buffers> {
         if mesh.indices.is_empty() && mesh.transparent_indices.is_empty() && mesh.edges.is_empty() {
-            self.buffers = None;
-            return;
+            return None;
         }
         // A buffer beyond the device's limit is a validation error, which
         // wgpu treats as fatal: draw nothing rather than abort the app.
@@ -406,8 +452,7 @@ impl Renderer3D {
         .max()
         .unwrap_or(0);
         if !fits(largest, device.limits().max_buffer_size) {
-            self.buffers = None;
-            return;
+            return None;
         }
         let init = |label, contents: &[u8], usage| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents, usage })
@@ -419,7 +464,7 @@ impl Renderer3D {
         let indices: &[u32] = if mesh.indices.is_empty() { &[0, 0, 0] } else { &mesh.indices };
         let transparent: &[u32] =
             if mesh.transparent_indices.is_empty() { &[0, 0, 0] } else { &mesh.transparent_indices };
-        self.buffers = Some(Buffers {
+        Some(Buffers {
             vertices: init("cc_render vertices", bytemuck::cast_slice(verts), wgpu::BufferUsages::VERTEX),
             indices: init("cc_render indices", bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX),
             index_count: mesh.indices.len() as u32,
@@ -427,7 +472,7 @@ impl Renderer3D {
             transparent_count: mesh.transparent_indices.len() as u32,
             edges: init("cc_render edges", bytemuck::cast_slice(edges), wgpu::BufferUsages::VERTEX),
             edge_count: mesh.edges.len() as u32,
-        });
+        })
     }
 
     /// Draw `highlight` (made for the mesh last uploaded) over that mesh, or
@@ -526,12 +571,20 @@ impl Renderer3D {
         let fwd = camera.forward().as_vec3();
         // Sun from behind the viewer's left shoulder, high up.
         let light = (glam::Vec3::new(-fwd.x + 0.4, -fwd.y + 0.3, 1.6)).normalize();
+        let (cut, box_planes) = box_terms(self.section_box.as_ref());
         let u = Uniforms {
             view_proj: view_proj(camera, aspect).to_cols_array_2d(),
             light_dir: [light.x, light.y, light.z, 0.0],
             style: [f32::from(u8::from(self.unlit)), f32::from(u8::from(self.grey)), unlit_shadow(&self.shading), 0.0],
             shading: shading(&self.shading),
-            eye: camera.eye().as_vec3().extend(1.0).to_array(),
+            // An orthographic camera's eye is the direction towards it (w = 0).
+            eye: if camera.is_orthographic() {
+                (-fwd).extend(0.0).to_array()
+            } else {
+                camera.eye().as_vec3().extend(1.0).to_array()
+            },
+            cut,
+            box_planes,
         };
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&u));
         if self.light.is_some() && self.sun.is_none() && !self.sun_failed {
@@ -550,6 +603,7 @@ impl Renderer3D {
                         vertices: &b.vertices,
                         indices: &b.indices,
                         count: b.index_count,
+                        section_box: self.section_box.as_ref(),
                     });
                     sun.update(device, queue, &mut encoder, light, self.bounds, casters);
                     self.shadows_current = true;
@@ -598,6 +652,12 @@ impl Renderer3D {
                     }
                 }
             }
+            if let Some(c) = self.caps.as_ref().filter(|c| c.index_count > 0) {
+                pass.set_pipeline(faces);
+                pass.set_vertex_buffer(0, c.vertices.slice(..));
+                pass.set_index_buffer(c.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..c.index_count, 0, 0..1);
+            }
             if let Some(h) = h
                 && h.index_count > 0
             {
@@ -615,6 +675,11 @@ impl Renderer3D {
                         pass.draw(r, 0..1);
                     }
                 }
+            }
+            if let Some(c) = self.caps.as_ref().filter(|c| c.edge_count > 0) {
+                pass.set_pipeline(edges);
+                pass.set_vertex_buffer(0, c.edges.slice(..));
+                pass.draw(0..c.edge_count, 0..1);
             }
             // After the base edges: lines the highlight shares with the base win the depth test.
             if let Some(h) = h
@@ -744,8 +809,17 @@ mod shader_tests {
             }
         };
         validate(include_str!("shader.wgsl"), &["vs_main", "vs_edge", "fs_face", "fs_edge"]);
-        let sun_entries =
-            ["vs_main", "vs_edge", "fs_edge", "vs_sun", "fs_sun_face", "vs_shadow", "vs_ground", "fs_ground"];
+        let sun_entries = [
+            "vs_main",
+            "vs_edge",
+            "fs_edge",
+            "vs_sun",
+            "fs_sun_face",
+            "vs_shadow",
+            "fs_shadow",
+            "vs_ground",
+            "fs_ground",
+        ];
         validate(crate::shadow::SUN_SHADER, &sun_entries);
     }
 }
@@ -837,7 +911,13 @@ mod gpu_tests {
             return;
         };
         let tess = crate::Tessellation::new(&crate::mesh::tests::column());
-        let camera = CameraState { target: DVec3::new(0.0, 0.0, 2.0), yaw_deg: 0.0, pitch_deg: 0.0, distance: 12.0 };
+        let camera = CameraState {
+            target: DVec3::new(0.0, 0.0, 2.0),
+            yaw_deg: 0.0,
+            pitch_deg: 0.0,
+            distance: 12.0,
+            ..Default::default()
+        };
         for visual in [cc_core::VisualStyle::HiddenLine, cc_core::VisualStyle::Wireframe] {
             let mesh = SceneMesh::build_styled(
                 &tess,
@@ -874,7 +954,13 @@ mod gpu_tests {
         };
         // From the south, looking down; the sun in the south-west, 40° up:
         // the tower's shadow falls north-east of it.
-        let camera = CameraState { target: DVec3::new(1.0, 1.0, 0.0), yaw_deg: 0.0, pitch_deg: 60.0, distance: 25.0 };
+        let camera = CameraState {
+            target: DVec3::new(1.0, 1.0, 0.0),
+            yaw_deg: 0.0,
+            pitch_deg: 60.0,
+            distance: 25.0,
+            ..Default::default()
+        };
         let sun = Light { direction: Vec3::new(-1.0, -1.0, 1.2), shadows: true, ground: Some(0.0) };
         let (shade, lit) = (Vec3::new(3.5, 3.5, 0.0), Vec3::new(-3.0, 3.0, 0.0));
         let draw = |mesh: &SceneMesh, light: Option<Light>, camera: &CameraState| {
@@ -936,7 +1022,13 @@ mod gpu_tests {
         add_box(&mut mesh, Vec3::ZERO, Vec3::new(2.0, 2.0, 4.0), white);
         // From the north-east, looking down at the faces turned away from a
         // south-western sun and at the tower's shadow.
-        let camera = CameraState { target: DVec3::new(1.0, 1.0, 0.0), yaw_deg: 225.0, pitch_deg: 45.0, distance: 25.0 };
+        let camera = CameraState {
+            target: DVec3::new(1.0, 1.0, 0.0),
+            yaw_deg: 225.0,
+            pitch_deg: 45.0,
+            distance: 25.0,
+            ..Default::default()
+        };
         let sun = Light { direction: Vec3::new(-1.0, -1.0, 1.2), shadows: true, ground: Some(0.0) };
         let mut r = Renderer3D::new(&device);
         r.upload(&device, &mesh);
@@ -1022,7 +1114,13 @@ mod gpu_tests {
             eprintln!("no GPU adapter: nothing checked");
             return;
         };
-        let camera = CameraState { target: DVec3::new(1.0, 1.0, 0.0), yaw_deg: 0.0, pitch_deg: 60.0, distance: 25.0 };
+        let camera = CameraState {
+            target: DVec3::new(1.0, 1.0, 0.0),
+            yaw_deg: 0.0,
+            pitch_deg: 60.0,
+            distance: 25.0,
+            ..Default::default()
+        };
         let sun = Light { direction: Vec3::new(-1.0, -1.0, 1.2), shadows: true, ground: Some(0.0) };
         let mut r = Renderer3D::new(&device);
         r.upload(&device, &scene(true, false));

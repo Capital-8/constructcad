@@ -116,6 +116,9 @@ impl Profile {
     }
 }
 
+/// How far the points of a profile may differ in height and still lie level (m).
+pub const LEVEL_TOL: f64 = 1e-3;
+
 /// An extruded profile: its plane and extrusion vector in world coordinates.
 #[derive(Debug, Clone)]
 pub struct Extrusion {
@@ -133,6 +136,22 @@ impl Extrusion {
         self.vector.length() > 1e-9 && self.vector.normalize().z.abs() > 0.999
     }
 
+    /// Whether the profile lies level, whatever the extrusion's direction: its
+    /// points rise less than [`LEVEL_TOL`] from the lowest to the highest (a
+    /// length, so the rounding of a file's directions does not count as a slope).
+    pub fn has_level_profile(&self) -> bool {
+        let zs = self.profile.pts.iter().map(|p| self.plane_point(*p).z);
+        let (lo, hi) = zs.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
+        hi - lo < LEVEL_TOL
+    }
+
+    /// Whether this is a level profile extruded upwards or downwards: a plan
+    /// footprint between two elevations, all that native elements drawn in
+    /// plan can hold. A sloping profile extruded vertically is not one.
+    pub fn is_level_prism(&self) -> bool {
+        self.is_vertical() && self.has_level_profile()
+    }
+
     /// World XY of the profile outline (the bottom cap of a vertical extrusion).
     pub fn footprint(&self) -> Vec<DVec2> {
         self.profile.pts.iter().map(|p| self.xf.transform_point3(p.extend(0.0)).truncate()).collect()
@@ -148,8 +167,7 @@ impl Extrusion {
     /// [`Extrusion::footprint`] and its voids as lines, arcs and circles,
     /// when the profile has them and lies level.
     pub fn footprint_curves(&self) -> Option<Vec<SketchCurve>> {
-        let level = |v: DVec3| v.z.abs() < 1e-9 * v.length().max(1.0);
-        if !(level(self.xf.matrix3.x_axis) && level(self.xf.matrix3.y_axis)) {
+        if !self.has_level_profile() {
             return None;
         }
         map_curves(self.profile.curves.as_deref()?, &self.xf)

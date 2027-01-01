@@ -259,7 +259,9 @@ pub fn field_value(state: &AppState, ed: &SheetEditor, def: &ComponentDef, key: 
         "client" => info.client.clone(),
         "address" => info.address.clone(),
         "author" => info.author.clone(),
-        "date" | "issue_date" => crate::i18n::format_date(y, m, d),
+        "date" | "issue_date" | "revision_date" => crate::i18n::format_date(y, m, d),
+        "revision" => "B".to_string(),
+        "revision_description" => t!("tb-sample-revision"),
         k => match k.strip_prefix("project:") {
             Some(name) => info.field(name.trim())?.to_string(),
             None => def.param(k.strip_prefix("param:")?.trim()).filter(|q| q.kind.is_text())?.text.clone(),
@@ -296,7 +298,7 @@ pub fn central(ui: &mut Ui, state: &mut AppState) {
         center -= DVec2::new(f64::from(d.x), -f64::from(d.y)) / scale;
         let factor = gesture.zoom(0.002);
         if (factor - 1.0).abs() > 1e-6 {
-            let xf = Xf { screen: rect.center(), origin: center, scale };
+            let xf = Xf { screen: rect.center(), origin: center, scale, turn: glam::DVec2::X };
             let before = xf.to_world(hover);
             scale = (scale * factor).clamp(50.0, 1.0e6);
             center += before - Xf { scale, ..xf }.to_world(hover);
@@ -312,8 +314,8 @@ pub fn central(ui: &mut Ui, state: &mut AppState) {
     {
         e.camera = Some((center, scale));
     }
-    let xf = Xf { screen: rect.center(), origin: center, scale };
-    let mm = Xf { screen: rect.center(), origin: center * MM, scale: scale / MM };
+    let xf = Xf { screen: rect.center(), origin: center, scale, turn: glam::DVec2::X };
+    let mm = Xf { screen: rect.center(), origin: center * MM, scale: scale / MM, turn: glam::DVec2::X };
 
     // The paper.
     let paper_rect = Rect::from_two_pos(mm.to_screen(DVec2::ZERO), mm.to_screen(paper_mm));
@@ -545,13 +547,14 @@ pub fn central(ui: &mut Ui, state: &mut AppState) {
     }
 }
 
-/// A text's extents (millimeters), estimated: 0.6 × its height per
-/// character and 1.5 × its height per line, from its anchor, turned.
+/// A text's extents (millimeters): as wide as its font sets it (estimated
+/// for the default one) and 1.5 × its height per line, from its anchor, turned.
 pub fn text_box(t: &SheetText) -> (DVec2, DVec2) {
     let lines: Vec<&str> = t.text.lines().collect();
     let n = lines.len().max(1) as f64;
-    let chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0).max(1) as f64;
-    let (w, h) = (chars * 0.6 * t.size, t.size * (1.0 + 1.5 * (n - 1.0)));
+    let w = cc_views::text_fonts::widest(lines.iter().copied(), t.size, &t.font)
+        .max(t.size * cc_views::text_fonts::CHAR_WIDTH);
+    let h = t.size * (1.0 + 1.5 * (n - 1.0));
     let below = h - t.size;
     let (x0, y0) = match t.anchor {
         TextAnchor::Left => (0.0, -below),
@@ -768,8 +771,14 @@ fn piece_props(ui: &mut Ui, state: &mut AppState, def: &ComponentDef, index: usi
             }
         }
     }
-    if let SheetShape::Text { x, y, text, size, anchor, rotation } = &item.shape {
-        text_props(ui, state, def, index, [x, y, size, rotation], text, *anchor);
+    if let SheetShape::Text { x, y, text, size, width, height, anchor, rotation, font } = &item.shape {
+        text_props(ui, state, def, index, [x, y, size, width, height, rotation], text, *anchor);
+        let (mut new, mut edits) = (font.clone(), crate::dim_type_ui::Edits::default());
+        crate::drawing_fonts::font_rows(ui, &mut edits, ("tb-font", index), &mut new);
+        if edits.changed {
+            let font = serde_json::json!({ "family": new.family, "bold": new.bold, "italic": new.italic });
+            patch(state, index, None, serde_json::json!({ "Text": { "font": font } }));
+        }
     }
     // A picture's place and size (its bytes are never patched).
     if let SheetShape::Image { x, y, width, height, .. } = &item.shape {
@@ -995,7 +1004,7 @@ fn text_props(
     state: &mut AppState,
     def: &ComponentDef,
     index: usize,
-    [x, y, size, rotation]: [&String; 4],
+    [x, y, size, width, height, rotation]: [&String; 6],
     text: &str,
     anchor: TextAnchor,
 ) {
@@ -1027,7 +1036,14 @@ fn text_props(
             .map(|r| r.primary.index.0);
         insert_into(state, index, &k, cursor);
     }
-    for (field, label, current) in [("x", t!("comp-field-x"), x), ("y", t!("comp-field-y"), y)] {
+    // The width wraps the text and the height makes it smaller (empty: no limit).
+    let fields = [
+        ("x", t!("comp-field-x"), x),
+        ("y", t!("comp-field-y"), y),
+        ("width", t!("tb-text-width"), width),
+        ("height", t!("tb-text-height"), height),
+    ];
+    for (field, label, current) in fields {
         let mut new = None;
         crate::table::row(ui, &label, |ui| {
             new = crate::component_env::draft_field(ui, state, &format!("tb-{field}:{index}"), current, 120.0)
@@ -1107,6 +1123,8 @@ pub fn place_text(state: &mut AppState, planes: &[SheetPlane], at: DVec2) {
         y: ExprArg::Text(coordinate(planes, at.y, false)),
         text: t!("tb-tool-text"),
         size: None,
+        width: None,
+        height: None,
         anchor: None,
         rotation: None,
     };
@@ -1140,6 +1158,9 @@ fn field_label(key: &str) -> String {
         "author" => t!("tb-field-author"),
         "date" => t!("tb-field-date"),
         "issue_date" => t!("tb-field-issue-date"),
+        "revision" => t!("tb-field-revision"),
+        "revision_date" => t!("tb-field-revision-date"),
+        "revision_description" => t!("tb-field-revision-description"),
         other => other.to_string(),
     }
 }
@@ -1164,6 +1185,7 @@ pub fn field_menu(p: &cc_core::Project, def: &ComponentDef) -> Vec<(String, Vec<
         ),
         (t!("tb-group-project"), project),
         (t!("tb-group-dates"), fixed(&["date", "issue_date"])),
+        (t!("tb-group-revisions"), fixed(&["revision", "revision_date", "revision_description"])),
         (t!("tb-group-per-sheet"), params),
     ]
 }
@@ -1271,7 +1293,12 @@ fn number_field(ui: &mut Ui, state: &mut AppState, index: usize, current: &str, 
         // Only what the user enters is clamped: showing a value never rewrites it.
         let drag =
             egui::DragValue::new(&mut v).speed(spec.speed).range(spec.min..=spec.max).clamp_existing_to_range(false);
-        ui.add(drag.max_decimals(3).suffix(spec.suffix))
+        let suffix = if spec.suffix == " mm" {
+            format!(" {}", cc_views::format::unit_symbol("mm"))
+        } else {
+            spec.suffix.to_owned()
+        };
+        ui.add(drag.max_decimals(3).suffix(suffix))
     });
     if r.changed() {
         let value = serde_json::json!({ spec.shape: { spec.field: format!("{v}") } });
@@ -1332,7 +1359,13 @@ fn plane_props(ui: &mut Ui, state: &mut AppState, def: &ComponentDef, name: &str
     crate::table::row(ui, &t!("comp-env-at"), |ui| {
         at = crate::component_env::draft_field(ui, state, &format!("tb-plane-at:{name}"), &plane.at, 160.0)
     });
-    let shown = |v: f64| if cc_views::format::imperial() { cc_views::format::paper(v) } else { format!("{v} mm") };
+    let shown = |v: f64| {
+        if cc_views::format::imperial() {
+            cc_views::format::paper(v)
+        } else {
+            format!("{v} {}", cc_views::format::unit_symbol("mm"))
+        }
+    };
     crate::table::readonly_row(ui, &t!("prop-value"), value.map_or_else(String::new, shown));
     if at.is_some() || rename.is_some() {
         let command =
@@ -1584,7 +1617,7 @@ pub fn delete_pieces(state: &mut AppState, list: &[usize]) {
 pub fn ribbon(ui: &mut Ui, state: &mut AppState) {
     use crate::commands::UiCommand::*;
     let title = crate::component_env::component(state).map(|(name, _)| name).unwrap_or_default();
-    ui.horizontal(|ui| {
+    crate::title_bar::row(ui, &crate::title_bar::title(state), |ui| {
         ui.label(theme::title(t!("comp-env-title", "name" => title)));
     });
     ui.add_space(4.0);
@@ -1679,6 +1712,11 @@ fn params(ui: &mut Ui, state: &mut AppState, def: &ComponentDef) {
             kind: Some("text".into()),
             instance: Some(true),
             text: Some(String::new()),
+            label: None,
+            group: None,
+            hidden: None,
+            min: None,
+            max: None,
         };
         crate::actions::run_command(state, command);
     }
@@ -2103,8 +2141,11 @@ mod tests {
                 position: DVec2::new(50.0, 50.0),
                 text: "ABCD".into(),
                 size: 5.0,
+                width: None,
+                height: None,
                 anchor: TextAnchor::Right,
                 rotation_deg: 0.0,
+                font: Default::default(),
             }],
             ..Default::default()
         };
@@ -2241,6 +2282,11 @@ mod tests {
                 kind: Some("number".into()),
                 instance: None,
                 text: None,
+                label: None,
+                group: None,
+                hidden: None,
+                min: None,
+                max: None,
             };
             state.session.run(command).unwrap();
             let gap = |s: &AppState| {
@@ -2362,6 +2408,11 @@ mod tests {
             kind: Some("text".into()),
             instance: Some(true),
             text: Some(String::new()),
+            label: None,
+            group: None,
+            hidden: None,
+            min: None,
+            max: None,
         };
         crate::actions::run_command(&mut state, command).unwrap();
         crate::engine_edit::info(&mut state, None, |i| {

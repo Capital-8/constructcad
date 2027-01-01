@@ -1,0 +1,336 @@
+{
+  "format": 1,
+  "code": "CERAMICS",
+  "name": "Cerâmicas (revestimentos e telhas)",
+  "standard": "ISO 13006, ISO 10456",
+  "sources": [
+    "ISO 13006: placas cerâmicas, grupos pela absorção de água (BIa ≤ 0,5 %, BIb 0,5 % a 3 %, BIIa 3 % a 6 %, BIIb 6 % a 10 %, BIII > 10 %)",
+    "ISO 10456:2007, Tabela 3: cerâmica e porcelana ρ = 2 300 kg/m³, λ = 1,3 W/(m·K), c = 840 J/(kg·K); telhas de argila ρ = 2 000 kg/m³, λ = 1,0 W/(m·K), c = 800 J/(kg·K)",
+    "Cores e acabamentos são referências genéricas"
+  ],
+  "materials": [
+    {
+      "name": "Porcelanato polido",
+      "names": {
+        "en": "Polished porcelain tile",
+        "es": "Porcelánico pulido",
+        "fr": "Grès cérame poli",
+        "de": "Feinsteinzeug poliert",
+        "it": "Gres porcellanato lucidato",
+        "lo": "ກະເບື້ອງພໍສະເລນ ຂັດເງົາ",
+        "pl": "Gres porcelanowy polerowany",
+        "uk-UA": "Керамограніт полірований",
+        "ru": "Полированный керамогранит",
+        "zh-TW": "拋光石英磚",
+        "zh-CN": "抛光瓷质砖",
+        "ja": "磁器質タイル 本磨き"
+      },
+      "class": "Ceramic",
+      "color": [
+        226,
+        221,
+        211
+      ],
+      "description": "Porcelanato polido, para pisos e paredes internos, grupo BIa da ISO 13006 (absorção de água ≤ 0,5 %)",
+      "finish": "Polished",
+      "density": 2300.0,
+      "thermal_conductivity": 1.3,
+      "specific_heat": 840.0
+    },
+    {
+      "name": "Porcelanato acetinado",
+      "names": {
+        "en": "Satin porcelain tile",
+        "es": "Porcelánico satinado",
+        "fr": "Grès cérame satiné",
+        "de": "Feinsteinzeug satiniert",
+        "it": "Gres porcellanato satinato",
+        "lo": "ກະເບື້ອງພໍສະເລນ ໜ້າຊາຕິນ",
+        "pl": "Gres porcelanowy satynowy",
+        "uk-UA": "Керамограніт сатинований",
+        "ru": "Полуматовый керамогранит",
+        "zh-TW": "柔光釉面石英磚",
+        "zh-CN": "丝光釉面瓷质砖",
+        "ja": "磁器質タイル サテン"
+      },
+      "class": "Ceramic",
+      "color": [
+        212,
+        206,
+        196
+      ],
+      "description": "Porcelanato esmaltado acetinado, grupo BIa da ISO 13006 (absorção de água ≤ 0,5 %)",
+      "finish": "Satin",
+      "density": 2300.0,
+      "thermal_conductivity": 1.3,
+      "specific_heat": 840.0
+    },
+    {
+      "name": "Porcelanato natural cinza",
+      "names": {
+        "en": "Unpolished porcelain tile, grey",
+        "es": "Porcelánico natural gris",
+        "fr": "Grès cérame naturel gris",
+        "de": "Feinsteinzeug natur grau",
+        "it": "Gres porcellanato naturale grigio",
+        "lo": "ກະເບື້ອງພໍສະເລນ ໜ້າທຳມະຊາດ ສີເທົາ",
+        "pl": "Gres porcelanowy naturalny szary",
+        "uk-UA": "Керамограніт натуральний сірий",
+        "ru": "Неполированный керамогранит, серый",
+        "zh-TW": "灰色自然面石英磚",
+        "zh-CN": "灰色自然面瓷质砖",
+        "ja": "磁器質タイル 無研磨 グレー"
+      },
+      "class": "Ceramic",
+      "color": [
+        170,
+        168,
+        162
+      ],
+      "description": "Porcelanato natural (não polido), para pisos internos e externos, grupo BIa da ISO 13006 (absorção de água ≤ 0,5 %)",
+      "finish": "Matte",
+      "density": 2300.0,
+      "thermal_conductivity": 1.3,
+      "specific_heat": 840.0
+    },
+    {
+      "name": "Porcelanato técnico",
+      "names": {
+        "en": "Full-body porcelain tile",
+        "es": "Porcelánico técnico",
+        "fr": "Grès cérame pleine masse",
+        "de": "Feinsteinzeug durchgefärbt",
+        "it": "Gres porcellanato tecnico",
+        "lo": "ກະເບື້ອງພໍສະເລນ ເນື້ອດຽວ",
+        "pl": "Gres porcelanowy techniczny",
+        "uk-UA": "Керамограніт технічний",
+        "ru": "Керамогранит, окрашенный в массе",
+        "zh-TW": "通體石英磚",
+        "zh-CN": "通体瓷质砖",
+        "ja": "磁器質タイル 通し素地"
+      },
+      "class": "Ceramic",
+      "color": [
+        188,
+        186,
+        180
+      ],
+      "description": "Porcelanato técnico (massa homogênea), para pisos de alto tráfego, grupo BIa da ISO 13006 (absorção de água ≤ 0,5 %)",
+      "finish": "Matte",
+      "density": 2300.0,
+      "thermal_conductivity": 1.3,
+      "specific_heat": 840.0
+    },
+    {
+      "name": "Porcelanato amadeirado",
+      "names": {
+        "en": "Wood-look porcelain tile",
+        "es": "Porcelánico imitación madera",
+        "fr": "Grès cérame imitation bois",
+        "de": "Feinsteinzeug Holzoptik",
+        "it": "Gres porcellanato effetto legno",
+        "lo": "ກະເບື້ອງພໍສະເລນ ລາຍໄມ້",
+        "pl": "Gres porcelanowy drewnopodobny",
+        "uk-UA": "Керамограніт під дерево",
+        "ru": "Керамогранит под дерево",
+        "zh-TW": "木紋石英磚",
+        "zh-CN": "木纹瓷质砖",
+        "ja": "木目調磁器質タイル"
+      },
+      "class": "Ceramic",
+      "color": [
+        160,
+        121,
+        86
+      ],
+      "description": "Porcelanato com aparência de madeira, grupo BIa da ISO 13006 (absorção de água ≤ 0,5 %)",
+      "finish": "Satin",
+      "density": 2300.0,
+      "thermal_conductivity": 1.3,
+      "specific_heat": 840.0
+    },
+    {
+      "name": "Pastilha de porcelana branca",
+      "names": {
+        "en": "White porcelain mosaic tile",
+        "es": "Mosaico de porcelana blanco",
+        "fr": "Mosaïque en porcelaine blanche",
+        "de": "Porzellanmosaik weiß",
+        "it": "Mosaico in porcellana bianco",
+        "lo": "ກະເບື້ອງໂມເສກພໍສະເລນ ສີຂາວ",
+        "pl": "Mozaika porcelanowa biała",
+        "uk-UA": "Порцелянова мозаїка біла",
+        "ru": "Белая мозаика из керамогранита",
+        "zh-TW": "白色瓷質馬賽克磚",
+        "zh-CN": "白色瓷质马赛克",
+        "ja": "白色磁器モザイクタイル"
+      },
+      "class": "Ceramic",
+      "color": [
+        238,
+        238,
+        236
+      ],
+      "description": "Pastilha de porcelana esmaltada, para paredes e piscinas, grupo BIa da ISO 13006 (absorção de água ≤ 0,5 %)",
+      "finish": "Glossy",
+      "density": 2300.0,
+      "thermal_conductivity": 1.3,
+      "specific_heat": 840.0
+    },
+    {
+      "name": "Grês",
+      "names": {
+        "en": "Stoneware tile",
+        "es": "Gres",
+        "fr": "Carreau de grès",
+        "de": "Steinzeug",
+        "it": "Gres",
+        "lo": "ກະເບື້ອງສະໂຕນແວ",
+        "pl": "Gres",
+        "uk-UA": "Гресова плитка",
+        "ru": "Керамогранитная плитка",
+        "zh-TW": "石質磚",
+        "zh-CN": "炻瓷砖",
+        "ja": "せっ器質タイル"
+      },
+      "class": "Ceramic",
+      "color": [
+        178,
+        150,
+        122
+      ],
+      "description": "Placa cerâmica grês, para pisos; sem valores físicos tabelados na ISO 10456, grupo BIb da ISO 13006 (absorção de água de 0,5 % a 3 %)",
+      "finish": "Matte"
+    },
+    {
+      "name": "Piso cerâmico semi-grês",
+      "names": {
+        "en": "Semi-vitreous ceramic floor tile",
+        "es": "Baldosa cerámica semigres",
+        "fr": "Carrelage céramique semi-grès",
+        "de": "Bodenfliese Halbsteinzeug",
+        "it": "Piastrella da pavimento in semigres",
+        "lo": "ກະເບື້ອງປູພື້ນກຶ່ງສະໂຕນແວ",
+        "pl": "Płytka podłogowa półgresowa",
+        "uk-UA": "Напівгресова підлогова плитка",
+        "ru": "Полуспечённая керамическая напольная плитка",
+        "zh-TW": "半石質地磚",
+        "zh-CN": "细炻地砖",
+        "ja": "施釉せっ器質床タイル"
+      },
+      "class": "Ceramic",
+      "color": [
+        200,
+        182,
+        152
+      ],
+      "description": "Placa cerâmica esmaltada semi-grês, para pisos; sem valores físicos tabelados na ISO 10456, grupo BIIa da ISO 13006 (absorção de água de 3 % a 6 %)",
+      "finish": "Satin"
+    },
+    {
+      "name": "Piso cerâmico semiporoso",
+      "names": {
+        "en": "Semi-porous ceramic floor tile",
+        "es": "Baldosa cerámica semiporosa",
+        "fr": "Carrelage céramique semi-poreux",
+        "de": "Bodenfliese halbporös",
+        "it": "Piastrella da pavimento semiporosa",
+        "lo": "ກະເບື້ອງປູພື້ນກຶ່ງດູດນ້ຳ",
+        "pl": "Płytka podłogowa półporowata",
+        "uk-UA": "Напівпориста підлогова плитка",
+        "ru": "Полупористая керамическая напольная плитка",
+        "zh-TW": "半陶質地磚",
+        "zh-CN": "炻质地砖",
+        "ja": "施釉陶器質床タイル"
+      },
+      "class": "Ceramic",
+      "color": [
+        206,
+        192,
+        166
+      ],
+      "description": "Placa cerâmica esmaltada semiporosa, para pisos de baixo tráfego e paredes; sem valores físicos tabelados na ISO 10456, grupo BIIb da ISO 13006 (absorção de água de 6 % a 10 %)",
+      "finish": "Glossy"
+    },
+    {
+      "name": "Azulejo branco",
+      "names": {
+        "en": "White wall tile",
+        "es": "Azulejo blanco",
+        "fr": "Faïence murale blanche",
+        "de": "Wandfliese weiß",
+        "it": "Piastrella da rivestimento bianca",
+        "lo": "ກະເບື້ອງບຸຜະໜັງ ສີຂາວ",
+        "pl": "Płytka ścienna biała",
+        "uk-UA": "Біла настінна плитка",
+        "ru": "Белая настенная плитка",
+        "zh-TW": "白色壁磚",
+        "zh-CN": "白色釉面内墙砖",
+        "ja": "白色内装壁タイル"
+      },
+      "class": "Ceramic",
+      "color": [
+        246,
+        246,
+        243
+      ],
+      "description": "Revestimento cerâmico poroso esmaltado, para paredes internas; sem valores físicos tabelados na ISO 10456, grupo BIII da ISO 13006 (absorção de água > 10 %)",
+      "finish": "Glossy"
+    },
+    {
+      "name": "Telha cerâmica",
+      "names": {
+        "en": "Clay roof tile",
+        "es": "Teja cerámica",
+        "fr": "Tuile en terre cuite",
+        "de": "Tondachziegel",
+        "it": "Tegola in laterizio",
+        "lo": "ກະເບື້ອງມຸງດິນເຜົາ",
+        "pl": "Dachówka ceramiczna",
+        "uk-UA": "Керамічна черепиця",
+        "ru": "Керамическая черепица",
+        "zh-TW": "陶瓦",
+        "zh-CN": "陶瓦",
+        "ja": "粘土瓦"
+      },
+      "class": "Ceramic",
+      "color": [
+        176,
+        90,
+        58
+      ],
+      "description": "Telha de cerâmica vermelha (ISO 10456: telha de argila)",
+      "density": 2000.0,
+      "thermal_conductivity": 1.0,
+      "specific_heat": 800.0
+    },
+    {
+      "name": "Telha cerâmica esmaltada",
+      "names": {
+        "en": "Glazed clay roof tile",
+        "es": "Teja cerámica esmaltada",
+        "fr": "Tuile en terre cuite émaillée",
+        "de": "Tondachziegel glasiert",
+        "it": "Tegola in laterizio smaltata",
+        "lo": "ກະເບື້ອງມຸງດິນເຜົາເຄືອບ",
+        "pl": "Dachówka ceramiczna glazurowana",
+        "uk-UA": "Глазурована керамічна черепиця",
+        "ru": "Глазурованная керамическая черепица",
+        "zh-TW": "釉面陶瓦",
+        "zh-CN": "釉面陶瓦",
+        "ja": "釉薬瓦"
+      },
+      "class": "Ceramic",
+      "color": [
+        120,
+        60,
+        40
+      ],
+      "description": "Telha de cerâmica esmaltada (ISO 10456: telha de argila)",
+      "finish": "Glossy",
+      "density": 2000.0,
+      "thermal_conductivity": 1.0,
+      "specific_heat": 800.0
+    }
+  ]
+}

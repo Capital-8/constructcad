@@ -71,6 +71,39 @@ impl Direction {
     }
 }
 
+/// How a 3D view's camera projects the model onto the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum CameraProjection {
+    /// Lines converge towards the eye: near things look bigger.
+    #[default]
+    Perspective,
+    /// Parallel lines stay parallel: sizes do not change with depth. The
+    /// height seen is the one a perspective view sees at the target (see
+    /// [`CameraState::view_height`]), so switching keeps the target's size.
+    Orthographic,
+}
+
+impl CameraProjection {
+    /// Both projections, perspective first.
+    pub const ALL: [CameraProjection; 2] = [CameraProjection::Perspective, CameraProjection::Orthographic];
+
+    /// Translation key of its name.
+    pub fn key(self) -> &'static str {
+        match self {
+            CameraProjection::Perspective => "projection-perspective",
+            CameraProjection::Orthographic => "projection-orthographic",
+        }
+    }
+
+    /// The other projection.
+    pub fn toggled(self) -> Self {
+        match self {
+            CameraProjection::Perspective => CameraProjection::Orthographic,
+            CameraProjection::Orthographic => CameraProjection::Perspective,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CameraState {
     pub target: DVec3,
@@ -79,15 +112,62 @@ pub struct CameraState {
     /// Elevation angle above the horizon, degrees.
     pub pitch_deg: f64,
     pub distance: f64,
+    /// Perspective or orthographic (parallel) projection.
+    #[serde(default)]
+    pub projection: CameraProjection,
 }
 
 impl Default for CameraState {
     fn default() -> Self {
-        Self { target: DVec3::new(5.0, 4.0, 1.5), yaw_deg: 35.0, pitch_deg: 30.0, distance: 25.0 }
+        Self {
+            target: DVec3::new(5.0, 4.0, 1.5),
+            yaw_deg: 35.0,
+            pitch_deg: 30.0,
+            distance: 25.0,
+            projection: CameraProjection::Perspective,
+        }
     }
 }
 
+/// Vertical field of view of the 3D views' perspective, degrees.
+pub const VIEW_FOV_DEG: f64 = 45.0;
+
 impl CameraState {
+    /// The same camera projecting in parallel.
+    pub fn orthographic(&self) -> Self {
+        Self { projection: CameraProjection::Orthographic, ..*self }
+    }
+
+    /// Whether the views drawn from this camera on sheets (and in exports)
+    /// of a 3D view with these settings can be in perspective: analytical
+    /// and reinforcement views are always drawn orthographic.
+    pub fn sheet_projection(&self, analytical: bool, rebar: bool) -> CameraProjection {
+        if analytical || rebar { CameraProjection::Orthographic } else { self.projection }
+    }
+
+    /// Whether it projects in parallel.
+    pub fn is_orthographic(&self) -> bool {
+        self.projection == CameraProjection::Orthographic
+    }
+
+    /// Height of the model seen at the target across the view (a vertical
+    /// field of view of `fov_deg`): what an orthographic camera shows, so
+    /// it frames the target as the perspective one does.
+    pub fn view_height(&self, fov_deg: f64) -> f64 {
+        2.0 * self.distance.max(0.0) * (fov_deg * 0.5).to_radians().tan()
+    }
+
+    /// Whether it is the default camera, whatever its projection (a camera
+    /// never moved, which views fit to the model).
+    pub fn is_unmoved(&self) -> bool {
+        *self == CameraState { projection: self.projection, ..CameraState::default() }
+    }
+
+    /// Whether every value is a number.
+    pub fn is_finite(&self) -> bool {
+        self.target.is_finite() && self.yaw_deg.is_finite() && self.pitch_deg.is_finite() && self.distance.is_finite()
+    }
+
     /// Unit vector from the eye towards the target.
     pub fn forward(&self) -> DVec3 {
         let (yaw, pitch) = (self.yaw_deg.to_radians(), self.pitch_deg.to_radians());
@@ -146,6 +226,10 @@ pub enum SheetSize {
 
 /// Millimeters in an inch, for paper sizes.
 const PAPER_INCH: f64 = 25.4;
+
+fn yes() -> bool {
+    true
+}
 
 impl SheetSize {
     /// Every named size: the ISO A sizes, then ANSI, then architectural.
@@ -286,12 +370,139 @@ impl SheetSize {
     }
 }
 
-/// A view placed on a sheet.
+/// Longest title line of a viewport, paper millimeters.
+pub const MAX_TITLE_LINE: f64 = 2000.0;
+/// Shortest title line of a viewport, paper millimeters.
+pub const MIN_TITLE_LINE: f64 = 5.0;
+/// Farthest a viewport's title moves from its usual place, paper millimeters.
+pub const MAX_TITLE_OFFSET: f64 = 5000.0;
+
+/// A view placed on a sheet: a live window on the view (which it never
+/// copies), with its title (the view's name and scale over a line).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Viewport {
     pub view: ViewId,
     /// Center of the viewport on the sheet, millimeters from the bottom-left corner.
     pub center: DVec2,
+    /// How far the title is moved from its usual place (under the drawing's
+    /// lower left corner), paper millimeters; it moves with the viewport.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub title_offset: DVec2,
+    /// Length of the line under the title, paper millimeters (`None`: the
+    /// drawing's half width, at most 60).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_line: Option<f64>,
+    /// Draw the title (name, scale and line) on the sheet; a schedule has
+    /// none, its title is in its first row.
+    #[serde(default = "shown", skip_serializing_if = "is_shown")]
+    pub show_title: bool,
+    /// This title's own look (`None`: the project's, [`crate::Project::viewport_title`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_style: Option<Box<crate::viewport_title::ViewportTitle>>,
+    /// Draw the view's crop boundary on this sheet (and its prints and
+    /// exports); by default it is left off, whatever the view shows on screen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show_crop: bool,
+    /// A schedule split into columns side by side: the tallest column,
+    /// paper millimeters (title and headers included; none: no limit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_height: Option<f64>,
+    /// A schedule split into columns side by side: its rows balanced over
+    /// this many columns (none: one, unless `max_height` asks for more).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u32>,
+}
+
+fn is_zero(v: &DVec2) -> bool {
+    *v == DVec2::ZERO
+}
+
+fn shown() -> bool {
+    true
+}
+
+fn is_shown(v: &bool) -> bool {
+    *v
+}
+
+/// Lowest and highest column of a schedule split on a sheet, paper millimeters.
+pub const MIN_SPLIT_HEIGHT: f64 = 10.0;
+pub const MAX_SPLIT_HEIGHT: f64 = 5000.0;
+/// Most columns a schedule splits into on a sheet.
+pub const MAX_SPLIT_COLUMNS: u32 = 50;
+
+impl Viewport {
+    /// `view` placed with its center at `center`, whole, its title in its usual place.
+    pub fn new(view: ViewId, center: DVec2) -> Self {
+        Viewport {
+            view,
+            center,
+            title_offset: DVec2::ZERO,
+            title_line: None,
+            show_title: true,
+            title_style: None,
+            show_crop: false,
+            max_height: None,
+            columns: None,
+        }
+    }
+
+    /// The title line's length on paper under a drawing half `half_width`
+    /// wide: the viewport's own, else the one of its title's `style`.
+    pub fn title_line_mm(&self, half_width: f64, style: &crate::viewport_title::ViewportTitle) -> f64 {
+        self.title_line.or(style.line_length).unwrap_or_else(|| half_width.min(60.0)).clamp(0.0, MAX_TITLE_LINE)
+    }
+
+    /// Finite, the title within [`MAX_TITLE_OFFSET`], its line from
+    /// [`MIN_TITLE_LINE`] to [`MAX_TITLE_LINE`].
+    pub fn is_valid(&self) -> bool {
+        self.center.is_finite()
+            && self.title_offset.is_finite()
+            && self.title_offset.abs().max_element() <= MAX_TITLE_OFFSET
+            && self.title_line.is_none_or(|l| (MIN_TITLE_LINE..=MAX_TITLE_LINE).contains(&l))
+            && self.title_style.as_ref().is_none_or(|t| t.check().is_none())
+    }
+
+    /// Why the split cannot be kept (`None`: it can), as a message.
+    pub fn check(&self) -> Option<String> {
+        if self.max_height.is_some_and(|h| !(h.is_finite() && (MIN_SPLIT_HEIGHT..=MAX_SPLIT_HEIGHT).contains(&h))) {
+            return Some(format!("max_height must be between {MIN_SPLIT_HEIGHT} and {MAX_SPLIT_HEIGHT} mm"));
+        }
+        if self.columns.is_some_and(|c| !(1..=MAX_SPLIT_COLUMNS).contains(&c)) {
+            return Some(format!("columns must be between 1 and {MAX_SPLIT_COLUMNS}"));
+        }
+        None
+    }
+
+    /// Bring the title back within range (its usual place, an automatic
+    /// line when not numbers) and the split into range (out of range: not
+    /// split); returns how many it fixed.
+    pub fn repair(&mut self) -> usize {
+        let mut n = 0;
+        if !self.title_offset.is_finite() || self.title_offset.abs().max_element() > MAX_TITLE_OFFSET {
+            self.title_offset = DVec2::ZERO;
+            n += 1;
+        }
+        if let Some(l) = self.title_line {
+            let fixed = l.is_finite().then(|| l.clamp(MIN_TITLE_LINE, MAX_TITLE_LINE));
+            if fixed != Some(l) {
+                self.title_line = fixed;
+                n += 1;
+            }
+        }
+        if let Some(style) = &mut self.title_style {
+            n += style.repair();
+        }
+        if self.max_height.is_some_and(|h| !(h.is_finite() && (MIN_SPLIT_HEIGHT..=MAX_SPLIT_HEIGHT).contains(&h))) {
+            self.max_height = None;
+            n += 1;
+        }
+        if self.columns.is_some_and(|c| !(1..=MAX_SPLIT_COLUMNS).contains(&c)) {
+            self.columns = None;
+            n += 1;
+        }
+        n
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -312,6 +523,21 @@ pub enum ViewKind {
         /// Other levels' plans drawn halftone under this one.
         #[serde(default, skip_serializing_if = "Underlay::is_empty")]
         underlay: Underlay,
+        /// View depth: how far below the level, in meters, the plan sees
+        /// what lies under its floor: a services plan its buried pipes and
+        /// the like, dashed as seen beyond; another plan what no floor or
+        /// other element above hides. `None`: only what reaches the level.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view_depth: Option<f64>,
+        /// An area plan: the areas and area boundary lines of this scheme
+        /// over the plan, the areas filled in color (see [`crate::area`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        area_scheme: Option<crate::AreaSchemeId>,
+        /// A roof plan: the whole model seen from above instead of a cut
+        /// through it, what stands higher hiding what is under it. It sees
+        /// down to `view_depth` below its level, or to the ground.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        roof: bool,
     },
     CeilingPlan {
         level: LevelId,
@@ -322,15 +548,52 @@ pub enum ViewKind {
     },
     ThreeD {
         camera: CameraState,
+        /// The camera the view's home goes back to (`None`: the default
+        /// angles, framing the whole model).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        home: Option<CameraState>,
         /// Show the analytical model (member lines and nodes) over a faint model.
         #[serde(default)]
         analytical: bool,
         /// Show the reinforcing bars over a faint model.
         #[serde(default)]
         rebar: bool,
+        /// The box the view shows the model inside of (see
+        /// [`crate::section_box`]); `None`: the whole model.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        section_box: Option<crate::section_box::SectionBox>,
     },
     Elevation {
         direction: Direction,
+    },
+    /// A face of an interior elevation marker (see [`crate::interior`]): the
+    /// wall on one of its sides seen from the marker, or one wall of its
+    /// space seen square on. `origin` and `look` are worked out from the
+    /// marker and the wall by every edit; the depth and the crop come from
+    /// the space around the marker when the view is drawn.
+    InteriorElevation {
+        marker: crate::ElementId,
+        #[serde(alias = "side")]
+        face: crate::interior::Face,
+        /// A wall's view: whether it shows the wall's left face (to the left
+        /// of its line from start to end) or its right one.
+        #[serde(default)]
+        left: bool,
+        /// The number in the view's name, among its marker's views.
+        number: u32,
+        /// Where the view looks from (see [`crate::Project::interior_frame`]).
+        origin: DVec2,
+        /// The unit direction it looks along.
+        look: DVec2,
+        /// Crop to the space around the marker; off, the view keeps the
+        /// crop drawn on it ([`View::crop`]).
+        #[serde(default = "yes")]
+        auto_extents: bool,
+        /// With `auto_extents`, the crop also takes in the walls, floor and
+        /// ceiling cut around the space (on for new views; files written
+        /// before it was added keep the crop at the space's inner faces).
+        #[serde(default)]
+        surroundings: bool,
     },
     /// Section line from `start` to `end`; looks to the right of the line.
     Section {
@@ -370,6 +633,10 @@ pub enum ViewKind {
         /// Issue date, ISO `YYYY-MM-DD`; empty when not issued.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         issue_date: String,
+        /// Revisions set on the sheet by hand (besides those of its clouds;
+        /// see [`crate::Project::sheet_revisions`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        revisions: Vec<crate::RevisionId>,
     },
     /// The single-line diagram and load schedule of a distribution board.
     Diagram {
@@ -413,6 +680,11 @@ pub struct View {
     /// project's first tag type of the target).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub tag_types: std::collections::BTreeMap<crate::tag::TagTarget, crate::ElementTypeId>,
+    /// What this view tags beyond what its kind tags by itself: doors,
+    /// windows and walls in elevations and sections, walls in floor plans
+    /// ([`crate::tag::TagTarget::opt_in`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub tagged: std::collections::BTreeSet<crate::tag::TagTarget>,
     /// Sections and elevations: the view mark type their mark in plans is
     /// drawn with (`None`: the project's first of its kind; see [`crate::view_mark`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -425,6 +697,10 @@ pub struct View {
     /// which ends carry a head, elbows), by level (see [`crate::level_head`]).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub level_heads: std::collections::BTreeMap<crate::LevelId, crate::level_head::LevelHead>,
+    /// Elevations and sections: how far each grid's line runs in the view
+    /// and which ends carry a bubble, by grid (see [`crate::grid_head`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub grid_heads: std::collections::BTreeMap<crate::ElementId, crate::grid_head::GridHead>,
     /// How much of the elements the view draws (see [`DetailLevel`]).
     #[serde(default, skip_serializing_if = "DetailLevel::is_medium")]
     pub detail: DetailLevel,
@@ -436,6 +712,10 @@ pub struct View {
     /// drawn (plans, sections and elevations; see [`crate::callout`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<crate::callout::CropBox>,
+    /// Whether the crop clips the model, shows its boundary, and clips
+    /// annotations at a second boundary (see [`crate::callout::CropSettings`]).
+    #[serde(default, skip_serializing_if = "crate::callout::CropSettings::is_default")]
+    pub crop_settings: crate::callout::CropSettings,
     /// The callout standing for this view in another one: a detail view
     /// of the model (cropped to it) or a drafting view it points to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -454,6 +734,28 @@ pub struct View {
     /// defaults on the others.
     #[serde(default, skip_serializing_if = "ShadingSettings::is_default")]
     pub shading: ShadingSettings,
+    /// Floor plans, elevations and sections: draw every reinforcing bar
+    /// within the view's range over the model (see
+    /// [`ViewKind::takes_rebar`]). 3D views show reinforcement with
+    /// [`ViewKind::ThreeD`]'s `rebar` instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rebar: bool,
+    /// Services plans: label each fitting of the plan's discipline (its
+    /// catalog piece, else its kind and size; a missing one marked).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fitting_tags: bool,
+    /// How the plan adjusts the label of each fitting, by the runs meeting
+    /// there ([`crate::tag::fitting_key`]).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fitting_placements: std::collections::BTreeMap<String, crate::tag::TagPlacement>,
+    /// Floor plans: rooms filled in colors by a value of theirs, with a
+    /// legend (see [`crate::room_colors`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_colors: Option<crate::room_colors::RoomColors>,
+    /// Area plans: whether the legend of the areas shows, where and under
+    /// which title.
+    #[serde(default, skip_serializing_if = "crate::area::AreaLegend::is_default")]
+    pub area_legend: crate::area::AreaLegend,
 }
 
 /// How a view shades faces and casts shadows in the styles that show more
@@ -727,6 +1029,7 @@ impl ViewKind {
                 | ViewKind::CeilingPlan { .. }
                 | ViewKind::ThreeD { .. }
                 | ViewKind::Elevation { .. }
+                | ViewKind::InteriorElevation { .. }
                 | ViewKind::Section { .. }
                 | ViewKind::Schedule { .. }
         )
@@ -741,6 +1044,19 @@ impl ViewKind {
                 | ViewKind::CeilingPlan { .. }
                 | ViewKind::ThreeD { .. }
                 | ViewKind::Elevation { .. }
+                | ViewKind::InteriorElevation { .. }
+                | ViewKind::Section { .. }
+        )
+    }
+
+    /// Whether views of this kind can show the reinforcement ([`View::rebar`]):
+    /// floor plans, elevations and sections.
+    pub fn takes_rebar(&self) -> bool {
+        matches!(
+            self,
+            ViewKind::FloorPlan { .. }
+                | ViewKind::Elevation { .. }
+                | ViewKind::InteriorElevation { .. }
                 | ViewKind::Section { .. }
         )
     }
@@ -780,8 +1096,42 @@ impl ViewKind {
             structure_tags: false,
             mep: None,
             underlay: Underlay::default(),
+            view_depth: None,
+            area_scheme: None,
+            roof: false,
         }
     }
+
+    /// Whether the view is a roof plan (see [`ViewKind::FloorPlan`]).
+    pub fn is_roof_plan(&self) -> bool {
+        matches!(self, ViewKind::FloorPlan { roof: true, .. })
+    }
+
+    /// The area scheme of an area plan (see [`ViewKind::FloorPlan`]).
+    pub fn area_scheme(&self) -> Option<crate::AreaSchemeId> {
+        match self {
+            ViewKind::FloorPlan { area_scheme, .. } => *area_scheme,
+            _ => None,
+        }
+    }
+
+    /// A floor plan's view depth below its level, meters (see
+    /// [`ViewKind::FloorPlan`]); `None` for other views and plans without one.
+    pub fn view_depth(&self) -> Option<f64> {
+        match self {
+            ViewKind::FloorPlan { view_depth, .. } => view_depth.filter(|d| valid_view_depth(*d)),
+            _ => None,
+        }
+    }
+}
+
+/// The deepest view depth a floor plan takes, meters below its level.
+pub const MAX_VIEW_DEPTH: f64 = 100.0;
+
+/// Whether `depth` is a view depth a floor plan takes: more than zero and at
+/// most [`MAX_VIEW_DEPTH`] meters.
+pub fn valid_view_depth(depth: f64) -> bool {
+    depth.is_finite() && depth > 0.0 && depth <= MAX_VIEW_DEPTH
 }
 
 /// The building services shown by a services plan.
@@ -837,16 +1187,38 @@ impl View {
             tag_offsets: Default::default(),
             tags: Default::default(),
             tag_types: Default::default(),
+            tagged: Default::default(),
             mark_type: None,
             mark_offsets: Default::default(),
             level_heads: Default::default(),
+            grid_heads: Default::default(),
             detail: DetailLevel::Medium,
             visual_style: None,
             crop: None,
+            crop_settings: Default::default(),
             callout: None,
             sun: None,
             render: None,
             shading: ShadingSettings::default(),
+            rebar: false,
+            fitting_tags: false,
+            fitting_placements: Default::default(),
+            room_colors: None,
+            area_legend: Default::default(),
+        }
+    }
+
+    /// Whether the view can label fittings: a floor plan of services.
+    pub fn takes_fitting_tags(&self) -> bool {
+        matches!(self.kind, ViewKind::FloorPlan { mep: Some(_), .. })
+    }
+
+    /// Whether the view draws the reinforcement: a 3D view of it, or a
+    /// plan, elevation or section with [`View::rebar`] on.
+    pub fn shows_rebar(&self) -> bool {
+        match self.kind {
+            ViewKind::ThreeD { rebar, .. } => rebar,
+            _ => self.rebar && self.kind.takes_rebar(),
         }
     }
 
@@ -855,7 +1227,7 @@ impl View {
             ViewKind::FloorPlan { .. } => ViewCategory::FloorPlan,
             ViewKind::CeilingPlan { .. } => ViewCategory::CeilingPlan,
             ViewKind::ThreeD { .. } => ViewCategory::ThreeD,
-            ViewKind::Elevation { .. } => ViewCategory::Elevation,
+            ViewKind::Elevation { .. } | ViewKind::InteriorElevation { .. } => ViewCategory::Elevation,
             ViewKind::Section { .. } => ViewCategory::Section,
             ViewKind::Legend { .. } => ViewCategory::Legend,
             ViewKind::Drafting { .. } => ViewCategory::Drafting,
@@ -992,6 +1364,16 @@ impl Underlay {
     }
 }
 
+impl ViewKind {
+    /// A 3D view's section box, whether on or off (see [`crate::section_box`]).
+    pub fn section_box(&self) -> Option<&crate::section_box::SectionBox> {
+        match self {
+            ViewKind::ThreeD { section_box, .. } => section_box.as_ref(),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod paper_tests {
     use super::*;
@@ -1005,6 +1387,7 @@ mod paper_tests {
             title_block: None,
             fields: Default::default(),
             issue_date: String::new(),
+            revisions: Vec::new(),
         };
         View::new(ViewId(1), "S", 100, kind)
     }
@@ -1088,6 +1471,30 @@ mod paper_tests {
             let back: ViewKind = ron::from_str(&text).unwrap();
             assert_eq!(back, view.kind);
         }
+    }
+
+    #[test]
+    fn viewport_titles_default_to_their_usual_place() {
+        let vp = Viewport::new(ViewId(3), DVec2::new(100.0, 80.0));
+        let text = ron::to_string(&vp).unwrap();
+        assert!(!text.contains("title") && !text.contains("show_crop"), "{text}");
+        let old: Viewport = ron::from_str("(view: (3), center: (100.0, 80.0))").unwrap();
+        assert_eq!(old, vp);
+        let style = crate::viewport_title::ViewportTitle::default();
+        assert_eq!(vp.title_line_mm(40.0, &style), 40.0);
+        let long = crate::viewport_title::ViewportTitle { line_length: Some(90.0), ..style.clone() };
+        assert_eq!(vp.title_line_mm(40.0, &long), 90.0, "the style's line");
+        assert_eq!(vp.title_line_mm(150.0, &style), 60.0, "at most 60 mm by default");
+        let set = Viewport { title_line: Some(120.0), title_offset: DVec2::new(5.0, -3.0), ..vp.clone() };
+        assert_eq!(set.title_line_mm(40.0, &style), 120.0);
+        assert!(set.is_valid());
+        let mut bad = Viewport { title_line: Some(f64::NAN), title_offset: DVec2::new(1e9, 0.0), ..vp };
+        assert!(!bad.is_valid());
+        assert_eq!(bad.repair(), 2);
+        assert!(bad.is_valid() && bad.title_line.is_none() && bad.title_offset == DVec2::ZERO);
+        let mut short = Viewport { title_line: Some(1.0), ..bad };
+        assert_eq!(short.repair(), 1);
+        assert_eq!(short.title_line, Some(MIN_TITLE_LINE));
     }
 
     #[test]

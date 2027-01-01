@@ -1,0 +1,18 @@
+# What `cargo deny check` refuses in the dependencies (.github/workflows/dependencies.yml runs it).
+
+[graph]
+all-features = true
+
+[advisories]
+# Known vulnerabilities and malicious crates of the RustSec database always fail.
+yanked = "deny"
+# A crate no longer maintained fails only when the workspace itself depends on it.
+unmaintained = "workspace"
+# Advisories with no fixed version to move to yet, each with why it can wait.
+ignore = []
+
+[sources]
+# Only crates.io: no git repository and no other registry.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

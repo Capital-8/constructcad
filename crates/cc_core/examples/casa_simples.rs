@@ -38,7 +38,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             })
         };
 
@@ -114,6 +116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 height: 3.0,
                 top: up,
                 structural: true,
+                base_support: Default::default(),
             };
             add(e, column_t, "", ElementKind::Column(column));
         }
@@ -155,7 +158,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let grid_t = p.default_type(Category::Grid).ok_or("template lacks a grid type")?;
         let dim_t = p.default_type(Category::Dimension).ok_or("template lacks a dimension type")?;
         for (x, number, name) in [(2.5, "1", "Sala"), (7.0, "2", "Quarto")] {
-            let room = Room { position: DVec2::new(x, 3.0), number: number.into(), name: name.into(), height: 3.0 };
+            let room = Room {
+                position: DVec2::new(x, 3.0),
+                number: number.into(),
+                name: name.into(),
+                height: 3.0,
+                finishes: Default::default(),
+                zone: None,
+            };
             add(e, room_t, "", ElementKind::Room(room));
         }
         let mut grids_x = Vec::new();
@@ -182,7 +192,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 e.project().dim_ref_at(grid, p)
             };
             let refs = [on_grid(e, a), on_grid(e, b)];
-            let dim = Dimension { view: ground_plan, a, b, offset, kind: Default::default(), refs, locked: None };
+            let dim = Dimension {
+                view: ground_plan,
+                a,
+                b,
+                offset,
+                kind: Default::default(),
+                refs,
+                locked: None,
+                text_only: false,
+            };
             add(e, dim_t, "", ElementKind::Dimension(Box::new(dim)));
         }
 
@@ -213,9 +232,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 title_block: p.title_blocks().first().copied(),
                 fields: Default::default(),
                 issue_date: String::new(),
+                revisions: Vec::new(),
                 viewports: vec![
-                    Viewport { view: south, center: DVec2::new(130.0, 170.0) },
-                    Viewport { view: section, center: DVec2::new(310.0, 170.0) },
+                    Viewport::new(south, DVec2::new(130.0, 170.0)),
+                    Viewport::new(section, DVec2::new(310.0, 170.0)),
                 ],
             },
         ));

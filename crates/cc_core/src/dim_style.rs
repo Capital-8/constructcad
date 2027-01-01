@@ -43,6 +43,13 @@ pub struct DimensionStyle {
     pub suffix: String,
     /// The text hides what lies under it (a white box behind it).
     pub opaque_text: bool,
+    /// Color of the text; `None` is the annotation ink (the lines' `color`
+    /// does not change it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<[u8; 3]>,
+    /// The font of the texts.
+    #[serde(skip_serializing_if = "crate::TextFont::is_default")]
+    pub font: crate::TextFont,
 }
 
 impl Default for DimensionStyle {
@@ -60,6 +67,8 @@ impl Default for DimensionStyle {
             prefix: String::new(),
             suffix: String::new(),
             opaque_text: false,
+            text_color: None,
+            font: Default::default(),
         }
     }
 }
@@ -119,7 +128,7 @@ impl DimensionStyle {
                 repairs += 1;
             }
         }
-        repairs
+        repairs + self.font.repair()
     }
 }
 

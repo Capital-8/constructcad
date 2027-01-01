@@ -1,6 +1,8 @@
 //! The Type Properties rows of a dimension type (the marks, witness and
-//! dimension lines and pens, and the text) and of a text type (its size).
+//! dimension lines and pens, and the text) and of a text type (its size,
+//! leader symbol and color).
 
+use crate::drawing_fonts::font_rows;
 use crate::properties::{paper_drag, weight_drag};
 use crate::state::AppState;
 use crate::t;
@@ -101,9 +103,13 @@ pub fn type_sections(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
         let r =
             row(ui, &t!("prop-text-size"), |ui| ui.add(paper_drag(&mut size).speed(0.1).range(0.5..=MAX_LENGTH_MM)));
         edits.add(&r);
+        font_rows(ui, &mut edits, ("dim-font", ty.id.0), &mut s.font);
         mm_row(ui, &mut edits, &t!("prop-dim-text-offset"), &mut s.text_offset, 0.0);
         text_row(ui, &mut edits, &t!("prop-dim-prefix"), &mut s.prefix);
         text_row(ui, &mut edits, &t!("prop-dim-suffix"), &mut s.suffix);
+        optional_row(ui, &mut edits, &t!("prop-text-color"), &mut s.text_color, [0, 0, 0], |ui, c| {
+            ui.color_edit_button_srgb(c)
+        });
         let r = row(ui, &t!("prop-dim-opaque-text"), |ui| crate::table::checkbox(ui, &mut s.opaque_text));
         edits.done |= r.changed();
         edits.add(&r);
@@ -121,17 +127,19 @@ pub fn type_sections(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
     }
 }
 
-/// The text type's section (#450): the size of its text on paper and the
-/// symbol new leaders get; nothing for other types. A larger text (a title
-/// of 5, 7 or 10 mm) is a duplicated type with another size.
+/// The text type's section (#450): the size of its text on paper, its font, the
+/// symbol new leaders get and the color of its text (unticked: the annotation
+/// ink); nothing for other types. A larger text (a title of 5, 7 or 10 mm) is
+/// a duplicated type with another size.
 pub fn text_type_sections(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
-    let TypeData::Text { size, symbol } = &ty.data else { return };
-    let (mut size, mut symbol) = (*size, *symbol);
+    let TypeData::Text { size, symbol, color, font } = &ty.data else { return };
+    let (mut size, mut symbol, mut color, mut font) = (*size, *symbol, *color, font.clone());
     let mut edits = Edits::default();
     section(ui, "type-text", t!("section-text"), |ui| {
         let r =
             row(ui, &t!("prop-text-size"), |ui| ui.add(paper_drag(&mut size).speed(0.1).range(0.5..=MAX_LENGTH_MM)));
         edits.add(&r);
+        font_rows(ui, &mut edits, ("text-font", ty.id.0), &mut font);
         let r = row(ui, &t!("label-leader"), |ui| {
             let before = symbol;
             let mut r = ui.push_id("text-type-leader", |ui| {
@@ -144,12 +152,40 @@ pub fn text_type_sections(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
             r.response
         });
         edits.add(&r);
+        optional_row(ui, &mut edits, &t!("prop-text-color"), &mut color, [0, 0, 0], |ui, c| {
+            ui.color_edit_button_srgb(c)
+        });
     });
     if edits.changed {
         let key = crate::properties::key((ty.id, "text-type"));
         crate::engine_edit::element_type(state, ty.id, Some(key), |t| {
-            if let TypeData::Text { size: s, symbol: y } = &mut t.data {
-                (*s, *y) = (size, symbol);
+            if let TypeData::Text { size: s, symbol: y, color: c, font: f } = &mut t.data {
+                (*s, *y, *c, *f) = (size, symbol, color, font);
+            }
+        });
+    }
+    if edits.done {
+        state.session.doc.break_merge();
+    }
+}
+
+/// The bar tag type's section: the size and font of its text; nothing for
+/// other types.
+pub fn bar_tag_type_sections(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
+    let TypeData::BarTag { text_size, font } = &ty.data else { return };
+    let (mut size, mut font) = (*text_size, font.clone());
+    let mut edits = Edits::default();
+    section(ui, "type-bar-tag", t!("section-text"), |ui| {
+        let r =
+            row(ui, &t!("prop-text-size"), |ui| ui.add(paper_drag(&mut size).speed(0.1).range(0.5..=MAX_LENGTH_MM)));
+        edits.add(&r);
+        font_rows(ui, &mut edits, ("bar-tag-font", ty.id.0), &mut font);
+    });
+    if edits.changed {
+        let key = crate::properties::key((ty.id, "bar-tag-type"));
+        crate::engine_edit::element_type(state, ty.id, Some(key), |t| {
+            if let TypeData::BarTag { text_size, font: f } = &mut t.data {
+                (*text_size, *f) = (size, font);
             }
         });
     }

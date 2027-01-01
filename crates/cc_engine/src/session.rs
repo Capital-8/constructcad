@@ -6,6 +6,8 @@ use cc_views::Drawing2D;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// How long [`Session::wait_job`] waits for the extension at a time.
@@ -50,16 +52,71 @@ pub struct Session {
     /// Whether the document was replaced during the top-level command
     /// running ([`Session::replace`]).
     replaced: bool,
+    /// How many times the document was replaced (see [`Session::replacements`]).
+    replacements: u64,
     /// Whether the event being handled follows an edit command that left its
     /// own undo step on top, which handlers' edits join (see
     /// [`Session::with_event_scope`]).
     fold_events: bool,
+    /// Whether global parameters are setting what they drive (edits may
+    /// then leave driven values off their parameters for a moment).
+    pub(crate) driving_globals: bool,
     /// Whether [`Session::execute`] waits for a plugin command that waits for
     /// an external program (the default), or leaves it pending (see
     /// [`Session::set_blocking`]).
     blocking: bool,
     /// The plugin command left waiting, if any (see [`Session::poll_job`]).
     job: Option<PendingJob>,
+    /// Set by another thread to ask the running command to stop (see
+    /// [`Session::set_stop_flag`]).
+    stop: Option<Arc<AtomicBool>>,
+    /// 3D views whose camera moved, redrawn on another thread once it rests
+    /// (see [`Session::set_view_camera_later`]).
+    redraws: HashMap<ViewId, Redraw>,
+    /// Linked models read from their files, by the path they were read from
+    /// (see [`Session::reload_links`]).
+    link_cache: HashMap<std::path::PathBuf, CachedLink>,
+    /// Why each link that could not be read was not.
+    link_errors: HashMap<cc_core::LinkId, String>,
+    /// Counts reloads of the linked models (3D views rebuild their meshes on it).
+    links_revision: u64,
+}
+
+/// A linked model read from its file, with the time the file was changed.
+#[derive(Debug, Clone)]
+struct CachedLink {
+    modified: Option<std::time::SystemTime>,
+    project: Arc<Project>,
+    geom: Arc<ModelGeometry>,
+}
+
+/// How long a 3D view's camera rests before its drawing is redrawn (see
+/// [`Session::set_view_camera_later`]).
+pub const REDRAW_DELAY: Duration = Duration::from_secs(1);
+
+/// A 3D view's drawing to redraw on another thread.
+struct Redraw {
+    /// When to start: [`REDRAW_DELAY`] after the camera last moved.
+    due: Instant,
+    /// The redraw running: the revision it draws and its drawing (`None`
+    /// when it failed or was stopped).
+    running: Option<(u64, std::sync::mpsc::Receiver<Option<Drawing2D>>)>,
+    /// Stops it (see [`cc_views::with_stop`]).
+    stop: Arc<AtomicBool>,
+}
+
+impl Redraw {
+    fn waiting() -> Self {
+        Self { due: Instant::now() + REDRAW_DELAY, running: None, stop: Arc::new(AtomicBool::new(false)) }
+    }
+}
+
+impl Drop for Redraw {
+    /// A redraw dropped (the camera moved again, the view was drawn at once,
+    /// the document replaced) stops at once: its drawing would be thrown away.
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// What [`Session::execute`] noted before a command ran, to finish it when
@@ -116,6 +173,14 @@ struct Recorded {
 }
 
 /// A new project from the metric template, named in the active language.
+/// Whether two paths name one file.
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
 pub fn new_project() -> Project {
     new_project_with(cc_core::MeasurementSystem::Metric)
 }
@@ -152,9 +217,16 @@ impl Session {
             scopes: Vec::new(),
             firing: false,
             replaced: false,
+            replacements: 0,
             fold_events: false,
+            driving_globals: false,
             blocking: true,
             job: None,
+            stop: None,
+            redraws: HashMap::new(),
+            link_cache: HashMap::new(),
+            link_errors: HashMap::new(),
+            links_revision: 0,
         }
     }
 
@@ -176,8 +248,10 @@ impl Session {
         let scopes = std::mem::take(&mut self.scopes);
         let firing = self.firing;
         let blocking = self.blocking;
+        let replacements = self.replacements;
         *self = Self::new(doc);
         self.blocking = blocking;
+        self.replacements = replacements.wrapping_add(1);
         self.extension = extension;
         self.nesting = nesting;
         self.files = files;
@@ -189,6 +263,13 @@ impl Session {
 
     pub fn project(&self) -> &Project {
         &self.doc.project
+    }
+
+    /// How many times a command replaced the document (new, open, import):
+    /// a holder of the session that keeps state about the document (the app)
+    /// compares it before and after a command it did not choose.
+    pub fn replacements(&self) -> u64 {
+        self.replacements
     }
 
     /// Format quantities with the project's units (drawings, schedules).
@@ -203,6 +284,7 @@ impl Session {
             return false;
         }
         self.geom = ModelGeometry::build(&self.doc.project);
+        self.geom.links = self.load_links();
         self.geom_revision = Some(rev);
         self.phase_geoms.retain(|_, (r, _)| *r == rev);
         // Drop what is kept for views that are gone.
@@ -236,7 +318,8 @@ impl Session {
         let key = self.geom_key(view)?;
         let rev = self.doc.revision();
         if self.phase_geoms.get(&key).is_none_or(|(r, _)| *r != rev) {
-            let g = ModelGeometry::build_view(&self.doc.project, key.0, &key.1, &self.geom);
+            let mut g = ModelGeometry::build_view(&self.doc.project, key.0, &key.1, &self.geom);
+            g.links.clone_from(&self.geom.links);
             self.phase_geoms.insert(key.clone(), (rev, g));
         }
         Some(key)
@@ -286,10 +369,99 @@ impl Session {
         if let Some(key) = &key
             && self.phase_geoms.get(key).is_none_or(|(r, _)| *r != rev)
         {
-            let g = ModelGeometry::build_view(&self.doc.project, None, &key.1, &self.geom);
+            let mut g = ModelGeometry::build_view(&self.doc.project, None, &key.1, &self.geom);
+            g.links.clone_from(&self.geom.links);
             self.phase_geoms.insert(key.clone(), (rev, g));
         }
         self.geom_of(key)
+    }
+
+    /// The file of link `l`: its path, or, when relative, the path from the
+    /// folder of the document's file (the working folder while unsaved).
+    pub fn link_path(&self, l: &cc_core::link::ModelLink) -> std::path::PathBuf {
+        let path = std::path::PathBuf::from(l.path.trim());
+        match self.doc.path.as_ref().and_then(|p| p.parent()) {
+            Some(dir) if path.is_relative() => dir.join(path),
+            _ => path,
+        }
+    }
+
+    /// Read the model of the file at `path` (a `.ccad` project or an IFC
+    /// file), or take it from what was read while the file is unchanged.
+    pub(crate) fn read_link(&mut self, path: &std::path::Path) -> Result<(Arc<Project>, Arc<ModelGeometry>)> {
+        let modified =
+            std::fs::metadata(path).map_err(|e| EngineError::io(format!("{}: {e}", path.display())))?.modified().ok();
+        if let Some(c) = self.link_cache.get(path)
+            && c.modified == modified
+        {
+            return Ok((c.project.clone(), c.geom.clone()));
+        }
+        if self.doc.path.as_deref().is_some_and(|own| same_file(own, path)) {
+            return Err(EngineError::invalid(t!("msg-link-self")));
+        }
+        let ifc = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ifc"));
+        let mut project = if ifc {
+            guard(|| cc_ifc::import_file(path, new_project()))?
+                .map_err(|e| EngineError::invalid(format!("{}: {e}", path.display())))?
+                .0
+        } else {
+            guard(|| cc_core::load_with_repairs(path))?
+                .map_err(|e| EngineError::invalid(format!("{}: {e}", path.display())))?
+                .0
+        };
+        // A linked model's own links are not shown (no chains, no cycles).
+        project.links.clear();
+        let geom = guard(|| ModelGeometry::build(&project))?;
+        let (project, geom) = (Arc::new(project), Arc::new(geom));
+        let cached = CachedLink { modified, project: project.clone(), geom: geom.clone() };
+        self.link_cache.insert(path.to_path_buf(), cached);
+        Ok((project, geom))
+    }
+
+    /// The visible links of the document, read (see [`Session::read_link`]);
+    /// those that cannot be read are left out, with why in [`Session::link_error`].
+    fn load_links(&mut self) -> Vec<cc_geom::link::LinkedModel> {
+        self.link_errors.clear();
+        let links = self.doc.project.links.clone();
+        let mut out = Vec::new();
+        for link in links {
+            if !link.visible {
+                continue;
+            }
+            let path = self.link_path(&link);
+            match self.read_link(&path) {
+                Ok((project, geom)) => out.push(cc_geom::link::LinkedModel { link, project, geom }),
+                Err(e) => {
+                    self.link_errors.insert(link.id, e.message);
+                }
+            }
+        }
+        // Files no link names any more are let go.
+        let named: std::collections::BTreeSet<std::path::PathBuf> =
+            self.doc.project.links.iter().map(|l| self.link_path(l)).collect();
+        self.link_cache.retain(|p, _| named.contains(p));
+        out
+    }
+
+    /// Why link `id` could not be read at the last sync, if it could not.
+    pub fn link_error(&self, id: cc_core::LinkId) -> Option<&str> {
+        self.link_errors.get(&id).map(String::as_str)
+    }
+
+    /// Counts the reloads of the linked models.
+    pub fn links_revision(&self) -> u64 {
+        self.links_revision
+    }
+
+    /// Read every linked model again from its file, and draw again what shows them.
+    pub fn reload_links(&mut self) {
+        self.link_cache.clear();
+        self.links_revision += 1;
+        self.geom_revision = None;
+        self.phase_geoms.clear();
+        self.drawings.clear();
+        self.sheets.clear();
+        self.sync();
     }
 
     /// Derived geometry as of the last [`Session::sync`] (callers that keep
@@ -319,29 +491,41 @@ impl Session {
         {
             return Some(d.clone());
         }
+        // Drawn now: a redraw waiting or running is no longer needed.
+        self.redraws.remove(&view);
         self.sync_units();
         let key = self.sync_view(view);
         let v = self.doc.project.view(view)?;
         let temporary = self.temporary.get(&view);
         let geom = self.geom_of(key);
-        let d = Rc::new(cc_views::generate_temporary(&self.doc.project, geom, v, &crate::i18n::tr, temporary)?);
+        let units = self.doc.project.units.clone();
+        let comma = cc_views::format::current().1;
+        let note = |n: &cc_views::TableNote| crate::i18n::table_note_text(n, &units, comma);
+        let d = Rc::new(cc_views::generate_temporary(&self.doc.project, geom, v, &crate::i18n::tr, &note, temporary)?);
         self.drawings.insert(view, (rev, d.clone()));
         Some(d)
     }
 
     /// Drawing of a view as printed: without temporary hiding or isolation,
-    /// and without its underlay unless the view prints it.
+    /// and without its underlay unless the view prints it; a turned view
+    /// turned (see [`cc_views::view_turn`]).
     pub fn printed_drawing(&mut self, view: ViewId) -> Option<Rc<Drawing2D>> {
         let d = if self.temporary.contains_key(&view) {
             self.sync_units();
             let key = self.sync_view(view);
             let v = self.doc.project.view(view)?;
-            Rc::new(cc_views::generate_labeled(&self.doc.project, self.geom_of(key), v, &crate::i18n::tr)?)
+            let units = self.doc.project.units.clone();
+            let comma = cc_views::format::current().1;
+            let note = |n: &cc_views::TableNote| crate::i18n::table_note_text(n, &units, comma);
+            Rc::new(cc_views::generate_labeled(&self.doc.project, self.geom_of(key), v, &crate::i18n::tr, &note)?)
         } else {
             self.drawing(view)?
         };
-        let printed = self.doc.project.view(view).and_then(|v| v.kind.underlay()).is_some_and(|u| u.printed);
-        Some(if d.underlay > 0 && !printed { Rc::new(d.without_underlay()) } else { d })
+        let v = self.doc.project.view(view)?;
+        let printed = v.kind.underlay().is_some_and(|u| u.printed);
+        let d = if d.underlay > 0 && !printed { Rc::new(d.without_underlay()) } else { d };
+        let turn = cc_views::view_turn(v);
+        Some(if turn == glam::DVec2::X { d } else { Rc::new(cc_views::turned(&d, turn)) })
     }
 
     /// What is temporarily hidden or isolated in `view`.
@@ -368,7 +552,142 @@ impl Session {
                 *c = camera;
             }
         });
+        self.redraws.remove(&view);
         self.drawings.remove(&view);
+        self.drop_sheets_showing(view);
+    }
+
+    /// Keep the camera of 3D view `view` (not undoable), like
+    /// [`Session::set_view_camera`], but leave its drawing, and the sheets
+    /// showing it, as they are until the camera has rested for
+    /// [`REDRAW_DELAY`]: then [`Session::poll_redraws`] redraws it on
+    /// another thread, and swaps it in when done. Moving the camera again
+    /// (or [`Session::hold_redraw`]) stops that and waits again. A view not
+    /// drawn yet is drawn when asked for, as usual.
+    pub fn set_view_camera_later(&mut self, view: ViewId, camera: cc_core::CameraState) {
+        if !self.drawings.contains_key(&view) {
+            self.set_view_camera(view, camera);
+            return;
+        }
+        self.doc.set_view_state(|p| {
+            if let Some(ViewKind::ThreeD { camera: c, .. }) = p.views.get_mut(&view).map(|v| &mut v.kind) {
+                *c = camera;
+            }
+        });
+        self.redraws.insert(view, Redraw::waiting());
+    }
+
+    /// The camera of 3D view `view` is moving: a redraw waiting for it waits
+    /// [`REDRAW_DELAY`] again, and one running stops, to start over then.
+    pub fn hold_redraw(&mut self, view: ViewId) {
+        if let Some(redraw) = self.redraws.get_mut(&view) {
+            if redraw.running.is_some() {
+                *redraw = Redraw::waiting();
+            } else {
+                redraw.due = Instant::now() + REDRAW_DELAY;
+            }
+        }
+    }
+
+    /// Whether 3D view `view`'s drawing waits to be, or is being, redrawn.
+    pub fn redrawing(&self, view: ViewId) -> bool {
+        self.redraws.contains_key(&view)
+    }
+
+    /// Start the redraws whose camera has rested, and take in those done
+    /// (the sheets showing them are composed again). Returns how soon to
+    /// call again and paint (at once when a redraw came in), or `None` when
+    /// no redraw is left.
+    pub fn poll_redraws(&mut self) -> Option<Duration> {
+        const CHECK: Duration = Duration::from_millis(50);
+        let now = Instant::now();
+        let mut again: Option<Duration> = None;
+        let views: Vec<ViewId> = self.redraws.keys().copied().collect();
+        for view in views {
+            let Some(redraw) = self.redraws.get(&view) else { continue };
+            let wait = match &redraw.running {
+                None if now < redraw.due => Some(redraw.due - now),
+                None => {
+                    self.start_redraw(view);
+                    Some(CHECK)
+                }
+                Some((rev, done)) => match done.try_recv() {
+                    Err(std::sync::mpsc::TryRecvError::Empty) => Some(CHECK),
+                    result => {
+                        let rev = *rev;
+                        self.redraws.remove(&view);
+                        match result.ok().flatten() {
+                            // Drawn for the model as it still is.
+                            Some(d) if rev == self.doc.revision() => {
+                                self.drawings.insert(view, (rev, Rc::new(d)));
+                            }
+                            // Failed, or the model changed meanwhile: drawn when next asked for.
+                            _ => {
+                                self.drawings.remove(&view);
+                            }
+                        }
+                        self.drop_sheets_showing(view);
+                        // Shown at once.
+                        Some(Duration::ZERO)
+                    }
+                },
+            };
+            if let Some(wait) = wait {
+                again = Some(again.map_or(wait, |a| a.min(wait)));
+            }
+        }
+        again
+    }
+
+    /// Redraw at once, when next asked for, what waits to be or is being
+    /// redrawn on another thread (a command that exports or prints needs the
+    /// drawings as they are).
+    pub fn finish_redraws(&mut self) {
+        let views: Vec<ViewId> = self.redraws.keys().copied().collect();
+        self.redraws.clear();
+        for view in views {
+            self.drawings.remove(&view);
+            self.drop_sheets_showing(view);
+        }
+    }
+
+    /// Start redrawing `view` on another thread, with copies of the model
+    /// and of the geometry it shows.
+    fn start_redraw(&mut self, view: ViewId) {
+        self.sync_units();
+        let key = self.sync_view(view);
+        let rev = self.doc.revision();
+        let project = self.doc.project.clone();
+        let geom = self.geom_of(key).clone();
+        let temporary = self.temporary.get(&view).cloned();
+        let Some(redraw) = self.redraws.get_mut(&view) else { return };
+        let stop = redraw.stop.clone();
+        let (send, done) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("redraw".into()).spawn(move || {
+            cc_views::format::set_units(&project.units);
+            let drawing = cc_views::with_stop(stop.clone(), || {
+                let v = project.view(view)?;
+                let units = project.units.clone();
+                let comma = cc_views::format::current().1;
+                let note = |n: &cc_views::TableNote| crate::i18n::table_note_text(n, &units, comma);
+                cc_views::generate_temporary(&project, &geom, v, &crate::i18n::tr, &note, temporary.as_ref())
+            });
+            // A stopped drawing is incomplete.
+            let _ = send.send(drawing.filter(|_| !stop.load(Ordering::Relaxed)));
+        });
+        match spawned {
+            Ok(_) => redraw.running = Some((rev, done)),
+            // No thread: drawn when next asked for.
+            Err(_) => {
+                self.redraws.remove(&view);
+                self.drawings.remove(&view);
+                self.drop_sheets_showing(view);
+            }
+        }
+    }
+
+    /// Forget the composed sheets that show `view`.
+    fn drop_sheets_showing(&mut self, view: ViewId) {
         let project = &self.doc.project;
         self.sheets.retain(|sheet, _| {
             !matches!(project.view(*sheet).map(|v| &v.kind),
@@ -388,6 +707,24 @@ impl Session {
         self.schedules.clear();
     }
 
+    /// The drawing of a view as `vp` shows it on a sheet: printed, a
+    /// schedule split into columns when the viewport says so.
+    fn viewport_drawing(&mut self, vp: &cc_core::Viewport) -> Option<Rc<Drawing2D>> {
+        let split = cc_views::ScheduleSplit { max_height: vp.max_height, columns: vp.columns };
+        let schedule = matches!(self.doc.project.view(vp.view).map(|v| &v.kind), Some(ViewKind::Schedule { .. }));
+        if !schedule || split.is_none() {
+            return self.printed_drawing(vp.view);
+        }
+        self.sync_units();
+        let key = self.sync_view(vp.view);
+        let v = self.doc.project.view(vp.view)?;
+        let geom = self.geom_of(key);
+        let units = self.doc.project.units.clone();
+        let comma = cc_views::format::current().1;
+        let note = |n: &cc_views::TableNote| crate::i18n::table_note_text(n, &units, comma);
+        Some(Rc::new(cc_views::schedule_on_sheet(&self.doc.project, geom, v, split, &crate::i18n::tr, &note)?))
+    }
+
     /// Composition of a sheet in paper millimeters (cached per revision).
     pub fn sheet(&mut self, view: ViewId) -> Option<Rc<cc_views::Sheet>> {
         let rev = self.doc.revision();
@@ -404,8 +741,10 @@ impl Session {
         };
         let ViewKind::Sheet { viewports, .. } = &sheet_view.kind else { return None };
         let drawings: HashMap<ViewId, Rc<Drawing2D>> =
-            viewports.iter().filter_map(|vp| Some((vp.view, self.printed_drawing(vp.view)?))).collect();
-        let s = Rc::new(cc_views::compose_sheet(&self.doc.project, &sheet_view, &env, |v| drawings.get(&v).cloned())?);
+            viewports.iter().filter_map(|vp| Some((vp.view, self.viewport_drawing(vp)?))).collect();
+        let s = Rc::new(cc_views::compose_sheet(&self.doc.project, &sheet_view, &env, |vp| {
+            drawings.get(&vp.view).cloned()
+        })?);
         self.sheets.insert(view, (rev, s.clone()));
         Some(s)
     }
@@ -505,6 +844,36 @@ impl Session {
         }
     }
 
+    /// Run `f`, the commands of one job, as one undo step named `name`: all
+    /// of it or nothing. When it fails, what it changed is taken back and
+    /// cannot be redone, with the settings that edit commands change outside
+    /// the undo history (the active design option, the phase new elements go
+    /// into, the elements hidden for a while).
+    pub(crate) fn whole<R>(&mut self, name: &str, f: impl FnOnce(&mut Session) -> Result<R>) -> Result<R> {
+        let (depth, revision) = (self.doc.undo_depth(), self.doc.revision());
+        let (option, phase) = (self.doc.project.active_option, self.doc.creation_phase);
+        let temporary = self.temporary.clone();
+        self.doc.break_merge();
+        let result = f(self);
+        if result.is_ok() {
+            self.doc.squash_since(depth, name);
+        } else {
+            self.doc.discard_since(depth);
+            // A command that failed half-way undid its own edits, which left
+            // them to redo on a model without what `f` did before them.
+            if self.doc.revision() != revision {
+                self.doc.clear_redo();
+            }
+            self.doc.set_active_option(option);
+            self.doc.creation_phase = phase;
+            if self.temporary != temporary {
+                self.temporary = temporary;
+                self.temporary_revision += 1;
+            }
+        }
+        result
+    }
+
     /// Record a command that succeeded; `first_id` is the id counter before
     /// it ran.
     fn record(&mut self, name: &str, args: Value, result: &Value, first_id: u64, merge_key: Option<u64>, depth: usize) {
@@ -527,7 +896,16 @@ impl Session {
         match rec.last_mut() {
             // A value being dragged: keep its last state only.
             Some(last) if merge_key.is_some() && last.merge_key == merge_key && last.step.command == name => {
-                last.step = step;
+                let before = std::mem::replace(&mut last.step, step);
+                // Nudges add up: each one moves on from where the last left.
+                if name == <crate::commands::modify::ElementsNudge as crate::Command>::NAME {
+                    for axis in 0..2 {
+                        let sum = before.args["delta"][axis].as_f64().zip(last.step.args["delta"][axis].as_f64());
+                        if let Some((a, b)) = sum {
+                            last.step.args["delta"][axis] = serde_json::json!(a + b);
+                        }
+                    }
+                }
                 if let Some(m) = made {
                     last.made = Some(match last.made.take() {
                         Some(old) => crate::script::Made { ids: old.ids.start..m.ids.end, result: m.result },
@@ -835,6 +1213,10 @@ impl Session {
             return Err(refused);
         }
         let top = self.top_level();
+        // What is exported or printed shows each 3D view's camera as it is now.
+        if name.ends_with("_export") || name.contains("print") || name == "view_render" {
+            self.finish_redraws();
+        }
         if top && name == "project_save" {
             let path = args.get("path").and_then(Value::as_str).map(std::path::PathBuf::from);
             if let Some(path) = path.or_else(|| self.doc.path.clone()) {
@@ -893,7 +1275,7 @@ impl Session {
     /// squashed into one undo step (undone when it failed), a command that
     /// succeeded is recorded in the macro being recorded, and a top-level
     /// one fires its events.
-    fn finish(&mut self, begun: Begun, result: Result<Value>) -> Result<Value> {
+    fn finish(&mut self, begun: Begun, mut result: Result<Value>) -> Result<Value> {
         let Begun { name, top, journal, depth, history, merge_key, recorded_args, first_id } = begun;
         if crate::extension::is_extension_name(&name) {
             match &result {
@@ -916,6 +1298,14 @@ impl Session {
             let changes = if journal { self.doc.take_journal() } else { None };
             if result.is_ok() {
                 self.fire_after(&name, changes, history);
+            }
+            // Read now: what event handlers stored joined the step, which
+            // gave it a new identity.
+            if name == <crate::commands::macros::MacroRun as crate::Command>::NAME
+                && let Ok(Value::Object(out)) = &mut result
+            {
+                let step = self.doc.undo_top_id().filter(|_| self.doc.undo_depth() > depth);
+                out.insert("undo_step".into(), serde_json::json!(step));
             }
         }
         result
@@ -993,6 +1383,19 @@ impl Session {
             Ok(r) => r,
             Err(payload) => std::panic::resume_unwind(payload),
         }
+    }
+
+    /// Let another thread ask the commands of this session to stop: a long
+    /// command that can stop (`rvt_import`) checks the flag while it runs and
+    /// fails as [`ErrorCode::Cancelled`] once it is set. The app sets it when
+    /// the user cancels a job running on a worker thread.
+    pub fn set_stop_flag(&mut self, flag: Arc<AtomicBool>) {
+        self.stop = Some(flag);
+    }
+
+    /// Whether the running command was asked to stop ([`Session::set_stop_flag`]).
+    pub fn stop_requested(&self) -> bool {
+        self.stop.as_ref().is_some_and(|f| f.load(Ordering::Relaxed))
     }
 
     /// Whether a plugin command is waiting (see [`Session::poll_job`]).

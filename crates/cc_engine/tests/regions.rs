@@ -247,7 +247,10 @@ fn exports_write_region_fills_and_dxf_puts_them_on_the_style_layer() {
     let svg = dir.join("regions.svg");
     run(&mut s, "view_export", json!({"view": view, "path": svg}));
     let text = std::fs::read_to_string(&svg).unwrap();
-    assert!(text.contains("<polygon") && text.contains("rgb(255,255,255)"));
+    // The pattern's lines are written; white fills over nothing but white
+    // paper (the region's background, the mask) show nothing and are left out (#708).
+    assert!(text.contains("<line ") || text.contains("<polyline "), "{text}");
+    assert!(!text.contains(r#"fill="rgb(255,255,255)" stroke="none""#), "{text}");
     let ifc = dir.join("regions.ifc");
     run(&mut s, "ifc_export", json!({"path": ifc}));
     let text = std::fs::read_to_string(&ifc).unwrap();

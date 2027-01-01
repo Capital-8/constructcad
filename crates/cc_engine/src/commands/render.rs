@@ -6,7 +6,7 @@ use crate::refs::{self, Ref};
 use crate::registry::{Command, CommandKind};
 use crate::session::{Session, guard};
 use crate::t;
-use cc_core::{CameraState, ViewKind};
+use cc_core::ViewKind;
 use cc_raytracing::{Control, Region, RenderError, RenderScene};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -103,7 +103,7 @@ impl Command for ViewRender {
         let project = s.project();
         let geom = s.geom_for(id);
         let view = project.view(id).ok_or_else(|| EngineError::not_found("view"))?;
-        let camera = if camera == CameraState::default() {
+        let camera = if camera.is_unmoved() {
             let aspect = f64::from(settings.width) / f64::from(settings.height.max(1));
             cc_raytracing::camera::fit(&camera, geom, settings.fov_deg, aspect)
         } else {

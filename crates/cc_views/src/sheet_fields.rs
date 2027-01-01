@@ -6,7 +6,7 @@ use cc_core::{ComponentDef, Project, View, ViewId, ViewKind};
 use std::cell::OnceCell;
 
 /// The fixed keys, in the order the editor's menu lists them.
-pub const KEYS: [&str; 12] = [
+pub const KEYS: [&str; 15] = [
     "sheet_number",
     "sheet_name",
     "sheet_count",
@@ -19,6 +19,9 @@ pub const KEYS: [&str; 12] = [
     "address",
     "author",
     "date",
+    "revision",
+    "revision_date",
+    "revision_description",
 ];
 
 /// What the fields read from.
@@ -82,6 +85,16 @@ pub fn value(key: &str, ctx: &FieldCtx) -> Option<String> {
         "author" => info.author.clone(),
         "date" => date(ctx.today),
         "issue_date" => cc_core::title_block::parse_iso_date(issue_date).map_or(String::new(), date),
+        "revision" | "revision_date" | "revision_description" => {
+            // The sheet's latest revision.
+            let last = p.sheet_revisions(ctx.sheet.id).last().and_then(|id| p.revision(*id));
+            match (key.trim(), last) {
+                (_, None) => String::new(),
+                ("revision", Some(r)) => p.revision_number(r.id).unwrap_or_default(),
+                ("revision_date", Some(r)) => cc_core::title_block::parse_iso_date(&r.date).map_or(String::new(), date),
+                (_, Some(r)) => r.description.clone(),
+            }
+        }
         k => {
             if let Some(name) = k.strip_prefix(cc_core::title_block::PROJECT_FIELD_PREFIX) {
                 info.field(name.trim())?.to_string()
@@ -137,6 +150,7 @@ mod tests {
             title_block: None,
             fields: fields.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
             issue_date: issue.into(),
+            revisions: Vec::new(),
         };
         View::new(ViewId(id), format!("Planta {number}"), 100, kind)
     }
@@ -241,7 +255,7 @@ mod tests {
         }
         let place = |p: &mut Project, ids: &[ViewId]| {
             if let Some(ViewKind::Sheet { viewports, .. }) = p.views.get_mut(&ViewId(9001)).map(|v| &mut v.kind) {
-                *viewports = ids.iter().map(|&view| cc_core::Viewport { view, center: glam::DVec2::ZERO }).collect();
+                *viewports = ids.iter().map(|&view| cc_core::Viewport::new(view, glam::DVec2::ZERO)).collect();
             }
         };
         place(&mut p, &plans[..1]);

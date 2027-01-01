@@ -89,6 +89,10 @@ impl Wall {
             // Profiles stand on straight walls, where `u` runs along the location line.
             *profile = profile.reversed(self.length());
         }
+        // A slanted wall keeps leaning the same way in the world: its left side is the other one now.
+        if w.slant_angle != 0.0 {
+            w.slant_angle = -w.slant_angle;
+        }
         w
     }
 }
@@ -175,6 +179,23 @@ impl EditCtx<'_> {
                     *side = side.other();
                     changed.push(b);
                 }
+            }
+        }
+        // Interior elevations of a flipped wall keep showing the same physical
+        // face, now the other one by the wall's own left and right.
+        let views: Vec<crate::ViewId> = self
+            .project()
+            .views
+            .values()
+            .filter(|v| match v.kind {
+                crate::ViewKind::InteriorElevation { face: crate::interior::Face::Wall(w), .. } => walls.contains(&w),
+                _ => false,
+            })
+            .map(|v| v.id)
+            .collect();
+        for view in views {
+            if let Some(crate::ViewKind::InteriorElevation { left, .. }) = self.view_mut(view).map(|v| &mut v.kind) {
+                *left = !*left;
             }
         }
         self.flip_dimension_refs(&walls.into_iter().collect(), &hosted_all);

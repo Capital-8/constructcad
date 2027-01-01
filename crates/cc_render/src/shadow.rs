@@ -23,6 +23,8 @@ pub(crate) struct Casters<'a> {
     pub vertices: &'a wgpu::Buffer,
     pub indices: &'a wgpu::Buffer,
     pub count: u32,
+    /// The section box that cuts the casters, when one is on.
+    pub section_box: Option<&'a cc_core::section_box::SectionBox>,
 }
 
 pub(crate) struct SunPass {
@@ -148,7 +150,13 @@ impl SunPass {
                 bias: CASTER_BIAS,
             }),
             multisample: Default::default(),
-            fragment: None,
+            // Depth only: the fragment stage only leaves out what the section box cuts away.
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_shadow"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
             multiview_mask: None,
             cache: None,
         });
@@ -248,12 +256,15 @@ impl SunPass {
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&setup.uniforms));
         self.draws_ground = setup.ground;
         let Some(view_proj) = setup.shadow else { return };
+        let (cut, box_planes) = crate::renderer::box_terms(casters.as_ref().and_then(|c| c.section_box));
         let camera = Uniforms {
             view_proj: view_proj.to_cols_array_2d(),
             light_dir: [0.0; 4],
             style: [0.0; 4],
             shading: [0.0; 4],
-            eye: [0.0; 4],
+            eye: [0.0, 0.0, 0.0, 1.0],
+            cut,
+            box_planes,
         };
         queue.write_buffer(&self.light_uniforms, 0, bytemuck::bytes_of(&camera));
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

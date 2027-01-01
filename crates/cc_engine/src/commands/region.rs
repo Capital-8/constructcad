@@ -55,7 +55,7 @@ fn region_type(e: &mut cc_core::EditCtx, category: Category) -> ElementTypeId {
 
 /// The view (and its level) regions go in: a plan, ceiling plan,
 /// elevation, section, legend or drafting view.
-fn region_view(p: &Project, r: &Ref) -> Result<(cc_core::ViewId, cc_core::LevelId)> {
+pub(crate) fn region_view(p: &Project, r: &Ref) -> Result<(cc_core::ViewId, cc_core::LevelId)> {
     let id = refs::view(p, r)?;
     let view = p.view(id).ok_or_else(|| EngineError::not_found("view"))?;
     if !cc_views::hosts_cad(&view.kind) {
@@ -73,7 +73,8 @@ fn region_of(view: cc_core::ViewId, curves: &[CurveArg], boundary: Option<LineSt
     let sketch = sketch_of(curves)?;
     let p = profile(&sketch)?;
     super::create::check_openings(&p.outline, &p.openings)?;
-    let region = Region { view, outline: p.outline, openings: p.openings, sketch: Some(sketch), boundary };
+    let region =
+        Region { view, outline: p.outline, openings: p.openings, sketch: Some(sketch), boundary, revision: None };
     if !region.is_valid() {
         return Err(EngineError::invalid("the region has no area or is out of bounds"));
     }

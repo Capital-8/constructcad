@@ -1,0 +1,101 @@
+name: SignPath test signing
+
+# Builds the Windows release files and signs them with SignPath's *test* certificate, by
+# hand (Actions > this workflow > Run workflow). It shows that the origin verification, the
+# artifact configuration and the API token work without publishing a release: SignPath
+# Foundation asks for one such request before it issues the release certificate.
+# Nothing it makes is published, and test-signed files are not trusted by Windows.
+on:
+  workflow_dispatch:
+    inputs:
+      signing-policy-slug:
+        description: SignPath signing policy (one with a test certificate)
+        default: test-signing
+        required: true
+
+permissions:
+  contents: read
+  # SignPath reads the run and downloads its artifact with the job's token.
+  actions: read
+
+env:
+  CARGO_TERM_COLOR: always
+  WIX_VERSION: "5.0.2" # as in release.yml
+  TARGET: x86_64-pc-windows-msvc
+  # Not a secret. Not the variable SIGNPATH_ORGANIZATION_ID, which turns on release signing.
+  SIGNPATH_ORGANIZATION_ID: b28358cf-8b08-4727-90f5-ecf018e389b6
+
+jobs:
+  sign:
+    name: Build and test-sign (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable branch
+        with:
+          toolchain: stable
+          targets: ${{ env.TARGET }}
+      # No build cache: everything signed comes from this commit.
+      - run: cargo build --release --locked -p cc_app -p cc_cli --target "$env:TARGET"
+      - name: Portable zip and MSI installer
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | python -c "import json,sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name'] == 'cc_app'))")
+          name="constructcraft-v$version-test-$TARGET"
+          mkdir -p "dist/$name"
+          cp "target/$TARGET/release/constructcraft.exe" "target/$TARGET/release/ccad.exe" LICENSE "dist/$name/"
+          (cd dist && 7z a "$name.zip" "$name" > /dev/null)
+          rm -rf "dist/$name"
+          dotnet tool install --global wix --version "$WIX_VERSION"
+          wix="$USERPROFILE/.dotnet/tools/wix"
+          "$wix" extension add --global "WixToolset.UI.wixext/$WIX_VERSION"
+          python packaging/windows/license_rtf.py LICENSE "$RUNNER_TEMP/License.rtf"
+          "$wix" build packaging/windows/constructcraft.wxs -arch x64 -ext WixToolset.UI.wixext \
+            -d "Version=${version%%[-+]*}" \
+            -d "BinDir=target/$TARGET/release" \
+            -d "LicenseRtf=$RUNNER_TEMP/License.rtf" \
+            -o "dist/constructcraft-v$version-test-x86_64.msi"
+          ls -l dist
+      - name: Upload unsigned files
+        id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-test
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            dist/*.zip
+            dist/*.msi
+      - name: Sign with SignPath
+        id: sign
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ env.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ inputs.signing-policy-slug }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed
+      - name: Signing request
+        if: always() && steps.sign.outputs.signing-request-web-url != ''
+        shell: bash
+        env:
+          URL: ${{ steps.sign.outputs.signing-request-web-url }}
+        run: echo "SignPath signing request - $URL" >> "$GITHUB_STEP_SUMMARY"
+      # The test certificate is not trusted, so the status is not Valid: only require that
+      # every file has a signature and was not changed after it.
+      - name: Check that the files are signed
+        shell: pwsh
+        run: |
+          $exes = Join-Path $env:RUNNER_TEMP signed-zip
+          Get-ChildItem signed -Filter *.zip -File | ForEach-Object { Expand-Archive -LiteralPath $_.FullName -DestinationPath $exes }
+          $files = @(Get-ChildItem signed -Filter *.msi -File) + @(Get-ChildItem $exes -Filter *.exe -File -Recurse)
+          if ($files.Count -ne 3) { throw "expected the .msi and two executables, got $($files.Count) files" }
+          foreach ($file in $files) {
+            $s = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if (-not $s.SignerCertificate -or $s.Status -in 'NotSigned', 'HashMismatch') { throw "$($file.Name): signature $($s.Status)" }
+            "$($file.Name): $($s.Status), $($s.SignerCertificate.Subject)"
+          }

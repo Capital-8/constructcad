@@ -8,7 +8,8 @@ use crate::t;
 use crate::table::{readonly_row, row, section};
 use crate::theme::{self, PALETTE};
 use cc_core::{
-    ElementType, ElementTypeId, Layer, LayerFunction, ProfileId, ProfileMaterial, TypeData, TypeInfo, WallFunction,
+    ElementType, ElementTypeId, Layer, LayerFunction, Pattern, PatternFill, ProfileId, ProfileMaterial, TypeData,
+    TypeInfo, WallFunction,
 };
 use cc_views::format;
 use egui::{Context, DragValue, RichText, Ui};
@@ -31,7 +32,7 @@ fn finish(state: &mut AppState, r: &egui::Response) {
 }
 
 /// Apply `f` to type `tid`, merging consecutive edits of the same field.
-fn update(state: &mut AppState, tid: ElementTypeId, field: &str, f: impl FnOnce(&mut ElementType)) {
+pub(crate) fn update(state: &mut AppState, tid: ElementTypeId, field: &str, f: impl FnOnce(&mut ElementType)) {
     crate::engine_edit::element_type(state, tid, Some(key((tid, field))), f);
 }
 
@@ -52,7 +53,7 @@ pub fn show(ctx: &Context, state: &mut AppState) {
     let response = crate::dialog::Dialog::new("type-editor", t!("dlg-type")).width(width).show(
         ctx,
         |ui| {
-            header(ui, state, &ty);
+            ui.scope(|ui| header(ui, state, &ty));
             ui.add_space(6.0);
             ui.label(theme::muted(t!("type-parameters")).size(12.0));
             egui::Frame::new().stroke(egui::Stroke::new(1.0, PALETTE.border)).show(ui, |ui| {
@@ -82,22 +83,47 @@ pub fn show(ctx: &Context, state: &mut AppState) {
     }
 }
 
-/// Family (category), type selector and the Duplicate / Rename buttons.
+/// Width of `text` on one line in the body font of `ui`.
+fn text_width(ui: &Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.painter().layout_no_wrap(text.to_owned(), font, PALETTE.text).size().x
+}
+
+/// Category, the type selector and the Duplicate / Rename buttons: labels in one column, the
+/// selector beside Duplicate and Rename under it, both buttons as wide as the longer label so
+/// neither wraps.
 fn header(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
+    const ROW_H: f32 = 24.0;
+    const GAP: f32 = 10.0;
     let tid = ty.id;
     let category = ty.category();
-    egui::Grid::new("type-header").num_columns(3).striped(false).spacing([10.0, 8.0]).show(ui, |ui| {
-        ui.label(theme::muted(t!("type-category")));
-        ui.label(RichText::new(actions::t_category(category)).color(PALETTE.text));
-        ui.label("");
-        ui.end_row();
+    let (category_label, type_label) = (t!("type-category"), t!("type-type"));
+    let (duplicate_label, rename_label) = (t!("type-duplicate"), t!("type-rename"));
+    let label_w = text_width(ui, &category_label).max(text_width(ui, &type_label)) + 4.0;
+    let pad = 2.0 * ui.spacing().button_padding.x + 8.0;
+    let button_w = (text_width(ui, &duplicate_label).max(text_width(ui, &rename_label)) + pad).max(96.0);
+    let field_w = (ui.available_width() - label_w - button_w - 2.0 * GAP - 2.0).max(160.0).floor();
+    // A cell of the header, `width` wide and one row high, its content left-aligned and centered vertically.
+    let cell = |ui: &mut Ui, width: f32, text: RichText| {
+        let size = egui::vec2(width, ROW_H);
+        ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_size(size);
+            ui.add(egui::Label::new(text).truncate())
+        });
+    };
+    let label = |ui: &mut Ui, text: &str| cell(ui, label_w, theme::muted(text));
+    let button = |ui: &mut Ui, text: &str| ui.add(egui::Button::new(text).min_size(egui::vec2(button_w, ROW_H)));
+    ui.spacing_mut().item_spacing = egui::vec2(GAP, 6.0);
 
-        ui.label(theme::muted(t!("type-type")));
-        let button_w = 110.0;
-        let field_w = (ui.available_width() - button_w - 12.0).max(200.0);
+    ui.horizontal(|ui| {
+        label(ui, &category_label);
+        cell(ui, field_w, RichText::new(actions::t_category(category)).color(PALETTE.text));
+    });
+    ui.horizontal(|ui| {
+        label(ui, &type_label);
         match state.dialogs.type_rename.take() {
             Some(mut name) => {
-                let r = ui.add(egui::TextEdit::singleline(&mut name).desired_width(field_w));
+                let r = ui.add_sized([field_w, ROW_H], egui::TextEdit::singleline(&mut name));
                 // Focus once: the user may then click another field, which
                 // confirms the name.
                 let starting = std::mem::take(&mut state.dialogs.type_rename_focus);
@@ -131,17 +157,21 @@ fn header(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
                 }
             }
         }
-        ui.vertical(|ui| {
-            if ui.add_sized([button_w, 24.0], egui::Button::new(t!("type-duplicate"))).clicked() {
-                duplicate(state, ty);
-            }
-            if ui.add_sized([button_w, 24.0], egui::Button::new(t!("type-rename"))).clicked() {
+        if button(ui, &duplicate_label).clicked() {
+            duplicate(state, ty);
+        }
+    });
+    // Under Duplicate: both end at the right edge of the selector's row.
+    ui.allocate_ui_with_layout(
+        egui::vec2(label_w + field_w + button_w + 2.0 * GAP, ROW_H),
+        egui::Layout::right_to_left(egui::Align::Center),
+        |ui| {
+            if button(ui, &rename_label).clicked() {
                 state.dialogs.type_rename = Some(ty.name.clone());
                 state.dialogs.type_rename_focus = true;
             }
-        });
-        ui.end_row();
-    });
+        },
+    );
 }
 
 /// Copy the type under a new name; selected instances of it switch to the copy.
@@ -369,6 +399,7 @@ fn parameters(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
     if matches!(ty.data, TypeData::Component { .. }) {
         component_parameters(ui, state, ty);
         identity(ui, state, tid, &ty.info);
+        crate::parameters_dialog::value_rows(ui, state, crate::parameters_dialog::Owner::Type(tid), ty.category());
         return;
     }
     let layered = !ty.layers().is_empty();
@@ -522,6 +553,7 @@ fn parameters(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
     crate::level_mark_ui::type_rows(ui, state, tid, &ty.data);
     crate::dim_type_ui::type_sections(ui, state, ty);
     crate::dim_type_ui::text_type_sections(ui, state, ty);
+    crate::dim_type_ui::bar_tag_type_sections(ui, state, ty);
     crate::tag_type_ui::type_sections(ui, state, ty);
 
     if let TypeData::Pad { cut_slope, fill_slope } = ty.data {
@@ -545,13 +577,22 @@ fn parameters(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
         });
     }
 
+    if let TypeData::Trench(spec) = &ty.data {
+        crate::trench_ui::type_section(ui, state, tid, spec);
+    }
+
     crate::region_ui::type_section(ui, state, ty);
+
+    if ty.takes_coarse_fill() {
+        section(ui, "type-graphics", t!("section-graphics"), |ui| coarse_fill(ui, state, tid, ty.info.coarse_fill));
+    }
 
     if let TypeData::Roof { covering, framing, .. } = &ty.data {
         section(ui, "type-roofing", t!("section-roofing"), |ui| roofing(ui, state, tid, *covering, framing));
     }
 
     section(ui, "type-identity", t!("section-identity"), |ui| identity(ui, state, tid, &ty.info));
+    crate::parameters_dialog::value_rows(ui, state, crate::parameters_dialog::Owner::Type(tid), ty.category());
 
     section(ui, "type-ifc", t!("section-ifc"), |ui| {
         readonly_row(ui, &t!("prop-ifc-guid"), cc_ifc::guid::encode(ty.uid.0));
@@ -627,10 +668,25 @@ fn roofing(
     if trusses {
         members.push(("prop-truss", |f| &mut f.truss));
     }
-    members.push(("prop-purlin", |f| &mut f.purlin));
     if timber {
-        members.push(("prop-rafter", |f| &mut f.rafter));
-        members.push(("prop-batten", |f| &mut f.batten));
+        // The members it has, then their sizes.
+        type Has = fn(&mut RoofFraming) -> &mut bool;
+        let parts: [(&str, Has, Pick); 3] = [
+            ("prop-purlins", |f| &mut f.purlins, |f| &mut f.purlin),
+            ("prop-rafters", |f| &mut f.rafters, |f| &mut f.rafter),
+            ("prop-battens", |f| &mut f.battens, |f| &mut f.batten),
+        ];
+        for ((label, has, pick), size) in parts.into_iter().zip(["prop-purlin", "prop-rafter", "prop-batten"]) {
+            let mut on = *has(&mut framing.clone());
+            if row(ui, &tr(label), |ui| crate::table::checkbox(ui, &mut on)).changed() {
+                set(state, label, &|_, fr| *has(fr) = on);
+            }
+            if on {
+                members.push((size, pick));
+            }
+        }
+    } else {
+        members.push(("prop-purlin", |f| &mut f.purlin));
     }
     for (label, pick) in members {
         let size = *pick(&mut framing.clone());
@@ -654,13 +710,23 @@ fn roofing(
                 framing.truss_spacing = v.max(0.3);
             }
         });
-    }
-    length_row(ui, state, &t!("prop-purlin-spacing"), tid, "purlin-sp", framing.purlin_spacing, |d, v| {
-        if let TypeData::Roof { framing, .. } = d {
-            framing.purlin_spacing = v.max(0.1);
+        let mut on = framing.truss_on_walls;
+        let hint = t!("prop-truss-on-walls-hint");
+        let r = crate::table::row_tip(ui, &t!("prop-truss-on-walls"), Some(hint.as_str()), |ui| {
+            crate::table::checkbox(ui, &mut on)
+        });
+        if r.changed() {
+            set(state, "truss-on-walls", &|_, fr| fr.truss_on_walls = on);
         }
-    });
-    if timber {
+    }
+    if !timber || framing.purlins {
+        length_row(ui, state, &t!("prop-purlin-spacing"), tid, "purlin-sp", framing.purlin_spacing, |d, v| {
+            if let TypeData::Roof { framing, .. } = d {
+                framing.purlin_spacing = v.max(0.1);
+            }
+        });
+    }
+    if timber && framing.rafters {
         length_row(ui, state, &t!("prop-rafter-spacing"), tid, "rafter-sp", framing.rafter_spacing, |d, v| {
             if let TypeData::Roof { framing, .. } = d {
                 framing.rafter_spacing = v.max(0.1);
@@ -668,6 +734,70 @@ fn roofing(
         });
     }
 }
+
+/// The fill of a layered type's cut at the coarse detail level: a pattern
+/// (none: the neutral poche), its color, and a solid color under its lines.
+fn coarse_fill(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, fill: PatternFill) {
+    let hint = t!("prop-coarse-fill-hint");
+    let mut pattern = fill.foreground;
+    let picked = crate::table::row_tip(ui, &t!("prop-coarse-pattern"), Some(hint.as_str()), |ui| {
+        crate::fill_patterns_dialog::picker(ui, ("coarse-fill", tid), state.project(), &mut pattern, 150.0)
+    });
+    if picked && pattern != fill.foreground {
+        update(state, tid, "coarse-pattern", |t| {
+            let f = &mut t.info.coarse_fill;
+            if pattern == Pattern::None {
+                *f = PatternFill::default();
+                return;
+            }
+            // A new solid fill starts from the poche it replaces.
+            if fill.is_empty() && pattern == Pattern::Solid {
+                f.foreground_color = COARSE_START;
+            }
+            f.foreground = pattern;
+        });
+        state.session.doc.break_merge();
+    }
+    if fill.foreground == Pattern::None {
+        return;
+    }
+    let mut color = fill.foreground_color;
+    let r = row(ui, &t!("prop-coarse-color"), |ui| ui.color_edit_button_srgb(&mut color));
+    if r.changed() {
+        update(state, tid, "coarse-color", |t| t.info.coarse_fill.foreground_color = color);
+    }
+    finish(state, &r);
+    if fill.foreground == Pattern::Solid {
+        return;
+    }
+    // Pattern lines over white, or over a solid color.
+    let mut on = fill.background == Pattern::Solid;
+    let mut back = fill.background_color;
+    let (toggled, picked) = row(ui, &t!("prop-coarse-background"), |ui| {
+        ui.horizontal(|ui| {
+            let toggled = crate::table::checkbox(ui, &mut on).changed();
+            let picked = on.then(|| ui.color_edit_button_srgb(&mut back));
+            (toggled, picked)
+        })
+        .inner
+    });
+    if toggled {
+        update(state, tid, "coarse-background-on", |t| {
+            let f = &mut t.info.coarse_fill;
+            f.background = if on { Pattern::Solid } else { Pattern::None };
+        });
+        state.session.doc.break_merge();
+    }
+    if let Some(r) = picked {
+        if r.changed() {
+            update(state, tid, "coarse-background", |t| t.info.coarse_fill.background_color = back);
+        }
+        finish(state, &r);
+    }
+}
+
+/// The color a new solid coarse fill starts with: the neutral poche's.
+const COARSE_START: [u8; 3] = [196, 196, 192];
 
 /// Text fields of the type information.
 fn identity(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, info: &TypeInfo) {
@@ -1051,11 +1181,23 @@ fn structure_parameters(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
             });
         }
         TypeData::Pipe { .. } => pipe_rows(ui, state, ty),
-        TypeData::Conduit { diameter, .. } => {
+        TypeData::Conduit { diameter, flexible, .. } => {
             crate::table::section(ui, "type-dimensions", t!("section-dimensions"), |ui| {
                 size_row(ui, state, &t!("col-diameter"), tid, "pd", diameter, |d, v| {
                     if let TypeData::Conduit { diameter, .. } = d {
                         *diameter = v.clamp(0.005, 2.0);
+                    }
+                });
+                let mut on = flexible;
+                crate::table::row(ui, &t!("prop-conduit-flexible"), |ui| {
+                    let label = t!("prop-conduit-flexible");
+                    if crate::table::labeled_checkbox(ui, &mut on, &label).changed() {
+                        update(state, tid, "cf", |t| {
+                            if let TypeData::Conduit { flexible, .. } = &mut t.data {
+                                *flexible = on;
+                            }
+                        });
+                        state.session.doc.break_merge();
                     }
                 });
             });
@@ -1227,7 +1369,7 @@ fn profile_size(project: &cc_core::Project, id: ProfileId) -> Option<String> {
         let v = v * 1000.0;
         format::number(v, if (v - v.round()).abs() < 0.05 { 0 } else { 1 })
     };
-    Some(format!("{} × {} mm", mm(hi.y - lo.y), mm(hi.x - lo.x)))
+    Some(format!("{} × {} {}", mm(hi.y - lo.y), mm(hi.x - lo.x), cc_views::format::unit_symbol("mm")))
 }
 
 /// The project's profiles grouped by material with a search box; returns

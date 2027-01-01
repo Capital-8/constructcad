@@ -394,7 +394,7 @@ pub fn finish(state: &mut AppState) {
         }
         _ => {}
     }
-    let view = cc_views::component_view(&def, &Default::default(), kind, crate::component_env::VIEW_SCALE);
+    let view = cc_views::component_view(&def, &Default::default(), kind, crate::component_env::view_scale(state));
     create(state, &def, &view, &session.curves, &piece, None);
 }
 
@@ -446,6 +446,7 @@ fn create(
                 axis: None,
                 angle: None,
                 detail: None,
+                visible: None,
             };
             crate::actions::run_command(state, command).map(|_| index)
         }
@@ -470,6 +471,7 @@ fn create(
                 void: piece.void,
                 name: None,
                 material: None,
+                visible: None,
             };
             crate::actions::run_command(state, command).and_then(|o| o["index"].as_u64()).map(|i| i as usize)
         }

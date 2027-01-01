@@ -23,7 +23,9 @@ fn add(doc: &mut Document, category: Category, kind: ElementKind) -> ElementId {
             phase_demolished: None,
             design_option: None,
             paints: Vec::new(),
+            side_finishes: Default::default(),
             plugin_data: Default::default(),
+            params: Default::default(),
         })
     })
 }
@@ -327,6 +329,8 @@ fn rooms_are_bounded_by_a_spline_wall() {
             number: "1".into(),
             name: "R".into(),
             height: 3.0,
+            finishes: Default::default(),
+            zone: None,
         }),
     );
     let g = ModelGeometry::build(&doc.project);
@@ -444,7 +448,9 @@ fn an_unrepaired_spline_wall_builds_without_panicking() {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             },
         );
         id

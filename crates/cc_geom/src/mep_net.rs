@@ -362,7 +362,7 @@ impl MepNetwork {
             let category = match project.mep_data(e) {
                 Some(MepData::Fixture { .. }) => Category::Pipe,
                 Some(MepData::Device { device, .. }) => category_of(device.class()),
-                None => continue,
+                Some(cc_core::MepData::PipeSupport) | None => continue,
             };
             let z = project.level_elevation(e.level) + c.base_offset;
             let near = |n: &NetNode| {
@@ -431,7 +431,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             id
         })
@@ -537,7 +539,11 @@ mod tests {
         let mut doc = Document::new(Project::from_template());
         add_type(&mut doc, cc_core::TypeData::Valve { kind: cc_core::ValveKind::Ball, material: String::new() });
         let pipe = add(&mut doc, ElementKind::Pipe(run([0.0, 0.0], [4.0, 0.0], 0.5)), Category::Pipe);
-        let valve = add(&mut doc, ElementKind::Valve(cc_core::Valve { host: pipe, at: 1.0 }), Category::Valve);
+        let valve = add(
+            &mut doc,
+            ElementKind::Valve(cc_core::Valve { host: pipe, at: 1.0, rotation_deg: 0.0 }),
+            Category::Valve,
+        );
         let geom = crate::ModelGeometry::build(&doc.project);
         assert!(geom.mep.fittings.is_empty());
         assert_eq!(geom.mep.edges.len(), 2);

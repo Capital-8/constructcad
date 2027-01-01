@@ -10,7 +10,8 @@ use std::collections::BTreeMap;
 
 const FRAME: f64 = 0.05;
 
-/// How close to an end of its wall an elevation profile must come to reach it (meters).
+/// How close to an end of its wall an elevation profile must come to reach it, and
+/// how far past it it must run to run on past it (meters).
 const END_REACH: f64 = 1e-3;
 
 /// Shading color of door and window frames.
@@ -162,6 +163,14 @@ pub struct OpeningSymbol {
     pub lines: Vec<(DVec3, DVec3, cc_core::SymbolLine)>,
 }
 
+/// What the elements joined to a wall take off its quantities, cubic meters.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct JoinDeduction {
+    pub volume: f64,
+    /// The part of `volume` in each of the wall's layers, in their order.
+    pub layers: Vec<f64>,
+}
+
 /// All derived geometry of a project.
 #[derive(Debug, Clone, Default)]
 pub struct ModelGeometry {
@@ -187,11 +196,14 @@ pub struct ModelGeometry {
     pub foundations: BTreeMap<ElementId, FoundationGeom>,
     /// Boundary of each enclosed room (missing when the room is not enclosed).
     pub rooms: BTreeMap<ElementId, Vec<DVec2>>,
+    /// Boundary of each enclosed area of an area scheme (missing when its
+    /// scheme's lines do not enclose it; see [`ModelGeometry::area_lines`]).
+    pub areas: BTreeMap<ElementId, Vec<DVec2>>,
     /// Ridge and hip lines of pitched roofs, in plan.
     pub roof_ridges: BTreeMap<ElementId, Vec<(DVec2, DVec2)>>,
     /// Volume a joined wall shares with the elements that cut it, taken
     /// off its quantity (a wall's body stays whole; see [`Self::volume`]).
-    pub join_deductions: BTreeMap<ElementId, f64>,
+    pub join_deductions: BTreeMap<ElementId, JoinDeduction>,
     /// Solid pieces of each placed component in the world, voids cut out.
     pub components: BTreeMap<ElementId, Vec<cc_core::component::ComponentPart>>,
     /// Pieces of each door and window in the world (see [`opening_parts`]).
@@ -202,6 +214,8 @@ pub struct ModelGeometry {
     pub masses: BTreeMap<ElementId, crate::mass::MassGeom>,
     /// Roofs: their framing members and covering figures.
     pub roof_framing: BTreeMap<ElementId, crate::roof_framing::RoofFramingGeom>,
+    /// The layers of the finishes on columns and beams (see [`crate::member_finish`]).
+    pub member_finishes: BTreeMap<ElementId, crate::member_finish::MemberFinishGeom>,
     /// Roofs joined to others, and the roofs they cut: what each join made
     /// of them (see [`crate::roof_join`]).
     pub roof_joins: BTreeMap<ElementId, crate::roof_join::RoofJoinGeom>,
@@ -209,6 +223,8 @@ pub struct ModelGeometry {
     pub topographies: BTreeMap<ElementId, crate::topography::TopoGeom>,
     /// Building pads graded into their terrains (see [`crate::pad`]).
     pub pads: BTreeMap<ElementId, crate::pad::PadGeom>,
+    /// Trenches: their legs, outlines and volumes (see [`crate::trench`]).
+    pub trenches: BTreeMap<ElementId, crate::trench::TrenchGeom>,
     /// Exact volumes of floors sketched with arcs, circles or ellipses, whose
     /// solids mesh the curves with chords (see [`Self::volume`]).
     pub curved_volumes: BTreeMap<ElementId, f64>,
@@ -217,6 +233,9 @@ pub struct ModelGeometry {
     /// Where each element's solids are in `solids`, made at the end of a
     /// build (see [`SolidIndex`]).
     pub solid_index: SolidIndex,
+    /// The linked models the engine read for the project (see
+    /// [`crate::link`]); a build leaves them empty.
+    pub links: Vec<crate::link::LinkedModel>,
 }
 
 /// The positions of each element's solids in [`ModelGeometry::solids`], in
@@ -230,7 +249,7 @@ pub struct SolidIndex {
 }
 
 impl SolidIndex {
-    fn new(solids: &[Solid]) -> Self {
+    pub(crate) fn new(solids: &[Solid]) -> Self {
         let mut of: std::collections::HashMap<ElementId, Vec<usize>> = std::collections::HashMap::new();
         for (i, s) in solids.iter().enumerate() {
             of.entry(s.element).or_default().push(i);
@@ -391,24 +410,39 @@ pub fn component_connectors(project: &Project, element: &cc_core::Element) -> Ve
     let Some(TypeData::Component { def, .. }) = project.element_type(element.type_id).map(|t| &t.data) else {
         return Vec::new();
     };
-    let rot = DVec2::from_angle(c.rotation_deg.to_radians());
     let z = project.level_elevation(element.level) + c.base_offset;
     def.resolve_connectors(&c.overrides)
         .into_iter()
         .map(|k| {
             let d = k.direction.vector();
-            let plan = c.position + rot.rotate(k.point.truncate());
+            let plan = c.to_world(k.point.truncate());
             WorldConnector {
                 index: k.index,
                 name: k.name,
                 system: k.system,
                 point: plan.extend(z + k.point.z),
-                direction: rot.rotate(d.truncate()).extend(d.z),
+                direction: c.direction_to_world(d.truncate()).extend(d.z),
                 vertical: k.direction.is_vertical(),
                 diameter: k.diameter,
             }
         })
         .filter(|k| k.point.is_finite())
+        .collect()
+}
+
+/// Pieces in a component's frame flipped across its X axis (y negated), the
+/// outlines and faces walked the other way so they keep their orientation.
+pub fn mirror_parts(parts: Vec<cc_core::component::ComponentPart>) -> Vec<cc_core::component::ComponentPart> {
+    parts
+        .into_iter()
+        .map(|mut p| {
+            p.footprint = p.footprint.iter().rev().map(|q| DVec2::new(q.x, -q.y)).collect();
+            for face in &mut p.faces {
+                face.reverse();
+                face.iter_mut().for_each(|v| v.y = -v.y);
+            }
+            p
+        })
         .collect()
 }
 
@@ -419,17 +453,18 @@ fn place_parts(
     component: &cc_core::Component,
     parts: Vec<cc_core::component::ComponentPart>,
 ) -> Vec<cc_core::component::ComponentPart> {
-    let rot = DVec2::from_angle(component.rotation_deg.to_radians());
     let z = project.level_elevation(element.level) + component.base_offset;
+    let parts = if component.mirrored { mirror_parts(parts) } else { parts };
+    let place = cc_core::PlanTransform { mirror: false, ..component.placement() };
     parts
         .into_iter()
         .map(|mut p| {
-            p.footprint = p.footprint.iter().map(|q| component.position + rot.rotate(*q)).collect();
+            p.footprint = p.footprint.iter().map(|q| place.apply(*q)).collect();
             p.z0 += z;
             p.z1 += z;
             for face in &mut p.faces {
                 for v in face.iter_mut() {
-                    *v = (component.position + rot.rotate(v.truncate())).extend(v.z + z);
+                    *v = place.apply(v.truncate()).extend(v.z + z);
                 }
             }
             p
@@ -466,9 +501,12 @@ impl ModelGeometry {
         geom.build_components(project);
         geom.build_masses(project);
         geom.build_topographies(project);
+        geom.build_trenches(project);
         geom.build_mep(project);
         geom.apply_joins(project);
+        geom.build_member_finishes(project);
         geom.build_rooms(project);
+        geom.build_areas(project);
         crate::paint::apply(project, &mut geom.solids);
         geom.solid_index = SolidIndex::new(&geom.solids);
         geom
@@ -476,8 +514,8 @@ impl ModelGeometry {
 
     /// The closed meshes of an element's body, one per solid. A wall's solid
     /// leaves its joints open, so it is rebuilt with both ends capped.
-    fn closed_meshes(&self, id: ElementId) -> Vec<Vec<Vec<DVec3>>> {
-        let mesh = |s: &Solid| s.faces.iter().map(|f| f.verts.clone()).collect::<Vec<_>>();
+    pub(crate) fn closed_meshes(&self, id: ElementId) -> Vec<Vec<Vec<DVec3>>> {
+        let mesh = |s: &Solid| s.faces.iter().map(crate::Face::outward).collect::<Vec<_>>();
         if let Some(wall) = self.walls.get(&id).filter(|w| w.curtain.is_none()) {
             let mut closed = wall.clone();
             closed.start_joined = false;
@@ -519,17 +557,24 @@ impl ModelGeometry {
             let cutters = self.closed_meshes(cutting);
             if self.walls.contains_key(&cut) {
                 let Some(body) = self.closed_meshes(cut).into_iter().next() else { continue };
-                let shared: f64 = cutters
-                    .iter()
-                    .filter(|c| crate::csg::bounds_overlap(&body, c))
-                    .filter_map(|c| crate::csg::intersect(&body, c))
-                    .map(|common| {
-                        let mut s = Solid::new(cut, Category::Wall, [0, 0, 0]);
-                        s.add_polygons(common);
-                        s.volume().max(0.0)
-                    })
-                    .sum();
-                *self.join_deductions.entry(cut).or_default() += shared;
+                let mut shared = 0.0;
+                let mut by_layer: Vec<f64> = Vec::new();
+                for cutter in cutters.iter().filter(|c| crate::csg::bounds_overlap(&body, c)) {
+                    let Some(common) = crate::csg::intersect(&body, cutter) else { continue };
+                    let mut s = Solid::new(cut, Category::Wall, [0, 0, 0]);
+                    s.add_polygons(common);
+                    let volume = s.volume().max(0.0);
+                    shared += volume;
+                    if let Some(wall) = self.walls.get(&cut) {
+                        let parts = wall.split_by_layer(&s, volume);
+                        by_layer.resize(by_layer.len().max(parts.len()), 0.0);
+                        by_layer.iter_mut().zip(parts).for_each(|(sum, part)| *sum += part);
+                    }
+                }
+                let taken = self.join_deductions.entry(cut).or_default();
+                taken.volume += shared;
+                taken.layers.resize(taken.layers.len().max(by_layer.len()), 0.0);
+                taken.layers.iter_mut().zip(by_layer).for_each(|(sum, part)| *sum += part);
                 continue;
             }
             let positions = self.solid_index.get(&self.solids, cut).map(<[usize]>::to_vec).unwrap_or_default();
@@ -539,7 +584,7 @@ impl ModelGeometry {
                     continue;
                 }
                 for cutter in &cutters {
-                    let body: Vec<Vec<DVec3>> = solid.faces.iter().map(|f| f.verts.clone()).collect();
+                    let body: Vec<Vec<DVec3>> = solid.faces.iter().map(crate::Face::outward).collect();
                     if !crate::csg::bounds_overlap(&body, cutter) {
                         continue;
                     }
@@ -614,7 +659,8 @@ impl ModelGeometry {
         for e in project.elements.values() {
             let ElementKind::Mass(m) = &e.kind else { continue };
             let Some(g) = crate::mass::mass_geom(project, e, m) else { continue };
-            let material = project.element_type(e.type_id).map_or("", |t| t.main_material());
+            // Its own material, else its type's.
+            let material = project.element_material(e);
             let mut s = Solid::of_material(e.id, e.category(), project, material);
             // Masses are studied through: at least partly transparent.
             s.transparency = s.transparency.max(0.4);
@@ -868,22 +914,28 @@ impl ModelGeometry {
         }
     }
 
-    /// Footprints of the room-bounding walls of `level`; with a phase (an
-    /// index into the project's phases), only of the walls standing at its
-    /// end (built by then and not demolished in it or before).
+    /// What bounds the rooms of `level`: the footprints of its
+    /// room-bounding walls and its room separation lines (each as its two
+    /// ends); with a phase (an index into the project's phases), only the
+    /// walls standing at its end (built by then and not demolished in it or
+    /// before). Separation lines belong to no phase.
     pub fn bounding_footprints(
         &self,
         project: &Project,
         level: cc_core::LevelId,
         phase: Option<usize>,
     ) -> Vec<Vec<DVec2>> {
-        project
+        let walls = project
             .walls()
             .filter(|(e, w)| e.level == level && w.room_bounding)
             .filter(|(e, _)| phase.is_none_or(|ph| project.stands_after(e, ph)))
             .filter_map(|(e, _)| self.walls.get(&e.id))
-            .map(|g| g.footprint())
-            .collect()
+            .map(|g| g.footprint());
+        let separators = project.elements.values().filter(|e| e.level == level).filter_map(|e| match &e.kind {
+            ElementKind::RoomSeparator(l) if l.is_valid() => Some(vec![l.start, l.end]),
+            _ => None,
+        });
+        walls.chain(separators).collect()
     }
 
     /// Boundary of the room that would enclose `point` on `level`, in
@@ -897,6 +949,65 @@ impl ModelGeometry {
     ) -> Option<Vec<DVec2>> {
         let phase = phase.and_then(|ph| project.phase_index(ph)).or(project.phases.len().checked_sub(1));
         crate::room_boundary(&self.bounding_footprints(project, level, phase), point)
+    }
+
+    /// The boundary of the space around `point` on `level` in `phase` (see
+    /// [`ModelGeometry::room_at`]) as edges that name the wall each lies on.
+    pub fn room_edges_at(
+        &self,
+        project: &Project,
+        level: cc_core::LevelId,
+        point: DVec2,
+        phase: Option<cc_core::PhaseId>,
+    ) -> Option<Vec<crate::BoundaryEdge>> {
+        let boundary = self.room_at(project, level, point, phase)?;
+        let phase = phase.and_then(|ph| project.phase_index(ph)).or(project.phases.len().checked_sub(1));
+        let walls: Vec<(ElementId, Vec<DVec2>)> = project
+            .walls()
+            .filter(|(e, w)| e.level == level && w.room_bounding)
+            .filter(|(e, _)| phase.is_none_or(|ph| project.stands_after(e, ph)))
+            .filter_map(|(e, _)| Some((e.id, self.walls.get(&e.id)?.footprint())))
+            .collect();
+        Some(crate::boundary_edges(&boundary, &walls))
+    }
+
+    /// The area boundary lines of `scheme` on `level`, each as a footprint
+    /// of two points (walls do not bound areas).
+    pub fn area_lines(project: &Project, level: cc_core::LevelId, scheme: cc_core::AreaSchemeId) -> Vec<Vec<DVec2>> {
+        project
+            .elements
+            .values()
+            .filter(|e| e.level == level)
+            .filter_map(|e| match &e.kind {
+                ElementKind::AreaBoundary(l) if l.scheme == scheme && l.is_valid() => Some(vec![l.start, l.end]),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Boundary of the area of `scheme` that would enclose `point` on `level`.
+    pub fn area_at(
+        project: &Project,
+        level: cc_core::LevelId,
+        scheme: cc_core::AreaSchemeId,
+        point: DVec2,
+    ) -> Option<Vec<DVec2>> {
+        crate::room_boundary(&Self::area_lines(project, level, scheme), point)
+    }
+
+    /// Areas are bounded by the lines of their scheme on their level.
+    fn build_areas(&mut self, project: &Project) {
+        let mut arrangements: BTreeMap<(cc_core::LevelId, cc_core::AreaSchemeId), crate::RoomArrangement> =
+            BTreeMap::new();
+        for e in project.elements.values() {
+            let ElementKind::Area(area) = &e.kind else { continue };
+            let lines = arrangements
+                .entry((e.level, area.scheme))
+                .or_insert_with(|| crate::RoomArrangement::new(Self::area_lines(project, e.level, area.scheme)));
+            if let Some(boundary) = lines.room_boundary(area.position) {
+                self.areas.insert(e.id, boundary);
+            }
+        }
     }
 
     /// Rooms are bounded by the walls standing at the end of the phase
@@ -1123,12 +1234,12 @@ impl ModelGeometry {
                     .find_map(|j| Some((j, embedded_in(&lines[i], &lines[j])?)));
                 let Some((j, (u0, u1))) = host else { continue };
                 let (z0, z1) = (project.wall_base_z(e, w), project.wall_top_z(e, w));
-                embedded.push((j, Opening { element: e.id, u0, u1, z0, z1 }));
+                embedded.push((j, Opening { element: e.id, u0, u1, z0, z1, plain: false }));
                 lines[i].join_start = false;
                 lines[i].join_end = false;
             }
             // Elevation profiles of straight walls that are not curtain walls, in
-            // absolute heights; an end a profile stops short of joins nothing.
+            // absolute heights; an end a profile stops short of or runs on past joins nothing.
             let profiles: Vec<Option<Chains>> = walls
                 .iter()
                 .enumerate()
@@ -1144,8 +1255,8 @@ impl ModelGeometry {
                 .collect();
             for (line, chains) in lines.iter_mut().zip(&profiles) {
                 let Some(span) = chains.as_ref().map(Chains::span) else { continue };
-                line.join_start &= span.0 <= END_REACH;
-                line.join_end &= span.1 >= line.start.distance(line.end) - END_REACH;
+                line.join_start &= span.0.abs() <= END_REACH;
+                line.join_end &= (span.1 - line.start.distance(line.end)).abs() <= END_REACH;
             }
             // Each wall's layers as `(v_from, v_to, material)` from the left face
             // inward, and the offsets of its core's faces.
@@ -1191,6 +1302,15 @@ impl ModelGeometry {
                 })
                 .collect();
             let reach: Vec<(f64, f64)> = heights.iter().zip(&lowest).map(|(&(b, t), below)| (b + below, t)).collect();
+            // Each wall's lean (0 upright, or when it cannot lean).
+            let slants: Vec<f64> = walls
+                .iter()
+                .enumerate()
+                .map(|(i, (_, w))| {
+                    let curtain = curtains.get(i).is_some_and(|c| c.is_some());
+                    if w.slant_conflict(curtain).is_none() { w.slant() } else { 0.0 }
+                })
+                .collect();
             for (i, (e, w)) in walls.iter().enumerate() {
                 let chains = profiles.get(i).cloned().flatten();
                 // A profiled wall keeps its nominal base (sills are measured from it); its top is the profile's highest.
@@ -1221,15 +1341,30 @@ impl ModelGeometry {
                     };
                     (global(resolve_join(&local, me, true)), global(resolve_join(&local, me, false)))
                 };
-                let mut g = WallGeom::new(e.id, lines[i].clone(), base_z, top_z, start_join, end_join, layers);
-                // A profile short of an end: the body ends square where it does.
+                let mut g =
+                    WallGeom::new(e.id, lines[i].clone(), base_z, top_z, start_join.clone(), end_join.clone(), layers);
+                // A slanted wall leans about its base; one that cannot lean stands upright.
+                g.slant = slants.get(i).copied().unwrap_or(0.0);
+                // The ends joined to a leaning wall follow it up (and a leaning wall's own
+                // end the face of a wall it meets askew): see `EndPull`.
+                if curtains[i].is_none() && chains.is_none() {
+                    for (k, join) in [&start_join, &end_join].into_iter().enumerate() {
+                        if let (Some(join), Some(pull)) = (join, g.end_pull.get_mut(k)) {
+                            *pull = crate::wall::end_pull(&lines, i, k == 0, join.host, &slants, &heights);
+                        }
+                    }
+                }
+                // A profile short of an end or running on past it along the wall's line: the
+                // body ends square where it does.
                 if let Some(c) = &chains {
                     let (a, b) = c.span();
-                    if a > END_REACH {
+                    if a.abs() > END_REACH {
                         g.start_ext = (a, a);
+                        g.start_tip.clear();
                     }
-                    if b < g.length - END_REACH {
+                    if (b - g.length).abs() > END_REACH {
                         g.end_ext = (b, b);
+                        g.end_tip.clear();
                     }
                 }
                 g.core = core;
@@ -1271,7 +1406,10 @@ impl ModelGeometry {
                         }
                         // A niche with no depth cuts nothing.
                         (ElementKind::Niche(_), None) => {}
-                        _ => openings.push(Opening { element: h.id, u0, u1, z0, z1 }),
+                        _ => {
+                            let plain = matches!(h.kind, ElementKind::WallOpening(_));
+                            openings.push(Opening { element: h.id, u0, u1, z0, z1, plain })
+                        }
                     }
                 }
                 openings.extend(embedded.iter().filter(|(j, _)| *j == i).map(|(_, o)| o.clone()));
@@ -1314,6 +1452,37 @@ impl ModelGeometry {
                 let Some(g) = ids.get(host).and_then(|id| self.walls.get_mut(id)) else { continue };
                 g.layer_gaps.push(gap);
             }
+            // Walls crossing away from their ends (issue #704) clean up as a cross: both open
+            // their faces inside the other, and the thicker (the first of equals) runs through,
+            // its layers drawn across the junction where the other's stop at its faces.
+            let crosses =
+                |i: usize| curtains.get(i).is_some_and(|c| c.is_none()) && slants.get(i).is_some_and(|s| *s == 0.0);
+            let overlap = |i: usize, j: usize| match (reach.get(i), reach.get(j)) {
+                (Some(&(bi, ti)), Some(&(bj, tj))) => bi < tj - 1e-6 && bj < ti - 1e-6,
+                _ => false,
+            };
+            for i in (0..lines.len()).filter(|&i| crosses(i)) {
+                for j in (i + 1..lines.len()).filter(|&j| crosses(j) && overlap(i, j)) {
+                    let (Some(a), Some(b)) = (lines.get(i), lines.get(j)) else { continue };
+                    let Some([at_a, at_b]) = crate::wall::crossing(a, b) else { continue };
+                    let cut = if b.half > a.half + 1e-9 { i } else { j };
+                    for (k, at) in [(i, at_a), (j, at_b)] {
+                        let Some(g) = ids.get(k).and_then(|id| self.walls.get_mut(id)) else { continue };
+                        g.face_gaps.push((1.0, at[0].0, at[0].1));
+                        g.face_gaps.push((-1.0, at[1].0, at[1].1));
+                        if k == cut {
+                            let merge = true;
+                            g.layer_gaps.push(LayerGap {
+                                v_face: g.half,
+                                v_core: -g.half,
+                                at_face: at[0],
+                                at_core: at[1],
+                                merge,
+                            });
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1322,6 +1491,7 @@ impl ModelGeometry {
         let mut symbols = Vec::new();
         let mut memo = OpeningMemo::default();
         for wall in self.walls.values() {
+            let from = symbols.len();
             for o in &wall.openings {
                 let Some(e) = project.element(o.element) else { continue };
                 symbols.extend(opening_symbols(project, e, wall, o));
@@ -1360,6 +1530,12 @@ impl ModelGeometry {
                 if let Some(pieces) = self.solids.get_mut(first..) {
                     crate::join_pieces(pieces);
                 }
+                // In a slanted wall the door or window leans with it.
+                if wall.slant != 0.0 {
+                    for piece in self.solids.get_mut(first..).into_iter().flatten() {
+                        piece.shear(wall.base_z, wall.normal * wall.slant);
+                    }
+                }
                 fills.insert(e.id, placed);
             }
             // A niche is picked in elevations by the outline of its recess, just off its face.
@@ -1374,11 +1550,32 @@ impl ModelGeometry {
                     lines: Vec::new(),
                 });
             }
+            shear_symbols(symbols.get_mut(from..).unwrap_or_default(), wall);
         }
         self.opening_fills = fills;
         self.opening_symbols = symbols;
     }
+}
 
+/// Leans the opening symbols a slanted wall hosts with it.
+fn shear_symbols(symbols: &mut [OpeningSymbol], wall: &WallGeom) {
+    if wall.slant == 0.0 {
+        return;
+    }
+    let lean = wall.normal * wall.slant;
+    let shear = |p: &mut DVec3| *p += lean.extend(0.0) * (p.z - wall.base_z);
+    for s in symbols.iter_mut() {
+        s.outline.iter_mut().for_each(shear);
+        for (a, b, _) in &mut s.lines {
+            shear(a);
+            shear(b);
+        }
+        let n = s.normal;
+        s.normal = DVec3::new(n.x, n.y, n.z - lean.dot(n.truncate())).normalize_or_zero();
+    }
+}
+
+impl ModelGeometry {
     fn build_slabs(&mut self, project: &Project) {
         // Roofs joined to others first: what each keeps (see [`crate::roof_join`]).
         let joins = crate::roof_join::resolve(project);
@@ -1445,8 +1642,8 @@ impl ModelGeometry {
                 _ => continue,
             }
             // A roof's framing and covering figures, from its sloped faces.
-            if let (ElementKind::Roof(_), TypeData::Roof { covering, framing, .. }) = (&e.kind, &ty.data) {
-                let g = crate::roof_framing::roof_framing(&s, framing, *covering);
+            if let (ElementKind::Roof(r), TypeData::Roof { covering, framing, .. }) = (&e.kind, &ty.data) {
+                let g = crate::roof_framing::roof_framing(&s, framing, *covering, &r.footprint);
                 if !g.members.is_empty() {
                     // Its own solid, in the framing's material, apart from the
                     // roof's body (left out of its volume, joins and IFC body).
@@ -1508,13 +1705,24 @@ impl ModelGeometry {
         self.plan_edges(id).into_iter().min_by(|x, y| dist(x).total_cmp(&dist(y)))
     }
 
+    /// The net volume of each layer of the wall `id` (in the order of its
+    /// layers), less what the elements joined to it take: they add up to
+    /// [`Self::volume`]. Empty for other elements.
+    pub fn wall_layer_volumes(&self, id: ElementId) -> Vec<f64> {
+        let mut volumes = self.walls.get(&id).map(crate::WallGeom::layer_volumes).unwrap_or_default();
+        if let Some(taken) = self.join_deductions.get(&id) {
+            volumes.iter_mut().zip(&taken.layers).for_each(|(v, t)| *v = (*v - t).max(0.0));
+        }
+        volumes
+    }
+
     /// Volume of an element's main body (frames/glass excluded for openings).
     pub fn volume(&self, id: ElementId) -> f64 {
         if let Some(wall) = self.walls.get(&id) {
             if let Some(c) = &wall.curtain {
                 return crate::curtain::volume(c);
             }
-            let shared = self.join_deductions.get(&id).copied().unwrap_or(0.0);
+            let shared = self.join_deductions.get(&id).map_or(0.0, |d| d.volume);
             return (wall.volume() - shared).max(0.0);
         }
         if let Some(t) = self.topographies.get(&id) {
@@ -1569,7 +1777,30 @@ impl ModelGeometry {
                 best = Some((t, i));
             }
         }
-        best.and_then(|(t, i)| Some((self.solids.get(i)?.element, t)))
+        let solid = best.and_then(|(t, i)| Some((self.solids.get(i)?.element, t)));
+        // A ray through a wall opening's hole meets no solid of it: the box it empties stands for it.
+        let mut nearest = solid;
+        for hole in self.holes() {
+            let limit = nearest.map_or(f64::INFINITY, |(_, t)| t);
+            if let Some(t) = hole.raycast_within(ray, limit)
+                && t < limit
+                && accept(&hole)
+            {
+                nearest = Some((hole.element, t));
+            }
+        }
+        nearest
+    }
+
+    /// The boxes the plain wall openings empty through their walls (see
+    /// [`WallGeom::hole_solid`]): drawn by nothing, picked in their place.
+    pub fn holes(&self) -> impl Iterator<Item = Solid> + '_ {
+        (self.walls.values()).flat_map(|g| g.openings.iter().filter(|o| o.plain).map(move |o| g.hole_solid(o)))
+    }
+
+    /// The hole of plain wall opening `id` and the wall it is in.
+    pub fn hole_of(&self, id: ElementId) -> Option<(&WallGeom, &crate::wall::Opening)> {
+        self.walls.values().find_map(|g| Some((g, g.openings.iter().find(|o| o.plain && o.element == id)?)))
     }
 }
 
@@ -1655,7 +1886,7 @@ fn opening_symbols(
 const SYMBOL_OFFSET: f64 = 1e-3;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use cc_core::{Document, Element, Floor, Hosted, Wall};
 
@@ -1689,7 +1920,9 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 });
             }
             let id = ElementId(e.alloc_id());
@@ -1711,7 +1944,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
             let id = ElementId(e.alloc_id());
             e.add_element(Element {
@@ -1726,7 +1961,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
         });
         doc
@@ -1753,7 +1990,9 @@ mod tests {
                 phase_demolished: None,
                 design_option: None,
                 paints: Vec::new(),
+                side_finishes: Default::default(),
                 plugin_data: Default::default(),
+                params: Default::default(),
             });
         });
         (doc, beam)
@@ -1849,7 +2088,9 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 })
             };
             let arc =
@@ -1865,8 +2106,14 @@ mod tests {
                 flip_hand: false,
             };
             let door = add(e, door_t, ElementKind::Door(hosted));
-            let room =
-                cc_core::Room { position: DVec2::new(0.0, 1.0), number: "1".into(), name: "D".into(), height: 3.0 };
+            let room = cc_core::Room {
+                position: DVec2::new(0.0, 1.0),
+                number: "1".into(),
+                name: "D".into(),
+                height: 3.0,
+                finishes: Default::default(),
+                zone: None,
+            };
             let room = add(e, room_t, ElementKind::Room(room));
             (arc, door, room)
         });
@@ -1961,7 +2208,9 @@ mod tests {
                     phase_demolished: None,
                     design_option: None,
                     paints: Vec::new(),
+                    side_finishes: Default::default(),
                     plugin_data: Default::default(),
+                    params: Default::default(),
                 })
             };
             let top = WallTop::Level { level: upper, offset: 0.0 };
@@ -1987,6 +2236,7 @@ mod tests {
                     height: 3.0,
                     top,
                     structural: true,
+                    base_support: Default::default(),
                 }),
             );
             let beam = add(
