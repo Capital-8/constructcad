@@ -1176,7 +1176,9 @@ pub fn field_menu(p: &cc_core::Project, def: &ComponentDef) -> Vec<(String, Vec<
         .params
         .iter()
         .filter(|q| q.kind.is_text())
-        .map(|q| (q.display().to_string(), format!("param:{}", q.name)))
+        .map(|q| {
+            (def.localized(q, cc_engine::i18n::language().code()).display().to_string(), format!("param:{}", q.name))
+        })
         .collect();
     vec![
         (

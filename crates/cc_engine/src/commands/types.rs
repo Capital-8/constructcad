@@ -26,6 +26,9 @@ pub(crate) fn validate(def: &ComponentDef) -> Result<()> {
             return Err(EngineError::invalid(format!("parameter '{}' is repeated", p.name)));
         }
     }
+    if let Some(problem) = def.translation_problem() {
+        return Err(EngineError::invalid(problem));
+    }
     // Actions: named, unique, each on an instance parameter it can give a next value.
     if def.actions.len() > cc_core::component::MAX_ACTIONS {
         return Err(EngineError::invalid("too many actions"));

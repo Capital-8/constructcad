@@ -1196,6 +1196,8 @@ Um componente pode mudar de estado quando é clicado, mostrar ou deixar de fora 
 
 **Ações.** `component_action_add` dá ao componente uma ação sobre um dos seus parâmetros de instância: um parâmetro de sim/não inverte, uma escolha passa para a próxima, e um comprimento, ângulo ou número percorre `values` (voltando ao primeiro depois do último). `component_interact` executa uma ação num componente inserido (a primeira, por padrão), como faz um clique com a ferramenta Interagir; só aquele elemento muda. `component_action_set` e `component_action_delete` alteram e removem ações; `component_params_get` as lista.
 
+**Traduções.** O componente guarda um nome canônico por parâmetro, e `component_translation_set` dá a ele, por idioma (`en`, `de`, `pt-BR`…), um `name` traduzido, um `label` e os rótulos das escolhas (`choices`, pela chave). A interface mostra os do seu idioma. O nome traduzido é aceito onde quer que um nome de parâmetro seja lido: expressões, `p` nos scripts, `component_params_set`, `element_set` e os outros comandos de componente. Arquivos e elementos guardam o canônico. Um nome que representa parâmetros diferentes em idiomas diferentes não representa nenhum. Exemplo: `{"command": "component_translation_set", "args": {"type": "Seta", "language": "en", "param": "Largura", "name": "Width"}}`.
+
 **Opções.** `component_param_set` (e `component_param_add`) aceitam um `label`, o `group` em que o parâmetro é listado, `hidden` para deixá-lo fora das opções de um componente inserido, e `min`/`max` (`clear_range` os remove); `component_params_set` recusa um valor fora da faixa.
 
 ```text

@@ -1346,6 +1346,7 @@ fn type_for_repair(ty: &crate::ElementType) -> crate::ElementType {
         sheet,
         actions,
         host,
+        i18n,
     } = def;
     let items = items
         .iter()
@@ -1383,6 +1384,7 @@ fn type_for_repair(ty: &crate::ElementType) -> crate::ElementType {
         dimensions: dimensions.clone(),
         equals: equals.clone(),
         hotspots: hotspots.clone(),
+        i18n: i18n.clone(),
         sheet: sheet.clone(),
         actions: actions.clone(),
         host: *host,
@@ -1438,6 +1440,12 @@ fn repair_scripted(def: &mut crate::ComponentDef) -> usize {
             }
             _ => {}
         }
+    }
+    // Translations of what is gone go; a set with clashing or bad names goes whole.
+    repairs += def.prune_translations();
+    if def.translation_problem().is_some() {
+        def.i18n.clear();
+        repairs += 1;
     }
     if def.hotspots.len() > MAX_HOTSPOTS {
         def.hotspots.truncate(MAX_HOTSPOTS);

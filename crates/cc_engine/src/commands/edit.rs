@@ -152,6 +152,20 @@ fn patched(
             Some(name) => Some(refs::material(p, &Ref::Name(name.to_string()))?),
         };
     }
+    // Values given under a parameter's translated name go under its own.
+    if let cc_core::ElementKind::Component(c) = &mut kind
+        && let Some(cc_core::TypeData::Component { def, .. }) =
+            p.element_type(type_id.unwrap_or(element.type_id)).map(|t| &t.data)
+    {
+        for (alias, name) in def.aliases() {
+            if let Some(v) = c.overrides.remove(&alias) {
+                c.overrides.insert(name.clone(), v);
+            }
+            if let Some(v) = c.text_overrides.remove(&alias) {
+                c.text_overrides.insert(name, v);
+            }
+        }
+    }
     if let Some(new) = kind.member_host() {
         if let Some(old) = element.kind.member_host()
             && new.member_list() != old.member_list()

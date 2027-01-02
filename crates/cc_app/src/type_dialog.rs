@@ -369,7 +369,7 @@ fn component_parameters(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
     });
     let materials: Vec<String> = state.project().materials.iter().map(|m| m.name.clone()).collect();
     section(ui, "type-comp-params", t!("comp-params"), |ui| {
-        for (i, p) in def.params.iter().enumerate() {
+        for (i, p) in def.localized_params(cc_engine::i18n::language().code()).iter().enumerate() {
             let label = if p.instance {
                 format!("{} ({})", p.display(), t!("comp-param-instance"))
             } else {

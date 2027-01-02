@@ -262,7 +262,7 @@ impl Command for SheetFields {
             .map(|q| {
                 json!({
                     "name": q.name,
-                    "label": q.display(),
+                    "label": def.map_or_else(|| q.display().to_string(), |d| d.localized(q, crate::i18n::language().code()).display().to_string()),
                     "value": fields.get(&q.name).unwrap_or(&q.text),
                     "default": q.text,
                 })

@@ -49,6 +49,9 @@ pub(crate) fn edit_def<T>(
 ) -> Result<T> {
     let (id, _, mut def, siblings) = component_of(s, r)?;
     let out = change(&mut def)?;
+    // Translated names are written as the names they stand for.
+    def.prune_translations();
+    def.use_canonical_names();
     validate(&def)?;
     let mut types = siblings.clone();
     types.push(id);
@@ -373,10 +376,11 @@ pub struct ComponentParamSet {
 impl Command for ComponentParamSet {
     const NAME: &'static str = "component_param_set";
     const KIND: CommandKind = CommandKind::Edit;
-    fn run(self, s: &mut Session) -> Result<Value> {
+    fn run(mut self, s: &mut Session) -> Result<Value> {
         let value = self.value.map(|v| refs::finite(v, "value")).transpose()?;
         let kind = self.kind.as_deref().map(param_kind).transpose()?;
         let (_, _, def, _) = component_of(s, &self.type_ref)?;
+        self.name = def.canonical(&self.name);
         let Some(param) = def.param(&self.name) else {
             return Err(EngineError::not_found(format!("no parameter '{}'", self.name)));
         };
@@ -433,6 +437,79 @@ impl Command for ComponentParamSet {
     }
 }
 
+/// Translate a component parameter to a language: its name, the label shown
+/// and the labels of its choices. Files and elements keep the canonical
+/// name; the translated one is accepted wherever a parameter name is read
+/// (expressions, scripts, commands), and the interface shows the texts of
+/// its language. What is not given stays; an empty text removes it.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentTranslationSet {
+    /// A type of the component: id or name.
+    #[serde(rename = "type")]
+    pub type_ref: Ref,
+    /// Language code: `pt-BR`, `en`, `es`, `fr`, `de`, `it`, `lo`, `pl`, `uk-UA`, `ru`, `zh-TW`, `zh-CN` or `ja`.
+    pub language: String,
+    /// The parameter's name.
+    pub param: String,
+    /// The translated name: letters, digits and `_`, not used by another parameter, plane or line.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The text shown, where it differs from the translated name.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Labels of a choice parameter's choices, by choice key.
+    #[serde(default)]
+    pub choices: BTreeMap<String, String>,
+    /// Remove the parameter's translation to this language first.
+    #[serde(default)]
+    pub clear: bool,
+}
+
+impl Command for ComponentTranslationSet {
+    const NAME: &'static str = "component_translation_set";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let lang = crate::i18n::Language::ALL
+            .into_iter()
+            .find(|l| l.code().eq_ignore_ascii_case(self.language.trim()))
+            .ok_or_else(|| EngineError::invalid(format!("unknown language '{}'", self.language)))?
+            .code();
+        let param = edit_def(s, &self.type_ref, &[], |def| {
+            let param = def.canonical(&self.param);
+            if def.param(&param).is_none() {
+                return Err(EngineError::not_found(format!("no parameter '{}'", self.param)));
+            }
+            let texts = def.i18n.entry(lang.to_string()).or_default();
+            if self.clear {
+                texts.params.remove(&param);
+                texts.choices.remove(&param);
+            }
+            let text = texts.params.entry(param.clone()).or_default();
+            if let Some(name) = &self.name {
+                text.name = name.trim().to_string();
+            }
+            if let Some(label) = &self.label {
+                text.label = label.trim().to_string();
+            }
+            if *text == Default::default() {
+                texts.params.remove(&param);
+            }
+            let labels = texts.choices.entry(param.clone()).or_default();
+            for (key, label) in &self.choices {
+                labels.insert(key.clone(), label.trim().to_string());
+            }
+            labels.retain(|_, label| !label.is_empty());
+            if labels.is_empty() {
+                texts.choices.remove(&param);
+            }
+            // Checked before what names no choice would be pruned.
+            def.translation_problem().map_or(Ok(param), |problem| Err(EngineError::invalid(problem)))
+        })?;
+        Ok(json!({ "param": param, "language": lang }))
+    }
+}
+
 /// Remove a component parameter; refused while an expression reads it.
 /// Dimensions it labels lose the label (their planes keep their place).
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
@@ -448,7 +525,8 @@ pub struct ComponentParamDelete {
 impl Command for ComponentParamDelete {
     const NAME: &'static str = "component_param_delete";
     const KIND: CommandKind = CommandKind::Edit;
-    fn run(self, s: &mut Session) -> Result<Value> {
+    fn run(mut self, s: &mut Session) -> Result<Value> {
+        self.name = component_of(s, &self.type_ref)?.2.canonical(&self.name);
         edit_def(s, &self.type_ref, &[], |def| {
             match def.param(&self.name) {
                 None => return Err(EngineError::not_found(format!("no parameter '{}'", self.name))),
@@ -693,6 +771,7 @@ fn unlabel(def: &mut ComponentDef, scope: &component_ref::Scope, index: usize) {
 /// minus the parameter. A missing parameter is created with the current
 /// distance.
 fn label(def: &mut ComponentDef, index: usize, label: &str) -> Result<()> {
+    let label = &def.canonical(label);
     let scope = def.scope(&BTreeMap::new(), &[]);
     let distance = def.dimension_value(&scope, index).map_err(|e| EngineError::invalid(e.to_string()))?;
     let (from, to) = moving_last(def, index)?;

@@ -30,6 +30,7 @@ mod commands;
 mod component_array;
 mod component_env;
 mod component_host;
+mod component_i18n;
 mod component_interact;
 mod component_nested;
 mod component_script;

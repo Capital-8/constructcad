@@ -128,6 +128,9 @@ pub struct ScriptInput {
     pub texts: BTreeMap<String, String>,
     /// Hotspot positions.
     pub hotspots: BTreeMap<String, DVec3>,
+    /// Translated parameter names and the names they stand for (see
+    /// [`crate::component_i18n`]).
+    pub aliases: BTreeMap<String, String>,
 }
 
 /// A script's pieces, or why there are none this time.

@@ -18,6 +18,7 @@ pub mod component;
 pub mod component_array;
 pub mod component_file;
 pub mod component_host;
+pub mod component_i18n;
 pub mod component_nested;
 pub mod component_ref;
 pub mod component_script;

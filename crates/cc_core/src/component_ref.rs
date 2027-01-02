@@ -203,6 +203,12 @@ impl ComponentDef {
         }
         // Parameters win over extra names of the same name.
         values.extend(self.values(overrides));
+        // Translated names read what they stand for.
+        for (alias, name) in self.aliases() {
+            if let Some(v) = values.get(&name).copied() {
+                values.insert(alias, v);
+            }
+        }
         // Bounded: a crafted file may hold any number of planes.
         let mut pending: Vec<&RefPlane> = self.ref_planes.iter().take(MAX_REFS).collect();
         // Each pass resolves at least one plane, or stops.
@@ -250,8 +256,13 @@ impl ComponentDef {
             .collect()
     }
 
-    /// Whether `name` is already used by a parameter, plane or line (or reserved).
+    /// Whether `name` is already used by a parameter, plane or line, in any language (or reserved).
     pub fn name_taken(&self, name: &str) -> bool {
+        self.named(name) || self.i18n.values().flat_map(|t| t.params.values()).any(|t| t.name == name)
+    }
+
+    /// [`Self::name_taken`] by the component's own names, translations aside.
+    pub(crate) fn named(&self, name: &str) -> bool {
         is_reserved_for(self.kind, name)
             || self.params.iter().any(|p| p.name == name)
             || self.ref_planes.iter().any(|p| p.name == name)

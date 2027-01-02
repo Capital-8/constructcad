@@ -256,9 +256,28 @@ pub fn evaluate(source: &str, input: &ScriptInput) -> Result<Vec<ComponentItem>,
     };
     loaded.end_declarations.call::<()>(()).map_err(|e| ScriptError::lua(&e))?;
     let p = to_lua(lua, &params_value(&loaded.declarations, input)).map_err(|e| ScriptError::lua(&e))?;
+    if let LuaValue::Table(t) = &p {
+        aliases(lua, t, &input.aliases).map_err(|e| ScriptError::lua(&e))?;
+    }
     let out: LuaValue = geometry.call(p).map_err(|e| ScriptError::lua(&e))?;
     let out = from_lua(lua, &out).map_err(|e| ScriptError::new(format!("geometry() returned {e}")))?;
     pieces(&out)
+}
+
+/// Let the translated names read the parameters they stand for, without
+/// showing up when a script walks `p`.
+fn aliases(lua: &mlua::Lua, p: &mlua::Table, aliases: &BTreeMap<String, String>) -> mlua::Result<()> {
+    if aliases.is_empty() {
+        return Ok(());
+    }
+    let values = lua.create_table()?;
+    for (alias, name) in aliases {
+        values.raw_set(alias.as_str(), p.raw_get::<LuaValue>(name.as_str())?)?;
+    }
+    let meta = lua.create_table()?;
+    meta.raw_set("__index", values)?;
+    p.set_metatable(Some(meta))?;
+    Ok(())
 }
 
 /// The `p` table: every number, booleans as booleans, texts, hotspots as
@@ -267,7 +286,7 @@ fn params_value(decl: &Declarations, input: &ScriptInput) -> Value {
     let booleans: BTreeSet<&str> =
         decl.params.iter().filter(|p| p.kind == ParamKind::Boolean).map(|p| p.name.as_str()).collect();
     let mut map = Map::new();
-    for (name, v) in &input.numbers {
+    for (name, v) in input.numbers.iter().filter(|(name, _)| !input.aliases.contains_key(*name)) {
         let value = if booleans.contains(name.as_str()) { json!(*v != 0.0) } else { json!(v) };
         map.insert(name.clone(), value);
     }
@@ -779,6 +798,7 @@ end
             numbers: def.values(&BTreeMap::new()),
             texts: def.texts(&BTreeMap::new()),
             hotspots: def.hotspot_positions(&BTreeMap::new()),
+            ..Default::default()
         }
     }
 

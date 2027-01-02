@@ -535,6 +535,7 @@ registry![
         component::ComponentGet,
         component::ComponentParamAdd,
         component::ComponentParamSet,
+        component::ComponentTranslationSet,
         component::ComponentParamDelete,
         component::ComponentRefPlaneAdd,
         component::ComponentRefPlaneSet,

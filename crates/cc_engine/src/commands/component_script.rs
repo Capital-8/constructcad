@@ -270,6 +270,7 @@ impl Command for ComponentParamsGet {
             _ => return Err(EngineError::invalid("give either `type` or `elements`")),
         };
         let Some((first, ..)) = values.first() else { return Err(EngineError::invalid("no elements")) };
+        let aliases = first.aliases();
         let params: Vec<Value> = first
             .params
             .iter()
@@ -279,7 +280,10 @@ impl Command for ComponentParamsGet {
                     .map(|(d, n, t, _)| d.param(&param.name).map_or(Value::Null, |q| value_json(q, n, t)))
                     .collect();
                 let mixed = all.windows(2).any(|w| w[0] != w[1]);
-                let mut m = param_json(param);
+                let mut m = param_json(&first.localized(param, crate::i18n::language().code()));
+                let aliases: Vec<&String> =
+                    aliases.iter().filter(|(_, name)| **name == param.name).map(|(alias, _)| alias).collect();
+                m.insert("aliases".into(), json!(aliases));
                 m.insert("value".into(), if mixed { Value::Null } else { all.first().cloned().unwrap_or(Value::Null) });
                 m.insert("mixed".into(), json!(mixed));
                 Value::Object(m)
@@ -584,7 +588,16 @@ pub struct ComponentParamsSet {
 impl Command for ComponentParamsSet {
     const NAME: &'static str = "component_params_set";
     const KIND: CommandKind = CommandKind::Edit;
-    fn run(self, s: &mut Session) -> Result<Value> {
+    fn run(mut self, s: &mut Session) -> Result<Value> {
+        // A translated name sets the parameter it stands for.
+        self.name = match (&self.type_ref, self.elements.is_empty()) {
+            (Some(r), _) => def_of(s.project(), r)?.1.canonical(&self.name),
+            (None, false) => match components_of(s.project(), &self.elements)?.first() {
+                Some((_, _, def)) => def.canonical(&self.name),
+                None => self.name,
+            },
+            (None, true) => self.name,
+        };
         let p = s.project();
         match (&self.type_ref, self.elements.is_empty()) {
             (Some(r), true) => {
