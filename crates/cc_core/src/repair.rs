@@ -1148,6 +1148,7 @@ impl Project {
             repairs += t.graphics.repair_hidden_links(&self.links);
         }
         repairs += crate::tag::repair_tag_types(&mut self.types);
+        repairs += self.repair_titles();
         repairs += crate::level_head::repair_level_head_types(&mut self.levels, &self.types);
         let elevations = self.elevation_ids();
         let level_ids: std::collections::BTreeSet<_> = self.levels.iter().map(|l| l.id).collect();

@@ -454,11 +454,26 @@ impl<'a> EditCtx<'a> {
     }
 
     /// Tag, grid and view mark types drawn as a detail component that is
-    /// gone (or no longer a detail component) draw their plain symbol.
+    /// gone (or no longer a detail component) draw their plain symbol, and
+    /// viewport titles their texts.
     fn sync_tag_types(&mut self) {
         for id in crate::tag::stale_symbols(&self.project.types) {
             if let Some(t) = self.type_mut(id) {
                 crate::tag::reset_symbol(&mut t.data);
+            }
+        }
+        let (own, sheets) = self.project.stale_titles();
+        if own {
+            self.viewport_title_mut().component = None;
+        }
+        if sheets.is_empty() {
+            return;
+        }
+        let details: std::collections::BTreeSet<ElementTypeId> =
+            self.project.types.values().filter(|t| crate::tag::is_detail_component(Some(t))).map(|t| t.id).collect();
+        for id in sheets {
+            if let Some(v) = self.view_mut(id) {
+                Project::reset_stale_titles(v, &|c| details.contains(&c));
             }
         }
     }
