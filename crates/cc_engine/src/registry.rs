@@ -382,6 +382,8 @@ registry![
         mep::MepConnect,
         mep::MepSizing,
         hydraulics::PipeHydraulics,
+        hydraulics::PipeHydraulicsApply,
+        hydraulics::PipeNetworkPlaces,
         mep::MepSizeApply,
         pipes::PipeCatalog,
         pipes::PipeSeriesList,

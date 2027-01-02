@@ -1093,7 +1093,8 @@ fn free_pipe_type_for(p: &Project, diameter: f64) -> Option<cc_core::ElementType
 
 /// What a sized pipe becomes: a type of the project, or the row of a series
 /// whose type the edit finds or makes.
-enum Target {
+#[derive(Clone)]
+pub(super) enum Target {
     Type(cc_core::ElementTypeId),
     Row(cc_core::PipeSeriesId, String),
 }
@@ -1143,35 +1144,40 @@ impl Command for MepSizeApply {
             return Ok(json!({"changed": [], "created": []}));
         }
         let ids: Vec<ElementId> = changes.iter().map(|c| c.0).collect();
-        let created = edit(s, t!("tx-mep-size"), |e| {
-            let mut created = Vec::new();
-            for (id, target) in changes {
-                let type_id = match target {
-                    Target::Type(t) => t,
-                    Target::Row(sid, size) => {
-                        let p = e.project();
-                        let material =
-                            p.element(id).and_then(|el| p.element_type(el.type_id)).and_then(|t| match &t.data {
-                                cc_core::TypeData::Pipe { material, .. } => Some(material.clone()),
-                                _ => None,
-                            });
-                        let Some((t, found)) = super::pipes::series_type(e, sid, &size, material) else {
-                            continue;
-                        };
-                        if found == super::pipes::Found::Created {
-                            created.push(t.0);
-                        }
-                        t
-                    }
-                };
-                if let Some(el) = e.element_mut(id) {
-                    el.type_id = type_id;
-                }
-            }
-            Ok(created)
-        })?;
+        let created = set_pipe_types(s, changes)?;
         Ok(json!({"changed": super::ids_json(&ids), "created": created}))
     }
+}
+
+/// Give each pipe its `Target`, in one undo step; returns the types made.
+pub(super) fn set_pipe_types(s: &mut Session, changes: Vec<(ElementId, Target)>) -> Result<Vec<u64>> {
+    edit(s, t!("tx-mep-size"), |e| {
+        let mut created = Vec::new();
+        for (id, target) in changes {
+            let type_id = match target {
+                Target::Type(t) => t,
+                Target::Row(sid, size) => {
+                    let p = e.project();
+                    let material =
+                        p.element(id).and_then(|el| p.element_type(el.type_id)).and_then(|t| match &t.data {
+                            cc_core::TypeData::Pipe { material, .. } => Some(material.clone()),
+                            _ => None,
+                        });
+                    let Some((t, found)) = super::pipes::series_type(e, sid, &size, material) else {
+                        continue;
+                    };
+                    if found == super::pipes::Found::Created {
+                        created.push(t.0);
+                    }
+                    t
+                }
+            };
+            if let Some(el) = e.element_mut(id) {
+                el.type_id = type_id;
+            }
+        }
+        Ok(created)
+    })
 }
 
 /// Numbers numerically, then text.

@@ -175,6 +175,7 @@ pub enum UiCommand {
     /// Supports along the selected pipes.
     PipeSupports,
     MepSizing,
+    PipeHydraulics,
     PanelDiagram,
     /// Place a communications or lightning protection device (its built-in type made on first use).
     PlaceDeviceOf(cc_core::DeviceKind),
@@ -495,7 +496,16 @@ impl UiCommand {
         all.extend(cc_core::connection::ConnectionKind::ALL.map(Connection));
         all.extend([StructuralPlan, NumberStructure, StructureTags]);
         all.extend([Trench, PipeSupports]);
-        all.extend([PlaceFixture, PlaceDevice, MepConnect, Systems, MepSizing, PlumbingPlan, ElectricalPlan]);
+        all.extend([
+            PlaceFixture,
+            PlaceDevice,
+            MepConnect,
+            Systems,
+            MepSizing,
+            PipeHydraulics,
+            PlumbingPlan,
+            ElectricalPlan,
+        ]);
         all.extend([MepSchedules, PanelDiagram]);
         all.extend(DEVICE_TOOLS.map(PlaceDeviceOf));
         all.extend([EarthRing, LpsCheck, Cabling, CommunicationsPlan, LightningPlan]);
@@ -759,6 +769,7 @@ impl UiCommand {
             Trench => Icon::Trench,
             PipeSupports => Icon::PipeSupports,
             MepSizing => Icon::Sizing,
+            PipeHydraulics => Icon::Sizing,
             PanelDiagram => Icon::Systems,
             Dimension(mode) => dimension_icon(mode),
             Text => Icon::Text,
@@ -1028,6 +1039,7 @@ impl UiCommand {
             Trench => t!("cmd-trench"),
             PipeSupports => t!("cmd-pipe-supports"),
             MepSizing => t!("dlg-mep-sizing"),
+            PipeHydraulics => t!("dlg-hydraulics"),
             PanelDiagram => t!("action-panel-diagram"),
             Dimension(mode) => crate::i18n::tr(mode.key()),
             Text => t!("tool-text"),
@@ -1306,6 +1318,7 @@ impl UiCommand {
             Trench => t!("cmd-trench-desc"),
             PipeSupports => t!("cmd-pipe-supports-desc"),
             MepSizing => t!("cmd-desc-mep-sizing"),
+            PipeHydraulics => t!("cmd-desc-hydraulics"),
             PanelDiagram => t!("cmd-desc-panel-diagram"),
             Dimension(DimensionMode::Aligned) => t!("cmd-desc-dim-aligned"),
             Dimension(DimensionMode::Linear) => t!("cmd-desc-dim-linear"),
@@ -1650,6 +1663,7 @@ impl UiCommand {
             Trench => "trench_create",
             PipeSupports => "pipe_supports_create",
             MepSizing => "mep_sizing",
+            PipeHydraulics => "pipe_hydraulics",
             PanelDiagram => "view_create",
             PlumbingPlan | ElectricalPlan | MepSchedules => "view_create",
             FootingsUnderColumns => "footings_under_columns",
@@ -2645,6 +2659,7 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
         Trench => crate::actions::trench(state),
         PipeSupports => crate::actions::pipe_supports(state),
         MepSizing => state.dialogs.sizing = true,
+        PipeHydraulics => crate::hydraulics_ui::open(state),
         PanelDiagram => crate::actions::open_panel_diagram(state),
         PlumbingPlan => crate::actions::open_mep_plan(state, cc_core::MepDiscipline::Plumbing),
         ElectricalPlan => crate::actions::open_mep_plan(state, cc_core::MepDiscipline::Electrical),
