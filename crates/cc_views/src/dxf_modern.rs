@@ -145,7 +145,7 @@ fn length_inside(poly: &[DVec2], along: DVec2, across: DVec2, v: f64) -> f64 {
         })
         .collect();
     at.sort_by(f64::total_cmp);
-    at.chunks_exact(2).map(|c| c.last().zip(c.first()).map_or(0.0, |(b, a)| b - a)).sum()
+    at.as_chunks::<2>().0.iter().map(|[a, b]| b - a).sum()
 }
 
 /// A group: its code and its value.
