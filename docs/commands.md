@@ -3990,6 +3990,7 @@ No parameters.
 | `points` | [object, …] | optional | New outline (a sweep's section, a blend's bottom). |
 | `start` | number or string | optional | Where the sketch plane stands along its normal. |
 | `top` | [object, …] | optional | Blends: new top outline. |
+| `values` | object | optional | Values of a piece that is not a sketch, by field, each a number or an expression: a box's `x`, `y`, `z`, `width`, `depth` and `height`, a cylinder's `x`, `y`, `z`, `radius` and `height`, a plan outline's `z` and `height`, a nested component's `x`, `y`, `z` and `rotation`. |
 | `visible` | string | optional | A condition over the parameters (an expression): the piece is part of the component only while it is not zero; empty for always. |
 | `void` | boolean | optional | Cut out of the solid pieces it overlaps. |
 
@@ -4183,6 +4184,7 @@ No parameters.
 | `param` | string | required | The instance parameter it changes. |
 | `type` | id or name | required | A type of the component: id or name. |
 | `label` | string | optional | Shown instead of the name. |
+| `piece` | string | optional | The name of the piece whose click runs it (default: a click on any piece that has no action of its own). |
 | `values` | [number, …] | optional | The values a length, angle or number steps through (two or more; meters, degrees). |
 
 ### `component_action_set`
@@ -4195,6 +4197,7 @@ No parameters.
 | `type` | id or name | required | A type of the component: id or name. |
 | `label` | string | optional | New label (empty: the name is shown). |
 | `param` | string | optional | The instance parameter it changes. |
+| `piece` | string | optional | The name of the piece whose click runs it (empty: any piece without an action of its own). |
 | `rename` | string | optional | New name. |
 | `values` | [number, …] | optional | The values a length, angle or number steps through. |
 
@@ -4209,12 +4212,13 @@ No parameters.
 
 ### `component_interact`
 
-*edit* — Run an action of a placed component, as a click with the Interact tool does: its parameter takes its next value on this element alone (see `component_action_add`). Without `action`, the component's first one. One undo step.
+*edit* — Run an action of a placed component, as a click with the Interact tool does: its parameter takes its next value on this element alone (see `component_action_add`). Without `action`, the one a click on `piece` runs: that piece's own, or the first that belongs to no piece. One undo step.
 
 | Parameter | Type | | Description |
 |---|---|---|---|
 | `element` | integer | required | The placed component. |
-| `action` | string | optional | The action's name (default: the component's first action). |
+| `action` | string | optional | The action's name (default: the one a click runs). |
+| `piece` | string | optional | The name of the piece clicked, which picks the action. |
 
 ### `material_create`
 
