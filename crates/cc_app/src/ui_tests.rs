@@ -9134,9 +9134,9 @@ fn a_placement_dimension_is_dragged_to_another_opening() {
         let g = &state.session.geometry().walls[&id];
         (g.half, g.openings[0].u1)
     };
-    let window = state.project().types.values().find(|t| t.category() == Category::Window).unwrap();
+    let window = state.project().types.values().find(|t| t.category() == cc_core::Category::Window).unwrap();
     let (type_id, width) = (window.id, window.opening_size().unwrap().0);
-    state.set_tool(crate::tools::Tool::Hosted { category: Category::Window, type_id });
+    state.set_tool(crate::tools::Tool::Hosted { category: cc_core::Category::Window, type_id });
     let windows = |s: &AppState| -> Vec<f64> {
         let hosted = s.project().elements.values().filter(|e| s.project().element_type(e.type_id).is_some());
         let of_type = hosted.filter(|e| e.type_id == type_id).filter_map(|e| e.as_hosted());
