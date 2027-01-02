@@ -102,12 +102,29 @@ pub(crate) fn patched(current: &GraphicOverride, patch: Option<&Value>, reset: b
 /// Apply a merge patch to a category's layer lines (#452).
 fn patched_layers(category: Category, current: &cc_core::LayerLines, patch: &Value) -> Result<cc_core::LayerLines> {
     if !cc_core::has_layer_lines(category) {
-        return Err(EngineError::invalid("only walls have layer subcategories"));
+        return Err(EngineError::invalid("only walls, floors and roofs have layer subcategories"));
     }
     let names: Vec<&str> = cc_core::LayerFunction::ALL.iter().map(|f| layer_name(*f)).collect();
     let Some(map) = patch.as_object() else { return Err(EngineError::invalid("layers must be an object")) };
     if let Some(bad) = map.keys().find(|k| !names.contains(&k.as_str())) {
         return Err(EngineError::invalid(format!("unknown layer function `{bad}` (one of {})", names.join(", "))));
+    }
+    let mut out = patch_value(current, patch)?;
+    if out.repair() > 0 {
+        return Err(EngineError::invalid("weights must be between 0 and 10 mm"));
+    }
+    Ok(out)
+}
+
+/// Apply a merge patch to a category's fine, hidden and center lines (#622).
+fn patched_parts(category: Category, current: &cc_core::PartLines, patch: &Value) -> Result<cc_core::PartLines> {
+    if !category.is_model() {
+        return Err(EngineError::invalid("only model categories have line subcategories"));
+    }
+    let names = cc_core::LinePart::ALL.map(cc_core::LinePart::name);
+    let Some(map) = patch.as_object() else { return Err(EngineError::invalid("lines must be an object")) };
+    if let Some(bad) = map.keys().find(|k| !names.contains(&k.as_str())) {
+        return Err(EngineError::invalid(format!("unknown lines `{bad}` (one of {})", names.join(", "))));
     }
     let mut out = patch_value(current, patch)?;
     if out.repair() > 0 {
@@ -149,6 +166,9 @@ fn graphics_json(p: &Project, g: &ViewGraphics) -> Value {
             if cc_core::has_layer_lines(*c) {
                 out["layers"] = serde_json::to_value(cg.layers).unwrap_or(json!({}));
             }
+            if c.is_model() {
+                out["lines"] = serde_json::to_value(cg.parts).unwrap_or(json!({}));
+            }
             out
         }).collect::<Vec<_>>(),
         "filters": g.filters.iter().map(|f| filter_use_json(p, f)).collect::<Vec<_>>(),
@@ -181,9 +201,10 @@ fn temporary_json(t: &TemporaryVisibility) -> Value {
 /// objects like `{"cut_lines": {"color": [255, 0, 0], "weight": 0.5,
 /// "pattern": "Dash"}, "projection_lines": {..}, "cut_fill": {"color": [..],
 /// "pattern": "Solid"}, "surface_fill": {..}, "halftone": true,
-/// "transparency": 0.5}` (absent attributes are not overridden). Walls also
-/// give `layers`, the cut lines and `cut_fill` of their layers by function
-/// (see `view_graphics_set`).
+/// "transparency": 0.5}` (absent attributes are not overridden). Walls,
+/// floors and roofs also give `layers`, the cut lines and `cut_fill` of
+/// their layers by function, and every model category `lines`, its detail,
+/// hidden and center lines (see `view_graphics_set`).
 #[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ViewGraphicsGet {
@@ -219,9 +240,9 @@ impl Command for ViewGraphicsGet {
 /// Show or hide a category in a view (or view template) and change its
 /// graphic overrides: `overrides` is merged into the current ones (`null`
 /// resets one attribute; see `view_graphics_get`), `reset` clears them
-/// first; `layers` does the same for the cut lines and the cut fill of a
-/// wall's layers by their function, its subcategories, in plans and
-/// sections: `{"structure": {"weight": 0.5, "cut_fill": {"pattern":
+/// first; `layers` does the same for the cut lines and the cut fill of the
+/// layers of walls (in plans and sections), floors and roofs (in sections)
+/// by their function, their subcategories: `{"structure": {"weight": 0.5, "cut_fill": {"pattern":
 /// "Horizontal"}}, "finish": {"cut_fill": {"pattern": "None"}}}` hatches the
 /// core and leaves the plaster white. The marks a view draws of other
 /// views have categories too: `sectionmark` (sections in plans),
@@ -249,13 +270,22 @@ pub struct ViewGraphicsSet {
     #[serde(default)]
     pub overrides: Option<Value>,
     /// The cut lines of the category's layers by function (its subcategories;
-    /// walls only), merged like `overrides`: `{"structure": {"weight": 0.7},
+    /// walls, floors and roofs), merged like `overrides`: `{"structure": {"weight": 0.7},
     /// "finish": {"color": [128, 128, 128], "weight": 0.18}}`, with
     /// `substrate`, `insulation` and `membrane` too; a layer line takes them
     /// over the category's lines, under the element's own, filters and phase.
     #[serde(default)]
     pub layers: Option<Value>,
-    /// Clear the category's overrides (and its layers' lines) before merging.
+    /// The category's other subcategories (model categories), merged like
+    /// `overrides`: its `detail` lines (fine ones: door swings, glass,
+    /// treads, edges of pieces), `hidden` lines (dashed: above the cut plane
+    /// or hidden) and `center` lines: `{"detail": {"weight": 0.09},
+    /// "hidden": {"color": [150, 150, 150]}}`. What they do not set follows
+    /// the category's projection lines; the element's own overrides,
+    /// filters and phase go over them.
+    #[serde(default)]
+    pub lines: Option<Value>,
+    /// Clear the category's overrides (and its subcategories') before merging.
     #[serde(default)]
     pub reset: bool,
 }
@@ -273,9 +303,13 @@ impl Command for ViewGraphicsSet {
         cg.overrides = patched(&cg.overrides, self.overrides.as_ref(), self.reset)?;
         if self.reset {
             cg.layers = cc_core::LayerLines::default();
+            cg.parts = cc_core::PartLines::default();
         }
         if let Some(patch) = &self.layers {
             cg.layers = patched_layers(category, &cg.layers, patch)?;
+        }
+        if let Some(patch) = &self.lines {
+            cg.parts = patched_parts(category, &cg.parts, patch)?;
         }
         if let Some(v) = self.visible {
             cg.visible = v;

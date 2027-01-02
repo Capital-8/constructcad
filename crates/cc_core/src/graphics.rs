@@ -213,7 +213,7 @@ impl LayerGraphics {
 }
 
 /// Cut line and cut fill overrides of a category's layers by their function
-/// (its subcategories): a wall's layers where plans and sections cut them
+/// (its subcategories): a wall's, floor's or roof's layers where plans and sections cut them
 /// (#452, #770).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -271,7 +271,89 @@ impl LayerLines {
 
 /// The categories whose layers have subcategories in the view graphics.
 pub fn has_layer_lines(c: Category) -> bool {
-    c == Category::Wall
+    matches!(c, Category::Wall | Category::Floor | Category::Roof)
+}
+
+/// A kind of line an element is drawn with besides its outline: the
+/// subcategories every model category has in the view graphics (#622).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LinePart {
+    /// Fine lines: door swings, glass, treads, joints, edges of pieces.
+    Detail,
+    /// Dashed lines: what is above the cut plane or hidden.
+    Hidden,
+    /// Center lines and axes.
+    Center,
+}
+
+impl LinePart {
+    pub const ALL: [LinePart; 3] = [LinePart::Detail, LinePart::Hidden, LinePart::Center];
+
+    /// Translation key of its name.
+    pub fn key(self) -> &'static str {
+        match self {
+            LinePart::Detail => "vg-part-detail",
+            LinePart::Hidden => "vg-part-hidden",
+            LinePart::Center => "vg-part-center",
+        }
+    }
+
+    /// Its name in files and commands.
+    pub fn name(self) -> &'static str {
+        match self {
+            LinePart::Detail => "detail",
+            LinePart::Hidden => "hidden",
+            LinePart::Center => "center",
+        }
+    }
+}
+
+/// Line overrides of a category by [`LinePart`]; what they leave empty
+/// follows the category's projection lines.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PartLines {
+    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
+    pub detail: LineGraphics,
+    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
+    pub hidden: LineGraphics,
+    #[serde(skip_serializing_if = "LineGraphics::is_empty")]
+    pub center: LineGraphics,
+}
+
+impl PartLines {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn get(&self, part: LinePart) -> LineGraphics {
+        match part {
+            LinePart::Detail => self.detail,
+            LinePart::Hidden => self.hidden,
+            LinePart::Center => self.center,
+        }
+    }
+
+    pub fn get_mut(&mut self, part: LinePart) -> &mut LineGraphics {
+        match part {
+            LinePart::Detail => &mut self.detail,
+            LinePart::Hidden => &mut self.hidden,
+            LinePart::Center => &mut self.center,
+        }
+    }
+
+    /// Reset weights that are not valid; returns how many.
+    pub fn repair(&mut self) -> usize {
+        let mut n = 0;
+        for part in LinePart::ALL {
+            let lines = self.get_mut(part);
+            if lines.weight.is_some_and(|w| !(w.is_finite() && w > 0.0 && w <= 10.0)) {
+                lines.weight = None;
+                n += 1;
+            }
+        }
+        n
+    }
 }
 
 fn yes() -> bool {
@@ -289,14 +371,22 @@ pub struct CategoryGraphics {
     pub visible: bool,
     #[serde(default, skip_serializing_if = "GraphicOverride::is_empty")]
     pub overrides: GraphicOverride,
-    /// Its layers' cut lines and fills by function (walls; see [`has_layer_lines`]).
+    /// Its layers' cut lines and fills by function (walls, floors and roofs; see [`has_layer_lines`]).
     #[serde(default, skip_serializing_if = "LayerLines::is_empty")]
     pub layers: LayerLines,
+    /// Its fine, hidden and center lines (model categories).
+    #[serde(default, skip_serializing_if = "PartLines::is_empty")]
+    pub parts: PartLines,
 }
 
 impl Default for CategoryGraphics {
     fn default() -> Self {
-        Self { visible: true, overrides: GraphicOverride::default(), layers: LayerLines::default() }
+        Self {
+            visible: true,
+            overrides: GraphicOverride::default(),
+            layers: LayerLines::default(),
+            parts: PartLines::default(),
+        }
     }
 }
 
@@ -475,7 +565,11 @@ impl ViewGraphics {
             n += before - self.elements.len() - self.hidden.len();
         }
         for (category, c) in self.categories.iter_mut() {
-            n += c.overrides.repair() + c.layers.repair();
+            n += c.overrides.repair() + c.layers.repair() + c.parts.repair();
+            if !category.is_model() && !c.parts.is_empty() {
+                c.parts = PartLines::default();
+                n += 1;
+            }
             if !has_layer_lines(*category) && !c.layers.is_empty() {
                 c.layers = LayerLines::default();
                 n += 1;

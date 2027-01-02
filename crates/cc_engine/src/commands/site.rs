@@ -301,6 +301,7 @@ impl Command for SiteContextImport {
                 "OpenStreetMap ({})",
                 if site.place.is_empty() { t!("osm-site") } else { site.place.clone() }
             ),
+            link: None,
             drawing: Arc::new(read.drawing),
             units: cc_core::CadUnit::Meters,
             scale: 1.0,

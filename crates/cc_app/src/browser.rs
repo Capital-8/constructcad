@@ -62,7 +62,8 @@ pub fn body(ui: &mut Ui, state: &mut AppState) {
         let tree = cc_core::browser::search(project, &tree, &query, &|key| group_look(project, key).0);
         nodes(ui, state, &tree, &mut Vec::new(), &mut Vec::new(), searching);
         let groups = groups(ui, state, &query);
-        if searching && tree.is_empty() && !groups {
+        let links = links(ui, state, &query);
+        if searching && tree.is_empty() && !groups && !links {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.add_space(PAD);
@@ -256,6 +257,104 @@ fn groups(ui: &mut Ui, state: &mut AppState, query: &str) -> bool {
                 ui.close();
             }
         });
+    }
+    true
+}
+
+/// A file linked into the project, as the browser lists it.
+enum Linked {
+    Model(cc_core::LinkId),
+    /// A drawing, and the view it is in.
+    Cad(cc_core::ElementId, ViewId),
+}
+
+/// The node of the linked files: the linked models, which open the Linked
+/// Models dialog, and the linked CAD drawings, which open their view with
+/// the drawing selected; the menu reads them again. Filtered by `query` as
+/// [`groups`] is; `true` when the node shows.
+fn links(ui: &mut Ui, state: &mut AppState, query: &str) -> bool {
+    let title = t!("browser-links");
+    let p = state.project();
+    let models = p.links.iter().map(|l| (l.name.clone(), Linked::Model(l.id)));
+    let drawings = p.elements.values().filter_map(|e| match &e.kind {
+        cc_core::ElementKind::CadImport(c) if c.link.is_some() => Some((c.name.clone(), Linked::Cad(e.id, c.view))),
+        _ => None,
+    });
+    let all = query.is_empty() || title.to_lowercase().contains(query);
+    let mut list: Vec<(String, Linked)> =
+        models.chain(drawings).filter(|(name, _)| all || name.to_lowercase().contains(query)).collect();
+    if list.is_empty() {
+        return false;
+    }
+    list.sort_by(|a, b| a.0.cmp(&b.0));
+    let id = ui.make_persistent_id("browser-links");
+    let searching = !query.is_empty();
+    let mut open = searching || ui.data_mut(|d| *d.get_persisted_mut_or(id, true));
+    let row = tree_row(ui, &[], Some(open), Icon::LinkedModels, &format!("{title}  "), Some(list.len()), false);
+    if !searching {
+        if row.clicked() {
+            open = !open;
+        }
+        ui.data_mut(|d| d.insert_persisted(id, open));
+    }
+    row.context_menu(|ui| {
+        if ui.button(t!("links-reload")).on_hover_text(t!("links-reload-tip")).clicked() {
+            state.session.reload_links();
+            crate::cad_ui::reload(state, None, None);
+            ui.close();
+        }
+    });
+    if !open {
+        return true;
+    }
+    let n = list.len();
+    for (i, (name, linked)) in list.into_iter().enumerate() {
+        let lasts = [i + 1 == n];
+        match linked {
+            Linked::Model(link) => {
+                let mut r = tree_row(ui, &lasts, None, Icon::LinkedModels, &name, None, false);
+                if let Some(why) = state.session.link_error(link) {
+                    r = r.on_hover_text(format!("{}: {why}", t!("links-not-read")));
+                }
+                if r.clicked() {
+                    crate::links_ui::open(state);
+                }
+                r.context_menu(|ui| {
+                    if ui.button(t!("links-reload")).on_hover_text(t!("links-reload-tip")).clicked() {
+                        state.session.reload_links();
+                        ui.close();
+                    }
+                    if ui.button(format!("{}…", t!("action-linked-models"))).clicked() {
+                        crate::links_ui::open(state);
+                        ui.close();
+                    }
+                });
+            }
+            Linked::Cad(id, view) => {
+                let selected = state.selection.contains(&id);
+                let r = tree_row(ui, &lasts, None, Icon::CadImport, &name, None, selected);
+                let shown = state.project().view(view).map(|v| v.name.clone()).unwrap_or_default();
+                let r = r.on_hover_text(shown);
+                if r.clicked() {
+                    state.open_view(view);
+                    state.selection = std::collections::BTreeSet::from([id]);
+                }
+                r.context_menu(|ui| {
+                    if ui.button(t!("links-reload")).on_hover_text(t!("links-reload-tip")).clicked() {
+                        crate::cad_ui::reload(state, Some(id), None);
+                        ui.close();
+                    }
+                    if ui.button(t!("cad-link-change")).clicked() {
+                        crate::cad_ui::change_file(state, id);
+                        ui.close();
+                    }
+                    if ui.button(t!("cad-unlink")).on_hover_text(t!("cad-unlink-tip")).clicked() {
+                        crate::cad_ui::unlink(state, id);
+                        ui.close();
+                    }
+                });
+            }
+        }
     }
     true
 }

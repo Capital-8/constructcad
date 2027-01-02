@@ -379,7 +379,13 @@ impl Session {
     /// The file of link `l`: its path, or, when relative, the path from the
     /// folder of the document's file (the working folder while unsaved).
     pub fn link_path(&self, l: &cc_core::link::ModelLink) -> std::path::PathBuf {
-        let path = std::path::PathBuf::from(l.path.trim());
+        self.linked_file(&l.path)
+    }
+
+    /// The file a path kept in the project names: relative ones start at
+    /// the folder of the document's file.
+    pub fn linked_file(&self, kept: &str) -> std::path::PathBuf {
+        let path = std::path::PathBuf::from(kept.trim());
         match self.doc.path.as_ref().and_then(|p| p.parent()) {
             Some(dir) if path.is_relative() => dir.join(path),
             _ => path,

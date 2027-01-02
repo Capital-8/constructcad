@@ -53,6 +53,7 @@ const TRACKPAD_KEY: &str = "trackpad_pans";
 const SHORTCUTS_KEY: &str = "shortcut_keys";
 /// eframe storage key of the CAD blocks preference ("1" when blocks become detail components).
 const CAD_BLOCKS_KEY: &str = "cad_blocks";
+const MODERN_DXF_KEY: &str = "modern_dxf";
 /// eframe storage key of the object snaps (`snaps::SnapSettings::to_text`).
 const SNAPS_KEY: &str = "object_snaps";
 /// eframe storage key of the macros folder.
@@ -140,6 +141,8 @@ pub struct Preferences {
     /// Import CAD brings a drawing's blocks in as detail components instead
     /// of exploding them into the imported drawing.
     pub cad_blocks: bool,
+    /// DXF files are written in the 2004 format instead of R12.
+    pub modern_dxf: bool,
     /// Which points the tools snap to.
     pub snaps: crate::snaps::SnapSettings,
     /// Custom two-letter keys by command id (`UiCommand::id`); empty keys
@@ -204,6 +207,7 @@ impl Default for Preferences {
             select_drag_3d: false,
             trackpad_pans: true,
             cad_blocks: false,
+            modern_dxf: false,
             snaps: Default::default(),
             shortcut_keys: BTreeMap::new(),
             library_folders: Vec::new(),
@@ -316,6 +320,7 @@ impl Preferences {
             select_drag_3d: on(SELECT_3D_KEY, d.select_drag_3d),
             trackpad_pans: on(TRACKPAD_KEY, d.trackpad_pans),
             cad_blocks: on(CAD_BLOCKS_KEY, d.cad_blocks),
+            modern_dxf: on(MODERN_DXF_KEY, d.modern_dxf),
             snaps: get(SNAPS_KEY).map_or(d.snaps, |v| crate::snaps::SnapSettings::from_text(&v)),
             shortcut_keys: get(SHORTCUTS_KEY).map(|v| shortcut_lines(&v)).unwrap_or_default(),
             library_folders: get(LIBRARY_KEY).map(|v| path_lines(&v, MAX_LIBRARY_FOLDERS)).unwrap_or_default(),
@@ -362,6 +367,7 @@ impl Preferences {
         set(SELECT_3D_KEY, flag(self.select_drag_3d));
         set(TRACKPAD_KEY, flag(self.trackpad_pans));
         set(CAD_BLOCKS_KEY, flag(self.cad_blocks));
+        set(MODERN_DXF_KEY, flag(self.modern_dxf));
         set(SNAPS_KEY, self.snaps.to_text());
         let keys = self.shortcut_keys.iter().map(|(id, keys)| format!("{id}={keys}")).collect::<Vec<_>>();
         set(SHORTCUTS_KEY, keys.join("\n"));
@@ -670,6 +676,7 @@ fn restore_page(state: &mut AppState, section: Section) {
         Section::General => {
             p.check_updates = d.check_updates;
             p.cad_blocks = d.cad_blocks;
+            p.modern_dxf = d.modern_dxf;
         }
         Section::Interface => {
             p.theme = d.theme;
@@ -766,6 +773,7 @@ fn general(ui: &mut Ui, state: &mut AppState) {
     }
     settings::group(ui, &t!("group-import"));
     settings::switch_setting(ui, &t!("label-cad-blocks"), Some(&t!("hint-cad-blocks")), &mut state.prefs.cad_blocks);
+    settings::switch_setting(ui, &t!("label-modern-dxf"), Some(&t!("hint-modern-dxf")), &mut state.prefs.modern_dxf);
 }
 
 fn interface(ui: &mut Ui, state: &mut AppState) {
@@ -1178,6 +1186,7 @@ mod tests {
             select_drag_3d: true,
             trackpad_pans: false,
             cad_blocks: true,
+            modern_dxf: true,
             snaps: crate::snaps::SnapSettings { midpoint: false, elements: false, ..Default::default() },
             shortcut_keys: BTreeMap::from([("Move".to_string(), "MO".to_string()), ("Pin".to_string(), String::new())]),
             library_folders: vec![PathBuf::from("/lib/a"), PathBuf::from("C:\\lib b")],

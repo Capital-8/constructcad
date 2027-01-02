@@ -7,7 +7,10 @@
 //! alignment. Dimensions may be `DIMENSION`s ([`crate::dxf_dims`]). Each primitive goes to the layer the
 //! caller names (the element's category); colors are the nearest
 //! AutoCAD Color Index of the pen's color, so a plot style by color can give
-//! the pens their weights (R12 has no line weights).
+//! the pens their weights (R12 has no line weights). Asked for
+//! [`DxfVersion::R2004`], it writes instead what programs of this century
+//! read: true colors, line weights and native hatches, in the structure
+//! [`crate::dxf_modern`] gives the document.
 
 use crate::linework::{Linework, Polyline};
 use crate::{Anchor, Drawing2D, LineStyle, Prim};
@@ -16,22 +19,38 @@ use glam::DVec2;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+/// The version of the format a drawing is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DxfVersion {
+    /// AC1009, which every CAD program reads.
+    #[default]
+    R12,
+    /// AC1018: true colors, line weights, `HATCH`es and `LWPOLYLINE`s.
+    R2004,
+}
+
 /// How a drawing is written: coordinates are multiplied by `unit`; text
 /// heights and dash lengths, in paper millimeters, by `paper`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DxfScale {
     pub unit: f64,
     pub paper: f64,
+    pub version: DxfVersion,
 }
 
 impl DxfScale {
     /// A view in meters drawn at 1:`scale`, written in millimeters at full size.
     pub fn model(scale: u32) -> Self {
-        Self { unit: 1000.0, paper: scale.max(1) as f64 }
+        Self { unit: 1000.0, paper: scale.max(1) as f64, version: DxfVersion::R12 }
     }
 
     /// A drawing already in paper millimeters (a sheet).
-    pub const PAPER: Self = Self { unit: 1.0, paper: 1.0 };
+    pub const PAPER: Self = Self { unit: 1.0, paper: 1.0, version: DxfVersion::R12 };
+
+    /// The same scale, written in `version`.
+    pub fn in_version(self, version: DxfVersion) -> Self {
+        Self { version, ..self }
+    }
 }
 
 /// Fills more transparent than this are left out (overlays, not surfaces).
@@ -170,11 +189,32 @@ pub(crate) fn text_value(s: &str) -> String {
 
 pub(crate) struct Writer {
     out: String,
+    /// What R12 cannot say is written too (see [`DxfVersion::R2004`]).
+    modern: bool,
 }
 
 impl Writer {
     pub(crate) fn pair(&mut self, code: u16, value: impl std::fmt::Display) {
         let _ = write!(self.out, "{code:>3}\n{value}\n");
+    }
+
+    /// The index color nearest to `c`, and in modern documents `c` itself:
+    /// but black, which the index color draws in white on a dark screen.
+    fn color(&mut self, c: [u8; 3]) {
+        let index = aci(c);
+        self.pair(62, index);
+        if self.modern && index != 7 {
+            let [r, g, b] = c.map(u32::from);
+            self.pair(420, (r << 16) | (g << 8) | b);
+        }
+    }
+
+    /// The pen of a line `width` paper millimeters wide.
+    fn pen(&mut self, color: [u8; 3], width: f64) {
+        self.color(color);
+        if self.modern {
+            self.pair(370, crate::dxf_modern::weight(width));
+        }
     }
 
     pub(crate) fn point(&mut self, base: u16, p: DVec2) {
@@ -460,7 +500,9 @@ fn write_dxf(entities: &[Entity<'_>], scale: DxfScale, layer: &dyn Fn(&Prim) -> 
         Entity::Run(_) => None,
     });
     let styles = text_styles(own_prims.chain(blocks.blocks.iter().flat_map(|b| b.prims.iter())));
-    let mut w = Writer { out: String::new() };
+    let modern = scale.version != DxfVersion::R12;
+    let hatches = if modern { hatches(entities) } else { Hatches::default() };
+    let mut w = Writer { out: String::new(), modern };
     // Header: version, code page, units (millimeters) and extents.
     w.pair(0, "SECTION");
     w.pair(2, "HEADER");
@@ -579,10 +621,17 @@ fn write_dxf(entities: &[Entity<'_>], scale: DxfScale, layer: &dyn Fn(&Prim) -> 
     // Entities, in drawing order; the blocks' elements as their inserts.
     w.pair(0, "SECTION");
     w.pair(2, "ENTITIES");
-    for e in entities {
+    for (i, e) in entities.iter().enumerate() {
+        if hatches.taken.contains(&i) {
+            continue;
+        }
         match e {
             Entity::Prim(prim) => entity(&mut w, prim, &layer_name(&layer(prim)), unit, paper, (&dash_name, &styles)),
             Entity::Run(run) => polyline(&mut w, run, unit, &dash_name),
+        }
+        if let (Entity::Prim(prim @ Prim::Fill { pts, .. }), Some(pattern)) = (e, hatches.patterns.get(&i)) {
+            let pts: Vec<DVec2> = pts.iter().map(|p| at(*p)).collect();
+            hatch(&mut w, &layer_name(&layer(prim)), &pts, pattern.color, Some((pattern, unit)));
         }
     }
     for i in &blocks.inserts {
@@ -593,7 +642,124 @@ fn write_dxf(entities: &[Entity<'_>], scale: DxfScale, layer: &dyn Fn(&Prim) -> 
     }
     w.pair(0, "ENDSEC");
     w.pair(0, "EOF");
+    if modern {
+        return encode(&crate::dxf_modern::modernize(&w.out, (lo, hi)));
+    }
     encode(&w.out)
+}
+
+/// The pattern lines drawn in a fill, as the families of a `HATCH`.
+struct HatchLines {
+    families: Vec<crate::dxf_modern::Family>,
+    color: [u8; 3],
+    width: f64,
+}
+
+/// The fills (by their place in the entities) whose pattern lines are
+/// written as a `HATCH`, and the places of those lines.
+#[derive(Default)]
+struct Hatches {
+    patterns: BTreeMap<usize, HatchLines>,
+    taken: std::collections::BTreeSet<usize>,
+}
+
+/// Most pairs of a fill and a pattern line of its element looked at; past
+/// it the element's lines stay lines.
+const MAX_HATCH_PAIRS: usize = 20_000_000;
+
+/// Find the pattern lines that fill their element's fills whole.
+fn hatches(entities: &[Entity<'_>]) -> Hatches {
+    type Drawn = (usize, (DVec2, DVec2), LineStyle, Option<crate::Pen>);
+    let mut lines: BTreeMap<cc_core::ElementId, Vec<Drawn>> = BTreeMap::new();
+    let mut fills: BTreeMap<cc_core::ElementId, Vec<(usize, &[DVec2])>> = BTreeMap::new();
+    for (i, e) in entities.iter().enumerate() {
+        match e {
+            Entity::Prim(Prim::Line { a, b, style: style @ LineStyle::Hatch, element: Some(id), pen }) => {
+                lines.entry(*id).or_default().push((i, (*a, *b), *style, *pen));
+            }
+            Entity::Run(run) if run.style == LineStyle::Hatch => {
+                if let (Some(id), [a, b]) = (run.element, &run.pts[..]) {
+                    lines.entry(id).or_default().push((i, (*a, *b), run.style, run.pen));
+                }
+            }
+            Entity::Prim(Prim::Fill { pts, element: Some(id), color, .. }) if color[3] >= MIN_FILL_ALPHA => {
+                fills.entry(*id).or_default().push((i, pts));
+            }
+            _ => {}
+        }
+    }
+    let mut out = Hatches::default();
+    for (id, fills) in fills {
+        let Some(lines) = lines.get(&id) else { continue };
+        if fills.len().saturating_mul(lines.len()) > MAX_HATCH_PAIRS {
+            continue;
+        }
+        for (at, pts) in fills {
+            let inside: Vec<&Drawn> = lines
+                .iter()
+                .filter(|(i, (a, b), ..)| !out.taken.contains(i) && cc_geom::polygon::contains(pts, a.midpoint(*b)))
+                .collect();
+            let Some((_, _, style, pen)) = inside.first() else { continue };
+            let look = style.resolve(pen.as_ref());
+            if !look.dashes.is_empty() || inside.iter().any(|(_, _, s, p)| s.resolve(p.as_ref()) != look) {
+                continue;
+            }
+            let segments: Vec<(DVec2, DVec2)> = inside.iter().map(|(_, l, ..)| *l).collect();
+            if let Some(families) = crate::dxf_modern::families(&segments, pts) {
+                out.taken.extend(inside.iter().map(|(i, ..)| *i));
+                out.patterns.insert(at, HatchLines { families, color: look.color, width: look.width });
+            }
+        }
+    }
+    out
+}
+
+/// A `HATCH` of the outline `pts` (written coordinates): solid, or the
+/// families of a pattern found in drawing units of `unit`.
+fn hatch(w: &mut Writer, layer: &str, pts: &[DVec2], color: [u8; 3], pattern: Option<(&HatchLines, f64)>) {
+    w.pair(0, "HATCH");
+    w.pair(8, layer);
+    match pattern {
+        Some((p, _)) => w.pen(color, p.width),
+        None => w.color(color),
+    }
+    w.point(10, DVec2::ZERO);
+    for (code, v) in [(210, "0.0"), (220, "0.0"), (230, "1.0")] {
+        w.pair(code, v);
+    }
+    w.pair(2, if pattern.is_some() { "CC_LINES" } else { "SOLID" });
+    w.pair(70, u8::from(pattern.is_none()));
+    w.pair(71, 0);
+    // One outline: a closed polyline without bulges.
+    w.pair(91, 1);
+    w.pair(92, 3);
+    w.pair(72, 0);
+    w.pair(73, 1);
+    w.pair(93, pts.len());
+    for p in pts {
+        w.pair(10, num(p.x));
+        w.pair(20, num(p.y));
+    }
+    w.pair(97, 0);
+    w.pair(75, 0);
+    match pattern {
+        None => w.pair(76, 1),
+        Some((p, unit)) => {
+            w.pair(76, 2);
+            w.pair(52, "0.0");
+            w.pair(41, "1.0");
+            w.pair(77, 0);
+            w.pair(78, p.families.len());
+            for f in &p.families {
+                w.pair(53, num(f.angle.to_degrees()));
+                for (code, v) in [(43, f.base.x), (44, f.base.y), (45, f.step.x), (46, f.step.y)] {
+                    w.pair(code, num(v * unit));
+                }
+                w.pair(79, 0);
+            }
+        }
+    }
+    w.pair(98, 0);
 }
 
 /// A run of lines: a `LINE` for two points, a `CIRCLE` or an `ARC` for the
@@ -612,7 +778,7 @@ fn polyline(w: &mut Writer, run: &Polyline, unit: f64, dash_name: &dyn Fn(&[f64]
         if !resolved.dashes.is_empty() {
             w.pair(6, dash_name(resolved.dashes));
         }
-        w.pair(62, aci(resolved.color));
+        w.pen(resolved.color, resolved.width);
     };
     if let [a, b] = pts[..] {
         head(w, "LINE");
@@ -712,7 +878,7 @@ fn entity(
             if !resolved.dashes.is_empty() {
                 w.pair(6, dash_name(resolved.dashes));
             }
-            w.pair(62, aci(resolved.color));
+            w.pen(resolved.color, resolved.width);
             w.point(10, a);
             w.point(11, b);
         }
@@ -723,6 +889,10 @@ fn entity(
             }
             let pts: Vec<DVec2> = pts.iter().map(|p| at(*p)).collect();
             if !pts.iter().all(|p| p.is_finite()) {
+                return;
+            }
+            if w.modern {
+                hatch(w, &layer, &pts, [r, g, b], None);
                 return;
             }
             let mut solid = |p: DVec2, q: DVec2, s: DVec2, t: DVec2| {
@@ -778,7 +948,7 @@ fn entity(
             };
             w.pair(0, "TEXT");
             w.pair(8, &layer);
-            w.pair(62, color.map_or(7, aci));
+            w.color(color.unwrap_or([0, 0, 0]));
             w.point(10, p);
             w.pair(40, num(size * paper));
             w.pair(1, value);

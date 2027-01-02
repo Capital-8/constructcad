@@ -170,6 +170,7 @@ mod tests {
         CadImport {
             view: ViewId(1),
             name: "a.dxf".into(),
+            link: None,
             drawing: Arc::new(CadDrawing {
                 layers: vec![
                     CadLayer { name: "0".into(), color: [255, 0, 0], visible: true },

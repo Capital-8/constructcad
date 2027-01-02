@@ -511,6 +511,11 @@ pub struct CadImport {
     pub view: ViewId,
     /// Name of the file it was read from (for display).
     pub name: String,
+    /// The file it is linked to, when it is read again on reload: absolute,
+    /// or relative to the folder of the project's file. The drawing read
+    /// last stays in the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     pub drawing: std::sync::Arc<CadDrawing>,
     /// Units of the drawing.
     #[serde(default)]
@@ -851,6 +856,7 @@ mod tests {
         CadImport {
             view: ViewId(1),
             name: "a.dxf".into(),
+            link: None,
             drawing: Default::default(),
             units,
             scale,

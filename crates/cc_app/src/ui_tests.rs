@@ -9119,6 +9119,52 @@ fn spline_hover(h: &mut Harness<'static, AppState>, p: [f64; 2]) {
     h.run();
 }
 
+/// Issue #583: the end of a window's placement dimension dragged from the
+/// wall's end to the edge of a door: the distance typed next is measured
+/// from there.
+#[test]
+fn a_placement_dimension_is_dragged_to_another_opening() {
+    let mut state = spline_state();
+    let o = SPLINE_ORIGIN;
+    let wall = serde_json::json!({ "start": [o.x - 2.5, o.y], "end": [o.x + 2.5, o.y] });
+    let wall = state.session.execute("wall_create", wall).unwrap()["id"].as_u64().unwrap();
+    state.session.execute("door_create", serde_json::json!({ "wall": wall, "offset": 1.25 })).unwrap();
+    let id = cc_core::ElementId(wall);
+    let (half, edge) = {
+        let g = &state.session.geometry().walls[&id];
+        (g.half, g.openings[0].u1)
+    };
+    let window = state.project().types.values().find(|t| t.category() == cc_core::Category::Window).unwrap();
+    let (type_id, width) = (window.id, window.opening_size().unwrap().0);
+    state.set_tool(crate::tools::Tool::Hosted { category: cc_core::Category::Window, type_id });
+    let windows = |s: &AppState| -> Vec<f64> {
+        let hosted = s.project().elements.values().filter(|e| s.project().element_type(e.type_id).is_some());
+        let of_type = hosted.filter(|e| e.type_id == type_id).filter_map(|e| e.as_hosted());
+        of_type.filter(|h| h.host == id).map(|h| h.offset).collect()
+    };
+    let mut harness = spline_canvas(state, egui::Theme::Light);
+    harness.run();
+    spline_hover(&mut harness, [1.0, 0.05]);
+    // The grip stands 22 points beside the face, at the wall's start.
+    let v = half + 0.22;
+    let (from, to) = (spline_screen([-2.5, v]), spline_screen([edge - 2.5 + 0.03, v]));
+    spline_press(&mut harness, from, true);
+    for k in 1..=4 {
+        harness.input_mut().events.push(egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0)));
+        harness.run();
+    }
+    spline_press(&mut harness, to, false);
+    assert!(windows(harness.state()).is_empty(), "the drag places nothing");
+    let start = harness.state().interaction.opening_refs.start.unwrap();
+    assert!((start - edge).abs() < 1e-9, "{start} {edge}");
+    harness.state_mut().typed.length = "1".into();
+    spline_hover(&mut harness, [1.5, 0.05]);
+    spline_click(&mut harness, [1.5, 0.05]);
+    let placed = windows(harness.state());
+    assert_eq!(placed.len(), 1);
+    assert!((placed[0] - (edge + 1.0 + width / 2.0)).abs() < 1e-6, "{placed:?}");
+}
+
 fn walls_of(state: &AppState) -> Vec<cc_core::Element> {
     state.project().elements.values().filter(|e| e.as_wall().is_some()).cloned().collect()
 }
@@ -11509,6 +11555,56 @@ fn the_browser_lists_groups_and_their_menu_acts_on_them() {
     assert!(harness.state().project().groups.is_empty());
     assert!(harness.state().project().elements.len() < before, "the walls went with the group");
     assert!(harness.query_by_label(&format!("{}  ", t!("browser-groups"))).is_none(), "no groups, no node");
+}
+
+/// The project browser lists the linked files (issue #579): a linked drawing
+/// is selected by a click, read again and unlinked from its menu.
+#[test]
+fn the_browser_lists_linked_drawings_and_reloads_them() {
+    let dir = std::env::temp_dir().join(format!("cc-link-cad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("base.dxf");
+    let line = |x: &str| {
+        let end = [
+            "  0", "LINE", "  8", "0", " 10", "0", " 20", "0", " 11", x, " 21", "0", "  0", "ENDSEC", "  0", "EOF", "",
+        ];
+        format!("  0\nSECTION\n  2\nENTITIES\n{}", end.join("\n"))
+    };
+    std::fs::write(&path, line("4")).unwrap();
+    let mut state = sample_state();
+    let view = state.project().views.values().find(|v| cc_views::hosts_cad(&v.kind)).unwrap().id;
+    state.active_view = Some(view);
+    crate::cad_ui::place_cad(&mut state, path.clone(), true);
+    crate::jobs::wait(&mut state);
+    let id = crate::cad_ui::selected_import(&state)
+        .unwrap_or_else(|| panic!("no linked drawing: {} {:?}", state.message, state.dialogs.error));
+    let width = |state: &AppState| match &state.project().element(id).unwrap().kind {
+        cc_core::ElementKind::CadImport(c) => c.drawing.extents.unwrap().1.x,
+        _ => 0.0,
+    };
+    state.selection.clear();
+    let mut harness = themed_harness(state, egui::vec2(400.0, 1400.0), egui::Theme::Light, |ui, state| {
+        egui::ScrollArea::vertical().show(ui, |ui| crate::browser::show(ui, state));
+    });
+    harness.run();
+    assert!(harness.query_by_label(&format!("{}  ", t!("browser-links"))).is_some(), "the Links node");
+    harness.get_by_label("base.dxf").click();
+    harness.run();
+    assert!(harness.state().selection.contains(&id));
+    std::fs::write(&path, line("5")).unwrap();
+    harness.get_by_label("base.dxf").click_secondary();
+    harness.run();
+    harness.get_by_label(&t!("links-reload")).click();
+    harness.run();
+    crate::jobs::wait(harness.state_mut());
+    assert_eq!(width(harness.state()), 5.0, "{:?}", harness.state().dialogs.error);
+    harness.run();
+    harness.get_by_label("base.dxf").click_secondary();
+    harness.run();
+    harness.get_by_label(&t!("cad-unlink")).click();
+    harness.run();
+    assert!(harness.query_by_label("base.dxf").is_none(), "unlinked, no longer listed");
+    assert_eq!(width(harness.state()), 5.0, "the drawing stays");
 }
 
 /// With a group selected, Modify holds Edit Group, Rename Group and Place
