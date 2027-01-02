@@ -373,7 +373,7 @@ impl Scene {
         view_id: ViewId,
         mode: Mode,
         selection: &BTreeSet<cc_core::ElementId>,
-        hover: Option<cc_core::ElementId>,
+        hover: &BTreeSet<cc_core::ElementId>,
         sink: &mut dyn SceneSink,
     ) {
         session.view_geometry(view_id);
@@ -381,10 +381,10 @@ impl Scene {
         let links = session.links_revision();
         let key = |baked| BaseKey { revision, temporary, links, mode, baked };
         let sel = selection_hash(selection);
-        let hover = hover.filter(|id| !selection.contains(id));
+        let hover: BTreeSet<cc_core::ElementId> = hover.difference(selection).copied().collect();
         let lit_hash = {
             let mut h = std::collections::hash_map::DefaultHasher::new();
-            (sel, hover).hash(&mut h);
+            (sel, &hover).hash(&mut h);
             h.finish()
         };
         if self.base.is_none_or(|b| b != key(b.baked)) {
@@ -821,18 +821,31 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
             _ => None,
         };
         match picked {
-            _ if menu_click => menu_pick = Some(picked.map(|(id, _)| id)),
+            _ if menu_click => {
+                let whole = |id| {
+                    crate::preselect::whole_framing(&state.session.doc.project, &state.selection, id).unwrap_or(id)
+                };
+                menu_pick = Some(picked.map(|(id, _)| whole(id)));
+            }
             _ if painting.is_some() => paint_pick = painting.map(|remove| (remove, picked.map(|(id, _)| id), ray)),
             _ if demolishing => demolish_pick = Some(picked.map(|(id, _)| id)),
             _ if interacting => interact_pick = Some(picked.map(|(id, _)| id)),
             _ if attaching => attach_pick = Some(picked.map(|(id, _)| id)),
             _ if form_picking => form_pick = Some(picked.map(|(id, _)| id)),
-            Some((id, _)) if ctrl => {
-                if !state.selection.remove(&id) {
+            Some((id, _)) => {
+                // A wall framing first, then a member of it, as in plans.
+                let id = match ctrl {
+                    true => crate::preselect::selected_framing(&state.session.doc.project, &state.selection, id),
+                    false => None,
+                }
+                .or_else(|| crate::preselect::whole_framing(&state.session.doc.project, &state.selection, id))
+                .unwrap_or(id);
+                if !ctrl {
+                    state.selection = BTreeSet::from([id]);
+                } else if !state.selection.remove(&id) {
                     state.selection.insert(id);
                 }
             }
-            Some((id, _)) => state.selection = BTreeSet::from([id]),
             None if !ctrl => state.selection.clear(),
             None => {}
         }
@@ -862,7 +875,10 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
         },
     };
     v3.hover = pointer.map(|pos| Hover { pos, camera: v3.camera, revision, id: hovered });
-    if let Some(id) = hovered
+    // What a click takes: a wall framing before its members.
+    let taken = hovered
+        .map(|id| crate::preselect::whole_framing(&state.session.doc.project, &state.selection, id).unwrap_or(id));
+    if let Some(id) = taken
         && let Some(text) =
             crate::preselect::label(&state.session.doc.project, &crate::preselect::Candidate::One(id), None)
     {
@@ -879,7 +895,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
         (false, false) => Mode::Model,
     };
     let mut gpu = Gpu { renderer: &mut *renderer, device: &rs.device, queue: &rs.queue };
-    v3.scene.update(&mut state.session, view_id, mode, &state.selection, hovered, &mut gpu);
+    let lit = crate::preselect::with_framing_members(&state.session.doc.project, &state.selection);
+    let under = crate::preselect::with_framing_members(&state.session.doc.project, &taken.into_iter().collect());
+    v3.scene.update(&mut state.session, view_id, mode, &lit, &under, &mut gpu);
     // Caps close the cuts of the box once it stays put.
     let caps_box = section_box.filter(|_| mode == Mode::Model && box_in.preview.is_none());
     v3.scene.update_caps(&state.session, view_id, caps_box, &mut gpu);
@@ -1266,7 +1284,7 @@ mod tests {
             session.doc.project.elements.values().filter(|e| e.as_wall().is_some()).map(|e| e.id).collect();
         let (mut scene, mut gpu) = (Scene::default(), Recorder::default());
         let mut update = |scene: &mut Scene, session: &mut cc_engine::Session, sel: &[cc_core::ElementId]| {
-            scene.update(session, view, Mode::Model, &sel.iter().copied().collect(), None, &mut gpu);
+            scene.update(session, view, Mode::Model, &sel.iter().copied().collect(), &BTreeSet::new(), &mut gpu);
         };
         update(&mut scene, &mut session, &[]);
         assert_eq!(scene.builds, 1);
@@ -1300,7 +1318,8 @@ mod tests {
             session.doc.project.elements.values().filter(|e| e.as_wall().is_some()).map(|e| e.id).collect();
         let (mut scene, mut gpu) = (Scene::default(), Recorder::default());
         let mut update = |scene: &mut Scene, sel: &[cc_core::ElementId], hover: Option<cc_core::ElementId>| {
-            scene.update(&mut session, view, Mode::Model, &sel.iter().copied().collect(), hover, &mut gpu);
+            let hover = hover.into_iter().collect();
+            scene.update(&mut session, view, Mode::Model, &sel.iter().copied().collect(), &hover, &mut gpu);
         };
         update(&mut scene, &[], None);
         // Hovering a wall highlights it; the same wall again changes nothing.

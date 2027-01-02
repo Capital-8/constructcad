@@ -17,6 +17,14 @@ use crate::tools::Tool;
 /// A right click in `view` on `hit` (the elements under the pointer, or
 /// none). Elements not selected become the selection; then the menu opens.
 pub fn picked(state: &mut AppState, view: ViewId, hit: &[ElementId]) {
+    // On a member of the selected wall framing: the menu of the framing.
+    let framing = |id: &ElementId| crate::preselect::selected_framing(state.project(), &state.selection, *id);
+    if let [id] = hit
+        && framing(id).is_some()
+    {
+        state.interaction.element_menu = Some(view);
+        return;
+    }
     if !hit.is_empty() && !hit.iter().all(|id| state.selection.contains(id)) {
         state.selection = hit.iter().copied().collect::<BTreeSet<_>>();
     }

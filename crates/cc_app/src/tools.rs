@@ -5207,6 +5207,7 @@ fn select(
         && (index > 0 || !c.ids().iter().all(|id| state.selection.contains(id)))
     {
         let only: BTreeSet<ElementId> = c.ids().iter().copied().collect();
+        let only = crate::preselect::with_framing_members(state.project(), &only);
         let opts = PaintOptions { highlight: &only, px_per_mm: 0.0, mono: Some(HIGHLIGHT), only: Some(&only) };
         paint_drawing(painter, drawing, xf, &opts);
     }
@@ -5322,7 +5323,12 @@ fn select(
         let grabbed = drawing
             .hit_test_line(w, tol)
             .or_else(|| drawing.hit_test(w, tol).filter(|id| state.selection.contains(id)));
+        // A framing stays on its wall: a drag from one of its members selects it.
+        let framing = grabbed
+            .filter(|hit| !state.selection.contains(hit))
+            .and_then(|hit| crate::preselect::framing_of(state.project(), hit));
         match grabbed {
+            Some(_) if let Some(framing) = framing => state.selection = BTreeSet::from([framing]),
             Some(hit) if movable => {
                 if !state.selection.contains(&hit) {
                     state.selection = BTreeSet::from([hit]);
@@ -5580,6 +5586,12 @@ fn select(
         match current.map(Candidate::ids) {
             // Ctrl toggles: a chain is added unless all of it is selected.
             Some(ids) if ctrl => {
+                // A selected framing is toggled from any of its members.
+                let framing = match ids {
+                    [id] => crate::preselect::selected_framing(state.project(), &state.selection, *id),
+                    _ => None,
+                };
+                let ids = framing.as_ref().map_or(ids, std::slice::from_ref);
                 if ids.iter().any(|id| !state.selection.contains(id)) {
                     state.selection.extend(ids.iter().copied());
                 } else {

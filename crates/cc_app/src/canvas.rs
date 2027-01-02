@@ -345,7 +345,8 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId) {
 
     // The drawing's meshes are kept between frames on whole pixels: what is
     // drawn over it uses the transform it was painted with.
-    let xf = state.paint_cache.paint(&painter, view_id, &drawing, &drawing, xf, &state.selection, px_per_mm);
+    let lit = crate::preselect::with_framing_members(state.project(), &state.selection);
+    let xf = state.paint_cache.paint(&painter, view_id, &drawing, &drawing, xf, &lit, px_per_mm);
 
     if let Some(p) = resp.hover_pos() {
         state.cursor = Some(xf.to_world(p));
