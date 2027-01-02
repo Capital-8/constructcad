@@ -130,6 +130,45 @@ fn cut_voids(parts: Vec<ComponentPart>) -> Vec<ComponentPart> {
     solids
 }
 
+/// The piece (its index in the definition) of placed component `element`
+/// that `ray` meets first, or, when it meets none, the one whose edge passes
+/// nearest to it, within `reach` (a door's swing, drawn in plans only, or a
+/// click beside a line).
+pub fn piece_at(project: &cc_core::Project, element: &cc_core::Element, ray: crate::Ray, reach: f64) -> Option<usize> {
+    let cc_core::ElementKind::Component(c) = &element.kind else { return None };
+    let parts = crate::component_parts(project, element, c);
+    let mut geom = crate::ModelGeometry::default();
+    for (i, part) in parts.iter().enumerate().filter(|(_, p)| !p.plan_only) {
+        let mut solid = Solid::new(cc_core::ElementId(i as u64), cc_core::Category::Component, [200; 3]);
+        solid.add_part(part);
+        geom.solids.push(solid);
+    }
+    if let Some((id, _)) = geom.pick_where(ray, &mut |_| true) {
+        return parts.get(id.0 as usize).map(|p| p.item);
+    }
+    let dir = ray.dir.try_normalize()?;
+    // Seen along the ray: the eye is a point.
+    let u = dir.any_orthonormal_vector();
+    let v = dir.cross(u);
+    let flat = |p: DVec3| {
+        let r = p - ray.origin;
+        glam::DVec2::new(r.dot(u), r.dot(v))
+    };
+    let near = |part: &ComponentPart| {
+        faces_of(part)
+            .iter()
+            .flat_map(|f| (0..f.len()).map(|i| (flat(f[i]), flat(f[(i + 1) % f.len()]))).collect::<Vec<_>>())
+            .map(|(a, b)| crate::polygon::closest_on_segment(a, b, glam::DVec2::ZERO).0.length())
+            .fold(f64::INFINITY, f64::min)
+    };
+    parts
+        .iter()
+        .map(|p| (near(p), p.item))
+        .filter(|(d, _)| *d <= reach)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, item)| item)
+}
+
 impl Solid {
     /// Append the faces of a component piece (a prism's built from its
     /// footprint), the facets of its curved surfaces smooth: as the piece

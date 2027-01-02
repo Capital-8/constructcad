@@ -310,7 +310,9 @@ impl Command for ComponentParamsGet {
         let actions: Vec<Value> = first
             .actions
             .iter()
-            .map(|a| json!({ "name": a.name, "label": a.display(), "param": a.param, "values": a.values }))
+            .map(|a| {
+                json!({ "name": a.name, "label": a.display(), "param": a.param, "values": a.values, "piece": a.piece })
+            })
             .collect();
         Ok(json!({ "params": params, "hotspots": hotspots, "actions": actions, "errors": errors }))
     }
@@ -339,6 +341,10 @@ pub struct ComponentActionAdd {
     /// The values a length, angle or number steps through (two or more; meters, degrees).
     #[serde(default)]
     pub values: Vec<f64>,
+    /// The name of the piece whose click runs it (default: a click on any
+    /// piece that has no action of its own).
+    #[serde(default)]
+    pub piece: Option<String>,
 }
 
 impl Command for ComponentActionAdd {
@@ -351,6 +357,7 @@ impl Command for ComponentActionAdd {
             label: self.label.as_deref().unwrap_or_default().trim().to_string(),
             param: self.param.trim().to_string(),
             values: self.values.clone(),
+            piece: self.piece.as_deref().unwrap_or_default().trim().to_string(),
         };
         // Checked with the definition (`types::validate`): the name, the parameter, the values.
         edit_def(s, &self.type_ref, &[], |def| {
@@ -363,7 +370,7 @@ impl Command for ComponentActionAdd {
 
 /// Change an action of a component: its name, label, the parameter it
 /// changes or the values it steps through (see `component_action_add`).
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentActionSet {
     /// A type of the component: id or name.
@@ -383,6 +390,10 @@ pub struct ComponentActionSet {
     /// The values a length, angle or number steps through.
     #[serde(default)]
     pub values: Option<Vec<f64>>,
+    /// The name of the piece whose click runs it (empty: any piece without
+    /// an action of its own).
+    #[serde(default)]
+    pub piece: Option<String>,
 }
 
 impl Command for ComponentActionSet {
@@ -404,6 +415,9 @@ impl Command for ComponentActionSet {
             }
             if let Some(v) = &self.values {
                 action.values.clone_from(v);
+            }
+            if let Some(p) = &self.piece {
+                action.piece = p.trim().to_string();
             }
             Ok(action.name.clone())
         })?;
@@ -440,16 +454,20 @@ impl Command for ComponentActionDelete {
 
 /// Run an action of a placed component, as a click with the Interact tool
 /// does: its parameter takes its next value on this element alone (see
-/// `component_action_add`). Without `action`, the component's first one.
+/// `component_action_add`). Without `action`, the one a click on `piece`
+/// runs: that piece's own, or the first that belongs to no piece.
 /// One undo step.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentInteract {
     /// The placed component.
     pub element: u64,
-    /// The action's name (default: the component's first action).
+    /// The action's name (default: the one a click runs).
     #[serde(default)]
     pub action: Option<String>,
+    /// The name of the piece clicked, which picks the action.
+    #[serde(default)]
+    pub piece: Option<String>,
 }
 
 impl Command for ComponentInteract {
@@ -470,7 +488,7 @@ impl Command for ComponentInteract {
         };
         let action = match &self.action {
             Some(name) => def.actions.iter().find(|a| a.name == *name),
-            None => def.actions.first(),
+            None => def.action_for(self.piece.as_deref()),
         };
         let Some(action) = action else {
             return Err(match &self.action {

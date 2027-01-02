@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Actions of single pieces and a table of attributes** (#637): an action can belong to one piece of a component, which a click with *Interact* runs, and *Component Attributes*, in the component editor, lists the values, conditions, materials and clicks of all the pieces in one table.
 - **Editing finished pieces in the component editor** (#716): a picked piece is stretched by handles on its faces, dragged, and moved, copied or mirrored by tools; each view can be wireframe, hidden line or shaded, and a section at a reference plane (`component_piece_move`, `component_piece_mirror`, `component_piece_stretch`).
 - **Choices and formulas in components** (#637): a component parameter can be a list of choices made by hand, which conditions read, or be worked out by a formula from the others and shown as a read-only result.
 - **Pipe Hydraulics window** (#689): the flow, speed, loss and pressure of a pipe network, with suggested pipe sizes that one button applies (`pipe_hydraulics_apply`). Networks with loops are worked out too.

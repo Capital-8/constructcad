@@ -5046,6 +5046,15 @@ comp-action-values = Valeurs
 comp-action-values-tip = Les valeurs parcourues à chaque clic, séparées par « ; » (deux nombres ou plus)
 comp-action-none = Les actions modifient des paramètres d'occurrence : cochez d'abord Occurrence sur un paramètre numérique ou oui/non.
 comp-action-name = Action
+dlg-component-table = Attributs du composant
+cmd-desc-comp-table = Un tableau des pièces du composant : positions, tailles, conditions, matériaux et effet d'un clic sur chacune.
+comp-table-empty = Ce composant n'a pas encore de pièces.
+comp-table-hint = Chaque valeur est un nombre ou une formule sur les paramètres et les plans de référence, comme Largeur / 2.
+comp-table-click = Au clic
+comp-table-no-click = Rien de propre
+comp-action-piece = Clic sur
+comp-action-piece-tip = La pièce dont le clic exécute l'action ; toute pièce : là où aucune pièce n'a sa propre action
+comp-action-any-piece = Toute pièce
 
 # Live link for AI agents (MCP)
 pref-group-live = Agents IA (MCP)

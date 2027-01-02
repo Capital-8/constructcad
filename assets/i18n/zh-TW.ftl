@@ -5046,6 +5046,15 @@ comp-action-values = 數值
 comp-action-values-tip = 每次點選依序採用的數值，以「;」分隔（兩個以上的數字）
 comp-action-none = 動作會變更實例參數：請先在數字或是/否參數上勾選「實例」。
 comp-action-name = 動作
+dlg-component-table = 元件屬性
+cmd-desc-comp-table = 元件各部件的表格：位置、尺寸、條件、材料以及按一下每個部件的作用。
+comp-table-empty = 此元件還沒有部件。
+comp-table-hint = 每個值可以是數字，或由參數和參考平面構成的公式，如 寬度 / 2。
+comp-table-click = 按一下時
+comp-table-no-click = 無自身動作
+comp-action-piece = 按一下部件
+comp-action-piece-tip = 按一下後執行該動作的部件；任意部件：用於沒有自身動作的部件
+comp-action-any-piece = 任意部件
 
 # Live link for AI agents (MCP)
 pref-group-live = AI 代理程式 (MCP)

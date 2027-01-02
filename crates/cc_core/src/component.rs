@@ -455,6 +455,33 @@ pub struct ComponentAction {
     /// The values a numeric parameter steps through, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<f64>,
+    /// The name of the piece whose click runs the action (every piece of
+    /// that name); empty: a click on any piece without an action of its own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub piece: String,
+}
+
+impl ComponentDef {
+    /// The action a click on the piece named `piece` runs: its own, or the
+    /// first that belongs to no piece. Without a piece, the first of those,
+    /// or the first of all.
+    pub fn action_for(&self, piece: Option<&str>) -> Option<&ComponentAction> {
+        let own = piece.and_then(|p| self.actions.iter().find(|a| !a.piece.is_empty() && a.piece == p));
+        own.or_else(|| self.actions.iter().find(|a| a.piece.is_empty()))
+            .or_else(|| self.actions.first().filter(|_| piece.is_none()))
+    }
+
+    /// Keep the actions of pieces that were renamed or removed: `old` is the
+    /// name a piece had and `new` the one it has now, if it is still there.
+    /// Other pieces of the old name keep it.
+    pub fn piece_renamed(&mut self, old: &str, new: Option<&str>) {
+        if old.is_empty() || self.items.iter().any(|i| i.name == old) {
+            return;
+        }
+        for action in self.actions.iter_mut().filter(|a| a.piece == old) {
+            action.piece = new.unwrap_or_default().to_string();
+        }
+    }
 }
 
 /// The value an action gives its parameter.
@@ -483,6 +510,9 @@ impl ComponentAction {
         }
         if self.values.len() > MAX_ACTION_VALUES || self.values.iter().any(|v| !v.is_finite()) {
             return Some(format!("action '{}': its values must be numbers, {MAX_ACTION_VALUES} at most", self.name));
+        }
+        if !self.piece.is_empty() && !def.items.iter().any(|i| i.name == self.piece) {
+            return Some(format!("action '{}': no piece '{}'", self.name, self.piece));
         }
         match param.kind {
             ParamKind::Boolean => None,

@@ -281,7 +281,7 @@ impl Command for ComponentPieceAdd {
 /// Change a piece of a component: its name, material, whether it is a void
 /// or drawn in plans, and for sketched pieces their outline, `start`, `end`
 /// (extrusions), `axis` and `angle` (revolutions).
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentPieceSet {
     /// A type of the component: id or name.
@@ -330,6 +330,56 @@ pub struct ComponentPieceSet {
     /// of the component only while it is not zero; empty for always.
     #[serde(default)]
     pub visible: Option<String>,
+    /// Values of a piece that is not a sketch, by field, each a number or an
+    /// expression: a box's `x`, `y`, `z`, `width`, `depth` and `height`, a
+    /// cylinder's `x`, `y`, `z`, `radius` and `height`, a plan outline's `z`
+    /// and `height`, a nested component's `x`, `y`, `z` and `rotation`.
+    #[serde(default)]
+    pub values: std::collections::BTreeMap<String, ExprArg>,
+}
+
+/// Whether `field` is one of the values of `shape` that
+/// `component_piece_set` changes by name (`values`).
+pub fn own_field(shape: &ComponentShape, field: &str) -> bool {
+    match shape {
+        ComponentShape::Box { .. } => ["x", "y", "z", "width", "depth", "height"].contains(&field),
+        ComponentShape::Cylinder { .. } => ["x", "y", "z", "radius", "height"].contains(&field),
+        ComponentShape::Extrusion { .. } => ["z", "height"].contains(&field),
+        ComponentShape::Nested(_) => ["x", "y", "z", "rotation"].contains(&field),
+        _ => false,
+    }
+}
+
+/// The value named `field` of `shape` (see [`own_field`]).
+fn own_value<'a>(shape: &'a mut ComponentShape, field: &str) -> Option<&'a mut String> {
+    if !own_field(shape, field) {
+        return None;
+    }
+    match shape {
+        ComponentShape::Box { x, y, z, width, depth, height } => match field {
+            "x" => Some(x),
+            "y" => Some(y),
+            "z" => Some(z),
+            "width" => Some(width),
+            "depth" => Some(depth),
+            _ => Some(height),
+        },
+        ComponentShape::Cylinder { x, y, z, radius, height } => match field {
+            "x" => Some(x),
+            "y" => Some(y),
+            "z" => Some(z),
+            "radius" => Some(radius),
+            _ => Some(height),
+        },
+        ComponentShape::Extrusion { z, height, .. } => Some(if field == "z" { z } else { height }),
+        ComponentShape::Nested(n) => match field {
+            "x" => Some(&mut n.x),
+            "y" => Some(&mut n.y),
+            "z" => Some(&mut n.z),
+            _ => Some(&mut n.rotation),
+        },
+        _ => None,
+    }
 }
 
 impl Command for ComponentPieceSet {
@@ -366,9 +416,15 @@ impl Command for ComponentPieceSet {
             if let Some(d) = detail {
                 item.detail = d;
             }
-            if let Some(n) = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
-                item.name = n.to_string();
+            for (field, value) in &self.values {
+                let value = value.text()?;
+                let Some(own) = own_value(&mut item.shape, field) else {
+                    return Err(EngineError::invalid(format!("this piece has no value '{field}'")));
+                };
+                *own = value;
             }
+            let renamed = self.name.as_deref().map(str::trim).filter(|n| !n.is_empty() && *n != item.name);
+            let old = renamed.map(|n| std::mem::replace(&mut item.name, n.to_string()));
             if let Some(m) = &self.material {
                 item.material = m.clone();
             }
@@ -443,6 +499,9 @@ impl Command for ComponentPieceSet {
                 }
                 _ if sketched => return Err(EngineError::invalid("this piece is not a sketch")),
                 _ => {}
+            }
+            if let Some(old) = old {
+                def.piece_renamed(&old, renamed);
             }
             Ok(())
         })?;
@@ -753,7 +812,8 @@ impl Command for ComponentPieceDelete {
             if self.index >= def.items.len() {
                 return Err(EngineError::not_found(format!("no piece {}", self.index)));
             }
-            def.items.remove(self.index);
+            let gone = def.items.remove(self.index);
+            def.piece_renamed(&gone.name, None);
             Ok(())
         })?;
         Ok(json!({ "deleted": self.index }))

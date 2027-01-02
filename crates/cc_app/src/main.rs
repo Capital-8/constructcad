@@ -19,6 +19,7 @@ mod commands;
 mod component_edit;
 mod component_env;
 mod component_sketch;
+mod component_table;
 mod connection_ui;
 mod context_menu;
 mod crafthouse;

@@ -3709,6 +3709,61 @@ fn a_picked_piece_is_dragged_by_its_handles() {
     }
 }
 
+/// A component with pieces of every kind and an action, its table open.
+fn component_table(s: &mut AppState) {
+    let text = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let b = text(&["-Width/2", "0", "0", "Width", "0.5", "0.8"]);
+    let def = serde_json::json!({
+        "params": [{"name": "Width", "value": 0.6}, {"name": "Out", "value": 0.0, "instance": true}],
+        "actions": [{"name": "Slide the drawer out", "param": "Out", "values": [0.0, 0.3], "piece": "Drawer"}],
+        "items": [
+            {"name": "A body with a rather long name", "shape": {"Box":
+                {"x": b[0], "y": b[1], "z": b[2], "width": b[3], "depth": b[4], "height": b[5]}}},
+            {"name": "Drawer", "visible": "Width > 0.3", "shape": {"Box":
+                {"x": b[0], "y": "-0.02 - Out", "z": "0.5", "width": b[3], "depth": "0.02", "height": "0.2"}}},
+            {"name": "Leg", "shape": {"Cylinder": {"x": "0", "y": "0.2", "z": "-0.1", "radius": "0.03", "height": "0.1"}}}
+        ]
+    });
+    let made = s.session.execute("component_create", serde_json::json!({"name": "Cabinet", "def": def})).unwrap();
+    let id = made["id"].clone();
+    let point = |u: f64, v: f64| serde_json::json!({"u": u, "v": v});
+    let outline = [point(0.0, 0.0), point(0.1, 0.0), point(0.1, 0.1)];
+    let piece = serde_json::json!({"type": id, "kind": "extrusion", "plane": "front", "name": "Trim",
+        "points": outline, "start": 0, "end": 0.02});
+    s.session.execute("component_piece_add", piece).unwrap();
+    crate::component_env::open(s, cc_core::ElementTypeId(id.as_u64().unwrap()));
+    crate::component_table::open(s);
+}
+
+/// The table of a component's pieces shows each value, changes one typed in
+/// place and ties a piece's click to an action (#637).
+#[test]
+fn the_attributes_of_a_component_are_edited_in_a_table() {
+    let mut state = sample_state();
+    component_table(&mut state);
+    let mut harness = themed_harness(state, egui::vec2(1100.0, 700.0), egui::Theme::Light, |ui, state| {
+        crate::component_table::show(ui.ctx(), state)
+    });
+    harness.run();
+    if let Some(path) = std::env::var_os("CC_RENDER_TABLE") {
+        harness.render().unwrap().save(path).unwrap();
+    }
+    harness.get_all_by_value("0.8").next().unwrap().click();
+    harness.run();
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    harness.run();
+    harness.input_mut().events.push(egui::Event::Text("Width * 2".into()));
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    let (_, def) = crate::component_env::component(harness.state()).unwrap();
+    let cc_core::ComponentShape::Box { height, .. } = &def.items[0].shape else { panic!("{:?}", def.items[0]) };
+    assert_eq!(height, "Width * 2");
+    harness.get_all_by_label(&t!("action-close")).last().unwrap().click();
+    harness.run();
+    assert!(!harness.state().dialogs.component_table);
+}
+
 /// The component environment's side panel keeps its fields and buttons
 /// clear of the panel's left border (they were drawn against it, cut).
 #[test]
@@ -6360,6 +6415,7 @@ fn every_dialog_keeps_its_body_inside() {
                 crate::hydraulics_ui::open(s);
             }),
         ),
+        ("component attributes".into(), Box::new(component_table)),
         (
             "clash detection".into(),
             Box::new(|s| {
@@ -11898,22 +11954,22 @@ fn the_interact_tool_runs_a_components_action() {
     let (ty, cabinet) = interactive_cabinet(&mut state);
     assert_eq!(crate::interact::actions_of(&state, cabinet), Some(1));
     let depth = state.session.doc.undo_depth();
-    crate::interact::click(&mut state, Some(cabinet));
+    crate::interact::click(&mut state, Some(cabinet), None);
     assert_eq!(override_of(&state, cabinet, "Out"), Some(0.4));
     assert_eq!(state.session.doc.undo_depth(), depth + 1, "one undo step");
     assert_eq!(state.message, t!("msg-interacted", "action" => "Slide"));
-    crate::interact::click(&mut state, Some(cabinet));
+    crate::interact::click(&mut state, Some(cabinet), None);
     assert_eq!(override_of(&state, cabinet, "Out"), Some(0.0));
     // A click on nothing does nothing; on a wall, or on a component with no action, it says so.
     let depth = state.session.doc.undo_depth();
-    crate::interact::click(&mut state, None);
+    crate::interact::click(&mut state, None, None);
     let wall = state.project().elements_of(cc_core::Category::Wall).next().map(|e| e.id).unwrap();
     assert_eq!(crate::interact::actions_of(&state, wall), None);
-    crate::interact::click(&mut state, Some(wall));
+    crate::interact::click(&mut state, Some(wall), None);
     assert_eq!(state.message, t!("msg-interact-component"));
     state.session.execute("component_action_delete", serde_json::json!({"type": ty, "name": "Slide"})).unwrap();
     let depth_after_delete = state.session.doc.undo_depth();
-    crate::interact::click(&mut state, Some(cabinet));
+    crate::interact::click(&mut state, Some(cabinet), None);
     assert_eq!(state.message, t!("msg-no-actions"));
     assert_eq!(state.session.doc.undo_depth(), depth_after_delete);
     assert_eq!(depth_after_delete, depth + 1);

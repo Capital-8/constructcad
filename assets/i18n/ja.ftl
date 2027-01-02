@@ -5046,6 +5046,15 @@ comp-action-values = 値
 comp-action-values-tip = クリックごとに順に取る値。「;」で区切ります（二つ以上の数値）
 comp-action-none = アクションはインスタンス パラメーターを変更します。先に数値または はい/いいえ のパラメーターで「インスタンス」をオンにしてください。
 comp-action-name = アクション
+dlg-component-table = コンポーネントの属性
+cmd-desc-comp-table = コンポーネントの部品の表: 位置、寸法、条件、マテリアル、クリック時の動作。
+comp-table-empty = このコンポーネントにはまだ部品がありません。
+comp-table-hint = 各値は数値、またはパラメータと参照面を使った数式 (幅 / 2 など) です。
+comp-table-click = クリック時
+comp-table-no-click = 固有の動作なし
+comp-action-piece = クリックする部品
+comp-action-piece-tip = クリックでアクションを実行する部品。すべての部品: 固有のアクションを持つ部品がない場所
+comp-action-any-piece = すべての部品
 
 # Live link for AI agents (MCP)
 pref-group-live = AI エージェント (MCP)
