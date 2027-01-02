@@ -2896,6 +2896,22 @@ tpl-type-baseboard = 幅木 10 cm
 tpl-imp-type-baseboard = 幅木 4"
 tx-create-sweep = スイープを作成
 tx-create-sweep-type = スイープタイプを作成
+tx-create-wall-sweep = 壁の見切りを作成
+cmd-wall-sweep = 壁の見切り
+cmd-desc-wall-sweep = 選択した壁に沿って断面を通します：壁面から出る幅木・モールディング・胴蛇腹、または壁に彫り込む目地。
+prop-wall-sweep-shape = 形状
+hint-wall-sweep-shape = モールディングは壁面から出て、目地は壁に彫り込まれます。
+opt-wall-sweep-molding = モールディング
+opt-wall-sweep-reveal = 目地
+prop-wall-sweep-profile = 断面
+prop-wall-sweep-face = 面
+opt-face-interior = 内側
+opt-face-exterior = 外側
+opt-face-both = 両側
+prop-wall-sweep-from = 測る基準
+opt-from-wall-base = 壁の下端
+opt-from-wall-top = 壁の上端
+prop-wall-sweep-host = 壁
 
 # Shafts
 category-shaft = シャフト

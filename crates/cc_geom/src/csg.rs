@@ -338,6 +338,22 @@ pub fn intersect(a: &[Vec<DVec3>], b: &[Vec<DVec3>]) -> Option<Vec<Vec<DVec3>>> 
     run().ok()
 }
 
+/// The parts of the polygons `faces` outside the closed solid `solid`, or
+/// `None` past the budget. A face lying on the solid's own with the same
+/// facing is outside.
+pub fn outside(faces: &[Vec<DVec3>], solid: &[Vec<DVec3>]) -> Option<Vec<Vec<DVec3>>> {
+    let tree = Tree::new(polys(solid)).ok()?;
+    tree.clip_polygons(polys(faces)).ok().map(to_mesh)
+}
+
+/// The parts of the polygons `faces` inside the closed solid `solid`, or
+/// `None` past the budget.
+pub fn inside(faces: &[Vec<DVec3>], solid: &[Vec<DVec3>]) -> Option<Vec<Vec<DVec3>>> {
+    let mut tree = Tree::new(polys(solid)).ok()?;
+    tree.invert();
+    tree.clip_polygons(polys(faces)).ok().map(to_mesh)
+}
+
 /// Whether the bounding boxes of two meshes overlap.
 pub fn bounds_overlap(a: &[Vec<DVec3>], b: &[Vec<DVec3>]) -> bool {
     let bounds = |m: &[Vec<DVec3>]| {

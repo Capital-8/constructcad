@@ -154,6 +154,7 @@ pub struct Dialogs {
     pub steel_building: Option<crate::steel_building_ui::SteelBuildingDialog>,
     /// *Structure → Light Steel Frame / Wood Frame*.
     pub wall_framing: Option<crate::wall_framing_ui::WallFramingDialog>,
+    pub wall_sweep: Option<crate::wall_sweep_ui::WallSweepDialog>,
     /// The Profile Manager's edits while one of its profiles is in a
     /// sketch (*Edit sketch*): Finish and Cancel open it again with them, so
     /// its Cancel still undoes everything.

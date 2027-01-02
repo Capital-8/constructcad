@@ -521,6 +521,16 @@ impl EditCtx<'_> {
             }
         }
         let new = self.add_element(second);
+        // The new part of a wall takes moldings and reveals like the first's.
+        let sweeps: Vec<crate::Element> = self.project().sweeps_of(id).map(|(e, _)| e.clone()).collect();
+        for mut sweep in sweeps {
+            sweep.id = ElementId(self.alloc_id());
+            sweep.uid = Default::default();
+            if let ElementKind::Sweep(crate::profile_sweep::Sweep { host: Some(h), .. }) = &mut sweep.kind {
+                h.wall = new;
+            }
+            self.add_element(sweep);
+        }
         let hosted: Vec<(ElementId, f64)> =
             self.project().hosted_by(id).filter_map(|h| h.as_hosted().map(|x| (h.id, x.offset))).collect();
         for (h, offset) in hosted {

@@ -1063,6 +1063,9 @@ fn element_props(ui: &mut Ui, state: &mut AppState, id: ElementId) {
         }
         ElementKind::Sweep(sw) => {
             section(ui, "constraints", t!("section-constraints"), |ui| {
+                if let Some(host) = sw.host {
+                    return crate::wall_sweep_ui::rows(ui, state, id, host);
+                }
                 level_row(ui, state, &el);
                 length_row(ui, state, &t!("prop-base-offset"), id, "base", sw.base_offset, |e, v| {
                     if let ElementKind::Sweep(s) = &mut e.kind {
@@ -1086,7 +1089,8 @@ fn element_props(ui: &mut Ui, state: &mut AppState, id: ElementId) {
                 }
             });
             section(ui, "dimensions", t!("section-dimensions"), |ui| {
-                readonly_row(ui, &t!("prop-length"), format::length(sw.length()));
+                let length = state.session.geometry().wall_sweeps.get(&id).map_or_else(|| sw.length(), |g| g.length);
+                readonly_row(ui, &t!("prop-length"), format::length(length));
             });
         }
         ElementKind::Railing(r) => {

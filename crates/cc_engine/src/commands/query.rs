@@ -524,6 +524,12 @@ pub(crate) fn element_json(s: &mut Session, id: ElementId) -> Option<Value> {
     if geom.solids_of(id).next().is_some() {
         derived.insert("volume".into(), json!(geom.volume(id)));
     }
+    // A sweep on a wall: along its face, less what stands in the way (a
+    // reveal has no solid: what it cuts out of the wall).
+    if let Some(g) = geom.wall_sweeps.get(&id) {
+        derived.insert("length".into(), json!(g.length));
+        derived.insert("volume".into(), json!(geom.volume(id)));
+    }
     // A pipe: its length less the laying lengths of its catalog fittings.
     if let (ElementKind::Pipe(_), Some(cut)) = (&e.kind, geom.pipe_cut_length(id)) {
         derived.insert("cut_length".into(), json!(cut));

@@ -43,13 +43,7 @@ pub fn sweep_mesh(project: &Project, element: &Element, sweep: &Sweep) -> Option
     let profile = sweep_profile(project, element, sweep)?;
     let z = project.level_elevation(element.level) + sweep.base_offset;
     if sweep.is_curved() {
-        // A profile drawn with arcs: the sides along its arcs are smooth too.
-        let rounded = matches!(
-            project.element_type(element.type_id).map(|t| &t.data),
-            Some(TypeData::Sweep { sketch: Some(sketch), .. }) if sketch.is_curved()
-        );
-        let rounded = if rounded { crate::section::smooth_sides(&profile) } else { vec![false; profile.len()] };
-        return curved_mesh(sweep, z, &profile, &rounded);
+        return curved_mesh(sweep, z, &profile, &rounded_sides(project, element, &profile), (None, None));
     }
     let faces = if sweep.closed {
         cc_core::sweep::sweep_closed(SketchPlane::Plan, &sweep.path, z, &profile)
@@ -60,6 +54,38 @@ pub fn sweep_mesh(project: &Project, element: &Element, sweep: &Sweep) -> Option
     };
     let faces = faces.ok()?;
     Some(SweepMesh { smooth: vec![false; faces.len()], faces })
+}
+
+/// The sides of `profile` that are facets of its own arcs, smooth along the sweep too.
+fn rounded_sides(project: &Project, element: &Element, profile: &[DVec2]) -> Vec<bool> {
+    let drawn_with_arcs = matches!(
+        project.element_type(element.type_id).map(|t| &t.data),
+        Some(TypeData::Sweep { sketch: Some(sketch), .. }) if sketch.is_curved()
+    );
+    if drawn_with_arcs { crate::section::smooth_sides(profile) } else { vec![false; profile.len()] }
+}
+
+/// The directions the sweeps an open one meets arrive at its start and leave its end in.
+pub(crate) type Meets = (Option<DVec2>, Option<DVec2>);
+
+/// The solid of `element`'s profile along the open path of `sweep` at height
+/// `z`, its ends mitered with the sweeps they meet.
+pub(crate) fn mitered_mesh(
+    project: &Project,
+    element: &Element,
+    sweep: &Sweep,
+    z: f64,
+    meets: Meets,
+) -> Option<SweepMesh> {
+    let profile = sweep_profile(project, element, sweep)?;
+    let rounded = rounded_sides(project, element, &profile);
+    sweep.is_valid().then(|| curved_mesh(sweep, z, &profile, &rounded, meets))?
+}
+
+/// The solid of `profile` (any way round, as placed by no flip) along the open path of `sweep`.
+pub(crate) fn mesh_along(sweep: &Sweep, z: f64, profile: &[DVec2], meets: Meets) -> Option<SweepMesh> {
+    let profile = cc_core::sweep::counter_clockwise(profile);
+    sweep.is_valid().then(|| curved_mesh(sweep, z, &profile, &vec![false; profile.len()], meets))?
 }
 
 /// The exact volume of a sweep with arcs: the profile's area times the
@@ -203,9 +229,17 @@ fn planar(q: &[DVec3; 4]) -> bool {
 /// (two triangles where a side is not flat), smooth on the arcs except
 /// those of the profile's level edges, and all along those of the
 /// profile's edges flagged in `rounded` (the facets of its own arcs); end
-/// caps on an open path.
-fn curved_mesh(sweep: &Sweep, z: f64, profile: &[DVec2], rounded: &[bool]) -> Option<SweepMesh> {
-    let (stations, on_arc) = stations(sweep)?;
+/// caps on an open path, mitered with what they meet (`meets`).
+fn curved_mesh(sweep: &Sweep, z: f64, profile: &[DVec2], rounded: &[bool], meets: Meets) -> Option<SweepMesh> {
+    let (mut stations, on_arc) = stations(sweep)?;
+    if !sweep.closed {
+        if let Some(first) = stations.first_mut() {
+            first.before = meets.0;
+        }
+        if let Some(last) = stations.last_mut() {
+            last.after = meets.1;
+        }
+    }
     let rings: Vec<Vec<DVec3>> = stations.iter().map(|s| ring(s, z, profile)).collect();
     let m = profile.len();
     let count = rings.len();

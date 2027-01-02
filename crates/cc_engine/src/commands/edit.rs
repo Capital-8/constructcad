@@ -218,6 +218,19 @@ fn patched(
                 super::detail_component::check(old, c)?;
             }
         }
+        cc_core::ElementKind::Sweep(sweep) => {
+            if let (Some(host), cc_core::ElementKind::Sweep(old)) = (&sweep.host, &element.kind) {
+                let ty = p.element_type(type_id.unwrap_or(element.type_id)).map(|t| &t.data);
+                if let Some(cc_core::TypeData::Sweep { profile, .. }) = ty {
+                    super::sweep::check_host(p, host, profile)?;
+                }
+                if old.host.is_some() && (sweep.base_offset != old.base_offset || sweep.path != old.path) {
+                    return Err(EngineError::invalid(
+                        "a sweep on a wall takes its path and height from it: change `host` (height, from_top, right)",
+                    ));
+                }
+            }
+        }
         cc_core::ElementKind::WallFraming(f) => {
             if let cc_core::ElementKind::WallFraming(old) = &element.kind
                 && old.wall != f.wall

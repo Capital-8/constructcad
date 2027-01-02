@@ -2896,6 +2896,22 @@ tpl-type-baseboard = Listwa przypodłogowa 10 cm
 tpl-imp-type-baseboard = Listwa przypodłogowa 4"
 tx-create-sweep = Utwórz profil przeciągnięty
 tx-create-sweep-type = Utwórz typ profilu przeciągniętego
+tx-create-wall-sweep = Utwórz profile na ścianach
+cmd-wall-sweep = Profil na ścianie
+cmd-desc-wall-sweep = Prowadzi profil wzdłuż zaznaczonych ścian: cokoły, listwy i gzymsy wystające z lica albo bruzdy wycięte w ścianie.
+prop-wall-sweep-shape = Kształt
+hint-wall-sweep-shape = Listwa wystaje z lica ściany, bruzda jest w niej wycięta.
+opt-wall-sweep-molding = Listwa
+opt-wall-sweep-reveal = Bruzda
+prop-wall-sweep-profile = Profil
+prop-wall-sweep-face = Lico
+opt-face-interior = Wewnętrzne
+opt-face-exterior = Zewnętrzne
+opt-face-both = Oba
+prop-wall-sweep-from = Mierz od
+opt-from-wall-base = Podstawa ściany
+opt-from-wall-top = Góra ściany
+prop-wall-sweep-host = Ściana
 
 # Shafts
 category-shaft = Szyby

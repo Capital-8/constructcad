@@ -206,6 +206,8 @@ pub struct ModelGeometry {
     /// Volume a joined wall shares with the elements that cut it, taken
     /// off its quantity (a wall's body stays whole; see [`Self::volume`]).
     pub join_deductions: BTreeMap<ElementId, JoinDeduction>,
+    /// Sweeps on walls: moldings and reveals (see [`crate::wall_sweep`]).
+    pub wall_sweeps: BTreeMap<ElementId, crate::wall_sweep::WallSweepGeom>,
     /// Solid pieces of each placed component in the world, voids cut out.
     pub components: BTreeMap<ElementId, Vec<cc_core::component::ComponentPart>>,
     /// Pieces of each door and window in the world (see [`opening_parts`]).
@@ -260,7 +262,7 @@ impl SolidIndex {
     }
 
     /// The positions of `id`'s solids, or `None` when the index does not fit `solids`.
-    fn get(&self, solids: &[Solid], id: ElementId) -> Option<&[usize]> {
+    pub(crate) fn get(&self, solids: &[Solid], id: ElementId) -> Option<&[usize]> {
         if self.len != solids.len() {
             return None;
         }
@@ -498,6 +500,7 @@ impl ModelGeometry {
         geom.build_hosted(project);
         geom.build_slabs(project);
         geom.attach_wall_tops(project);
+        geom.build_wall_sweeps(project);
         geom.build_beams(project);
         geom.build_foundations(project);
         geom.build_piles(project);
@@ -563,24 +566,7 @@ impl ModelGeometry {
             let cutters = self.closed_meshes(cutting);
             if self.walls.contains_key(&cut) {
                 let Some(body) = self.closed_meshes(cut).into_iter().next() else { continue };
-                let mut shared = 0.0;
-                let mut by_layer: Vec<f64> = Vec::new();
-                for cutter in cutters.iter().filter(|c| crate::csg::bounds_overlap(&body, c)) {
-                    let Some(common) = crate::csg::intersect(&body, cutter) else { continue };
-                    let mut s = Solid::new(cut, Category::Wall, [0, 0, 0]);
-                    s.add_polygons(common);
-                    let volume = s.volume().max(0.0);
-                    shared += volume;
-                    if let Some(wall) = self.walls.get(&cut) {
-                        let parts = wall.split_by_layer(&s, volume);
-                        by_layer.resize(by_layer.len().max(parts.len()), 0.0);
-                        by_layer.iter_mut().zip(parts).for_each(|(sum, part)| *sum += part);
-                    }
-                }
-                let taken = self.join_deductions.entry(cut).or_default();
-                taken.volume += shared;
-                taken.layers.resize(taken.layers.len().max(by_layer.len()), 0.0);
-                taken.layers.iter_mut().zip(by_layer).for_each(|(sum, part)| *sum += part);
+                self.deduct_from_wall(cut, &body, &cutters);
                 continue;
             }
             let positions = self.solid_index.get(&self.solids, cut).map(<[usize]>::to_vec).unwrap_or_default();
@@ -721,13 +707,19 @@ impl ModelGeometry {
                     g.add_to(*thickness, &mut s);
                 }
                 (ElementKind::Railing(r), TypeData::Railing { .. }) => crate::add_railing(project, e, r, &mut s),
+                // On a wall: the pieces along it (a reveal has no body: its wall lost it).
+                (ElementKind::Sweep(sw), TypeData::Sweep { .. }) if sw.host.is_some() => {
+                    let Some(g) = self.wall_sweeps.get(&e.id) else { continue };
+                    if sw.host.is_some_and(|h| h.reveal) {
+                        continue;
+                    }
+                    for mesh in &g.meshes {
+                        s.add_sweep(mesh);
+                    }
+                }
                 (ElementKind::Sweep(sw), TypeData::Sweep { .. }) => {
                     let Some(mesh) = crate::profile_sweep::sweep_mesh(project, e, sw) else { continue };
-                    for (face, smooth) in mesh.faces.into_iter().zip(mesh.smooth) {
-                        let before = s.faces.len();
-                        s.add_polygons([face]);
-                        s.faces.iter_mut().skip(before).for_each(|f| f.smooth = smooth);
-                    }
+                    s.add_sweep(&mesh);
                     // Along arcs: exact (the solid meshes them with chords).
                     if let Some(volume) = crate::profile_sweep::exact_volume(project, e, sw) {
                         self.curved_volumes.insert(e.id, volume);
@@ -1769,6 +1761,10 @@ impl ModelGeometry {
         if let Some(t) = self.topographies.get(&id) {
             return t.volume;
         }
+        // A reveal: what it takes out of its wall.
+        if let Some(g) = self.wall_sweeps.get(&id).filter(|g| g.cut > 0.0) {
+            return g.cut;
+        }
         // A niche: what its recess takes out of its wall.
         if let Some(v) = self.walls.values().find_map(|w| w.recess_of(id).map(|r| w.recess_volume(r))) {
             return v;
@@ -1924,7 +1920,7 @@ fn opening_symbols(
 }
 
 /// How far off the wall's face a window's elevation symbol stands, meters.
-const SYMBOL_OFFSET: f64 = 1e-3;
+pub(crate) const SYMBOL_OFFSET: f64 = 1e-3;
 
 #[cfg(test)]
 pub(crate) mod tests {

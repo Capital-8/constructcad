@@ -171,6 +171,7 @@ mod wall_location_joins;
 mod wall_opening;
 mod wall_profiles;
 mod wall_rebar;
+mod wall_sweeps;
 mod window_operation;
 mod zones;
 

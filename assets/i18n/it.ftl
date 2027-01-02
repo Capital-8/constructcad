@@ -2896,6 +2896,22 @@ tpl-type-baseboard = Battiscopa 10 cm
 tpl-imp-type-baseboard = Battiscopa 4"
 tx-create-sweep = Crea profilo estruso
 tx-create-sweep-type = Crea tipo di profilo estruso
+tx-create-wall-sweep = Crea profili su muro
+cmd-wall-sweep = Profilo su muro
+cmd-desc-wall-sweep = Fa correre un profilo lungo i muri selezionati: battiscopa, modanature e marcapiani sporgenti, o scanalature tagliate nel muro.
+prop-wall-sweep-shape = Forma
+hint-wall-sweep-shape = La modanatura sporge dalla faccia; la scanalatura è tagliata nel muro.
+opt-wall-sweep-molding = Modanatura
+opt-wall-sweep-reveal = Scanalatura
+prop-wall-sweep-profile = Profilo
+prop-wall-sweep-face = Faccia
+opt-face-interior = Interna
+opt-face-exterior = Esterna
+opt-face-both = Entrambe
+prop-wall-sweep-from = Misura da
+opt-from-wall-base = Base del muro
+opt-from-wall-top = Sommità del muro
+prop-wall-sweep-host = Muro
 
 # Shafts
 category-shaft = Cavedi

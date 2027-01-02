@@ -30,6 +30,8 @@ const OPENING_CLEARANCE: f64 = 0.05;
 /// Property set of a niche's opening element: its sizes, the face of the
 /// wall it is in and the volume it takes out.
 pub const NICHE_PSET: &str = "ConstructCAD_Niche";
+/// The property set of a reveal cut along a wall.
+const REVEAL_PSET: &str = "ConstructCAD_Reveal";
 
 /// Property set of a wall opening's opening element: its width, height and sill.
 pub const WALL_OPENING_PSET: &str = "ConstructCAD_WallOpening";
@@ -1553,8 +1555,19 @@ impl<'a> Exporter<'a> {
                 }
                 (ElementKind::Sweep(sw), TypeData::Sweep { .. }) => {
                     // Baseboards, moldings, fascias: coverings along a path.
-                    let Some(faces) = cc_geom::profile_sweep::sweep_faces(project, e, sw) else { continue };
-                    let items = self.pieces(e, vec![faces], level_z);
+                    // A reveal is an opening in its wall (see `write_reveals`).
+                    let pieces: Vec<Vec<Vec<DVec3>>> = match &sw.host {
+                        Some(host) if host.reveal => continue,
+                        Some(_) => {
+                            let Some(g) = self.geom.wall_sweeps.get(&e.id) else { continue };
+                            g.meshes.iter().map(|m| m.faces.clone()).collect()
+                        }
+                        None => cc_geom::profile_sweep::sweep_faces(project, e, sw).into_iter().collect(),
+                    };
+                    if pieces.is_empty() {
+                        continue;
+                    }
+                    let items = self.pieces(e, pieces, level_z);
                     StructureProduct::new("IFCCOVERING", "MOLDING", items).brep()
                 }
                 (ElementKind::Topography(t), TypeData::Topography { material, contour_interval, major_every }) => {
@@ -3202,6 +3215,7 @@ impl<'a> Exporter<'a> {
         for r in g.recesses.clone() {
             self.write_recess(g, placement, product, &r);
         }
+        self.write_reveals(g.element, product);
     }
 
     /// A curtain wall: an `IfcCurtainWall` (its axis only) aggregating an
@@ -3362,6 +3376,38 @@ impl<'a> Exporter<'a> {
         }
         if !parts.is_empty() {
             self.aggregate(&format!("agg-curtain-{}", e.id), product, parts);
+        }
+    }
+
+    /// The reveals of a wall: an `IfcOpeningElement` `RECESS` each, the
+    /// bodies that cut the wall as B-reps, voiding it.
+    fn write_reveals(&mut self, wall: cc_core::ElementId, product: Id) {
+        let project = self.project;
+        let geom = self.geom;
+        for (e, sweep) in project.sweeps_of(wall).filter(|(_, s)| s.host.is_some_and(|h| h.reveal)) {
+            let Some(g) = geom.wall_sweeps.get(&e.id).filter(|g| g.cut > 0.0) else { continue };
+            let Some(&(_, storey)) = self.storeys.get(&e.level) else { continue };
+            let level_z = project.level_elevation(e.level);
+            let pieces = g.meshes.iter().map(|m| m.faces.clone()).collect();
+            let items = self.pieces(e, pieces, level_z);
+            let placement = self.local_placement(Some(storey), Frame::at(DVec3::ZERO));
+            let shape = self.shape_of_type(items, None, "Brep");
+            let gid = self.guid(&format!("reveal-{}", e.id));
+            let n = Value::Null;
+            let name = project.type_name(e.type_id);
+            let opening = self.w.add(
+                "IFCOPENINGELEMENT",
+                args![gid, n.clone(), name, n.clone(), n.clone(), placement, shape, n, Value::Enum("RECESS")],
+            );
+            let gid = self.guid(&format!("voids-{}", e.id));
+            self.w.add("IFCRELVOIDSELEMENT", args![gid, Value::Null, Value::Null, Value::Null, product, opening]);
+            let length = |v: f64| Value::Typed("IFCLENGTHMEASURE", Box::new(Value::Real(v)));
+            let props = vec![
+                ("Height", length(sweep.base_offset)),
+                ("Length", length(g.length)),
+                ("Volume", Value::Typed("IFCVOLUMEMEASURE", Box::new(Value::Real(g.cut)))),
+            ];
+            self.property_set(&format!("reveal-set-{}", e.id), REVEAL_PSET, vec![opening], props);
         }
     }
 

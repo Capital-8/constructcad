@@ -322,6 +322,7 @@ registry![
         mass::MassFloors,
         mass::MassTypeCreate,
         sweep::SweepCreate,
+        sweep::WallSweepCreate,
         sweep::SweepTypeCreate,
         sweep::SweepProfileSet,
         shaft::ShaftCreate,

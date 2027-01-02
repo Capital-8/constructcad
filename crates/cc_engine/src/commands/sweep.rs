@@ -11,6 +11,7 @@ use crate::session::Session;
 use crate::t;
 use cc_core::profile_sweep::{MAX_PATH_POINTS, MAX_STATIONS, Sweep, baseboard, check_profile, path_from_curves};
 use cc_core::sketch::Sketch;
+use cc_core::wall_sweep::{SweepHost, WallSweepPath};
 use cc_core::{Category, ElementKind, ElementType, ElementTypeId, Project, TypeData};
 use glam::DVec2;
 use schemars::JsonSchema;
@@ -116,7 +117,7 @@ impl Command for SweepCreate {
             (None, None) => None,
             (r, _) => Some(refs::type_of(p, Category::Sweep, r.as_ref())?),
         };
-        let sweep = Sweep { path, closed, base_offset, flip: self.flip, bulges };
+        let sweep = Sweep { path, closed, base_offset, flip: self.flip, bulges, host: None };
         if !sweep.is_valid() {
             return Err(EngineError::invalid(format!(
                 "the path is too long or too short: at most {MAX_PATH_POINTS} points and {MAX_STATIONS} stations \
@@ -134,6 +135,116 @@ impl Command for SweepCreate {
             Ok(add_element(e, level, type_id, ElementKind::Sweep(sweep)))
         })?;
         Ok(created(s, id))
+    }
+}
+
+/// Which faces of a wall `wall_sweep_create` puts sweeps on.
+fn faces(side: Option<&str>) -> Result<&'static [bool]> {
+    match side {
+        None | Some("interior" | "right") => Ok(&[true]),
+        Some("exterior" | "left") => Ok(&[false]),
+        Some("both") => Ok(&[false, true]),
+        Some(other) => Err(EngineError::invalid(format!("unknown side '{other}' (interior, exterior, both)"))),
+    }
+}
+
+/// Run a sweep along walls: the profile of its type standing off a face of
+/// each wall (a baseboard, a string course, a crown molding) or, with
+/// `reveal`, cut into it (a groove). Each wall gets its own sweep, which
+/// follows the wall, goes with it and stops at the doors, windows and walls
+/// in its way; those of the same type and height are mitered where walls
+/// meet. Walls must be upright, straight or arcs, and no curtain walls. A
+/// project without a sweep type gets one (a baseboard). Returns `ids`.
+#[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct WallSweepCreate {
+    /// Ids of the walls.
+    pub walls: Vec<u64>,
+    /// The face: `interior` (the right one, default), `exterior` (the left one) or `both`.
+    #[serde(default)]
+    pub side: Option<String>,
+    /// Height of the profile's origin above the wall's base, or below its top with `from_top`, meters (default 0).
+    #[serde(default)]
+    pub height: Option<f64>,
+    /// Measure the height down from the wall's top.
+    #[serde(default)]
+    pub from_top: bool,
+    /// Cut the profile into the wall instead of standing it off the face.
+    #[serde(default)]
+    pub reveal: bool,
+    /// Sweep type id or name (default: the category's default type).
+    #[serde(default, rename = "type")]
+    pub type_ref: Option<Ref>,
+}
+
+/// Whether `host` can carry a sweep of a type with this profile, and why not.
+pub(crate) fn check_host(p: &Project, host: &SweepHost, profile: &[DVec2]) -> Result<WallSweepPath> {
+    let id = host.wall.0;
+    let Some((e, w)) = p.element(host.wall).and_then(|e| e.as_wall().map(|w| (e, w))) else {
+        return Err(EngineError::invalid(format!("element {id} is not a wall")));
+    };
+    if !p.takes_sweeps(host.wall) {
+        return Err(EngineError::invalid(format!(
+            "wall {id} takes no sweeps: only upright walls, straight or arcs, that are no curtain walls do"
+        )));
+    }
+    if !host.height.is_finite() || !(0.0..=p.wall_height(e, w)).contains(&host.height) {
+        return Err(EngineError::invalid(format!("height: must be from 0 to the height of wall {id}")));
+    }
+    let depth = profile.iter().fold(0.0_f64, |d, q| d.max(q.x));
+    if host.reveal && depth > p.thickness_of(e) - cc_geom::RECESS_MIN_BACK {
+        return Err(EngineError::invalid(format!("the reveal's profile is deeper than wall {id} allows")));
+    }
+    p.wall_sweep_path(host).ok_or_else(|| EngineError::invalid(format!("wall {id} has no face on that side")))
+}
+
+impl Command for WallSweepCreate {
+    const NAME: &'static str = "wall_sweep_create";
+    const KIND: CommandKind = CommandKind::Edit;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let p = s.project();
+        let sides = faces(self.side.as_deref())?;
+        let walls: std::collections::BTreeSet<_> = refs::elements(p, &self.walls)?.into_iter().collect();
+        let ty = match (&self.type_ref, p.default_type(Category::Sweep)) {
+            (None, None) => None,
+            (r, _) => Some(refs::type_of(p, Category::Sweep, r.as_ref())?),
+        };
+        let data = match ty.and_then(|t| p.element_type(t)) {
+            Some(t) => t.data.clone(),
+            None => new_sweep_type(p, ElementTypeId(0)).data,
+        };
+        let TypeData::Sweep { profile, .. } = &data else { return Err(EngineError::invalid("not a sweep type")) };
+        let mut sweeps = Vec::new();
+        for wall in walls {
+            for &right in sides {
+                let height = self.height.unwrap_or(0.0);
+                let host = SweepHost { wall, right, height, from_top: self.from_top, reveal: self.reveal };
+                let at = check_host(p, &host, profile)?;
+                let sweep = Sweep {
+                    path: at.path.to_vec(),
+                    closed: false,
+                    base_offset: at.base_offset,
+                    flip: self.reveal,
+                    bulges: if at.bulge == 0.0 { Vec::new() } else { vec![at.bulge] },
+                    host: Some(host),
+                };
+                sweeps.push((at.level, sweep));
+            }
+        }
+        let ids = edit(s, t!("tx-create-wall-sweep"), |e| {
+            let type_id = match ty {
+                Some(t) => t,
+                None => {
+                    let id = ElementTypeId(e.alloc_id());
+                    e.add_type(new_sweep_type(e.project(), id))
+                }
+            };
+            Ok(sweeps
+                .into_iter()
+                .map(|(level, sweep)| add_element(e, level, type_id, ElementKind::Sweep(sweep)))
+                .collect::<Vec<_>>())
+        })?;
+        Ok(json!({ "ids": super::ids_json(&ids) }))
     }
 }
 

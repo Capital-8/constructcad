@@ -2896,6 +2896,22 @@ tpl-type-baseboard = 踢腳板 10 公分
 tpl-imp-type-baseboard = 踢腳板 4"
 tx-create-sweep = 建立掃掠輪廓
 tx-create-sweep-type = 建立掃掠輪廓類型
+tx-create-wall-sweep = 建立牆面線板
+cmd-wall-sweep = 牆面線板
+cmd-desc-wall-sweep = 沿所選牆面配置輪廓：凸出牆面的踢腳板、線板與飾帶，或切入牆體的凹槽。
+prop-wall-sweep-shape = 形式
+hint-wall-sweep-shape = 線板凸出牆面；凹槽切入牆體。
+opt-wall-sweep-molding = 線板
+opt-wall-sweep-reveal = 凹槽
+prop-wall-sweep-profile = 輪廓
+prop-wall-sweep-face = 牆面
+opt-face-interior = 室內側
+opt-face-exterior = 室外側
+opt-face-both = 兩側
+prop-wall-sweep-from = 量測起點
+opt-from-wall-base = 牆底
+opt-from-wall-top = 牆頂
+prop-wall-sweep-host = 牆
 
 # Shafts
 category-shaft = 豎井

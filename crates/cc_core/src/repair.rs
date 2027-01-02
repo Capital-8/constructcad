@@ -553,6 +553,8 @@ impl Project {
                             self.element(f.wall).and_then(|w| w.as_wall()).is_some_and(|w| w.spline.is_none())
                         }
                         ElementKind::Connection(c) => self.element(c.member).is_some_and(|m| c.fits(&m.kind)),
+                        // A reveal needs its wall; a molding without one is freed below.
+                        ElementKind::Sweep(s) => s.host.is_none_or(|h| !h.reveal || self.takes_sweeps(h.wall)),
                         _ => true,
                     };
                     !(type_ok && level_ok && host_ok && element_is_valid(e))
@@ -583,6 +585,19 @@ impl Project {
         repairs += self.repair_wall_framings();
         // Member hosts: numbers, types and members (after invalid elements went).
         repairs += self.repair_member_hosts();
+        // Moldings whose wall is gone, or takes none, stay as plain sweeps.
+        let loose: Vec<crate::ElementId> = self
+            .elements
+            .values()
+            .filter(|e| matches!(&e.kind, ElementKind::Sweep(s) if s.host.is_some_and(|h| !self.takes_sweeps(h.wall))))
+            .map(|e| e.id)
+            .collect();
+        repairs += loose.len();
+        for id in loose {
+            if let Some(ElementKind::Sweep(s)) = self.elements.get_mut(&id).map(|e| &mut e.kind) {
+                s.host = None;
+            }
+        }
         // Connections: one per member end, numbers in range.
         repairs += self.repair_connections();
         // Dimension ends referencing missing elements or bad numbers become free.
