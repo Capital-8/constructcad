@@ -2325,10 +2325,11 @@ fn component_props(ui: &mut Ui, state: &mut AppState, el: &Element, c: &cc_core:
     }
     // The options of the placed component: its instance parameters, but the hidden ones
     // (values it computes with, set in its editor or by its actions).
-    let instance: Vec<_> = def.params.iter().filter(|p| p.instance && !p.hidden).cloned().collect();
+    let params = def.localized_params(cc_engine::i18n::language().code());
+    let instance: Vec<_> = params.iter().filter(|p| p.instance && !p.hidden).cloned().collect();
     let actions: Vec<(String, String)> =
         def.actions.iter().map(|a| (a.name.clone(), a.display().to_string())).collect();
-    let shared: Vec<_> = def.params.iter().filter(|p| !p.instance && p.from_script).cloned().collect();
+    let shared: Vec<_> = params.iter().filter(|p| !p.instance && p.from_script).cloned().collect();
     let materials: Vec<String> = state.project().materials.iter().map(|m| m.name.clone()).collect();
     if def.has_script()
         && let Some(ty) = state.project().element_type(el.type_id)

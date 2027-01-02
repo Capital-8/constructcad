@@ -179,6 +179,9 @@ fn validate(file: &ComponentFile) -> Result<(), ComponentFileError> {
             return bad(&format!("parameter '{}' is not a finite number", p.name));
         }
     }
+    if let Some(problem) = def.translation_problem() {
+        return bad(&problem);
+    }
     if def.nesting() > crate::component_nested::MAX_NESTING {
         return bad("too many components inside components");
     }

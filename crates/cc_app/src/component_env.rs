@@ -1311,11 +1311,14 @@ fn actions(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDef) {
             }
             let mut param = a.param.clone();
             egui::ComboBox::from_id_salt(("comp-action-param", a.name.as_str()))
-                .selected_text(def.param(&a.param).map_or(a.param.clone(), |p| p.display().to_string()))
+                .selected_text(def.param(&a.param).map_or(a.param.clone(), |p| {
+                    def.localized(p, cc_engine::i18n::language().code()).display().to_string()
+                }))
                 .width(90.0)
                 .show_ui(ui, |ui| {
                     for p in &usable {
-                        ui.selectable_value(&mut param, p.name.clone(), p.display());
+                        let label = def.localized(p, cc_engine::i18n::language().code()).display().to_string();
+                        ui.selectable_value(&mut param, p.name.clone(), label);
                     }
                 })
                 .response
@@ -1852,7 +1855,12 @@ fn nested_rows(
     }
     set.rotation = expr_row(ui, state, &t!("comp-env-angle"), &format!("nested-angle:{index}"), &nested.rotation, &[])
         .map(ExprArg::Text);
-    for p in nested.def.params.iter().filter(|p| !p.kind.is_text() && !p.hidden) {
+    for p in nested
+        .def
+        .localized_params(cc_engine::i18n::language().code())
+        .iter()
+        .filter(|p| !p.kind.is_text() && !p.hidden)
+    {
         let current = nested.params.get(&p.name).cloned().unwrap_or_default();
         crate::table::row_tip(ui, p.display(), Some(&t!("comp-env-nested-param-tip", "value" => p.value)), |ui| {
             if let Some(text) = draft_field(ui, state, &format!("nested-{}:{index}", p.name), &current, 130.0) {

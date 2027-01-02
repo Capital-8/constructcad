@@ -989,6 +989,9 @@ pub struct ComponentDef {
     /// What it is made to be placed on (see [`crate::component_host`]).
     #[serde(default, skip_serializing_if = "crate::ComponentHosting::is_free")]
     pub host: crate::ComponentHosting,
+    /// Parameter names, labels and choices by language (see [`crate::component_i18n`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub i18n: crate::component_i18n::Translations,
 }
 
 /// An IFC entity class with its predefined and object types.
@@ -1247,6 +1250,7 @@ impl ComponentDef {
             }
             if let ComponentShape::Script { source } = &item.shape {
                 let input = input.get_or_insert_with(|| crate::component_script::ScriptInput {
+                    aliases: self.aliases(),
                     numbers: scope.values.clone(),
                     texts: self.texts(ctx.texts),
                     hotspots: self.hotspot_positions(ctx.hotspots),
@@ -1286,6 +1290,7 @@ impl ComponentDef {
     /// Rename a parameter, reference plane or line and every expression,
     /// dimension and label that reads it.
     pub fn rename(&mut self, old: &str, new: &str) {
+        self.rename_translations(old, new);
         for p in &mut self.params {
             if p.name == old {
                 p.name = new.to_string();

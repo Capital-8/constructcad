@@ -171,7 +171,8 @@ fn per_sheet_params(state: &AppState, id: ViewId) -> Vec<cc_core::ComponentParam
     let Some(ViewKind::Sheet { title_block: Some(tb), .. }) = p.view(id).map(|v| &v.kind) else { return Vec::new() };
     match p.element_type(*tb).map(|t| &t.data) {
         Some(TypeData::Component { def, .. }) => {
-            def.params.iter().filter(|q| q.kind.is_text() && q.instance).cloned().collect()
+            let shown = def.localized_params(cc_engine::i18n::language().code());
+            shown.into_iter().filter(|q| q.kind.is_text() && q.instance).collect()
         }
         _ => Vec::new(),
     }

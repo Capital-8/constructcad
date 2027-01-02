@@ -1201,6 +1201,8 @@ A component can change state when it is clicked, show or leave out pieces by a c
 
 **Actions.** `component_action_add` gives a component an action on one of its instance parameters: a yes/no parameter flips, a choice takes its next choice, and a length, angle or number steps through `values` (back to the first after the last). `component_interact` runs an action on one placed component (its first action by default), as a click with the Interact tool does; only that element changes. `component_action_set` and `component_action_delete` change and remove actions; `component_params_get` lists them.
 
+**Translations.** A component keeps one canonical name per parameter, and `component_translation_set` gives it a translated `name`, `label` and choice labels (`choices`, by key) per language (`en`, `de`, `pt-BR`…). The interface shows those of its language. A translated name is accepted wherever a parameter name is read: expressions, `p` in scripts, `component_params_set`, `element_set` and the other component commands. Files and elements keep the canonical one. A name that stands for different parameters in different languages stands for none. Example: `{"command": "component_translation_set", "args": {"type": "Seta", "language": "en", "param": "Largura", "name": "Width"}}`.
+
 **Options.** `component_param_set` (and `component_param_add`) take a `label`, the `group` the parameter is listed under, `hidden` to leave it out of a placed component's options, and `min`/`max` (`clear_range` removes them); `component_params_set` refuses a value outside the range.
 
 ```text
