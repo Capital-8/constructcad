@@ -2818,6 +2818,19 @@ cmd-desc-comp-equal = 参照面を平行な 2 つの面のちょうど中間に�
 cmd-desc-comp-connector = 配管や電線管がコンポーネントに接続する位置を示します: システム、位置、方向、直径。
 comp-env-hint-equal = 面 { $count } / 3 を任意の順でクリック: 他の 2 面の間にある面が中間に保たれます · Esc でやり直し
 comp-env-hint-connector = 平面図、正面図、側面図でクリックしてコネクタを配置。参照面の近くではその面にロックされます · Esc で終了
+comp-env-move = 部品を移動
+comp-env-copy = 部品をコピー
+comp-env-mirror = 部品を鏡像
+cmd-desc-comp-move = 選択した部品をある点から別の点へ移動します。
+cmd-desc-comp-copy = 選択した部品をある点から別の点へコピーします。
+cmd-desc-comp-mirror = 選択した部品を参照面で鏡像にします。
+why-pick-piece = 先にコンポーネントの部品を選択してください。
+comp-env-hint-move = 移動元の点をクリック · Esc で終了
+comp-env-hint-move-second = 移動先の点をクリック · Esc で戻る
+comp-env-hint-mirror = 鏡像の参照面をクリック · Esc で終了
+comp-view-cut = { $plane } で切断
+comp-view-uncut = 切断なし
+comp-view-cut-tip = ビューを参照面での断面にします。手前にあるものは切り取られます
 comp-env-points = 点
 
 # Sketch mode

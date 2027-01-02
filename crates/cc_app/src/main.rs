@@ -16,6 +16,7 @@ mod canvas;
 mod clash_ui;
 mod clipboard;
 mod commands;
+mod component_edit;
 mod component_env;
 mod component_sketch;
 mod connection_ui;

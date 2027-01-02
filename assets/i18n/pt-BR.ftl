@@ -2818,6 +2818,19 @@ cmd-desc-comp-equal = Mantém um plano de referência no meio de dois outros par
 cmd-desc-comp-connector = Marca onde tubos e eletrodutos se ligam ao componente: sistema, posição, direção e diâmetro.
 comp-env-hint-equal = Clique o plano { $count } de 3, em qualquer ordem: o que fica entre os outros dois é mantido no meio · Esc recomeça
 comp-env-hint-connector = Clique na planta, na vista frontal ou lateral para colocar um conector; perto de um plano de referência ele fica preso a ele · Esc termina
+comp-env-move = Mover peça
+comp-env-copy = Copiar peça
+comp-env-mirror = Espelhar peça
+cmd-desc-comp-move = Move a peça escolhida de um ponto a outro.
+cmd-desc-comp-copy = Copia a peça escolhida de um ponto a outro.
+cmd-desc-comp-mirror = Espelha a peça escolhida em um plano de referência.
+why-pick-piece = Escolha antes uma peça do componente.
+comp-env-hint-move = Clique no ponto de partida · Esc termina
+comp-env-hint-move-second = Clique no ponto de destino · Esc volta
+comp-env-hint-mirror = Clique no plano de referência do espelho · Esc termina
+comp-view-cut = Corte em { $plane }
+comp-view-uncut = Sem corte
+comp-view-cut-tip = Torna a vista um corte em um plano de referência: o que está à frente dele é retirado
 comp-env-points = Pontos
 
 # Sketch mode

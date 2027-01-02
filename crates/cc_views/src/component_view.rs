@@ -10,7 +10,7 @@
 
 use crate::{Anchor, Drawing2D, LineStyle, format};
 use cc_core::component::{ComponentDef, SketchPlane, WALL_THICKNESS};
-use cc_core::{Dimension, DimensionKind, ViewId};
+use cc_core::{Dimension, DimensionKind, ViewId, VisualStyle};
 use glam::{DVec2, DVec3};
 use std::collections::BTreeMap;
 
@@ -65,6 +65,61 @@ impl ComponentViewKind {
             }
         }
     }
+}
+
+/// How a view of the environment shows the pieces (issue #716).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ComponentLook {
+    pub style: VisualStyle,
+    /// The view is a section there: what stands nearer the viewer than this
+    /// coordinate on the axis it looks along is cut away (not in 3D).
+    pub cut: Option<f64>,
+}
+
+impl Default for ComponentLook {
+    fn default() -> Self {
+        Self { style: VisualStyle::Wireframe, cut: None }
+    }
+}
+
+impl ComponentLook {
+    /// The cut as a depth toward the viewer (see [`ComponentViewKind::project`]).
+    fn depth(&self, kind: ComponentViewKind) -> Option<f64> {
+        let at = self.cut.filter(|v| v.is_finite())?;
+        match kind {
+            ComponentViewKind::Plan | ComponentViewKind::Side => Some(at),
+            ComponentViewKind::Front => Some(-at),
+            ComponentViewKind::ThreeD => None,
+        }
+    }
+}
+
+/// The solid pieces as `look` shows them: faces that hide what is behind
+/// them, and the cut filled.
+fn draw_solids(
+    out: &mut Drawing2D,
+    parts: &[cc_core::component::ComponentPart],
+    kind: ComponentViewKind,
+    look: ComponentLook,
+) {
+    let mut geom = cc_geom::ModelGeometry::default();
+    for part in parts.iter().filter(|p| !p.plan_only) {
+        let mut solid =
+            cc_geom::Solid::new(cc_core::ElementId(part.item as u64 + 1), cc_core::Category::Component, [200; 3]);
+        solid.add_part(part);
+        geom.solids.push(solid);
+    }
+    let toward = match kind {
+        ComponentViewKind::Plan => DVec3::Z,
+        ComponentViewKind::Front => -DVec3::Y,
+        ComponentViewKind::Side => DVec3::X,
+        ComponentViewKind::ThreeD => DVec3::new(1.0, -1.0, 1.0),
+    };
+    let mut frame = crate::Frame::looking(DVec3::ZERO, -toward);
+    frame.near = look.depth(kind).map(|d| -d);
+    let shown = crate::Look { style: look.style, ..crate::Look::plain() };
+    let drawn = crate::projected::render(&geom, &frame, None, shown, &Default::default());
+    out.prims.extend(drawn.prims);
 }
 
 /// A reference plane seen edge-on: its name and the ends of its line.
@@ -157,6 +212,19 @@ fn dimension_line(layout: &crate::DimensionLayout, a: DVec2, b: DVec2) -> (DVec2
     }
 }
 
+/// The part of the edge `a..b` (in view coordinates) no nearer the viewer than `cut`.
+fn behind(a: DVec3, b: DVec3, cut: Option<f64>) -> Option<(DVec3, DVec3)> {
+    let Some(cut) = cut else { return Some((a, b)) };
+    let (da, db) = (a.z - cut, b.z - cut);
+    let crossing = || a.lerp(b, (da / (da - db)).clamp(0.0, 1.0));
+    match (da <= 1e-9, db <= 1e-9) {
+        (true, true) => Some((a, b)),
+        (true, false) => Some((a, crossing())),
+        (false, true) => Some((crossing(), b)),
+        (false, false) => None,
+    }
+}
+
 fn grow(b: &mut Option<(DVec2, DVec2)>, p: DVec2) {
     if p.is_finite() {
         *b = Some(b.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
@@ -164,12 +232,23 @@ fn grow(b: &mut Option<(DVec2, DVec2)>, p: DVec2) {
 }
 
 /// The component `def` (with instance `overrides`) in `kind`, drawn at a
-/// view `scale` (for text and dimension sizes).
+/// view `scale` (for text and dimension sizes), every edge shown.
 pub fn component_view(
     def: &ComponentDef,
     overrides: &BTreeMap<String, f64>,
     kind: ComponentViewKind,
     scale: u32,
+) -> ComponentView {
+    component_view_as(def, overrides, kind, scale, ComponentLook::default())
+}
+
+/// [`component_view`] in the visual style of `look`, cut where it says.
+pub fn component_view_as(
+    def: &ComponentDef,
+    overrides: &BTreeMap<String, f64>,
+    kind: ComponentViewKind,
+    scale: u32,
+    look: ComponentLook,
 ) -> ComponentView {
     let mut out = ComponentView::default();
     let extra = [(WALL_THICKNESS, PREVIEW_WALL)];
@@ -184,19 +263,29 @@ pub fn component_view(
         .iter()
         .map(|(i, e)| format!("{}: {e}", def.items.get(*i).map_or(String::new(), |it| it.name.clone())))
         .collect();
+    let cut = look.depth(kind);
+    // The plain wireframe is the pieces' edges, drawn with them below.
+    let rendered = cut.is_some() || look.style != VisualStyle::Wireframe;
+    if rendered {
+        draw_solids(&mut out.drawing, &solids, kind, look);
+    }
     let pieces = solids
         .iter()
         .filter(|p| !p.plan_only || kind == ComponentViewKind::Plan)
-        .map(|p| (p.item, false, cc_geom::component::faces_of(p)))
-        .chain(all.iter().filter(|p| p.void).map(|p| (p.item, true, cc_geom::component::faces_of(p))));
-    for (item, void, faces) in pieces {
+        .map(|p| (p.item, false, !rendered || p.plan_only, cc_geom::component::faces_of(p)))
+        .chain(all.iter().filter(|p| p.void).map(|p| (p.item, true, true, cc_geom::component::faces_of(p))));
+    for (item, void, lines, faces) in pieces {
         let turned: Vec<Vec<DVec3>> = faces.iter().map(|f| f.iter().map(|p| kind.project(*p)).collect()).collect();
         let mut edges = Vec::new();
         for (a, b) in cc_geom::plan_edges(&turned) {
+            // What the section cuts away is neither drawn nor picked.
+            let Some((a, b)) = behind(a, b, cut) else { continue };
             let (a, b) = (a.truncate(), b.truncate());
             grow(&mut out.bounds, a);
             grow(&mut out.bounds, b);
-            out.drawing.line(a, b, if void { LineStyle::Hidden } else { LineStyle::Projection }, None);
+            if lines {
+                out.drawing.line(a, b, if void { LineStyle::Hidden } else { LineStyle::Projection }, None);
+            }
             edges.push((a, b));
         }
         // A solid cut by voids comes in parts: they all pick the same piece.
@@ -498,5 +587,64 @@ mod tests {
         def.params[0].instance = true;
         let plan = component_view(&def, &wide, ComponentViewKind::Plan, 20);
         assert!((plan.connectors[0].point.x - 1.0).abs() < 1e-12);
+    }
+
+    /// A box behind another: seen through in the wireframe, hidden in the
+    /// other styles, which fill faces, and alone in a section past the
+    /// front one (#716).
+    #[test]
+    fn styles_hide_and_sections_cut_the_pieces() {
+        let block = |y: &str, height: &str| ComponentItem {
+            name: "Block".into(),
+            shape: ComponentShape::Box {
+                x: "0".into(),
+                y: y.into(),
+                z: "0".into(),
+                width: "1".into(),
+                depth: "1".into(),
+                height: height.into(),
+            },
+            material: String::new(),
+            in_plan: true,
+            void: false,
+            plan_only: false,
+            detail: Default::default(),
+            visible: String::new(),
+            array: None,
+        };
+        let def = ComponentDef { items: vec![block("0", "1"), block("2", "0.5")], ..Default::default() };
+        let view = |look: ComponentLook| component_view_as(&def, &BTreeMap::new(), ComponentViewKind::Front, 20, look);
+        // The top edge of the lower box, at v = 0.5, with no face painted over it later.
+        let seen = |v: &ComponentView| {
+            let prims = &v.drawing.prims;
+            prims.iter().enumerate().any(|(i, p)| {
+                let crate::Prim::Line { a, b, style: LineStyle::Projection | LineStyle::Cut, .. } = p else {
+                    return false;
+                };
+                let edge = (a.y - 0.5).abs() < 1e-6 && (b.y - 0.5).abs() < 1e-6 && a.distance(*b) > 0.5;
+                let on = (*a + *b) / 2.0;
+                let over = |q: &crate::Prim| matches!(q, crate::Prim::Fill { pts, .. } if cc_geom::polygon::contains(pts, on + DVec2::Y * 0.01));
+                edge && !prims[i + 1..].iter().any(over)
+            })
+        };
+        let fills =
+            |v: &ComponentView| v.drawing.prims.iter().filter(|p| matches!(p, crate::Prim::Fill { .. })).count();
+        let style = |style| ComponentLook { style, cut: None };
+        let wire = view(style(VisualStyle::Wireframe));
+        assert!(seen(&wire) && fills(&wire) == 0);
+        let hidden = view(style(VisualStyle::HiddenLine));
+        assert!(!seen(&hidden));
+        assert_eq!(hidden.pieces.len(), 2, "both can still be picked");
+        assert!(fills(&view(style(VisualStyle::Shaded))) > 0);
+        for s in [VisualStyle::Wireframe, VisualStyle::HiddenLine, VisualStyle::Shaded] {
+            // Between the boxes: only the one behind is left.
+            let past = view(ComponentLook { style: s, cut: Some(1.5) });
+            assert!(seen(&past), "{s:?}");
+            assert_eq!(past.pieces.iter().filter(|(_, e)| !e.is_empty()).count(), 1, "{s:?}");
+            // Through the front one: its cut is drawn.
+            let through = view(ComponentLook { style: s, cut: Some(0.5) });
+            let cut = |p: &crate::Prim| matches!(p, crate::Prim::Line { style: LineStyle::Cut, .. });
+            assert!(through.drawing.prims.iter().any(cut), "{s:?}");
+        }
     }
 }

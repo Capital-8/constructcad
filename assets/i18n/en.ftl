@@ -2818,6 +2818,19 @@ cmd-desc-comp-equal = Keeps a reference plane halfway between two parallel ones:
 cmd-desc-comp-connector = Marks where pipes and conduits join the component: system, position, direction and diameter.
 comp-env-hint-equal = Click plane { $count } of 3, in any order: the one between the other two is kept halfway · Esc starts over
 comp-env-hint-connector = Click in the plan, front or side view to place a connector; near a reference plane it locks to it · Esc ends
+comp-env-move = Move Piece
+comp-env-copy = Copy Piece
+comp-env-mirror = Mirror Piece
+cmd-desc-comp-move = Moves the picked piece from one point to another.
+cmd-desc-comp-copy = Copies the picked piece from one point to another.
+cmd-desc-comp-mirror = Mirrors the picked piece about a reference plane.
+why-pick-piece = Pick a piece of the component first.
+comp-env-hint-move = Click the point to move from · Esc ends
+comp-env-hint-move-second = Click the point to move to · Esc goes back
+comp-env-hint-mirror = Click the reference plane to mirror about · Esc ends
+comp-view-cut = Cut at { $plane }
+comp-view-uncut = Not cut
+comp-view-cut-tip = Makes the view a section at a reference plane: what stands before it is cut away
 comp-env-points = Points
 
 # Sketch mode

@@ -145,10 +145,14 @@ pub(crate) fn profile_points(points: &[SketchPointArg]) -> Result<Vec<ProfilePoi
         .collect()
 }
 
+/// One name or one number.
+pub(crate) fn is_simple(e: &str) -> bool {
+    e.chars().all(|c| expr::is_ident_char(c) || c == '.')
+}
+
 /// The depth from `start` to `end`, written plainly when both are simple.
-fn depth_expr(start: &str, end: &str) -> String {
-    let simple = |e: &str| e.chars().all(|c| expr::is_ident_char(c) || c == '.');
-    let wrap = |e: &str| if simple(e) { e.to_string() } else { format!("({e})") };
+pub(crate) fn depth_expr(start: &str, end: &str) -> String {
+    let wrap = |e: &str| if is_simple(e) { e.to_string() } else { format!("({e})") };
     if start.trim() == "0" { end.to_string() } else { format!("{} - {}", wrap(end), wrap(start)) }
 }
 

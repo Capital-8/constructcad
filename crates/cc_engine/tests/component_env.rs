@@ -585,3 +585,172 @@ fn a_generic_component_starts_empty() {
     let got = s.execute("component_get", json!({"type": ty})).unwrap();
     assert!(got["def"]["items"].as_array().is_none_or(Vec::is_empty));
 }
+
+/// The least and greatest corner of every solid of a placed component.
+fn corners(s: &mut Session) -> Vec<([f64; 3], [f64; 3])> {
+    let g = s.geometry();
+    let mut out: Vec<([f64; 3], [f64; 3])> = Vec::new();
+    for solid in &g.solids {
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in solid.faces.iter().flat_map(|f| &f.verts) {
+            for (k, v) in p.to_array().into_iter().enumerate() {
+                lo[k] = lo[k].min(v);
+                hi[k] = hi[k].max(v);
+            }
+        }
+        out.push((lo, hi));
+    }
+    out
+}
+
+fn near(got: ([f64; 3], [f64; 3]), lo: [f64; 3], hi: [f64; 3]) {
+    let ok = (0..3).all(|k| (got.0[k] - lo[k]).abs() < 1e-6 && (got.1[k] - hi[k]).abs() < 1e-6);
+    assert!(ok, "{got:?} instead of {lo:?} {hi:?}");
+}
+
+/// Finished pieces are moved, copied and mirrored (#716), and what follows
+/// a plane keeps following it.
+#[test]
+fn finished_pieces_move_copy_and_mirror() {
+    let mut s = Session::default();
+    let ty = bench(&mut s)["id"].clone();
+    run(&mut s, "component_ref_plane_add", json!({"type": ty, "axis": "x", "at": "1", "name": "Side"}));
+    run(&mut s, "component_ref_plane_add", json!({"type": ty, "axis": "z", "at": "0.4", "name": "Under"}));
+    // A wedge beside the plane, up to the seat.
+    let wedge = json!({"type": ty, "kind": "extrusion", "plane": "plan", "name": "Wedge", "start": "0", "end": "Under",
+        "points": [{"u": "Side", "v": 0}, {"u": 1.3, "v": 0}, {"u": "Side", "v": 0.2, "radius": -0.5}]});
+    run(&mut s, "component_piece_add", wedge);
+    run(&mut s, "component_place", json!({"type": ty, "position": [0, 0]}));
+    let before = corners(&mut s);
+    near(before[0], [-0.6, -0.2, 0.4], [0.6, 0.2, 0.45]);
+
+    let got = run(&mut s, "component_piece_move", json!({"type": ty, "pieces": [0, 1], "dx": 0.1, "dz": 0.05}));
+    assert_eq!(got["pieces"], json!([0, 1]));
+    let after = corners(&mut s);
+    for (b, a) in before.iter().zip(&after) {
+        let by = |c: [f64; 3]| [c[0] + 0.1, c[1], c[2] + 0.05];
+        near(*a, by(b.0), by(b.1));
+    }
+    // It still follows the planes and the width.
+    run(&mut s, "component_ref_plane_set", json!({"type": ty, "name": "Under", "at": "0.5"}));
+    run(&mut s, "component_param_set", json!({"type": ty, "name": "Width", "value": 1.0}));
+    let moved = corners(&mut s);
+    near(moved[0], [-0.4, -0.2, 0.45], [0.6, 0.2, 0.5]);
+    assert!((moved[1].1[2] - 0.55).abs() < 1e-9 && (moved[1].0[2] - 0.05).abs() < 1e-9, "{moved:?}");
+
+    // A copy is added after the others.
+    let got = run(&mut s, "component_piece_move", json!({"type": ty, "pieces": [0], "dy": 1, "copy": true}));
+    assert_eq!(got["pieces"], json!([2]));
+    let all = corners(&mut s);
+    assert_eq!(all.len(), 3);
+    near(all[0], moved[0].0, moved[0].1);
+
+    // Mirrored about a plane, and back: the same solids.
+    let mirror = json!({"type": ty, "pieces": [0, 1, 2], "plane": "Side"});
+    run(&mut s, "component_piece_mirror", mirror.clone());
+    for (b, a) in all.iter().zip(&corners(&mut s)) {
+        near(*a, [2.0 - b.1[0], b.0[1], b.0[2]], [2.0 - b.0[0], b.1[1], b.1[2]]);
+    }
+    run(&mut s, "component_piece_mirror", mirror);
+    for (b, a) in all.iter().zip(&corners(&mut s)) {
+        near(*a, b.0, b.1);
+    }
+    for axis in ["y", "z"] {
+        let k = if axis == "y" { 1 } else { 2 };
+        run(&mut s, "component_piece_mirror", json!({"type": ty, "pieces": [0, 1, 2], "axis": axis, "at": 0.3}));
+        for (b, a) in all.iter().zip(&corners(&mut s)) {
+            let (mut lo, mut hi) = *b;
+            (lo[k], hi[k]) = (0.6 - b.1[k], 0.6 - b.0[k]);
+            near(*a, lo, hi);
+        }
+        run(&mut s, "component_piece_mirror", json!({"type": ty, "pieces": [0, 1, 2], "axis": axis, "at": 0.3}));
+    }
+
+    for args in [
+        json!({"type": ty, "pieces": [], "plane": "Side"}),
+        json!({"type": ty, "pieces": [9], "plane": "Side"}),
+        json!({"type": ty, "pieces": [0], "plane": "Nowhere"}),
+        json!({"type": ty, "pieces": [0]}),
+        json!({"type": ty, "pieces": [0], "axis": "w"}),
+    ] {
+        fails(&mut s, "component_piece_mirror", args);
+    }
+}
+
+/// Revolutions, sweeps and blends mirror to the shape seen in the mirror:
+/// every vertex of one has its image in the other.
+#[test]
+fn every_kind_of_sketch_mirrors() {
+    let p = |u: f64, v: f64| json!({"u": u, "v": v});
+    let square = json!([p(0.3, 0.1), p(0.6, 0.1), {"u": 0.6, "v": 0.3, "radius": 0.2}, p(0.3, 0.4)]);
+    let small = json!([p(0.0, 0.0), p(0.05, 0.0), p(0.02, 0.1)]);
+    let pieces = [
+        json!({"kind": "revolution", "points": square, "axis": 0.1, "angle": 70, "start": 0.2}),
+        json!({"kind": "sweep", "points": small, "start": 0.2,
+            "path": [p(0.0, 0.0), {"u": 1.0, "v": 0.0, "radius": 0.9}, p(1.5, 0.6)]}),
+        json!({"kind": "blend", "points": [p(0.3, 0.1), p(0.6, 0.1), p(0.6, 0.3), p(0.3, 0.4)], "top": [p(0.4, 0.2), p(0.5, 0.2), p(0.5, 0.3), p(0.4, 0.3)],
+            "start": 0.2, "end": 0.9}),
+    ];
+    for plane in ["plan", "front", "side"] {
+        for (piece, (k, axis)) in
+            pieces.iter().flat_map(|p| ["x", "y", "z"].into_iter().enumerate().map(move |a| (p, a)))
+        {
+            let mut s = Session::default();
+            let ty = bench(&mut s)["id"].clone();
+            let mut args = piece.clone();
+            args["type"] = ty.clone();
+            args["plane"] = json!(plane);
+            run(&mut s, "component_piece_add", args);
+            run(&mut s, "component_piece_delete", json!({"type": ty, "index": 0}));
+            run(&mut s, "component_place", json!({"type": ty, "position": [0, 0]}));
+            let points = |s: &mut Session| -> Vec<[f64; 3]> {
+                s.geometry().solids.iter().flat_map(|x| &x.faces).flat_map(|f| &f.verts).map(|p| p.to_array()).collect()
+            };
+            let before = points(&mut s);
+            assert!(!before.is_empty());
+            run(&mut s, "component_piece_mirror", json!({"type": ty, "pieces": [0], "axis": axis, "at": 0.25}));
+            let after = points(&mut s);
+            assert_eq!(before.len(), after.len());
+            for b in &before {
+                let mut want = *b;
+                want[k] = 0.5 - b[k];
+                let found = after.iter().any(|a| (0..3).all(|i| (a[i] - want[i]).abs() < 1e-6));
+                assert!(found, "{piece} on {plane} about {axis}: no {want:?}");
+            }
+        }
+    }
+}
+
+/// A face is dragged: the ends of a piece and the straight sides of an
+/// outline, which cannot pass one another.
+#[test]
+fn a_face_of_a_piece_is_stretched() {
+    let mut s = Session::default();
+    let ty = bench(&mut s)["id"].clone();
+    run(&mut s, "component_ref_plane_add", json!({"type": ty, "axis": "z", "at": "0.9", "name": "Top"}));
+    let p = |u: f64, v: f64| json!({"u": u, "v": v});
+    let block = json!({"type": ty, "kind": "extrusion", "plane": "plan", "start": 0, "end": 0.3,
+        "points": [p(1.0, 0.0), p(2.0, 0.0), p(2.0, 1.0), p(1.5, 1.0), p(1.5, 0.5), p(1.0, 0.5)]});
+    run(&mut s, "component_piece_add", block);
+    run(&mut s, "component_place", json!({"type": ty, "position": [0, 0]}));
+    let stretch = |index: u64, axis: &str, from: f64, to: Value| json!({"type": ty, "index": index, "axis": axis, "from": from, "to": to});
+    // The end locks to a plane, and follows it.
+    run(&mut s, "component_piece_stretch", stretch(1, "z", 0.3, json!("Top")));
+    near(corners(&mut s)[1], [1.0, 0.0, 0.0], [2.0, 1.0, 0.9]);
+    run(&mut s, "component_ref_plane_set", json!({"type": ty, "name": "Top", "at": "1"}));
+    near(corners(&mut s)[1], [1.0, 0.0, 0.0], [2.0, 1.0, 1.0]);
+    // The sides of the outline.
+    run(&mut s, "component_piece_stretch", stretch(1, "x", 2.0, json!(2.5)));
+    run(&mut s, "component_piece_stretch", stretch(1, "y", 0.0, json!(-0.5)));
+    near(corners(&mut s)[1], [1.0, -0.5, 0.0], [2.5, 1.0, 1.0]);
+    // Not past the corner of the step, nor the other end.
+    fails(&mut s, "component_piece_stretch", stretch(1, "x", 2.5, json!(1.5)));
+    fails(&mut s, "component_piece_stretch", stretch(1, "x", 1.0, json!(1.7)));
+    fails(&mut s, "component_piece_stretch", stretch(1, "z", 0.0, json!(1.2)));
+    fails(&mut s, "component_piece_stretch", stretch(1, "z", 0.7, json!(1.2)));
+    // A box, whose far side follows the width.
+    run(&mut s, "component_piece_stretch", stretch(0, "x", -0.6, json!(-1.0)));
+    near(corners(&mut s)[0], [-1.0, -0.2, 0.4], [0.6, 0.2, 0.45]);
+    run(&mut s, "component_param_set", json!({"type": ty, "name": "Width", "value": 1.4}));
+    near(corners(&mut s)[0], [-1.0, -0.2, 0.4], [0.7, 0.2, 0.45]);
+}

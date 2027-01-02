@@ -82,6 +82,9 @@ pub enum UiCommand {
     CompRefPlane,
     CompDimension,
     CompEqual,
+    CompMove,
+    CompCopy,
+    CompMirror,
     CompConnector,
     CompSaveFile,
     CompFinish,
@@ -445,6 +448,9 @@ impl UiCommand {
             CompRefPlane,
             CompDimension,
             CompEqual,
+            CompMove,
+            CompCopy,
+            CompMirror,
             CompConnector,
             CompSaveFile,
             CompFinish,
@@ -692,6 +698,9 @@ impl UiCommand {
             CompRefPlane => Icon::RefPlane,
             CompDimension => Icon::Dimension,
             CompEqual => Icon::Equal,
+            CompMove => Icon::Move,
+            CompCopy => Icon::Copy,
+            CompMirror => Icon::MirrorPick,
             CompConnector => Icon::Connector,
             CompSaveFile => Icon::Save,
             CompFinish => Icon::Finish,
@@ -962,6 +971,9 @@ impl UiCommand {
             CompRefPlane => t!("comp-env-ref-plane"),
             CompDimension => t!("comp-env-dimension"),
             CompEqual => t!("comp-env-equal"),
+            CompMove => t!("comp-env-move"),
+            CompCopy => t!("comp-env-copy"),
+            CompMirror => t!("comp-env-mirror"),
             CompConnector => t!("comp-env-connector"),
             CompSaveFile => t!("action-save-component"),
             CompFinish => t!("comp-env-finish"),
@@ -1230,6 +1242,9 @@ impl UiCommand {
             CompRefPlane => t!("cmd-desc-comp-ref-plane"),
             CompDimension => t!("cmd-desc-comp-dimension"),
             CompEqual => t!("cmd-desc-comp-equal"),
+            CompMove => t!("cmd-desc-comp-move"),
+            CompCopy => t!("cmd-desc-comp-copy"),
+            CompMirror => t!("cmd-desc-comp-mirror"),
             CompConnector => t!("cmd-desc-comp-connector"),
             CompSaveFile => t!("cmd-desc-comp-save"),
             CompFinish => t!("cmd-desc-comp-finish"),
@@ -1688,6 +1703,8 @@ impl UiCommand {
             CompRefPlane => "component_ref_plane_add",
             CompDimension => "component_dimension_add",
             CompEqual => "component_equal_add",
+            CompMove | CompCopy => "component_piece_move",
+            CompMirror => "component_piece_mirror",
             CompConnector => "component_connector_add",
             SketchFinish | EditBoundary => "sketch_set",
             EditProfile => "sweep_profile_set",
@@ -2046,10 +2063,13 @@ impl UiCommand {
             MacroRun if state.session.is_recording() => Some(t!("why-recording")),
             EditComponent if crate::component_env::target_type(state).is_none() => Some(t!("why-select-component")),
             CompExtrusion | CompRevolution | CompSweep | CompBlend | CompRefPlane | CompDimension | CompEqual
-            | CompConnector | CompSaveFile | CompFinish | CompCancel
+            | CompMove | CompCopy | CompMirror | CompConnector | CompSaveFile | CompFinish | CompCancel
                 if state.component_env.is_none() =>
             {
                 Some(t!("why-no-component-env"))
+            }
+            CompMove | CompCopy | CompMirror if crate::component_edit::picked(state).is_none() => {
+                Some(t!("why-pick-piece"))
             }
             _ => None,
         }
@@ -2111,6 +2131,13 @@ impl UiCommand {
                 .component_env
                 .as_ref()
                 .is_some_and(|e| matches!(e.tool, crate::component_env::EnvTool::RefPlane { .. })),
+            CompMove | CompCopy => state.component_env.as_ref().is_some_and(|e| {
+                matches!(e.tool, crate::component_env::EnvTool::MovePiece { copy, .. } if copy == (self == CompCopy))
+            }),
+            CompMirror => state
+                .component_env
+                .as_ref()
+                .is_some_and(|e| matches!(e.tool, crate::component_env::EnvTool::MirrorPiece { .. })),
             CompConnector => {
                 state.component_env.as_ref().is_some_and(|e| matches!(e.tool, crate::component_env::EnvTool::Connector))
             }
@@ -2549,6 +2576,13 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
         }
         CompDimension => {
             crate::component_env::set_tool(state, crate::component_env::EnvTool::Dimension { first: None });
+        }
+        CompMove | CompCopy => crate::component_env::set_tool(
+            state,
+            crate::component_env::EnvTool::MovePiece { copy: command == CompCopy, first: None },
+        ),
+        CompMirror => {
+            crate::component_env::set_tool(state, crate::component_env::EnvTool::MirrorPiece { copy: true });
         }
         CompConnector => crate::component_env::set_tool(state, crate::component_env::EnvTool::Connector),
         CompEqual => crate::component_env::set_tool(

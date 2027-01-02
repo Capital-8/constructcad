@@ -3577,6 +3577,138 @@ fn component_pieces_are_sketched_with_the_sketch_tools() {
     assert_eq!(harness.state().message, t!("sketch-apart"));
 }
 
+/// A picked piece of the component environment is stretched by the handles
+/// on its faces and dragged by its body; Esc gives a drag up; its tools move
+/// and mirror it; and the views change style and are cut at a plane (#716).
+#[test]
+fn a_picked_piece_is_dragged_by_its_handles() {
+    use crate::commands::UiCommand;
+    use crate::component_env::{EnvTool, Pick};
+    use cc_core::PlaneAxis::{X, Z};
+    use cc_views::ComponentViewKind as V;
+    let mut state = sample_state();
+    let def = serde_json::json!({"ref_planes": [{"name": "Side", "axis": "X", "at": "2"}], "items": []});
+    let made = state.session.execute("component_create", serde_json::json!({"name": "Block", "def": def})).unwrap();
+    let point = |u: f64, v: f64| serde_json::json!({"u": u, "v": v});
+    let outline = [point(0.0, 0.0), point(1.0, 0.0), point(1.0, 1.0), point(0.0, 1.0)];
+    let piece = serde_json::json!({"type": made["id"], "kind": "extrusion", "plane": "plan", "name": "Block",
+        "points": outline, "start": 0, "end": 0.5});
+    state.session.execute("component_piece_add", piece).unwrap();
+    let id = cc_core::ElementTypeId(made["id"].as_u64().unwrap());
+    crate::component_env::open(&mut state, id);
+    assert!(UiCommand::CompMirror.unavailable(&state).is_some(), "no piece is picked");
+    state.component_env.as_mut().unwrap().pick = Some(Pick::Piece(0));
+    assert!(UiCommand::CompMirror.unavailable(&state).is_none());
+    let mut harness = themed_harness(state, egui::vec2(1280.0, 820.0), egui::Theme::Light, |ui, state| {
+        egui::Panel::top("ribbon").show(ui, |ui| crate::component_env::ribbon(ui, state));
+        egui::Panel::top("options").show(ui, |ui| ui.horizontal(|ui| crate::component_env::options(ui, state)));
+        egui::CentralPanel::default().show(ui, |ui| crate::component_env::central(ui, state));
+    });
+    type Places = Vec<(cc_core::PlaneAxis, f64, egui::Pos2)>;
+    let places = |h: &Harness<'static, AppState>, view: V| -> Places {
+        h.ctx.data(|d| d.get_temp(egui::Id::new(("comp-handles", view as u8)))).unwrap()
+    };
+    let place = |h: &Harness<'static, AppState>, view: V, axis, at: f64| {
+        let all = places(h, view);
+        all.iter().find(|(a, v, _)| *a == axis && (v - at).abs() < 1e-6).unwrap_or_else(|| panic!("{at} in {all:?}")).2
+    };
+    let button = |h: &mut Harness<'static, AppState>, pos: egui::Pos2, pressed: bool| {
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        let button = egui::PointerButton::Primary;
+        h.input_mut().events.push(egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() });
+        h.step();
+    };
+    let pull = |h: &mut Harness<'static, AppState>, from: egui::Pos2, to: egui::Pos2| {
+        button(h, from, true);
+        for t in [0.4, 0.8, 1.0] {
+            h.input_mut().events.push(egui::Event::PointerMoved(from + (to - from) * t));
+            h.step();
+        }
+    };
+    // The piece's faces along X and Z, as they stand now.
+    let faces = |h: &Harness<'static, AppState>, axis| -> Vec<f64> {
+        let (_, def) = crate::component_env::component(h.state()).unwrap();
+        let all = cc_engine::commands::component_transform::piece_faces(&def, 0);
+        let mut out: Vec<f64> = all.iter().filter(|(a, _)| *a == axis).map(|(_, v)| *v).collect();
+        out.sort_by(f64::total_cmp);
+        out
+    };
+    harness.run();
+    assert_eq!(places(&harness, V::Plan).len(), 4);
+
+    // The right side is pulled to the plane, and locks to it.
+    let (left, right) = (place(&harness, V::Plan, X, 0.0), place(&harness, V::Plan, X, 1.0));
+    // The handles stand as far outside the left face as the right one.
+    let gap = 9.0;
+    let meter = right.x - left.x - 2.0 * gap;
+    let to = egui::pos2(right.x - gap + meter, right.y);
+    pull(&mut harness, right, to);
+    if let Some(path) = std::env::var_os("CC_RENDER_HANDLES") {
+        harness.render().unwrap().save(path).unwrap();
+    }
+    button(&mut harness, to, false);
+    harness.run();
+    assert_eq!(faces(&harness, X), [0.0, 2.0]);
+    let (_, def) = crate::component_env::component(harness.state()).unwrap();
+    let cc_core::ComponentShape::Profile { points, .. } = &def.items[0].shape else { panic!("{:?}", def.items[0]) };
+    assert_eq!(points[1].u, "Side", "it follows the plane");
+
+    // The top is pulled in the front view; Esc gives it up.
+    let top = place(&harness, V::Front, Z, 0.5);
+    pull(&mut harness, top, top - egui::vec2(0.0, 30.0));
+    crate::component_env::escape(harness.state_mut());
+    button(&mut harness, top - egui::vec2(0.0, 30.0), false);
+    assert_eq!(faces(&harness, Z), [0.0, 0.5]);
+    pull(&mut harness, top, top - egui::vec2(0.0, 30.0));
+    button(&mut harness, top - egui::vec2(0.0, 30.0), false);
+    harness.run();
+    let height = faces(&harness, Z)[1];
+    assert!(height > 0.51, "{height}");
+
+    // Dragged by its body, both ends go along.
+    let (a, b) = (place(&harness, V::Front, Z, 0.0), place(&harness, V::Front, Z, height));
+    let middle = a + (b - a) / 2.0;
+    pull(&mut harness, middle, middle + egui::vec2(40.0, 0.0));
+    button(&mut harness, middle + egui::vec2(40.0, 0.0), false);
+    harness.run();
+    let moved = faces(&harness, X);
+    assert!(moved[0] > 0.01 && (moved[1] - moved[0] - 2.0).abs() < 1e-6, "{moved:?}");
+    assert_eq!(faces(&harness, Z), [0.0, height]);
+
+    // The tools.
+    let ctx = egui::Context::default();
+    crate::commands::run(harness.state_mut(), &ctx, UiCommand::CompMirror);
+    assert!(UiCommand::CompMirror.selected(harness.state()));
+    harness.run();
+    assert!(harness.query_by_label(&t!("opt-copy")).is_some());
+    crate::commands::run(harness.state_mut(), &ctx, UiCommand::CompCopy);
+    assert!(UiCommand::CompCopy.selected(harness.state()) && !UiCommand::CompMove.selected(harness.state()));
+    for pos in [middle, middle + egui::vec2(0.0, -25.0)] {
+        button(&mut harness, pos, true);
+        button(&mut harness, pos, false);
+    }
+    harness.run();
+    let (_, def) = crate::component_env::component(harness.state()).unwrap();
+    assert_eq!(def.items.len(), 2, "copied");
+    let env = harness.state().component_env.as_ref().unwrap();
+    assert_eq!((env.pick.clone(), env.tool.clone()), (Some(Pick::Piece(1)), EnvTool::Select));
+
+    // Each view has its style; the front one is cut at a plane.
+    let look = harness.state_mut().component_env.as_mut().unwrap().looks.entry(V::Front as u8).or_default();
+    look.style = Some(cc_core::VisualStyle::Shaded);
+    look.cut = Some("CenterY".into());
+    harness.run();
+    assert!(
+        harness.query_by_label(&t!("comp-view-cut", "plane" => "CenterY")).is_some() || {
+            let shown = t!("comp-view-cut", "plane" => "CenterY");
+            harness.query_all_by_value(&shown).next().is_some()
+        }
+    );
+    if let Some(path) = std::env::var_os("CC_RENDER_LOOKS") {
+        harness.render().unwrap().save(path).unwrap();
+    }
+}
+
 /// The component environment's side panel keeps its fields and buttons
 /// clear of the panel's left border (they were drawn against it, cut).
 #[test]

@@ -2818,6 +2818,19 @@ cmd-desc-comp-equal = 使參考平面保持在兩個平行平面的正中間：�
 cmd-desc-comp-connector = 標示管線與導管接入構件的位置：系統、位置、方向與直徑。
 comp-env-hint-equal = 以任意順序點擊第 { $count } 個平面（共 3 個）：位於另兩個之間的平面保持居中 · Esc 重新開始
 comp-env-hint-connector = 在平面、前視或側視圖中按一下以放置接頭；靠近參考平面時會鎖定於其上 · Esc 結束
+comp-env-move = 移動部件
+comp-env-copy = 複製部件
+comp-env-mirror = 鏡像部件
+cmd-desc-comp-move = 將所選部件從一點移動到另一點。
+cmd-desc-comp-copy = 將所選部件從一點複製到另一點。
+cmd-desc-comp-mirror = 以參考平面鏡像所選部件。
+why-pick-piece = 請先選擇元件的一個部件。
+comp-env-hint-move = 按一下起點 · Esc 結束
+comp-env-hint-move-second = 按一下終點 · Esc 返回
+comp-env-hint-mirror = 按一下鏡像的參考平面 · Esc 結束
+comp-view-cut = 剖切於 { $plane }
+comp-view-uncut = 不剖切
+comp-view-cut-tip = 將視圖變為參考平面處的剖面：平面前方的部分被切去
 comp-env-points = 點
 
 # Sketch mode
