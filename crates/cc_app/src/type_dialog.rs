@@ -1025,7 +1025,6 @@ fn pile_cap_rows(ui: &mut Ui, state: &mut AppState, tid: ElementTypeId, cap: &cc
     });
 }
 
-/// Section and layout parameters of columns, beams, stairs, ramps and railings.
 /// A strip footing type's beam on top (an inverted T): a checkbox, and with
 /// it the edge thickness of the footing and the beam's width and height.
 fn strip_haunch_rows(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
@@ -1069,6 +1068,50 @@ fn strip_haunch_rows(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
     });
 }
 
+/// A pad footing type's sloped top: a checkbox, and with it the height of
+/// the edges and the size of the flat middle.
+fn pad_slope_rows(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
+    let tid = ty.id;
+    let TypeData::Foundation { width, length, thickness, slope, .. } = ty.data else { return };
+    crate::table::section(ui, "type-pad-slope", t!("section-pad-top"), |ui| {
+        let mut on = slope.is_some();
+        if row(ui, &t!("prop-pad-slope"), |ui| crate::table::checkbox(ui, &mut on)).changed() {
+            update(state, tid, "fs", |t| {
+                if let TypeData::Foundation { slope, .. } = &mut t.data {
+                    // Edges half as high as the middle, which is a third of the pad each way.
+                    let middle = cc_core::PadSlope {
+                        edge_thickness: thickness / 2.0,
+                        top_width: width / 3.0,
+                        top_length: length / 3.0,
+                    };
+                    *slope = on.then_some(middle);
+                }
+            });
+            state.session.doc.break_merge();
+        }
+        let Some(s) = slope else { return };
+        type Set = fn(&mut cc_core::PadSlope, f64);
+        let rows: [(String, &str, f64, Set); 3] = [
+            (t!("prop-strip-edge"), "fse", s.edge_thickness, |s, v| s.edge_thickness = v),
+            (t!("prop-pad-top-width"), "fsw", s.top_width, |s, v| s.top_width = v),
+            (t!("prop-pad-top-length"), "fsl", s.top_length, |s, v| s.top_length = v),
+        ];
+        for (label, key, value, set) in rows {
+            size_row(ui, state, &label, tid, key, value, move |d, v| {
+                if let TypeData::Foundation { width, length, thickness, slope: Some(s), .. } = d {
+                    // Kept within what makes a pad.
+                    let mut next = *s;
+                    set(&mut next, v.max(0.0));
+                    if next.fits(*width, *length, *thickness) {
+                        *s = next;
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// Section and layout parameters of columns, beams, stairs, ramps and railings.
 fn structure_parameters(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
     let tid = ty.id;
     match ty.data {
@@ -1131,6 +1174,9 @@ fn structure_parameters(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
             });
             if kind == cc_core::FoundationKind::Strip {
                 strip_haunch_rows(ui, state, ty);
+            }
+            if kind == cc_core::FoundationKind::Pad {
+                pad_slope_rows(ui, state, ty);
             }
         }
         TypeData::Stair { width, max_riser, tread, build, rules, .. } => {

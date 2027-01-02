@@ -725,6 +725,56 @@ fn strip_section(outline: &[DVec2]) -> Option<StripSection> {
     same_corners(&local, &want).then_some(StripSection { thickness, haunch: Some(haunch), ..plain })
 }
 
+/// The pad footing with a sloped top that `body` is: its plan rectangle, its
+/// bottom and top, and the slope. Its corners are all it has: four at the
+/// bottom, the same four at the top of the edges, and the four of the flat
+/// middle, parallel to them about the same center.
+fn sloped_pad(body: &Body) -> Option<(ProfileKind, (f64, f64), Option<cc_core::PadSlope>)> {
+    let [solid] = body.solids.as_slice() else { return None };
+    if solid.clipped || solid.extrusion.is_some() {
+        return None;
+    }
+    let mut corners: Vec<DVec3> = Vec::new();
+    for p in solid.points.iter().filter(|p| p.is_finite()) {
+        if corners.iter().all(|q| q.distance(*p) > SECTION_TOL) {
+            corners.push(*p);
+        }
+        if corners.len() > 12 {
+            return None;
+        }
+    }
+    let (bottom, top) = body.z_range()?;
+    let at = |z: f64| -> Vec<DVec2> {
+        corners.iter().filter(|p| (p.z - z).abs() < SECTION_TOL).map(|p| p.truncate()).collect()
+    };
+    let edge = corners.iter().map(|p| p.z).find(|z| *z > bottom + SECTION_TOL && *z < top - SECTION_TOL)?;
+    let (low, rim, high) = (at(bottom), at(edge), at(top));
+    if corners.len() != 12 || low.len() != 4 || high.len() != 4 || !same_corners(&low, &rim) {
+        return None;
+    }
+    let rect = |pts: &[DVec2]| match rect_kind_of(&cc_geom::polygon::convex_hull(pts)) {
+        ProfileKind::Rect { center, x, w, h } => Some((center, x, w, h)),
+        _ => None,
+    };
+    let ((center, mut x, mut w, mut h), (middle, along, tw, th)) = (rect(&low)?, rect(&high)?);
+    // Its width along the first side the file draws, as this program writes it.
+    if (low[1] - low[0]).normalize_or_zero().dot(x).abs() < 1e-3 {
+        (x, w, h) = (x.perp(), h, w);
+    }
+    // The flat middle's sides along the pad's own.
+    let (top_width, top_length) = match x.dot(along).abs() {
+        c if c > 1.0 - 1e-6 => (tw, th),
+        c if c < 1e-3 => (th, tw),
+        _ => return None,
+    };
+    let slope = cc_core::PadSlope { edge_thickness: edge - bottom, top_width, top_length };
+    (center.distance(middle) < SECTION_TOL && slope.fits(w, h, top - bottom)).then_some((
+        ProfileKind::Rect { center, x, w, h },
+        (bottom, top),
+        Some(slope),
+    ))
+}
+
 /// Whether two strip haunches are the same within [`TYPE_TOL`].
 fn same_haunch(a: Option<cc_core::StripHaunch>, b: Option<cc_core::StripHaunch>) -> bool {
     match (a, b) {
@@ -1279,6 +1329,7 @@ impl<'a> Importer<'a> {
             thickness,
             material,
             haunch: None,
+            slope: None,
             pile_cap: Some(layout),
         });
         if !pile_type.trim().is_empty() {
@@ -1350,6 +1401,7 @@ impl<'a> Importer<'a> {
             thickness,
             material,
             haunch,
+            slope: None,
             pile_cap: None,
         });
         for (start, end, bulge) in pieces {
@@ -1359,12 +1411,16 @@ impl<'a> Importer<'a> {
         true
     }
 
-    /// A pad footing whose body is a plan rectangle extruded upwards: a
-    /// native pad at its center, of a pad type (found or made) of its size.
+    /// A pad footing whose body is a plan rectangle extruded upwards, or one
+    /// with a sloped top (see [`sloped_pad`]): a native pad at its center, of a pad type (found or made) of its size.
     fn import_pad(&mut self, id: u32, e: &Entity, body: &Body) -> bool {
-        let Some(ex) = body.sole_extrusion().filter(|x| x.is_level_prism()) else { return false };
-        let ProfileKind::Rect { center, x, w, h } = rect_kind_of(&clean_polygon(ex.footprint())) else { return false };
-        let (z0, z1) = ex.z_range();
+        let prism = || {
+            let ex = body.sole_extrusion().filter(|x| x.is_level_prism())?;
+            let rect = rect_kind_of(&clean_polygon(ex.footprint()));
+            matches!(rect, ProfileKind::Rect { .. }).then_some((rect, ex.z_range(), None))
+        };
+        let Some((rect, (z0, z1), slope)) = prism().or_else(|| sloped_pad(body)) else { return false };
+        let ProfileKind::Rect { center, x, w, h } = rect else { return false };
         let thickness = z1 - z0;
         let size = |v: f64| v.is_finite() && (0.01..=MAX_FOOTING_SIZE).contains(&v);
         if !(size(w) && size(h) && size(thickness) && center.is_finite() && z1.is_finite()) {
@@ -1375,11 +1431,27 @@ impl<'a> Importer<'a> {
             matches!(d, TypeData::Foundation { kind: FoundationKind::Pad, width, length, thickness: t, .. }
                 if (width - w).abs() < TYPE_TOL && (length - h).abs() < TYPE_TOL && (t - thickness).abs() < TYPE_TOL)
         };
+        // The same sloped top, the pad as it is or a quarter turned.
+        let sloped = move |d: &TypeData, slope: Option<cc_core::PadSlope>| match (d.pad_slope(), slope) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                (a.edge_thickness - b.edge_thickness).abs() < TYPE_TOL
+                    && (a.top_width - b.top_width).abs() < TYPE_TOL
+                    && (a.top_length - b.top_length).abs() < TYPE_TOL
+            }
+            _ => false,
+        };
+        let quarter = slope.map(|s| cc_core::PadSlope { top_width: s.top_length, top_length: s.top_width, ..s });
         // A type of that name the other way round: the pad turned a quarter.
         let named = |t: &&ElementType| name.as_deref().is_some_and(|n| t.name == n);
-        let turned = self.p.types_of(Category::Foundation).filter(named).any(|t| pad(&t.data, h, w))
-            && !self.p.types_of(Category::Foundation).filter(named).any(|t| pad(&t.data, w, h));
-        let (w, h, x) = if turned { (h, w, x.perp()) } else { (w, h, x) };
+        let turned =
+            self.p.types_of(Category::Foundation).filter(named).any(|t| pad(&t.data, h, w) && sloped(&t.data, quarter))
+                && !self
+                    .p
+                    .types_of(Category::Foundation)
+                    .filter(named)
+                    .any(|t| pad(&t.data, w, h) && sloped(&t.data, slope));
+        let (w, h, x, slope) = if turned { (h, w, x.perp(), quarter) } else { (w, h, x, slope) };
         let (level, elevation) = self.level_for(id, z1);
         let material = self.main_material(id, e);
         let uid = self.type_uid(id);
@@ -1389,7 +1461,7 @@ impl<'a> Importer<'a> {
             name,
             fallback,
             uid,
-            move |d| pad(d, w, h),
+            move |d| pad(d, w, h) && sloped(d, slope),
             || TypeData::Foundation {
                 kind: FoundationKind::Pad,
                 width: w,
@@ -1397,6 +1469,7 @@ impl<'a> Importer<'a> {
                 thickness,
                 material,
                 haunch: None,
+                slope,
                 pile_cap: None,
             },
         );
@@ -1557,6 +1630,7 @@ impl<'a> Importer<'a> {
             thickness,
             material,
             haunch: None,
+            slope: None,
             pile_cap: Some(cap),
         });
         let foundation = Foundation::new(FoundationShape::Pad { position, rotation_deg }, z1 - elevation);
@@ -3407,6 +3481,7 @@ impl<'a> Importer<'a> {
                 thickness,
                 material,
                 haunch: None,
+                slope: None,
                 pile_cap: None,
             },
         );

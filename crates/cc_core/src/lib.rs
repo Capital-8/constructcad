@@ -190,8 +190,8 @@ pub use structural_profile::{ProfileDef, ProfileMaterial, ProfileShape, SectionO
 pub use sun::{SunDate, SunInterval, SunMode, SunPreset, SunSettings, SunSite, SunState};
 pub use transform::PlanTransform;
 pub use types::{
-    Category, ColumnSection, ElementType, FoundationKind, Layer, LayerFunction, SectionShape, StripHaunch, TypeData,
-    TypeInfo, WallFunction, stair_layout,
+    Category, ColumnSection, ElementType, FoundationKind, Layer, LayerFunction, PadSlope, SectionShape, StripHaunch,
+    TypeData, TypeInfo, WallFunction, stair_layout,
 };
 pub use units::{AreaUnit, LengthUnit, MeasurementSystem, NumberStyle, SlopeUnit, Units, VolumeUnit};
 pub use view::{
