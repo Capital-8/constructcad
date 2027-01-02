@@ -1154,6 +1154,7 @@ comp-definition = Definicja
 comp-field-width = Szerokość
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-connectors = Przyłącza
 comp-connector = Przyłącze
 comp-name = Nazwa

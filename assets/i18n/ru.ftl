@@ -1154,6 +1154,7 @@ comp-definition = Определение
 comp-field-width = Ширина
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-connectors = Соединители
 comp-connector = Соединитель
 comp-name = Имя
