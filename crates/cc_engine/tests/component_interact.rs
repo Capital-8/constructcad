@@ -218,3 +218,69 @@ fn a_parameter_says_how_the_options_show_it() {
     assert_eq!(repairs, 0);
     assert_eq!(&loaded, s.project());
 }
+
+/// A choice made by hand: expressions read which of its choices it is, a
+/// click takes the next one, and only its keys are accepted.
+#[test]
+fn a_choice_made_by_hand_picks_what_shows() {
+    let mut s = Session::default();
+    let ty = cabinet(&mut s)["id"].clone();
+    let add = |extra: Value| {
+        let mut args = json!({"type": ty, "name": "Front", "kind": "choice", "instance": true});
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        args
+    };
+    fails(&mut s, "component_param_add", add(json!({})));
+    fails(&mut s, "component_param_add", add(json!({"choices": [{"key": "a"}, {"key": "a"}]})));
+    fails(&mut s, "component_param_add", add(json!({"choices": [{"key": "a"}], "text": "b"})));
+    let choices = json!([{"key": "drawer", "label": "Drawer"}, {"key": "open", "label": "Open shelf"}]);
+    run(&mut s, "component_param_add", add(json!({"choices": choices})));
+    run(&mut s, "component_piece_set", json!({"type": ty, "piece": "Drawer", "visible": "Front == 1"}));
+    run(&mut s, "component_action_add", json!({"type": ty, "name": "Swap", "param": "Front"}));
+    let a = f(&run(&mut s, "component_place", json!({"type": ty, "position": [0, 0]}))["id"]) as u64;
+    let b = f(&run(&mut s, "component_place", json!({"type": ty, "position": [2, 0]}))["id"]) as u64;
+    assert_eq!((value(&mut s, a, "Front"), pieces(&mut s, a)), (json!("drawer"), 2));
+    run(&mut s, "component_interact", json!({"element": a}));
+    assert_eq!((value(&mut s, a, "Front"), pieces(&mut s, a)), (json!("open"), 1));
+    assert_eq!(pieces(&mut s, b), 2, "the other one stays");
+    fails(&mut s, "component_params_set", json!({"elements": [a], "name": "Front", "value": "door"}));
+    // The choice it had is gone: it takes the type's.
+    run(&mut s, "component_param_set", json!({"type": ty, "name": "Front", "choices": [{"key": "drawer"}]}));
+    assert_eq!(value(&mut s, a, "Front"), "drawer");
+}
+
+/// A formula's value is worked out from the other parameters, in any
+/// order, with each element's own values, and cannot be set.
+#[test]
+fn a_formula_works_a_value_out_of_the_others() {
+    let mut s = Session::default();
+    let ty = cabinet(&mut s)["id"].clone();
+    run(&mut s, "component_param_set", json!({"type": ty, "name": "Width", "instance": true}));
+    // Reads one that comes after it.
+    let twice = json!({"type": ty, "name": "Twice", "kind": "number", "formula": "0"});
+    run(&mut s, "component_param_add", twice);
+    run(&mut s, "component_param_add", json!({"type": ty, "name": "Half", "formula": "Width / 2"}));
+    run(&mut s, "component_param_set", json!({"type": ty, "name": "Twice", "formula": "Half * 4"}));
+    let a = f(&run(&mut s, "component_place", json!({"type": ty, "position": [0, 0]}))["id"]) as u64;
+    run(&mut s, "component_params_set", json!({"elements": [a], "name": "Width", "value": 1.0}));
+    assert!((f(&value(&mut s, a, "Half")) - 0.5).abs() < 1e-12);
+    assert!((f(&value(&mut s, a, "Twice")) - 2.0).abs() < 1e-12);
+    // Pieces read it.
+    run(&mut s, "component_param_set", json!({"type": ty, "name": "Out", "formula": "Half"}));
+    assert!((front(&mut s, a) + 0.52).abs() < 1e-9, "{}", front(&mut s, a));
+    // It is not set by hand, not stepped by an action, and a rename follows.
+    let set = json!({"elements": [a], "name": "Half", "value": 3.0});
+    assert_eq!(fails(&mut s, "component_params_set", set), ErrorCode::Rejected);
+    let step = json!({"type": ty, "name": "Slide", "param": "Out", "values": [0, 1]});
+    fails(&mut s, "component_action_add", step);
+    run(&mut s, "component_param_set", json!({"type": ty, "name": "Width", "rename": "Breadth"}));
+    assert!((f(&value(&mut s, a, "Half")) - 0.5).abs() < 1e-12);
+    // Cycles, missing names and texts are refused.
+    for (name, formula) in [("Half", "Twice"), ("Half", "Nothing * 2"), ("Twice", "Twice + 1"), ("Half", "1 +")] {
+        fails(&mut s, "component_param_set", json!({"type": ty, "name": name, "formula": formula}));
+    }
+    fails(&mut s, "component_param_add", json!({"type": ty, "name": "T", "kind": "text", "formula": "1"}));
+    // Without the formula the type keeps what it gave.
+    run(&mut s, "component_param_set", json!({"type": ty, "name": "Out", "formula": ""}));
+    assert!((f(&value(&mut s, a, "Out")) - 0.3).abs() < 1e-12);
+}

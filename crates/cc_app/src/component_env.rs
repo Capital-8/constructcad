@@ -1008,8 +1008,10 @@ pub(crate) fn types_row(ui: &mut Ui, state: &mut AppState) {
 /// A title block's (`title_block`) numbers are plain millimeters, its texts
 /// are typed in, and a new parameter is a number starting at 0.
 pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDef, title_block: bool) {
+    let worked_out = def.values(&Default::default());
     for p in &def.params {
         let mut value = p.value;
+        let mut chosen = p.text.clone();
         let mut instance = p.instance;
         let mut rename = None;
         let mut text = None;
@@ -1023,6 +1025,24 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
                 None
             } else if title_block {
                 Some(ui.add(egui::DragValue::new(&mut value).speed(0.5)))
+            } else if p.computed() {
+                let now = worked_out.get(&p.name).copied().unwrap_or(p.value);
+                ui.label(crate::properties::param_text(p.kind, now)).on_hover_text(format!("= {}", p.formula));
+                None
+            } else if p.kind == cc_core::ParamKind::Choice && !p.from_script {
+                let name = |k: &str| {
+                    let c = p.choices.iter().find(|c| c.key == k);
+                    c.map_or(String::new(), |c| if c.label.is_empty() { c.key.clone() } else { c.label.clone() })
+                };
+                egui::ComboBox::from_id_salt(("comp-param-choice", p.name.as_str()))
+                    .width(90.0)
+                    .selected_text(name(&chosen))
+                    .show_ui(ui, |ui| {
+                        for c in &p.choices {
+                            ui.selectable_value(&mut chosen, c.key.clone(), name(&c.key));
+                        }
+                    });
+                None
             } else {
                 Some(ui.add(crate::properties::param_value(&mut value, p.kind)))
             };
@@ -1046,6 +1066,11 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
         if options_open {
             param_options(ui, state, p);
         }
+        if chosen != p.text {
+            let mut set = param_set(state, &p.name);
+            set.text = Some(chosen);
+            crate::actions::run_command(state, set);
+        }
         let t = type_ref(state);
         if r.inner.as_ref().is_some_and(egui::Response::changed) {
             // A dragged value is one undo step per drag (merged until let go).
@@ -1062,6 +1087,7 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
                 label: None,
                 min: None,
                 max: None,
+                ..Default::default()
             };
             let type_id = state.component_env.as_ref().map(|e| e.type_id.0);
             let k = crate::graphics_dialog::key(("comp-param", type_id, &p.name));
@@ -1086,6 +1112,7 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
                 label: None,
                 min: None,
                 max: None,
+                ..Default::default()
             };
             crate::actions::run_command(state, command);
         }
@@ -1112,6 +1139,7 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
                 label: None,
                 min: None,
                 max: None,
+                ..Default::default()
             };
             crate::actions::run_command(state, command);
         }
@@ -1133,6 +1161,7 @@ pub(crate) fn params(ui: &mut Ui, state: &mut AppState, def: &cc_core::Component
             hidden: None,
             min: None,
             max: None,
+            ..Default::default()
         };
         crate::actions::run_command(state, command);
     }
@@ -1153,7 +1182,7 @@ fn param_set(state: &AppState, name: &str) -> cmd::ComponentParamSet {
         min: None,
         max: None,
         clear_range: false,
-    }
+    }..Default::default()
 }
 
 /// How a placed component's options show the parameter `p`: its kind, the
@@ -1165,13 +1194,13 @@ fn param_options(ui: &mut Ui, state: &mut AppState, p: &cc_core::ComponentParam)
     let mut change: Option<cmd::ComponentParamSet> = None;
     egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 2, bottom: 6 }).show(ui, |ui| {
         // The kinds made by hand; a script's parameter keeps the kind it declared.
-        if !p.from_script && (numeric || p.kind == K::Boolean) {
+        if !p.from_script && (numeric || matches!(p.kind, K::Boolean | K::Choice)) {
             let mut kind = p.kind;
             crate::table::row(ui, &t!("comp-param-kind"), |ui| {
                 egui::ComboBox::from_id_salt(("comp-param-kind", p.name.as_str()))
                     .selected_text(crate::i18n::tr(kind.key()))
                     .show_ui(ui, |ui| {
-                        for k in [K::Length, K::Angle, K::Number, K::Boolean] {
+                        for k in [K::Length, K::Angle, K::Number, K::Boolean, K::Choice] {
                             ui.selectable_value(&mut kind, k, crate::i18n::tr(k.key()));
                         }
                     });
@@ -1184,7 +1213,45 @@ fn param_options(ui: &mut Ui, state: &mut AppState, p: &cc_core::ComponentParam)
                     set.value = Some(f64::from(u8::from(p.value != 0.0)));
                     set.clear_range = p.min.is_some() || p.max.is_some();
                 }
+                if kind == K::Choice {
+                    set.clear_range = p.min.is_some() || p.max.is_some();
+                    if p.choices.is_empty() {
+                        let first = |n: u8| t!("comp-param-choice-new", "n" => n);
+                        set.choices = Some(relabelled(&[], &[first(1), first(2)]));
+                    }
+                }
                 change = Some(set);
+            }
+            if p.kind == K::Choice {
+                let now: Vec<&str> = p
+                    .choices
+                    .iter()
+                    .map(|c| if c.label.is_empty() { c.key.as_str() } else { c.label.as_str() })
+                    .collect();
+                crate::table::row(ui, &t!("comp-param-choices"), |ui| {
+                    let key = format!("param-choices:{}", p.name);
+                    let typed = ui
+                        .scope(|ui| draft_field(ui, state, &key, &now.join("; "), 150.0))
+                        .inner
+                        .map(|t| t.split(';').map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect());
+                    if let Some(labels) = typed {
+                        let labels: Vec<String> = labels;
+                        let mut set = param_set(state, &p.name);
+                        set.choices = Some(relabelled(&p.choices, &labels));
+                        change = Some(set);
+                    }
+                });
+            } else {
+                crate::table::row(ui, &t!("comp-param-formula"), |ui| {
+                    let r =
+                        ui.scope(|ui| draft_field(ui, state, &format!("param-formula:{}", p.name), &p.formula, 150.0));
+                    r.response.on_hover_text(t!("comp-param-formula-tip"));
+                    if let Some(formula) = r.inner {
+                        let mut set = param_set(state, &p.name);
+                        set.formula = Some(formula);
+                        change = Some(set);
+                    }
+                });
             }
         }
         crate::table::row(ui, &t!("comp-param-label"), |ui| {
@@ -1256,6 +1323,38 @@ fn param_options(ui: &mut Ui, state: &mut AppState, p: &cc_core::ComponentParam)
     }
 }
 
+/// The choices for the `labels` typed in place of `old`: one typed as it was
+/// keeps its key, and so does each when only names changed, so placed
+/// components keep their choice; a new one's key is its label.
+fn relabelled(old: &[cc_core::component_script::ParamChoice], labels: &[String]) -> Vec<cmd::ChoiceArg> {
+    let shown = |c: &cc_core::component_script::ParamChoice| {
+        if c.label.is_empty() { c.key.clone() } else { c.label.clone() }
+    };
+    let renamed = old.len() == labels.len();
+    let kept: Vec<Option<String>> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
+            let same = old.iter().find(|c| shown(c) == *label);
+            let in_place = || old.get(i).filter(|c| renamed && !labels.contains(&shown(c)));
+            same.or_else(in_place).map(|c| c.key.clone())
+        })
+        .collect();
+    let mut out: Vec<cmd::ChoiceArg> = Vec::new();
+    for (label, key) in labels.iter().zip(&kept) {
+        let free = |k: &String| out.iter().all(|c| c.key != *k) && !kept.iter().flatten().any(|o| o == k);
+        let key = match key {
+            Some(k) => k.clone(),
+            None => std::iter::once(label.clone())
+                .chain((2..1_000).map(|n| format!("{label} {n}")))
+                .find(free)
+                .unwrap_or_default(),
+        };
+        out.push(cmd::ChoiceArg { key, label: label.clone() });
+    }
+    out
+}
+
 /// The values of an action as text, `0; 0.2; 0.4`.
 fn action_values_text(values: &[f64]) -> String {
     values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join("; ")
@@ -1281,7 +1380,9 @@ fn actions(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDef) {
         .params
         .iter()
         .filter(|p| {
-            p.instance && (numeric(p.kind) || p.kind == K::Boolean || (p.kind == K::Choice && p.choices.len() >= 2))
+            p.instance
+                && !p.computed()
+                && (numeric(p.kind) || p.kind == K::Boolean || (p.kind == K::Choice && p.choices.len() >= 2))
         })
         .collect();
     if usable.is_empty() {

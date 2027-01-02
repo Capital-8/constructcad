@@ -179,7 +179,7 @@ fn param_value(p: &Project, id: ElementId, name: &str) -> Option<f64> {
     let e = p.element(id)?;
     let ElementKind::Component(c) = &e.kind else { return None };
     let cc_core::TypeData::Component { def, .. } = &p.element_type(e.type_id)?.data else { return None };
-    def.values(&c.overrides).get(name).copied()
+    def.values_of(c).get(name).copied()
 }
 
 /// `v` rounded to `digits` decimals, for reading.

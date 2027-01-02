@@ -1941,7 +1941,7 @@ impl<'a> Exporter<'a> {
             self.products.insert(e.id, product);
             self.register(e, product);
             // Instance parameter values, so importers can restore overrides.
-            let values = def.values(&c.overrides);
+            let values = def.values_of(c);
             let texts = def.texts(&c.text_overrides);
             let props: Vec<(&str, Value)> = def
                 .params

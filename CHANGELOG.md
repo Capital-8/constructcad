@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Choices and formulas in components** (#637): a component parameter can be a list of choices made by hand, which conditions read, or be worked out by a formula from the others and shown as a read-only result.
 - **Pipe Hydraulics window** (#689): the flow, speed, loss and pressure of a pipe network, with suggested pipe sizes that one button applies (`pipe_hydraulics_apply`). Networks with loops are worked out too.
 - **Linked CAD drawings** (#579): *Insert → Coordination → Link CAD…* keeps a DWG or DXF linked to its file, *Reload* reads it again (`cad_reload`), and the project browser lists linked models and drawings under *Links*.
 - **DXF in the 2004 format** (#766): an option (*Preferences → General*, `dxf_version` of `view_export` and `sheet_export`) writes true colors, line weights and native hatches instead of R12.
