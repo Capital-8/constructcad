@@ -1171,6 +1171,7 @@ new-component-generic = 没有初始参数：请在构件环境中添加您自�
 new-component-hint = 在那里，参照平面之间以参数标注的尺寸会让该参数驱动几何形状。
 group-model = 模型
 hint-component = 单击放置；空格键旋转 90°。
+hint-drag-reference = 拖动以从其他点测量
 hint-param-reset = 重置为类型值
 msg-component-created = 已创建构件“{ $name }”；在平面图中单击以放置。
 msg-component-empty = 构件“{ $name }”已保存但没有部件：请在构件环境（编辑构件）中绘制一个部件后再放置。

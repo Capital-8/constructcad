@@ -1171,6 +1171,7 @@ new-component-generic = 初期パラメータはありません。コンポー�
 new-component-hint = そこでは、参照面の間の寸法にパラメータをラベル付けすると、そのパラメータが形状を動かします。
 group-model = モデル
 hint-component = クリックして配置; スペースキーで 90° 回転。
+hint-drag-reference = ドラッグして別の点から計測
 hint-param-reset = タイプ値にリセット
 msg-component-created = コンポーネント「{ $name }」を作成しました。平面図をクリックして配置してください。
 msg-component-empty = コンポーネント「{ $name }」はパーツなしで保存されました。配置するには、コンポーネント環境（コンポーネントを編集）でパーツを描いてください。

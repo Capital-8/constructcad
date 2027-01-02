@@ -1166,6 +1166,7 @@ new-component-generic = Keine Parameter zu Beginn: Legen Sie eigene in der Baute
 new-component-hint = Dort lässt eine mit einem Parameter beschriftete Bemaßung zwischen Referenzebenen den Parameter die Geometrie bewegen.
 group-model = Modell
 hint-component = Klicken zum Platzieren; Leertaste dreht um 90°.
+hint-drag-reference = Ziehen, um von einem anderen Punkt aus zu messen
 hint-param-reset = Auf den Typwert zurücksetzen
 msg-component-created = Komponente „{ $name }“ erstellt; klicken Sie in einen Grundriss, um sie zu platzieren.
 msg-component-empty = Komponente „{ $name }“ ohne Teile gespeichert: Zeichnen Sie eines in der Komponentenumgebung (Komponente bearbeiten), um sie platzieren zu können.

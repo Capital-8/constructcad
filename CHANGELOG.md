@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Placement dimensions measured from elsewhere** (#583): while placing a door, window or niche in a plan, the ends of its temporary dimensions can be dragged to another opening, a grid, another wall or a line of a drawing, and the distance typed is measured from there.
 - **Line subcategories in Visibility/Graphics** (#622): every model category opens to its fine, hidden and center lines, each with its own color, weight and pattern, and floors and roofs, like walls, to their layers by function in sections (`view_graphics_set` `lines` and `layers`).
 - **Moldings and reveals on walls** (#571): *Modify | Walls → Wall Sweep* runs a profile along the selected walls, standing off a face or cut into it, at a height from the wall's base or top (`wall_sweep_create`). Each follows its wall. Moldings stop at doors, windows and abutting walls and are mitered where walls meet; reveals come off the wall's volume.
 - **Wall compositions by phase** (#780): a wall can change its type from a phase on, as when a renovation plasters it, and stay the same wall with its doors and joins. Plans, sections, elevations, schedules and rooms of earlier phases keep the composition of then, and the core does not move (*Change Composition* in the Phasing section of the Properties panel, `wall_composition_set`).

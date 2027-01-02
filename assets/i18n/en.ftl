@@ -1171,6 +1171,7 @@ new-component-generic = No parameters to start with: add your own in the compone
 new-component-hint = There, a dimension between reference planes labeled with a parameter makes the parameter move the geometry.
 group-model = Model
 hint-component = Click to place; Space rotates 90°.
+hint-drag-reference = Drag to measure from another point
 hint-param-reset = Reset to the type value
 msg-component-created = Component “{ $name }” created; click in a plan to place it.
 msg-component-empty = Component “{ $name }” saved with no pieces: draw one in the component environment (Edit Component) to place it.

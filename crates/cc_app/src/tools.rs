@@ -804,6 +804,8 @@ pub struct Interaction {
     pub tool_menu: Option<ViewId>,
     /// Tab cycling the Select tool's pre-selection (issue #406).
     pub tab: crate::preselect::TabCycle,
+    /// What the dimensions of the opening being placed measure to (issue #583).
+    pub opening_refs: crate::opening_place::References,
 }
 
 /// Where a chain stands: its anchor, the direction angles are measured
@@ -4483,6 +4485,85 @@ pub(crate) fn hosted_sill(chosen: Option<f64>, category: Category, ty: &cc_core:
     }
 }
 
+/// How near the cursor takes the grip of a placement dimension, pixels.
+const REFERENCE_GRIP: f32 = 7.0;
+
+/// Drag the ends of the temporary dimensions of the door, window or niche
+/// being placed to what they measure to (issue #583): the edges and centers
+/// of the wall's other openings, grids, other walls' faces and centerlines,
+/// and lines of imported drawings or the underlay. Returns whether the
+/// cursor is on a grip or dragging one, so that it places nothing.
+fn drag_reference(ui: &Ui, resp: &Response, painter: &Painter, state: &mut AppState, level: LevelId, xf: &Xf) -> bool {
+    let refs = state.interaction.opening_refs;
+    let Some((wall, side)) = refs.wall else { return false };
+    let Some(g) = state.session.geom().walls.get(&wall).cloned() else {
+        state.interaction.opening_refs = Default::default();
+        return false;
+    };
+    let grips = crate::opening_place::grips(&g, side, &refs, xf.scale);
+    if refs.drag.is_none() {
+        let near = |p: Pos2| grips.iter().position(|q| xf.to_screen(*q).distance(p) <= REFERENCE_GRIP);
+        // The press decides: by the time it is a drag the cursor has moved.
+        let pressed = ui
+            .input(|i| i.pointer.press_origin())
+            .filter(|_| resp.drag_started_by(egui::PointerButton::Primary))
+            .and_then(near);
+        if let Some(end) = pressed {
+            state.interaction.opening_refs.drag = Some((end == 1, None));
+        } else {
+            let Some(over) = resp.hover_pos().and_then(near) else { return false };
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            if let Some(q) = grips.get(over) {
+                painter.circle_stroke(xf.to_screen(*q), 6.0, Stroke::new(1.5, TEMP_DIM));
+            }
+            label(painter, xf.to_screen(grips[over.min(1)]), t!("hint-drag-reference"));
+            return true;
+        }
+    }
+    if let Some(raw) = resp.interact_pointer_pos().map(|p| xf.to_world(p)) {
+        let r = SNAP_PX / xf.scale;
+        let features = cad_snap(state, raw, 2.0 * r);
+        let lines = reference_lines(state.project(), state.session.geom(), level, wall);
+        let (u, _) = g.local(raw);
+        let at = crate::opening_place::reference_at(&g, side, u, &lines, &features, r);
+        if let Some((_, place)) = &mut state.interaction.opening_refs.drag {
+            *place = at;
+        }
+        // The line it would measure to, across the wall; the cursor's while over nothing.
+        let reach = g.half + 30.0 / xf.scale;
+        let (u, color) = at.map_or((u, Color32::GRAY), |at| (at, TEMP_DIM));
+        let line = [xf.to_screen(g.world(u, -reach)), xf.to_screen(g.world(u, reach))];
+        painter.extend(egui::Shape::dashed_line(&line, Stroke::new(1.5, color), 4.0, 3.0));
+        if at.is_some() {
+            draw_snap(painter, xf, Snap::plain(g.world(u, 0.0), true));
+        }
+    }
+    if !ui.input(|i| i.pointer.primary_down()) {
+        state.interaction.opening_refs.release();
+    }
+    true
+}
+
+/// The lines a placement dimension on `wall` may measure to besides its own
+/// openings: the grids, and the faces and centerlines of the other straight
+/// walls of its level.
+fn reference_lines(project: &Project, geom: &ModelGeometry, level: LevelId, wall: ElementId) -> Vec<(DVec2, DVec2)> {
+    let grids = project.elements.values().filter_map(|e| match &e.kind {
+        ElementKind::Grid(g) => Some((g.start, g.end)),
+        _ => None,
+    });
+    let straight = |id: ElementId| {
+        project
+            .element(id)
+            .filter(|e| e.level == level)
+            .and_then(|e| e.as_wall())
+            .is_some_and(|w| w.bulge == 0.0 && w.spline.is_none())
+    };
+    let walls = geom.walls.values().filter(|g| g.element != wall && straight(g.element));
+    let faces = walls.flat_map(|g| [-g.half, 0.0, g.half].map(|v| (g.world(0.0, v), g.world(g.length, v))));
+    grids.chain(faces).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn hosted_tool(
     ui: &Ui,
@@ -4496,6 +4577,9 @@ fn hosted_tool(
 ) {
     if ui.input(|i| i.key_pressed(Key::Space)) {
         state.interaction.flip_hand = !state.interaction.flip_hand;
+    }
+    if drag_reference(ui, resp, painter, state, level, xf) {
+        return;
     }
     let Some(raw) = resp.hover_pos().map(|p| xf.to_world(p)) else { return };
     let project = &state.session.doc.project;
@@ -4519,7 +4603,9 @@ fn hosted_tool(
     let r = SNAP_PX / xf.scale;
     let features = cad_snap(state, raw, width * 0.5 + 2.0 * r);
     let Some(g) = state.session.geom().walls.get(&host) else { return };
-    let Some(placed) = crate::opening_place::place(g, width, (u, v), &features, r, &state.typed) else {
+    state.interaction.opening_refs.aim(host, crate::opening_place::side_of(v));
+    let refs = state.interaction.opening_refs;
+    let Some(placed) = crate::opening_place::place(g, width, (u, v), &features, r, &state.typed, &refs) else {
         label(painter, xf.to_screen(raw), t!("msg-wall-too-short"));
         return;
     };
@@ -4527,7 +4613,10 @@ fn hosted_tool(
     let flip_facing = v < 0.0;
     let side = if flip_facing { -1.0 } else { 1.0 };
     let (u0, u1) = (offset - width * 0.5, offset + width * 0.5);
-    crate::opening_place::paint_dimensions(painter, xf, g, (u0, u1), side, &state.typed);
+    crate::opening_place::paint_dimensions(painter, xf, g, (u0, u1), side, &state.typed, &refs);
+    for grip in crate::opening_place::grips(g, side, &refs, xf.scale) {
+        painter.circle_filled(xf.to_screen(grip), 3.0, TEMP_DIM);
+    }
     if let Some(s) = placed.snapped {
         let at = match s.part {
             crate::opening_place::Part::Center => offset,

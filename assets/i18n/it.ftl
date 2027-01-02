@@ -1166,6 +1166,7 @@ new-component-generic = Nessun parametro iniziale: aggiungi i tuoi nell’ambien
 new-component-hint = Lì, una quota tra piani di riferimento etichettata con un parametro fa sì che il parametro muova la geometria.
 group-model = Modello
 hint-component = Fai clic per inserire; Spazio ruota di 90°.
+hint-drag-reference = Trascina per misurare da un altro punto
 hint-param-reset = Ripristina il valore del tipo
 msg-component-created = Componente «{ $name }» creato; fai clic in una pianta per inserirlo.
 msg-component-empty = Componente «{ $name }» salvato senza pezzi: disegnane uno nell’ambiente dei componenti (Modifica componente) per poterlo inserire.

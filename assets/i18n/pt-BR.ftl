@@ -1171,6 +1171,7 @@ new-component-generic = Sem parâmetros iniciais: crie os seus no ambiente de co
 new-component-hint = Lá, uma cota entre planos de referência rotulada com um parâmetro faz o parâmetro mover a geometria.
 group-model = Modelo
 hint-component = Clique para posicionar; Espaço gira 90°.
+hint-drag-reference = Arraste para medir a partir de outro ponto
 hint-param-reset = Voltar ao valor do tipo
 msg-component-created = Componente “{ $name }” criado; clique na planta para posicioná-lo.
 msg-component-empty = Componente “{ $name }” salvo sem peças: desenhe uma no ambiente de componentes (Editar componente) para poder posicioná-lo.

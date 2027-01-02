@@ -1166,6 +1166,7 @@ new-component-generic = Bez parametrów początkowych: dodaj własne w środowis
 new-component-hint = Tam wymiar między płaszczyznami odniesienia opisany parametrem sprawia, że parametr przesuwa geometrię.
 group-model = Model
 hint-component = Kliknij, aby umieścić; Spacja obraca o 90°.
+hint-drag-reference = Przeciągnij, aby mierzyć od innego punktu
 hint-param-reset = Przywróć wartość z typu
 msg-component-created = Utworzono komponent „{ $name }”; kliknij na rzucie, aby go umieścić.
 msg-component-empty = Komponent „{ $name }” zapisano bez elementów: narysuj jeden w środowisku komponentów (Edytuj komponent), aby móc go umieścić.

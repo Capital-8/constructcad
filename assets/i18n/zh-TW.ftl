@@ -1166,6 +1166,7 @@ new-component-generic = 沒有初始參數：請在元件環境中加入您自�
 new-component-hint = 在那裡，參考平面之間以參數標註的尺寸會讓該參數驅動幾何形狀。
 group-model = 模型
 hint-component = 按一下以放置；按空白鍵旋轉 90°。
+hint-drag-reference = 拖曳以從其他點量測
 hint-param-reset = 重設為類型值
 msg-component-created = 已建立元件「{ $name }」；請在樓層平面圖上按一下以放置。
 msg-component-empty = 元件「{ $name }」已儲存但沒有零件：請在元件環境（編輯元件）中繪製一個零件後再放置。
