@@ -84,7 +84,8 @@ mod tests {
             watch.poll(&ctx, state, dir, start + Duration::from_secs(seconds));
         };
         let some = || Some(dir.clone());
-        // No project is open yet.
+        // The home screen: no project is open.
+        state.project_open = false;
         for s in 0..3 {
             look(&mut state, s, some());
         }
