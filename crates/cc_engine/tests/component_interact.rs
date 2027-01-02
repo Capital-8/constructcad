@@ -286,3 +286,59 @@ fn a_formula_works_a_value_out_of_the_others() {
     run(&mut s, "component_param_set", json!({"type": ty, "name": "Out", "formula": ""}));
     assert!((f(&value(&mut s, a, "Out")) - 0.3).abs() < 1e-12);
 }
+
+/// An action belongs to a piece by its name: a click there runs it, one
+/// elsewhere the action of no piece, and renames and removals follow (#637).
+#[test]
+fn a_piece_has_an_action_of_its_own() {
+    let mut s = Session::default();
+    let ty = cabinet(&mut s)["id"].clone();
+    run(&mut s, "component_param_add", json!({"type": ty, "name": "Lit", "kind": "boolean", "instance": true}));
+    let slide = json!({"type": ty, "name": "Slide", "param": "Out", "values": [0.0, 0.3], "piece": "Drawer"});
+    run(&mut s, "component_action_add", slide);
+    let a = f(&run(&mut s, "component_place", json!({"type": ty, "position": [0, 0]}))["id"]) as u64;
+    // The body has none, and there is none for the whole.
+    let body = json!({"element": a, "piece": "Body"});
+    assert_eq!(fails(&mut s, "component_interact", body.clone()), ErrorCode::Rejected);
+    run(&mut s, "component_action_add", json!({"type": ty, "name": "Light", "param": "Lit"}));
+    assert_eq!(run(&mut s, "component_interact", body)["action"], "Light");
+    assert_eq!(run(&mut s, "component_interact", json!({"element": a, "piece": "Drawer"}))["action"], "Slide");
+    assert!((value(&mut s, a, "Out").as_f64().unwrap() - 0.3).abs() < 1e-12);
+    assert_eq!(run(&mut s, "component_interact", json!({"element": a}))["action"], "Light");
+    // Which piece a ray meets: the drawer stands out in front of the body.
+    {
+        s.geometry();
+        let p = s.project();
+        let e = p.element(ElementId(a)).unwrap();
+        let hit = |x: f64, z: f64| {
+            let ray = cc_geom::Ray { origin: glam::DVec3::new(x, -5.0, z), dir: glam::DVec3::Y };
+            cc_geom::piece_at(p, e, ray, 0.05)
+        };
+        assert_eq!((hit(0.0, 0.6), hit(0.0, 0.2), hit(0.32, 0.2), hit(2.0, 0.2)), (Some(1), Some(0), Some(0), None));
+    }
+    fails(&mut s, "component_action_set", json!({"type": ty, "name": "Slide", "piece": "Nothing"}));
+    let piece = |s: &mut Session| {
+        let got = run(s, "component_params_get", json!({"elements": [a]}));
+        got["actions"].as_array().unwrap().iter().find(|x| x["name"] == "Slide").unwrap()["piece"].clone()
+    };
+    run(&mut s, "component_piece_set", json!({"type": ty, "index": 1, "name": "Front"}));
+    assert_eq!(piece(&mut s), "Front");
+    run(&mut s, "component_piece_delete", json!({"type": ty, "index": 1}));
+    assert_eq!(piece(&mut s), "");
+}
+
+/// The values of a box are set by name, as the table of attributes does.
+#[test]
+fn the_values_of_a_piece_are_set_by_name() {
+    let mut s = Session::default();
+    let ty = cabinet(&mut s)["id"].clone();
+    let a = f(&run(&mut s, "component_place", json!({"type": ty, "position": [0, 0]}))["id"]) as u64;
+    let values = json!({"y": -0.1, "depth": "Width * 2"});
+    run(&mut s, "component_piece_set", json!({"type": ty, "index": 0, "values": values}));
+    assert!((front(&mut s, a) + 0.1).abs() < 1e-9);
+    let far = s.geometry().solids.iter().flat_map(|x| &x.faces).flat_map(|x| &x.verts).map(|p| p.y).fold(0.0, f64::max);
+    assert!((far - 1.1).abs() < 1e-9, "{far}");
+    for (values, index) in [(json!({"radius": 1}), 0), (json!({"x": "Nothing"}), 0), (json!({"x": 1}), 9)] {
+        fails(&mut s, "component_piece_set", json!({"type": ty, "index": index, "values": values}));
+    }
+}

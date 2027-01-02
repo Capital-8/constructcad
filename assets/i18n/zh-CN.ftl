@@ -1154,6 +1154,7 @@ comp-definition = 定义
 comp-field-width = 宽度
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-connectors = 连接件
 comp-connector = 连接件
 comp-name = 名称
@@ -5046,6 +5047,15 @@ comp-action-values = 数值
 comp-action-values-tip = 每次单击依次采用的数值，用“;”分隔（两个或更多数字）
 comp-action-none = 动作会更改实例参数：请先在数字或是/否参数上勾选“实例”。
 comp-action-name = 动作
+dlg-component-table = 组件属性
+cmd-desc-comp-table = 组件各部件的表格：位置、尺寸、条件、材质以及单击每个部件的作用。
+comp-table-empty = 此组件还没有部件。
+comp-table-hint = 每个值可以是数字，或由参数和参照平面构成的公式，如 宽度 / 2。
+comp-table-click = 单击时
+comp-table-no-click = 无自身动作
+comp-action-piece = 单击部件
+comp-action-piece-tip = 单击后执行该动作的部件；任意部件：用于没有自身动作的部件
+comp-action-any-piece = 任意部件
 
 # Live link for AI agents (MCP)
 pref-group-live = AI 代理 (MCP)

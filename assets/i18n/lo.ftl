@@ -1131,6 +1131,7 @@ comp-definition = ຄຳກຳນົດລັກສະນະ
 comp-field-width = ຄວາມກວ້າງ
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-name = ຊື່
 comp-new-name = ຊິ້ນສ່ວນໃໝ່
 comp-param-instance = ປະຈຳຕົວວັດຖຸ (Instance)
@@ -5048,6 +5049,15 @@ comp-action-values = ຄ່າ
 comp-action-values-tip = ຄ່າທີ່ແຕ່ລະຄລິກຜ່ານໄປ, ແຍກດ້ວຍ ";" (ສອງຕົວເລກຂຶ້ນໄປ)
 comp-action-none = ການກະທຳປ່ຽນພາຣາມິເຕີຂອງຕົວຢ່າງ: ໝາຍຕົວຢ່າງໃນພາຣາມິເຕີຕົວເລກ ຫຼື ແມ່ນ/ບໍ່ ກ່ອນ.
 comp-action-name = ການກະທຳ
+dlg-component-table = ຄຸນສົມບັດອົງປະກອບ
+cmd-desc-comp-table = ຕາຕະລາງຊິ້ນສ່ວນຂອງອົງປະກອບ: ຕຳແໜ່ງ, ຂະໜາດ, ເງື່ອນໄຂ, ວັດສະດຸ ແລະ ຜົນຂອງການຄລິກແຕ່ລະຊິ້ນ.
+comp-table-empty = ອົງປະກອບນີ້ຍັງບໍ່ມີຊິ້ນສ່ວນ.
+comp-table-hint = ແຕ່ລະຄ່າແມ່ນຕົວເລກ ຫຼື ສູດຈາກພາຣາມິເຕີ ແລະ ລະນາບອ້າງອີງ ເຊັ່ນ ກວ້າງ / 2.
+comp-table-click = ເມື່ອຄລິກ
+comp-table-no-click = ບໍ່ມີຂອງຕົນເອງ
+comp-action-piece = ຄລິກໃສ່
+comp-action-piece-tip = ຊິ້ນສ່ວນທີ່ການຄລິກເຮັດໃຫ້ຄຳສັ່ງເຮັດວຽກ; ຊິ້ນສ່ວນໃດກໍໄດ້: ບ່ອນທີ່ບໍ່ມີຊິ້ນສ່ວນໃດມີຄຳສັ່ງຂອງຕົນເອງ
+comp-action-any-piece = ຊິ້ນສ່ວນໃດກໍໄດ້
 
 # Live link for AI agents (MCP)
 pref-group-live = ຕົວແທນ AI (MCP)

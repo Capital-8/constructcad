@@ -1932,7 +1932,7 @@ pub fn handle(
         // Demolishing works in plans, elevations and sections.
         (Tool::Demolish, _) => crate::phases_dialog::demolish_tool(resp, painter, state, view, xf, drawing),
         // Components are clicked wherever they are drawn.
-        (Tool::Interact, _) => crate::interact::tool(ui, resp, painter, state, xf, drawing),
+        (Tool::Interact, _) => crate::interact::tool(ui, resp, painter, state, view, xf, drawing),
         // Curtain grids are edited in plans, elevations and sections.
         (Tool::CurtainGrid, _) => crate::curtain_ui::grid_tool(resp, painter, state, view, xf),
         // Dimensions work in any 2D view.

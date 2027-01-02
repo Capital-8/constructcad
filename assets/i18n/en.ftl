@@ -1154,6 +1154,7 @@ comp-definition = Definition
 comp-field-width = Width
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-connectors = Connectors
 comp-connector = Connector
 comp-name = Name
@@ -5046,6 +5047,15 @@ comp-action-values = Values
 comp-action-values-tip = The values a click steps through, split by ";" (two or more numbers)
 comp-action-none = Actions change instance parameters: tick Instance on a number or a yes/no parameter first.
 comp-action-name = Action
+dlg-component-table = Component Attributes
+cmd-desc-comp-table = A table of the component's pieces: their positions, sizes, conditions, materials and what a click on each does.
+comp-table-empty = This component has no pieces yet.
+comp-table-hint = Each value is a number or a formula over the parameters and reference planes, such as Width / 2.
+comp-table-click = On click
+comp-table-no-click = Nothing of its own
+comp-action-piece = Click on
+comp-action-piece-tip = The piece whose click runs the action; any piece: wherever no piece has an action of its own
+comp-action-any-piece = Any piece
 
 # Live link for AI agents (MCP)
 pref-group-live = AI agents (MCP)

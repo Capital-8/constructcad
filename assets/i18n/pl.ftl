@@ -1154,6 +1154,7 @@ comp-definition = Definicja
 comp-field-width = Szerokość
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-connectors = Przyłącza
 comp-connector = Przyłącze
 comp-name = Nazwa
@@ -5046,6 +5047,15 @@ comp-action-values = Wartości
 comp-action-values-tip = Wartości, przez które przechodzi kliknięcie, rozdzielone „;” (co najmniej dwie liczby)
 comp-action-none = Akcje zmieniają parametry wystąpienia: najpierw zaznacz Wystąpienie przy parametrze liczbowym lub tak/nie.
 comp-action-name = Akcja
+dlg-component-table = Atrybuty komponentu
+cmd-desc-comp-table = Tabela części komponentu: położenia, wymiary, warunki, materiały i działanie kliknięcia każdej z nich.
+comp-table-empty = Ten komponent nie ma jeszcze części.
+comp-table-hint = Każda wartość to liczba lub formuła z parametrów i płaszczyzn odniesienia, np. Szerokość / 2.
+comp-table-click = Po kliknięciu
+comp-table-no-click = Nic własnego
+comp-action-piece = Kliknięcie
+comp-action-piece-tip = Część, której kliknięcie wykonuje akcję; dowolna część: tam, gdzie żadna część nie ma własnej akcji
+comp-action-any-piece = Dowolna część
 
 # Live link for AI agents (MCP)
 pref-group-live = Agenci AI (MCP)

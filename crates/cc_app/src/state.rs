@@ -91,6 +91,8 @@ pub struct Dialogs {
     pub systems: bool,
     /// The Pipe Hydraulics window, and what was typed in it last.
     pub hydraulics: Option<crate::hydraulics_ui::HydraulicsDialog>,
+    /// The table of the component's pieces is open ([`crate::component_table`]).
+    pub component_table: bool,
     pub hydraulics_last: Option<crate::hydraulics_ui::Inputs>,
     /// Sizing of the pipes and circuits.
     pub sizing: bool,

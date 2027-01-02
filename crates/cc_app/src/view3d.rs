@@ -829,7 +829,7 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
             }
             _ if painting.is_some() => paint_pick = painting.map(|remove| (remove, picked.map(|(id, _)| id), ray)),
             _ if demolishing => demolish_pick = Some(picked.map(|(id, _)| id)),
-            _ if interacting => interact_pick = Some(picked.map(|(id, _)| id)),
+            _ if interacting => interact_pick = Some((picked.map(|(id, _)| id), ray)),
             _ if attaching => attach_pick = Some(picked.map(|(id, _)| id)),
             _ if form_picking => form_pick = Some(picked.map(|(id, _)| id)),
             Some((id, _)) => {
@@ -1045,8 +1045,9 @@ pub fn show(ui: &mut Ui, state: &mut AppState, view_id: ViewId, render_state: Op
         crate::phases_dialog::demolish(state, view_id, &ids);
     }
     // The Interact tool runs the clicked component's action.
-    if let Some(picked) = interact_pick {
-        crate::interact::click(state, picked);
+    if let Some((picked, ray)) = interact_pick {
+        let piece = picked.and_then(|id| crate::interact::piece_of(state, id, ray, 0.0));
+        crate::interact::click(state, picked, piece);
     }
     if let Some(projection) = cube.projection {
         set_projection(state, view_id, projection);

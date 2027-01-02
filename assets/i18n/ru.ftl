@@ -1154,6 +1154,7 @@ comp-definition = Определение
 comp-field-width = Ширина
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-connectors = Соединители
 comp-connector = Соединитель
 comp-name = Имя
@@ -5046,6 +5047,15 @@ comp-action-values = Значения
 comp-action-values-tip = Значения, которые проходит каждый щелчок, через «;» (два числа или больше)
 comp-action-none = Действия меняют параметры экземпляра: сначала отметьте Экземпляр у числового параметра или параметра да/нет.
 comp-action-name = Действие
+dlg-component-table = Атрибуты компонента
+cmd-desc-comp-table = Таблица деталей компонента: положения, размеры, условия, материалы и действие щелчка по каждой.
+comp-table-empty = В этом компоненте пока нет деталей.
+comp-table-hint = Каждое значение — число или формула из параметров и опорных плоскостей, например Ширина / 2.
+comp-table-click = По щелчку
+comp-table-no-click = Нет своего
+comp-action-piece = Щелчок по
+comp-action-piece-tip = Деталь, щелчок по которой выполняет действие; любая деталь: там, где у детали нет своего действия
+comp-action-any-piece = Любая деталь
 
 # Live link for AI agents (MCP)
 pref-group-live = ИИ-агенты (MCP)

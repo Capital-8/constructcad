@@ -72,7 +72,9 @@ pub use build::{
     BoxPart, FRAME_COLOR, FoundationGeom, HostedPart, ModelGeometry, OpeningSymbol, WorldConnector, column_outline,
     component_connectors, component_parts, hosted_parts, mirror_parts, opening_parts, rect_outline,
 };
-pub use component::{instance_errors, resolve_component, resolve_component_in, resolve_instance, resolve_pieces};
+pub use component::{
+    instance_errors, piece_at, resolve_component, resolve_component_in, resolve_instance, resolve_pieces,
+};
 pub use cut::{clip_polygon, face_plane_segments};
 pub use mep::{SegmentGeom, TraySection, ValveGeom, segment_geom, valve_geom};
 pub use mesh::{MeshPlan, mesh_plan, plan_edges, top_edges};

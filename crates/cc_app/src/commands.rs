@@ -86,6 +86,7 @@ pub enum UiCommand {
     CompCopy,
     CompMirror,
     CompConnector,
+    CompAttributes,
     CompSaveFile,
     CompFinish,
     CompCancel,
@@ -452,6 +453,7 @@ impl UiCommand {
             CompCopy,
             CompMirror,
             CompConnector,
+            CompAttributes,
             CompSaveFile,
             CompFinish,
             CompCancel,
@@ -702,6 +704,7 @@ impl UiCommand {
             CompCopy => Icon::Copy,
             CompMirror => Icon::MirrorPick,
             CompConnector => Icon::Connector,
+            CompAttributes => Icon::Schedule,
             CompSaveFile => Icon::Save,
             CompFinish => Icon::Finish,
             CompCancel => Icon::Close,
@@ -975,6 +978,7 @@ impl UiCommand {
             CompCopy => t!("comp-env-copy"),
             CompMirror => t!("comp-env-mirror"),
             CompConnector => t!("comp-env-connector"),
+            CompAttributes => t!("dlg-component-table"),
             CompSaveFile => t!("action-save-component"),
             CompFinish => t!("comp-env-finish"),
             CompCancel => t!("comp-env-cancel"),
@@ -1246,6 +1250,7 @@ impl UiCommand {
             CompCopy => t!("cmd-desc-comp-copy"),
             CompMirror => t!("cmd-desc-comp-mirror"),
             CompConnector => t!("cmd-desc-comp-connector"),
+            CompAttributes => t!("cmd-desc-comp-table"),
             CompSaveFile => t!("cmd-desc-comp-save"),
             CompFinish => t!("cmd-desc-comp-finish"),
             CompCancel => t!("cmd-desc-comp-cancel"),
@@ -1714,6 +1719,7 @@ impl UiCommand {
             EditTitleBlock => "component_get",
             NewTitleBlock => "title_block_create",
             TbLines | TbText | TbImage => "component_sheet_piece_add",
+            CompAttributes => "component_piece_set",
             CompSaveFile => "component_save",
             LoadComponent => "component_load",
             ComponentLibrary => "component_library_list",
@@ -2063,7 +2069,8 @@ impl UiCommand {
             MacroRun if state.session.is_recording() => Some(t!("why-recording")),
             EditComponent if crate::component_env::target_type(state).is_none() => Some(t!("why-select-component")),
             CompExtrusion | CompRevolution | CompSweep | CompBlend | CompRefPlane | CompDimension | CompEqual
-            | CompMove | CompCopy | CompMirror | CompConnector | CompSaveFile | CompFinish | CompCancel
+            | CompMove | CompCopy | CompMirror | CompConnector | CompAttributes | CompSaveFile | CompFinish
+            | CompCancel
                 if state.component_env.is_none() =>
             {
                 Some(t!("why-no-component-env"))
@@ -2589,6 +2596,7 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
             state,
             crate::component_env::EnvTool::Equal { picked: Vec::new(), view: None },
         ),
+        CompAttributes => crate::component_table::open(state),
         CompSaveFile => crate::component_env::save_file(state),
         CompFinish => crate::component_env::finish(state),
         CompCancel => crate::component_env::cancel(state),

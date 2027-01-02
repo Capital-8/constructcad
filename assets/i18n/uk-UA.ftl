@@ -1154,6 +1154,7 @@ comp-definition = Визначення
 comp-field-width = Ширина
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-connectors = З’єднувачі
 comp-connector = З’єднувач
 comp-name = Назва
@@ -5047,6 +5048,15 @@ comp-action-values = Значення
 comp-action-values-tip = Значення, які проходить кожне клацання, розділені «;» (два числа або більше)
 comp-action-none = Дії змінюють параметри екземпляра: спершу позначте Екземпляр для числового параметра або параметра так/ні.
 comp-action-name = Дія
+dlg-component-table = Атрибути компонента
+cmd-desc-comp-table = Таблиця деталей компонента: положення, розміри, умови, матеріали та дія клацання по кожній.
+comp-table-empty = Цей компонент ще не має деталей.
+comp-table-hint = Кожне значення — число або формула з параметрів і опорних площин, наприклад Ширина / 2.
+comp-table-click = За клацанням
+comp-table-no-click = Немає власної
+comp-action-piece = Клацання по
+comp-action-piece-tip = Деталь, клацання по якій виконує дію; будь-яка деталь: там, де деталь не має власної дії
+comp-action-any-piece = Будь-яка деталь
 
 # Live link for AI agents (MCP)
 pref-group-live = ШІ-агенти (MCP)

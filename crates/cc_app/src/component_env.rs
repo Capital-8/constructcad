@@ -442,7 +442,7 @@ pub fn ribbon(ui: &mut Ui, state: &mut AppState) {
         crate::ribbon::env_group(ui, state, t!("group-modify"), &[CompMove, CompCopy, CompMirror]);
         crate::ribbon::env_group(ui, state, t!("comp-env-group-datum"), &[CompRefPlane, CompDimension, CompEqual]);
         crate::ribbon::env_group(ui, state, t!("comp-connectors"), &[CompConnector]);
-        crate::ribbon::env_group(ui, state, t!("comp-env-group-component"), &[CompSaveFile]);
+        crate::ribbon::env_group(ui, state, t!("comp-env-group-component"), &[CompAttributes, CompSaveFile]);
         crate::ribbon::env_group(ui, state, t!("comp-env-group-editor"), &[CompFinish, CompCancel]);
     });
 }
@@ -1423,10 +1423,7 @@ fn actions(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDef) {
     let set = |state: &AppState, name: &str| ComponentActionSet {
         type_ref: type_ref(state),
         name: name.to_string(),
-        rename: None,
-        label: None,
-        param: None,
-        values: None,
+        ..Default::default()
     };
     // A parameter's starting values: from zero to its value (or to one).
     let start = |p: &cc_core::ComponentParam| -> Vec<f64> {
@@ -1480,6 +1477,28 @@ fn actions(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDef) {
                 }
             });
         }
+        // The piece whose click runs it.
+        crate::table::row_tip(ui, &t!("comp-action-piece"), Some(&t!("comp-action-piece-tip")), |ui| {
+            let mut piece = a.piece.clone();
+            let any = t!("comp-action-any-piece");
+            egui::ComboBox::from_id_salt(("comp-action-piece", a.name.as_str()))
+                .width(150.0)
+                .truncate()
+                .selected_text(if piece.is_empty() { any.clone() } else { piece.clone() })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut piece, String::new(), any);
+                    let names: std::collections::BTreeSet<&String> =
+                        def.items.iter().map(|i| &i.name).filter(|n| !n.is_empty()).collect();
+                    for name in names {
+                        ui.selectable_value(&mut piece, name.clone(), name);
+                    }
+                });
+            if piece != a.piece {
+                let mut s = set(state, &a.name);
+                s.piece = Some(piece);
+                change = Some(s);
+            }
+        });
         if let Some(command) = change {
             crate::actions::run_command(state, command);
         }
@@ -1501,6 +1520,7 @@ fn actions(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDef) {
             param: p.name.clone(),
             label: None,
             values: start(p),
+            piece: None,
         };
         crate::actions::run_command(state, command);
     }
@@ -1799,23 +1819,7 @@ pub fn piece_props(ui: &mut Ui, state: &mut AppState, def: &cc_core::ComponentDe
     use cc_engine::commands::component_piece::{ComponentPieceSet, ExprArg};
     let Some(item) = def.items.get(index).cloned() else { return };
     let t = type_ref(state);
-    let mut set = ComponentPieceSet {
-        type_ref: t,
-        index,
-        name: None,
-        material: None,
-        void: None,
-        in_plan: None,
-        points: None,
-        path: None,
-        top: None,
-        start: None,
-        end: None,
-        axis: None,
-        angle: None,
-        detail: None,
-        visible: None,
-    };
+    let mut set = ComponentPieceSet { type_ref: t, index, ..Default::default() };
     crate::table::row(ui, &t!("prop-name"), |ui| {
         set.name = draft_field(ui, state, &format!("piece-name:{index}"), &item.name, 150.0)
     });

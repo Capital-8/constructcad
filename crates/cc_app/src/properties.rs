@@ -2370,8 +2370,11 @@ fn component_props(ui: &mut Ui, state: &mut AppState, el: &Element, c: &cc_core:
                     row(ui, &t!("action-run"), |ui| ui.button(label.as_str()).on_hover_text(t!("hint-action-run")))
                         .clicked();
                 if clicked {
-                    let command =
-                        cc_engine::commands::component_script::ComponentInteract { element: id.0, action: Some(name) };
+                    let command = cc_engine::commands::component_script::ComponentInteract {
+                        element: id.0,
+                        action: Some(name),
+                        piece: None,
+                    };
                     crate::actions::run_command(state, command);
                 }
             }

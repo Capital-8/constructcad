@@ -447,6 +447,7 @@ fn create(
                 angle: None,
                 detail: None,
                 visible: None,
+                values: Default::default(),
             };
             crate::actions::run_command(state, command).map(|_| index)
         }
