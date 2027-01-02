@@ -55,8 +55,8 @@ pub(crate) fn cut_fill_with_holes(
     fill_with_holes(d, project, fill, outer, holes, spacing, id);
 }
 
-/// Say which wall layer the fills and pattern lines drawn since `from` belong
-/// to, by its function, for the view's wall subcategories.
+/// Say which wall, floor or roof layer the fills and pattern lines drawn since `from` belong
+/// to, by its function, for the view's layer subcategories.
 pub(crate) fn tag_layer(d: &mut Drawing2D, from: usize, function: Option<cc_core::LayerFunction>) {
     for prim in d.prims.iter_mut().skip(from) {
         match prim {
