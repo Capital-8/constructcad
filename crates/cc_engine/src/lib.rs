@@ -40,6 +40,7 @@ pub mod skp;
 pub mod step;
 
 pub mod commands;
+pub mod watch;
 
 /// The fields of an enum value's variant as `*_get` shows them in `params`.
 pub fn params_of<T: serde::Serialize>(value: &T) -> serde_json::Value {

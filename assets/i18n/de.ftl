@@ -5064,6 +5064,11 @@ live-ran = Agent: { $command }
 live-opened = Agent: { $command } hat das geöffnete Projekt ersetzt
 live-connected = { $count } KI-Agent(en) verbunden
 live-connected-hint = Ein über MCP verbundener KI-Agent kann dieses Projekt ändern. Jede Änderung ist ein Rückgängig-Schritt. In den Einstellungen ausschalten.
+pref-watch-folder = Überwachter Ordner
+pref-watch-folder-hint = Makros (.ccmacro), die andere Programme in diesen Ordner legen, laufen im geöffneten Projekt, das älteste zuerst, jedes als ein Rückgängig-Schritt, und kommen dann mit ihrem Ergebnis nach done oder failed. Wer dort schreiben kann, kann das Projekt ändern. Ohne Ordner wird nichts überwacht.
+watch-ran = Überwachter Ordner: { $file } ausgeführt
+watch-failed = Überwachter Ordner: { $file } fehlgeschlagen: { $error }
+watch-stuck = Überwachter Ordner: Ein Makro konnte nicht abgelegt werden: { $error }
 
 # Property lines (#566)
 category-property-line = Grundstücksgrenzen

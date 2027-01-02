@@ -34,6 +34,8 @@ pub struct ConstructApp {
     title: String,
     /// The live link for AI agents (`ccad mcp`).
     live: crate::live_link::Link,
+    /// The folder whose macros run in the open project.
+    watch: crate::watch_folder::Watch,
 }
 
 /// Set the window title when it changed. Every viewport command asks egui
@@ -114,7 +116,8 @@ impl ConstructApp {
         let dock_generation = state.generation;
         let recovery = crate::recovery::Recovery::new(crate::recovery::folder());
         let live = crate::live_link::Link::default();
-        Self { state, dock, dock_generation, recovery, look, title: String::new(), live }
+        let watch = Default::default();
+        Self { state, dock, dock_generation, recovery, look, title: String::new(), live, watch }
     }
 }
 
@@ -536,6 +539,8 @@ impl ConstructApp {
         crate::jobs::poll(&mut self.state);
         self.live.follow(&ctx, self.state.prefs.live_link);
         self.live.poll(&ctx, &mut self.state);
+        let folder = self.state.prefs.watch_folder.clone();
+        self.watch.poll(&ctx, &mut self.state, folder, std::time::Instant::now());
         self.state.follow_selection();
         self.state.hint.begin_frame();
         if !self.state.textures_to_free.is_empty()

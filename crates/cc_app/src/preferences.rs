@@ -80,6 +80,8 @@ const PLUGINS_NETWORK_KEY: &str = "plugins_network";
 const PLUGIN_DEV_KEY: &str = "plugin_dev_mode";
 /// eframe storage key of the live link for AI agents ("0": off).
 const LIVE_LINK_KEY: &str = "live_link";
+/// eframe storage key of the watched folder.
+const WATCH_FOLDER_KEY: &str = "watch_folder";
 /// eframe storage key of the plugin development folder (empty: none).
 const PLUGIN_DEV_FOLDER_KEY: &str = "plugin_dev_folder";
 /// eframe storage key of where the side panels are docked (`side_panels::PanelLayout::to_text`).
@@ -183,6 +185,9 @@ pub struct Preferences {
     /// AI agents (`ccad mcp`) may work on the open project over the live
     /// link (see [`crate::live_link`]).
     pub live_link: bool,
+    /// Macros dropped in this folder run in the open project (see
+    /// [`crate::watch_folder`]); none: nothing is watched.
+    pub watch_folder: Option<PathBuf>,
     /// Where the Project Browser and Properties are docked.
     pub panels: crate::side_panels::PanelLayout,
     /// The material the Structure tab's column and beam tools place.
@@ -224,6 +229,7 @@ impl Default for Preferences {
             plugin_dev_mode: false,
             plugin_dev_folder: None,
             live_link: true,
+            watch_folder: None,
             panels: Default::default(),
             structure_material: Default::default(),
             quick_access: None,
@@ -337,6 +343,7 @@ impl Preferences {
             plugin_dev_mode: on(PLUGIN_DEV_KEY, d.plugin_dev_mode),
             plugin_dev_folder: folder(get(PLUGIN_DEV_FOLDER_KEY)),
             live_link: on(LIVE_LINK_KEY, d.live_link),
+            watch_folder: folder(get(WATCH_FOLDER_KEY)),
             panels: get(PANELS_KEY).and_then(|v| crate::side_panels::PanelLayout::from_text(&v)).unwrap_or_default(),
             structure_material: get(STRUCTURE_MATERIAL_KEY)
                 .and_then(|v| cc_core::StructuralMaterial::from_code(&v))
@@ -387,6 +394,7 @@ impl Preferences {
         set(PLUGIN_DEV_KEY, flag(self.plugin_dev_mode));
         set(PLUGIN_DEV_FOLDER_KEY, text(&self.plugin_dev_folder));
         set(LIVE_LINK_KEY, flag(self.live_link));
+        set(WATCH_FOLDER_KEY, text(&self.watch_folder));
         set(PANELS_KEY, self.panels.to_text());
         set(STRUCTURE_MATERIAL_KEY, self.structure_material.code().to_string());
         let quick = self.quick_access.as_ref().map_or_else(
@@ -958,6 +966,7 @@ fn file_locations(ui: &mut Ui, state: &mut AppState) {
     settings::group(ui, &t!("pref-group-live"));
     let label = t!("pref-live-link");
     settings::switch_setting(ui, &label, Some(&t!("pref-live-link-hint")), &mut prefs.live_link);
+    folder_setting(ui, &t!("pref-watch-folder"), Some(&t!("pref-watch-folder-hint")), &mut prefs.watch_folder);
 }
 
 fn saving(ui: &mut Ui, state: &mut AppState) {
@@ -1203,6 +1212,7 @@ mod tests {
             plugin_dev_mode: true,
             plugin_dev_folder: Some(PathBuf::from("/dev/plugins")),
             live_link: false,
+            watch_folder: Some(PathBuf::from("/jobs")),
             panels: crate::side_panels::PanelLayout {
                 left: vec![],
                 right: vec![vec![crate::side_panels::Pane::Properties], vec![crate::side_panels::Pane::Browser]],

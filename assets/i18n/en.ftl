@@ -5064,6 +5064,11 @@ live-ran = Agent: { $command }
 live-opened = Agent: { $command } replaced the open project
 live-connected = { $count } AI agent(s) connected
 live-connected-hint = An AI agent connected over MCP can change this project. Each change is one undo step. Turn it off in Preferences.
+pref-watch-folder = Watched folder
+pref-watch-folder-hint = Macros (.ccmacro) that other programs put in this folder run in the open project, the oldest first, each as one undo step, and then move to done or failed with their result. Anyone who can write in it can change the project. With no folder set, nothing is watched.
+watch-ran = Watched folder: { $file } ran
+watch-failed = Watched folder: { $file } failed: { $error }
+watch-stuck = Watched folder: a macro could not be put away: { $error }
 
 # Property lines (#566)
 category-property-line = Property lines

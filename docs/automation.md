@@ -1318,6 +1318,16 @@ Every ribbon button's tooltip names the engine command it runs, so what you do b
 - `project_new`, `project_open` and `ifc_import` replace the project in the window, unless it has unsaved changes (they are refused then); on the home screen only queries and those commands run.
 - The link is on by default; *Preferences ▸ File locations ▸ AI agents (MCP)* turns it off.
 
+### Watched folder
+
+A program that can only write files can drop macros (`.ccmacro`) in a folder. Choose it in *Preferences ▸ File locations ▸ Watched folder* to run them in the project open in the app, or run `ccad -p house.ccad --save watch <folder>` without the app (`--once` stops when none is left).
+
+- They run the oldest first, each whole, as `macro_run` does: one undo step, or nothing when a step fails.
+- Each file then moves to `done/` or `failed/`, with a `<name>.result.json` beside it: `{"ok": true, "result": …}` or `{"ok": false, "error": …}`.
+- In the app they wait in the folder while it is busy (a dialog with Cancel, a component being edited, a macro being recorded) or no project is open.
+- A file is taken once it stops changing between two looks, a second apart. While it runs it is called `<name>.ccmacro.running`; one left with that name after a crash is not run again.
+- Anyone who can write in the folder can change the project.
+
 The server looks for the app before each request until it has edited a project of its own, so an agent started before the app joins it when it opens; if the app closes, the tools fail (rather than edit another project) until it is opened again. `-p`, `--plugins` and `--no-app` keep the server on a project of its own, as before; `CCAD_LIVE_DIR` names another folder to look for `live.json` in.
 
 **Claude Code:**
