@@ -208,6 +208,8 @@ registry![
         io::ComponentLibraryList,
         io::ComponentSave,
         cad::CadImportFile,
+        cad::CadLinks,
+        cad::CadReload,
         cad::ImageImport,
         cad::CadLayers,
         cad::CadLayersSet,

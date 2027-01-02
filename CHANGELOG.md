@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Linked CAD drawings** (#579): *Insert → Coordination → Link CAD…* keeps a DWG or DXF linked to its file, *Reload* reads it again (`cad_reload`), and the project browser lists linked models and drawings under *Links*.
 - **DXF in the 2004 format** (#766): an option (*Preferences → General*, `dxf_version` of `view_export` and `sheet_export`) writes true colors, line weights and native hatches instead of R12.
 - **Placement dimensions measured from elsewhere** (#583): while placing a door, window or niche in a plan, the ends of its temporary dimensions can be dragged to another opening, a grid, another wall or a line of a drawing, and the distance typed is measured from there.
 - **Line subcategories in Visibility/Graphics** (#622): every model category opens to its fine, hidden and center lines, each with its own color, weight and pattern, and floors and roofs, like walls, to their layers by function in sections (`view_graphics_set` `lines` and `layers`).

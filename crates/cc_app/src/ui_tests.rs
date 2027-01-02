@@ -11557,6 +11557,53 @@ fn the_browser_lists_groups_and_their_menu_acts_on_them() {
     assert!(harness.query_by_label(&format!("{}  ", t!("browser-groups"))).is_none(), "no groups, no node");
 }
 
+/// The project browser lists the linked files (issue #579): a linked drawing
+/// is selected by a click, read again and unlinked from its menu.
+#[test]
+fn the_browser_lists_linked_drawings_and_reloads_them() {
+    let dir = std::env::temp_dir().join(format!("cc-link-cad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("base.dxf");
+    let line = |x: &str| {
+        let end = ["  0", "LINE", "  8", "0", " 10", "0", " 20", "0", " 11", x, " 21", "0", "  0", "ENDSEC", "  0", "EOF", ""];
+        format!("  0\nSECTION\n  2\nENTITIES\n{}", end.join("\n"))
+    };
+    std::fs::write(&path, line("4")).unwrap();
+    let mut state = sample_state();
+    let view = state.project().views.iter().find(|v| cc_views::hosts_cad(&v.kind)).unwrap().id;
+    state.open_view(view);
+    crate::cad_ui::place_cad(&mut state, path.clone(), true);
+    crate::jobs::wait(&mut state);
+    let id = crate::cad_ui::selected_import(&state).expect("the linked drawing");
+    let width = |state: &AppState| match &state.project().element(id).unwrap().kind {
+        cc_core::ElementKind::CadImport(c) => c.drawing.extents.unwrap().1.x,
+        _ => 0.0,
+    };
+    state.selection.clear();
+    let mut harness = themed_harness(state, egui::vec2(400.0, 1400.0), egui::Theme::Light, |ui, state| {
+        egui::ScrollArea::vertical().show(ui, |ui| crate::browser::show(ui, state));
+    });
+    harness.run();
+    assert!(harness.query_by_label(&format!("{}  ", t!("browser-links"))).is_some(), "the Links node");
+    harness.get_by_label("base.dxf").click();
+    harness.run();
+    assert!(harness.state().selection.contains(&id));
+    std::fs::write(&path, line("5")).unwrap();
+    harness.get_by_label("base.dxf").click_secondary();
+    harness.run();
+    harness.get_by_label(&t!("links-reload")).click();
+    harness.run();
+    crate::jobs::wait(harness.state_mut());
+    assert_eq!(width(harness.state()), 5.0, "{:?}", harness.state().dialogs.error);
+    harness.run();
+    harness.get_by_label("base.dxf").click_secondary();
+    harness.run();
+    harness.get_by_label(&t!("cad-unlink")).click();
+    harness.run();
+    assert!(harness.query_by_label("base.dxf").is_none(), "unlinked, no longer listed");
+    assert_eq!(width(harness.state()), 5.0, "the drawing stays");
+}
+
 /// With a group selected, Modify holds Edit Group, Rename Group and Place
 /// Group; Edit Group lets one member be picked and taken out, and Finish
 /// ends it. The properties palette names the group and renames it.

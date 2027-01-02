@@ -417,6 +417,8 @@ impl Command for CadExplode {
                 Some(d) => {
                     if let Some(ElementKind::CadImport(ci)) = e.element_mut(id).map(|x| &mut x.kind) {
                         ci.drawing = d;
+                        // Read again, the file would bring back what was exploded.
+                        ci.link = None;
                     }
                     Some(id)
                 }

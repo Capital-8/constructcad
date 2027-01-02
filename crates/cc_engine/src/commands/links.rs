@@ -63,7 +63,7 @@ fn link_json(s: &mut Session, id: LinkId) -> Value {
 
 /// The path to keep for `file`: relative to the folder of the document's
 /// file when it lies under it, else as given.
-fn kept_path(s: &Session, file: &Path) -> String {
+pub(super) fn kept_path(s: &Session, file: &Path) -> String {
     if let Some(dir) = s.doc.path.as_ref().and_then(|p| p.parent())
         && let Ok(rel) = file.strip_prefix(dir)
     {

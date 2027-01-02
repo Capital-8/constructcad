@@ -1,7 +1,7 @@
 //! Imported CAD drawings in the app: the Import CAD and Import Image
 //! commands (file dialog or files dropped on the window), and their
 //! properties and layers, and Explode. Every change runs an engine command
-//! (`cad_import`, `image_import`, `element_set`, `cad_layers_set`,
+//! (`cad_import`, `cad_reload`, `image_import`, `element_set`, `cad_layers_set`,
 //! `cad_explode`).
 
 use crate::state::AppState;
@@ -55,12 +55,76 @@ pub fn import_cad(state: &mut AppState) {
         state.message = t!("why-cad-view");
         return;
     }
+    let Some(path) = pick_cad(state) else { return };
+    import_cad_path(state, path);
+}
+
+/// Pick a DWG or DXF file and link it into the active view: imported, and
+/// read again when asked ([`reload`]).
+pub fn link_cad(state: &mut AppState) {
+    if cad_view(state).is_none() {
+        state.message = t!("why-cad-view");
+        return;
+    }
+    let Some(path) = pick_cad(state) else { return };
+    place_cad(state, path, true);
+}
+
+fn pick_cad(state: &AppState) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new().add_filter(t!("file-filter-cad"), &EXTENSIONS);
     if let Some(dir) = state.prefs.projects_dir() {
         dialog = dialog.set_directory(dir);
     }
-    let Some(path) = dialog.pick_file() else { return };
-    import_cad_path(state, path);
+    dialog.pick_file()
+}
+
+/// Read linked drawings again (`cad_reload`): `id`, or every one; with
+/// `path`, `id` is linked to that file.
+pub fn reload(state: &mut AppState, id: Option<ElementId>, path: Option<PathBuf>) {
+    let shown = path.clone().or_else(|| {
+        let p = state.project();
+        let link = |id: ElementId| match &p.element(id)?.kind {
+            ElementKind::CadImport(c) => c.link.clone(),
+            _ => None,
+        };
+        let kept = match id {
+            Some(id) => link(id),
+            None => p.elements.keys().find_map(|id| link(*id)),
+        };
+        kept.map(|l| state.session.linked_file(&l))
+    });
+    let Some(shown) = shown else { return };
+    let command = cad::CadReload { id: id.map(|i| i.0), path };
+    let run = move |s: &mut cc_engine::Session| s.run(command);
+    let finish: crate::jobs::Finish = Box::new(|state, result, _| match result {
+        Ok(out) => {
+            let list = out.as_array().map(Vec::as_slice).unwrap_or_default();
+            let errors: Vec<&str> = list.iter().filter_map(|l| l["error"].as_str()).collect();
+            let changed = list.iter().filter(|l| l["changed"] == true).count();
+            state.message = t!("msg-cad-reloaded", "count" => changed);
+            if !errors.is_empty() {
+                state.dialogs.error = Some(t!("msg-cad-reload-failed", "error" => errors.join("\n")));
+            }
+        }
+        Err(e) => state.dialogs.error = Some(t!("msg-cad-reload-failed", "error" => e.message)),
+    });
+    crate::jobs::start(state, t!("job-reloading-cad"), shown, crate::jobs::Base::Current, run, finish);
+}
+
+/// Pick another file for the drawing `id` and link it to that one.
+pub fn change_file(state: &mut AppState, id: ElementId) {
+    if let Some(path) = pick_cad(state) {
+        reload(state, Some(id), Some(path));
+    }
+}
+
+/// Keep the linked drawing `id` as it is, no longer tied to its file.
+pub fn unlink(state: &mut AppState, id: ElementId) {
+    crate::engine_edit::element(state, id, None, |e: &mut Element| {
+        if let ElementKind::CadImport(c) = &mut e.kind {
+            c.link = None;
+        }
+    });
 }
 
 fn is_cad(path: &std::path::Path) -> bool {
@@ -70,6 +134,11 @@ fn is_cad(path: &std::path::Path) -> bool {
 /// Import the drawing at `path` into the active view, select it and report
 /// what was read.
 pub fn import_cad_path(state: &mut AppState, path: PathBuf) {
+    place_cad(state, path, false);
+}
+
+/// Import the drawing at `path` into the active view, or `link` it.
+pub(crate) fn place_cad(state: &mut AppState, path: PathBuf, link: bool) {
     let Some(view) = cad_view(state) else {
         state.message = t!("why-cad-view");
         return;
@@ -85,7 +154,8 @@ pub fn import_cad_path(state: &mut AppState, path: PathBuf) {
         color_mode: None,
         color: None,
         halftone: None,
-        blocks: Some(state.prefs.cad_blocks),
+        blocks: Some(state.prefs.cad_blocks && !link),
+        link: Some(link),
     };
     let run = move |s: &mut cc_engine::Session| s.run(command);
     let finish: crate::jobs::Finish = Box::new(|state, result, _| cad_imported(state, result));
@@ -234,6 +304,17 @@ fn finish(state: &mut AppState, r: &egui::Response) {
 pub fn props(ui: &mut Ui, state: &mut AppState, id: ElementId, c: &CadImport) {
     section(ui, "cad-import", t!("section-cad-import"), |ui| {
         readonly_row(ui, &t!("prop-cad-file"), c.name.clone());
+        if let Some(link) = &c.link {
+            readonly_row(ui, &t!("prop-cad-link"), link.clone());
+            row(ui, "", |ui| {
+                if ui.button(t!("links-reload")).on_hover_text(t!("links-reload-tip")).clicked() {
+                    reload(state, Some(id), None);
+                }
+                if ui.button(t!("cad-unlink")).on_hover_text(t!("cad-unlink-tip")).clicked() {
+                    unlink(state, id);
+                }
+            });
+        }
         let view = state.project().view(c.view).map(|v| v.name.clone()).unwrap_or_default();
         readonly_row(ui, &t!("prop-view"), view);
         let mut units = c.units;

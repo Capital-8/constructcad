@@ -56,6 +56,8 @@ pub(crate) fn patch(c: &CadImport, patch: &Value) -> Result<ElementKind> {
                 return Err(EngineError::invalid("scale, position and rotation must be finite (scale positive)"));
             }
             new.drawing = c.drawing.clone();
+            // An empty path unlinks it, as null does.
+            new.link = new.link.filter(|l| !l.trim().is_empty());
             Ok(ElementKind::CadImport(new))
         }
         _ => Err(EngineError::invalid("params cannot change the element's category")),
@@ -174,6 +176,12 @@ pub struct CadImportFile {
     /// are flattened into it).
     #[serde(default)]
     pub blocks: Option<bool>,
+    /// Link the file instead of only importing it (default false): the
+    /// project keeps its path (relative to the project's folder when it lies
+    /// under it), and `cad_reload` reads it again after it changed. Not with
+    /// `blocks`.
+    #[serde(default)]
+    pub link: Option<bool>,
 }
 
 impl Command for CadImportFile {
@@ -196,6 +204,10 @@ impl Command for CadImportFile {
 
         let path = self.path.clone();
         let keep_blocks = self.blocks.unwrap_or(false);
+        let link = self.link.unwrap_or(false);
+        if link && keep_blocks {
+            return Err(EngineError::invalid("a linked drawing cannot bring its blocks in as components"));
+        }
         let limits = cc_cad::Limits { keep_blocks, ..Default::default() };
         let mut read = guard(|| cc_cad::read_file(&path, &limits))?.map_err(|e| EngineError::invalid(e.to_string()))?;
         let mut drawing = std::mem::take(&mut read.drawing);
@@ -218,6 +230,7 @@ impl Command for CadImportFile {
         let import = CadImport {
             view: view_id,
             name: name.clone(),
+            link: link.then(|| super::links::kept_path(s, &self.path)),
             drawing: drawing.clone(),
             units,
             scale,
@@ -242,6 +255,7 @@ impl Command for CadImportFile {
             "id": id.map(|i| i.0),
             "components": components,
             "name": name,
+            "link": import.link,
             "format": match read.format { cc_cad::Format::Dwg => "dwg", cc_cad::Format::Dxf => "dxf", cc_cad::Format::Svg => "svg" },
             "version": read.version,
             "binary": read.binary,
@@ -545,6 +559,7 @@ impl Command for ImageImport {
         let import = CadImport {
             view: view_id,
             name: name.clone(),
+            link: None,
             drawing: Arc::new(drawing),
             units: CadUnit::Millimeters,
             scale,
@@ -579,6 +594,140 @@ pub(super) fn cad_of(s: &Session, id: u64) -> Result<(ElementId, CadImport)> {
         Some(ElementKind::CadImport(c)) => Ok((id, (**c).clone())),
         _ => Err(EngineError::invalid(format!("element {} is not an imported drawing", id.0))),
     }
+}
+
+/// The linked drawings of `p`, by element id.
+fn linked(p: &cc_core::Project) -> impl Iterator<Item = (ElementId, &CadImport, &str)> {
+    p.elements.values().filter_map(|e| match &e.kind {
+        ElementKind::CadImport(c) => c.link.as_deref().map(|l| (e.id, &**c, l)),
+        _ => None,
+    })
+}
+
+/// The drawings linked to their DWG or DXF file (`cad_import` with `link`):
+/// element id, name, view, the path kept and the file it names, and whether
+/// that file exists (`found`). `element_set` with `link: null` unlinks one,
+/// keeping it as an imported drawing.
+#[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct CadLinks {}
+
+impl Command for CadLinks {
+    const NAME: &'static str = "cad_links";
+    const KIND: CommandKind = CommandKind::Query;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        Ok(linked(s.project())
+            .map(|(id, c, link)| {
+                let file = s.linked_file(link);
+                let found = s.require_read("link", &file).is_ok() && file.is_file();
+                json!({"id": id.0, "name": c.name, "view": c.view.0, "path": link, "file": file, "found": found})
+            })
+            .collect())
+    }
+}
+
+/// Read linked drawings again from their files (after they changed), in one
+/// undo step: one (`id`) or every one. Each keeps its place, units, scale,
+/// colors and hidden layers; layers new in the file start hidden when they
+/// are off in it. With `path`, `id` is linked to that file from now on (an
+/// imported drawing becomes a linked one). Returns each with whether it
+/// `changed`, and its `error` when its file could not be read (it then stays
+/// as it was); for a single `id` that is an error.
+#[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct CadReload {
+    /// Imported drawing element id (default: every linked drawing).
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The .dwg or .dxf file to link `id` to.
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+}
+
+impl Command for CadReload {
+    const NAME: &'static str = "cad_reload";
+    const KIND: CommandKind = CommandKind::Edit;
+    const READS_FILES: bool = true;
+    fn run(self, s: &mut Session) -> Result<Value> {
+        let targets: Vec<(ElementId, CadImport, PathBuf)> = match (self.id, self.path) {
+            (None, Some(_)) => return Err(EngineError::invalid("`path` needs the `id` of the drawing")),
+            (Some(id), Some(path)) => {
+                let (id, mut c) = cad_of(s, id)?;
+                c.link = Some(super::links::kept_path(s, &path));
+                c.name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                vec![(id, c, path)]
+            }
+            (Some(id), None) => {
+                let (id, c) = cad_of(s, id)?;
+                let Some(link) = &c.link else {
+                    return Err(EngineError::invalid(format!("the drawing {} is not linked to a file", id.0)));
+                };
+                let file = s.linked_file(link);
+                vec![(id, c, file)]
+            }
+            (None, None) => linked(s.project()).map(|(id, c, l)| (id, c.clone(), s.linked_file(l))).collect(),
+        };
+        let single = self.id.is_some();
+        let mut out = Vec::new();
+        let mut changes = Vec::new();
+        for (id, mut c, file) in targets {
+            let before = cad_of(s, id.0)?.1;
+            match read_linked(s, &mut c, &file) {
+                Ok(()) => {
+                    let changed = c != before;
+                    out.push(json!({
+                        "id": id.0,
+                        "name": c.name,
+                        "changed": changed,
+                        "layers": c.drawing.layers.len(),
+                        "primitives": c.drawing.prims.len(),
+                    }));
+                    if changed {
+                        changes.push((id, c));
+                    }
+                }
+                Err(e) if single => return Err(e),
+                Err(e) => out.push(json!({"id": id.0, "name": c.name, "changed": false, "error": e.message})),
+            }
+        }
+        if !changes.is_empty() {
+            edit(s, t!("tx-cad-reload"), |e| {
+                for (id, new) in changes {
+                    if let Some(ElementKind::CadImport(c)) = e.element_mut(id).map(|x| &mut x.kind) {
+                        **c = new;
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        Ok(json!(out))
+    }
+}
+
+/// Put what `file` holds now in `c`, which keeps its placement and the
+/// layers hidden in it.
+fn read_linked(s: &Session, c: &mut CadImport, file: &std::path::Path) -> Result<()> {
+    s.require_read("path", file)?;
+    let read = guard(|| cc_cad::read_file(file, &cc_cad::Limits::default()))?
+        .map_err(|e| EngineError::invalid(format!("{}: {e}", file.display())))?;
+    let drawing = read.drawing;
+    // An emptied file is more likely one being written than a drawing to show.
+    if drawing.prims.is_empty() {
+        return Err(EngineError::invalid(format!("{}: {}", file.display(), t!("msg-cad-empty"))));
+    }
+    // Units the file declares are followed, unless they were set by hand.
+    if let Some(units) = drawing.units
+        && c.drawing.units == Some(c.units)
+    {
+        c.units = units;
+    }
+    for l in drawing.layers.iter().filter(|l| !l.visible) {
+        if !c.drawing.layers.iter().any(|old| old.name == l.name) {
+            c.hidden_layers.insert(l.name.clone());
+        }
+    }
+    c.drawing = Arc::new(drawing);
+    Ok(())
 }
 
 /// The layers of an imported drawing: name, color, whether the view shows

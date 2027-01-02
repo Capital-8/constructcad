@@ -315,6 +315,7 @@ pub enum UiCommand {
     /// The Clash Detection dialog.
     ClashDetection,
     /// The Linked Models dialog.
+    LinkCad,
     LinkedModels,
     Zones,
     DesignOptions,
@@ -598,6 +599,7 @@ impl UiCommand {
             AreaSchemes,
             ProjectParameters,
             ClashDetection,
+            LinkCad,
             LinkedModels,
             Zones,
             DesignOptions,
@@ -844,6 +846,7 @@ impl UiCommand {
             AreaSchemes => Icon::Area,
             ProjectParameters => Icon::ProjectParameters,
             ClashDetection => Icon::ClashDetection,
+            LinkCad => Icon::CadImport,
             LinkedModels => Icon::LinkedModels,
             Zones => Icon::Zones,
             DesignOptions => Icon::DesignOptions,
@@ -1125,6 +1128,7 @@ impl UiCommand {
             AreaSchemes => t!("dlg-area-schemes"),
             ProjectParameters => t!("action-project-parameters"),
             ClashDetection => t!("action-clash-detection"),
+            LinkCad => t!("action-link-cad"),
             LinkedModels => t!("action-linked-models"),
             Zones => t!("action-zones"),
             DesignOptions => t!("action-design-options"),
@@ -1407,6 +1411,7 @@ impl UiCommand {
             AreaSchemes => t!("cmd-desc-area-schemes"),
             ProjectParameters => t!("cmd-desc-project-parameters"),
             ClashDetection => t!("cmd-desc-clash-detection"),
+            LinkCad => t!("cmd-desc-link-cad"),
             LinkedModels => t!("cmd-desc-linked-models"),
             Zones => t!("cmd-desc-zones"),
             DesignOptions => t!("cmd-desc-design-options"),
@@ -1755,6 +1760,7 @@ impl UiCommand {
             AreaSchemes => "area_schemes_list",
             ProjectParameters => "parameter_set",
             ClashDetection => "clash_test_run",
+            LinkCad => "cad_import",
             LinkedModels => "link_add",
             Zones => "zone_set",
             DesignOptions => "option_set",
@@ -1863,7 +1869,7 @@ impl UiCommand {
             ExportImage if actions::image_view(state).is_none() => Some(t!("hint-export-image")),
             ExportDxf if actions::image_view(state).is_none() => Some(t!("hint-export-dxf")),
             ExportGltf if actions::gltf_view(state).is_none() => Some(t!("hint-export-gltf")),
-            ImportCad | ImportImage | DetailLine | FilledRegion | MaskingRegion | RevisionCloud | DetailComponent
+            ImportCad | LinkCad | ImportImage | DetailLine | FilledRegion | MaskingRegion | RevisionCloud | DetailComponent
                 if crate::cad_ui::cad_view(state).is_none() =>
             {
                 Some(t!("why-cad-view"))
@@ -2844,6 +2850,7 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
         AreaSchemes => crate::area_ui::open_schemes(state),
         ProjectParameters => crate::parameters_dialog::open(state),
         ClashDetection => crate::clash_ui::open(state),
+        LinkCad => crate::cad_ui::link_cad(state),
         LinkedModels => crate::links_ui::open(state),
         Zones => crate::zones_ui::open(state),
         DesignOptions => crate::design_options_ui::open(state),

@@ -389,3 +389,72 @@ fn views_export_as_dxf_and_read_back() {
         ErrorCode::InvalidArguments
     );
 }
+
+#[test]
+fn linked_drawings_are_read_again_from_their_file() {
+    let path = scratch("linked.dxf");
+    std::fs::write(&path, sample_dxf()).unwrap();
+    let mut s = Session::default();
+    let view = plan(&mut s);
+    fails(&mut s, "cad_import", json!({"path": path, "view": view, "link": true, "blocks": true}));
+    let id = run(&mut s, "cad_import", json!({"path": path, "view": view, "position": [10.0, 20.0], "link": true}))["id"]
+        .as_u64()
+        .unwrap();
+    let links = run(&mut s, "cad_links", json!({}));
+    assert_eq!((links[0]["id"].as_u64(), links[0]["found"].as_bool()), (Some(id), Some(true)), "{links}");
+    run(&mut s, "cad_layers_set", json!({"id": id, "layers": ["0"], "visible": false}));
+    // Nothing changed: no undo step.
+    let undo = s.doc.undo_top_id();
+    assert_eq!(run(&mut s, "cad_reload", json!({}))[0]["changed"], false);
+    assert_eq!(s.doc.undo_top_id(), undo);
+
+    // The 4 m wall becomes 5 m, and a layer that is off appears.
+    let layer = pairs(&[(0, "LAYER"), (2, "Notes"), (70, "1"), (62, "3")]);
+    let off = pairs(&[(0, "LAYER"), (2, "Off"), (70, "0"), (62, "-2")]);
+    let changed = sample_dxf().replace("\n4000\n", "\n5000\n").replace(&layer, &format!("{layer}{off}"));
+    std::fs::write(&path, changed).unwrap();
+    assert_eq!(run(&mut s, "cad_reload", json!({}))[0]["changed"], true);
+    let (a, b4, b5) = (DVec2::new(10.0, 20.0), DVec2::new(14.0, 20.0), DVec2::new(15.0, 20.0));
+    assert!(has_line(&lines_of(&mut s, view, id), a, b5), "the new line, where the drawing was placed");
+    let layers = run(&mut s, "cad_layers", json!({"id": id}));
+    let shown = |n: &str| layers.as_array().unwrap().iter().find(|l| l["name"] == n).unwrap()["visible"].clone();
+    assert_eq!((shown("0"), shown("Walls"), shown("Off")), (json!(false), json!(true), json!(false)));
+    run(&mut s, "undo", json!({}));
+    assert!(has_line(&lines_of(&mut s, view, id), a, b4), "one undo step");
+
+    // A file that is gone is reported, and the drawing stays.
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(run(&mut s, "cad_links", json!({}))[0]["found"], false);
+    assert!(run(&mut s, "cad_reload", json!({}))[0]["error"].is_string());
+    fails(&mut s, "cad_reload", json!({"id": id}));
+    assert!(has_line(&lines_of(&mut s, view, id), a, b4));
+
+    // Linked to another file, then unlinked.
+    let other = scratch("linked-2.dxf");
+    std::fs::write(&other, sample_dxf()).unwrap();
+    fails(&mut s, "cad_reload", json!({"path": other}));
+    run(&mut s, "cad_reload", json!({"id": id, "path": other}));
+    assert_eq!(run(&mut s, "cad_links", json!({}))[0]["name"], "linked-2.dxf");
+    run(&mut s, "element_set", json!({"id": id, "params": {"link": null}}));
+    assert_eq!(run(&mut s, "cad_links", json!({})), json!([]));
+    fails(&mut s, "cad_reload", json!({"id": id}));
+    assert!(has_line(&lines_of(&mut s, view, id), a, b4));
+}
+
+#[test]
+fn a_linked_drawing_keeps_a_path_relative_to_the_project() {
+    let dir = scratch("relative");
+    std::fs::create_dir_all(dir.join("cad")).unwrap();
+    let (drawing, project) = (dir.join("cad").join("base.dxf"), dir.join("house.ccad"));
+    std::fs::write(&drawing, sample_dxf()).unwrap();
+    let mut s = Session::default();
+    let view = plan(&mut s);
+    run(&mut s, "project_save", json!({"path": project}));
+    let out = run(&mut s, "cad_import", json!({"path": drawing, "view": view, "link": true}));
+    assert_eq!(out["link"], "cad/base.dxf");
+    run(&mut s, "project_save", json!({"path": project}));
+    let mut s = Session::default();
+    run(&mut s, "project_open", json!({"path": project}));
+    assert_eq!(run(&mut s, "cad_links", json!({}))[0]["found"], true);
+    assert_eq!(run(&mut s, "cad_reload", json!({}))[0]["changed"], false, "the drawing is saved with the project");
+}
