@@ -2898,6 +2898,22 @@ tpl-type-baseboard = ບົວພື້ນ 10 ຊມ
 tpl-imp-type-baseboard = ບົວພື້ນ 4"
 tx-create-sweep = ສ້າງໂປຣໄຟລ໌ກວາດ
 tx-create-sweep-type = ສ້າງປະເພດໂປຣໄຟລ໌ກວາດ
+tx-create-wall-sweep = ສ້າງໂປຣໄຟລ໌ຕາມຝາ
+cmd-wall-sweep = ໂປຣໄຟລ໌ຕາມຝາ
+cmd-desc-wall-sweep = ແລ່ນໂປຣໄຟລ໌ຕາມຝາທີ່ເລືອກ: ບົວພື້ນ ແລະ ບົວທີ່ຍື່ນອອກຈາກໜ້າຝາ ຫຼື ຮ່ອງທີ່ຕັດເຂົ້າໃນຝາ.
+prop-wall-sweep-shape = ຮູບຮ່າງ
+hint-wall-sweep-shape = ບົວຍື່ນອອກຈາກໜ້າຝາ; ຮ່ອງຖືກຕັດເຂົ້າໃນຝາ.
+opt-wall-sweep-molding = ບົວ
+opt-wall-sweep-reveal = ຮ່ອງ
+prop-wall-sweep-profile = ໂປຣໄຟລ໌
+prop-wall-sweep-face = ໜ້າຝາ
+opt-face-interior = ດ້ານໃນ
+opt-face-exterior = ດ້ານນອກ
+opt-face-both = ທັງສອງ
+prop-wall-sweep-from = ວັດຈາກ
+opt-from-wall-base = ຖານຝາ
+opt-from-wall-top = ຍອດຝາ
+prop-wall-sweep-host = ຝາ
 
 # Shafts
 category-shaft = ຊ່ອງຕັ້ງ

@@ -318,6 +318,7 @@ impl<'a> EditCtx<'a> {
             pending.extend(self.project.host_members_of(id));
             // A wall's framing goes with it (and the framing's members with the framing).
             pending.extend(self.project.framings_of(id));
+            pending.extend(self.project.sweeps_of(id).map(|(e, _)| e.id));
             pending.extend(self.project.valves_of(id).map(|(e, _)| e.id));
             pending.extend(self.project.components_on(id).map(|e| e.id));
             // A trench goes with the last pipe in it.
@@ -1534,6 +1535,7 @@ impl<'a> EditCtx<'a> {
         self.sync_attachments();
         self.sync_wall_splines();
         self.sync_wall_profiles();
+        self.sync_wall_sweeps();
         self.sync_component_hosts();
         // Locked dimensions move what they lock before the dimensions follow.
         self.hold_locked_dimensions();

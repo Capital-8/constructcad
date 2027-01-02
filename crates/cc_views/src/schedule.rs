@@ -481,7 +481,9 @@ fn value_cached(project: &Project, geom: &ModelGeometry, e: &Element, field: Sch
             ElementKind::Pipe(s) | ElementKind::Conduit(s) | ElementKind::CableTray(s) => Value::Length(s.length()),
             ElementKind::LightningConductor(c) => Value::Length(c.run.length()),
             ElementKind::Trench(_) => geom.trenches.get(&e.id).map_or(Value::Missing, |g| Value::Length(g.length)),
-            ElementKind::Sweep(sw) => Value::Length(sw.length()),
+            ElementKind::Sweep(sw) => {
+                Value::Length(geom.wall_sweeps.get(&e.id).map_or_else(|| sw.length(), |g| g.length))
+            }
             ElementKind::Pile(p) => Value::Length(p.length()),
             _ => Value::Missing,
         },

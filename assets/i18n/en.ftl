@@ -2896,6 +2896,22 @@ tpl-type-baseboard = Baseboard 10 cm
 tpl-imp-type-baseboard = Baseboard 4"
 tx-create-sweep = Create Sweep
 tx-create-sweep-type = Create Sweep Type
+tx-create-wall-sweep = Create Wall Sweeps
+cmd-wall-sweep = Wall Sweep
+cmd-desc-wall-sweep = Runs a profile along the selected walls: baseboards, moldings and string courses standing off the face, or reveals cut into the wall.
+prop-wall-sweep-shape = Shape
+hint-wall-sweep-shape = A molding stands off the face; a reveal is cut into the wall.
+opt-wall-sweep-molding = Molding
+opt-wall-sweep-reveal = Reveal
+prop-wall-sweep-profile = Profile
+prop-wall-sweep-face = Face
+opt-face-interior = Interior
+opt-face-exterior = Exterior
+opt-face-both = Both
+prop-wall-sweep-from = Measure from
+opt-from-wall-base = Wall base
+opt-from-wall-top = Wall top
+prop-wall-sweep-host = Wall
 
 # Shafts
 category-shaft = Shafts

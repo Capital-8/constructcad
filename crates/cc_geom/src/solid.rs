@@ -601,6 +601,13 @@ impl Solid {
         self.faces.extend(polygons.into_iter().filter_map(Face::of_polygon));
     }
 
+    /// Append a sweep's faces, with the facets of its curved surfaces smooth.
+    pub fn add_sweep(&mut self, mesh: &crate::profile_sweep::SweepMesh) {
+        for (face, smooth) in mesh.faces.iter().zip(&mesh.smooth) {
+            self.faces.extend(Face::of_polygon(face.clone()).map(|f| Face { smooth: *smooth, ..f }));
+        }
+    }
+
     /// Mark smooth the facets of curved surfaces among the faces from index
     /// `from` on (see [`curved_facets`]), for solids whose builder does not
     /// know which they are (component pieces, imported meshes).

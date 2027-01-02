@@ -120,6 +120,7 @@ pub mod wall_ops;
 pub mod wall_profile;
 pub mod wall_slant;
 pub mod wall_spline;
+pub mod wall_sweep;
 pub mod zone;
 
 pub use cad::{CadColorMode, CadDrawing, CadImport, CadLayer, CadPrim, CadUnit};

@@ -65,6 +65,7 @@ mod wall_profile_tests;
 mod wall_rebar;
 #[cfg(test)]
 mod wall_spline_tests;
+pub mod wall_sweep;
 
 pub use beam::{BeamEnd, BeamGeom};
 pub use build::{

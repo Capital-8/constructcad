@@ -2897,6 +2897,22 @@ tpl-type-baseboard = Плінтус 10 см
 tpl-imp-type-baseboard = Плінтус 4"
 tx-create-sweep = Створити протягнутий профіль
 tx-create-sweep-type = Створити тип протягнутого профілю
+tx-create-wall-sweep = Створити профілі на стінах
+cmd-wall-sweep = Профіль на стіні
+cmd-desc-wall-sweep = Проводить профіль уздовж вибраних стін: плінтуси, молдинги та пояски, що виступають, або пази, вирізані в стіні.
+prop-wall-sweep-shape = Форма
+hint-wall-sweep-shape = Молдинг виступає з поверхні; паз вирізано в стіні.
+opt-wall-sweep-molding = Молдинг
+opt-wall-sweep-reveal = Паз
+prop-wall-sweep-profile = Профіль
+prop-wall-sweep-face = Поверхня
+opt-face-interior = Внутрішня
+opt-face-exterior = Зовнішня
+opt-face-both = Обидві
+prop-wall-sweep-from = Вимірювати від
+opt-from-wall-base = Низ стіни
+opt-from-wall-top = Верх стіни
+prop-wall-sweep-host = Стіна
 
 # Shafts
 category-shaft = Шахти

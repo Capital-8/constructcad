@@ -6241,6 +6241,7 @@ fn every_dialog_keeps_its_body_inside() {
             "wall framing".into(),
             Box::new(|s| crate::wall_framing_ui::open(s, cc_core::wall_framing::FramingSystem::Wood)),
         ),
+        ("wall sweep".into(), Box::new(crate::wall_sweep_ui::open)),
         ("macro restart".into(), Box::new(|s| crate::macro_ui::ask(s, true))),
         ("macro discard".into(), Box::new(|s| crate::macro_ui::ask(s, false))),
         (

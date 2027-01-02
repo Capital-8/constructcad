@@ -110,6 +110,8 @@ pub enum UiCommand {
     DetailFillet,
     /// Open the sketch of the selected floor, ceiling, roof or mass.
     EditBoundary,
+    /// Moldings and reveals along the selected walls.
+    WallSweep,
     /// Open the profile of the selected sweep's type in a sketch.
     EditProfile,
     /// Open the elevation profile of the selected wall in a sketch.
@@ -481,6 +483,7 @@ impl UiCommand {
             SteelBuilding,
             LightSteelFrame,
             WoodFrame,
+            WallSweep,
             BeamsOnGrids,
             BeamsBetweenColumns,
             StructuralSchedules,
@@ -701,6 +704,7 @@ impl UiCommand {
             EditBoundary => Icon::EditBoundary,
             EditProfile => Icon::EditProfile,
             EditWallProfile | ResetWallProfile => Icon::WallProfile,
+            WallSweep => Icon::Sweep,
             EditTitleBlock | NewTitleBlock => Icon::TitleBlock,
             TbLines => Icon::DrawLine,
             TbText => Icon::Text,
@@ -968,6 +972,7 @@ impl UiCommand {
             EditBoundary => t!("edit-boundary"),
             EditProfile => t!("edit-profile"),
             EditWallProfile => t!("edit-wall-profile"),
+            WallSweep => t!("cmd-wall-sweep"),
             ResetWallProfile => t!("reset-wall-profile"),
             EditTitleBlock => t!("action-edit-title-block"),
             NewTitleBlock => t!("action-new-title-block"),
@@ -1233,6 +1238,7 @@ impl UiCommand {
             EditBoundary => t!("cmd-desc-edit-boundary"),
             EditProfile => t!("cmd-desc-edit-profile"),
             EditWallProfile => t!("cmd-desc-edit-wall-profile"),
+            WallSweep => t!("cmd-desc-wall-sweep"),
             ResetWallProfile => t!("cmd-desc-reset-wall-profile"),
             EditTitleBlock => t!("cmd-desc-edit-title-block"),
             NewTitleBlock => t!("cmd-desc-new-title-block"),
@@ -1667,6 +1673,7 @@ impl UiCommand {
             SketchFinish | EditBoundary => "sketch_set",
             EditProfile => "sweep_profile_set",
             EditWallProfile => "sketch_set",
+            WallSweep => "wall_sweep_create",
             ResetWallProfile => "wall_profile_remove",
             EditTitleBlock => "component_get",
             NewTitleBlock => "title_block_create",
@@ -1794,7 +1801,7 @@ impl UiCommand {
             })
         };
         match self {
-            AttachTop | FlipWalls if walls().next().is_none() => Some(t!("why-select-walls")),
+            AttachTop | FlipWalls | WallSweep if walls().next().is_none() => Some(t!("why-select-walls")),
             DetachTop if !walls().any(|w| w.attach_top.is_some()) => Some(t!("why-select-attached-walls")),
             UnjoinRoof if crate::modify::joined_roofs(state).is_empty() => Some(t!("why-select-joined-roofs")),
             Undo if state.sketch.as_ref().is_some_and(|s| !s.can_undo()) => Some(t!("why-nothing-undo")),
@@ -2410,6 +2417,7 @@ pub fn contextual(state: &AppState) -> Vec<(String, Vec<UiCommand>)> {
                 DetachTop,
                 EditWallProfile,
                 ResetWallProfile,
+                WallSweep,
                 Place(Category::WallOpening),
                 DimensionLength,
                 DimensionSegments,
@@ -2567,6 +2575,7 @@ pub fn run(state: &mut AppState, ctx: &egui::Context, command: UiCommand) {
         EditBoundary => crate::sketch_mode::edit_boundary(state),
         EditProfile => crate::profile_sketch::edit_selected(state),
         EditWallProfile => crate::wall_profile_ui::edit_selected(state),
+        WallSweep => crate::wall_sweep_ui::open(state),
         ResetWallProfile => crate::wall_profile_ui::reset_selected(state),
         EditTitleBlock => {
             if let Some(id) = actions::active_sheet(state) {

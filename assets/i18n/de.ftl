@@ -2896,6 +2896,22 @@ tpl-type-baseboard = Sockelleiste 10 cm
 tpl-imp-type-baseboard = Sockelleiste 4"
 tx-create-sweep = Profilextrusion erstellen
 tx-create-sweep-type = Profilextrusionstyp erstellen
+tx-create-wall-sweep = Wandprofile erstellen
+cmd-wall-sweep = Wandprofil
+cmd-desc-wall-sweep = Führt ein Profil an den ausgewählten Wänden entlang: Sockelleisten, Zierleisten und Gesimse vor der Wandfläche oder in die Wand geschnittene Nuten.
+prop-wall-sweep-shape = Form
+hint-wall-sweep-shape = Eine Zierleiste steht vor der Wandfläche, eine Nut wird in die Wand geschnitten.
+opt-wall-sweep-molding = Zierleiste
+opt-wall-sweep-reveal = Nut
+prop-wall-sweep-profile = Profil
+prop-wall-sweep-face = Wandseite
+opt-face-interior = Innen
+opt-face-exterior = Außen
+opt-face-both = Beide
+prop-wall-sweep-from = Messen ab
+opt-from-wall-base = Wandfuß
+opt-from-wall-top = Wandkrone
+prop-wall-sweep-host = Wand
 
 # Shafts
 category-shaft = Schächte

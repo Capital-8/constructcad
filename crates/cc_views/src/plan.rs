@@ -472,6 +472,14 @@ fn component_pieces<'a>(
     for e in project.elements.values().filter(|e| e.level == level) {
         // Swept profiles (baseboards, crown moldings) cut and show like mesh pieces.
         if let ElementKind::Sweep(sw) = &e.kind {
+            // On a wall: the pieces along it (a reveal is the wall's own shape).
+            if let Some(host) = &sw.host {
+                let built = geom.wall_sweeps.get(&e.id).filter(|_| !host.reveal);
+                for mesh in built.into_iter().flat_map(|g| &g.meshes) {
+                    out.push(mesh_piece(e.id, &mesh.faces, &mesh.smooth, (cut_z, false), cover.as_deref_mut()));
+                }
+                continue;
+            }
             // Along arcs the curved sides' facets are known (no lines across them); a
             // straight sweep's are found from the faces, as before.
             if let Some(mesh) = cc_geom::profile_sweep::sweep_mesh(project, e, sw) {

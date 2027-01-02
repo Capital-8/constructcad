@@ -543,6 +543,14 @@ impl crate::Project {
                 .filter(|e| matches!(&e.kind, ElementKind::WallFraming(f) if set.contains(&f.wall)))
                 .cloned(),
         );
+        // And its moldings and reveals.
+        out.extend(
+            self.elements
+                .values()
+                .filter(|e| !set.contains(&e.id))
+                .filter(|e| matches!(&e.kind, ElementKind::Sweep(s) if s.host.is_some_and(|h| set.contains(&h.wall))))
+                .cloned(),
+        );
         // A copied member host makes its own members: its originals are not copied.
         let managed: std::collections::BTreeSet<ElementId> =
             out.iter().flat_map(|e| self.host_members_of(e.id)).collect();
@@ -610,6 +618,10 @@ impl crate::Project {
             ElementKind::Trench(t) => t.pipes.is_empty() || set.iter().any(|x| t.pipes.contains(&x.id)),
             // Only with its wall: the wall it came from has a framing already.
             ElementKind::WallFraming(f) => set.iter().any(|w| w.id == f.wall && w.as_wall().is_some()),
+            // A reveal is nothing without its wall; a molding copied alone is a plain sweep.
+            ElementKind::Sweep(s) => {
+                s.host.is_none_or(|h| !h.reveal || set.iter().any(|w| w.id == h.wall && w.as_wall().is_some()))
+            }
             _ => true,
         };
         type_ok && other_ok && self.level(e.level).is_some()
@@ -747,6 +759,13 @@ impl crate::EditCtx<'_> {
                 let Some(ElementKind::WallFraming(f)) = self.element_mut(*id).map(|e| &mut e.kind) else { continue };
                 if let Some(n) = remap.get(&f.wall) {
                     f.wall = *n;
+                }
+            }
+            // Copied moldings and reveals follow the copies of their walls, or become free.
+            for id in &created[first..] {
+                let Some(ElementKind::Sweep(s)) = self.element_mut(*id).map(|e| &mut e.kind) else { continue };
+                if let Some(h) = s.host {
+                    s.host = remap.get(&h.wall).map(|n| crate::wall_sweep::SweepHost { wall: *n, ..h });
                 }
             }
             // Copied railings follow the copies of their stairs, or become free.

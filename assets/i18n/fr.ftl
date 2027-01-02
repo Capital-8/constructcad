@@ -2896,6 +2896,22 @@ tpl-type-baseboard = Plinthe 10 cm
 tpl-imp-type-baseboard = Plinthe 4"
 tx-create-sweep = Créer un profil balayé
 tx-create-sweep-type = Créer un type de profil balayé
+tx-create-wall-sweep = Créer des profils sur mur
+cmd-wall-sweep = Profil sur mur
+cmd-desc-wall-sweep = Fait courir un profil le long des murs sélectionnés : plinthes, moulures et bandeaux en saillie, ou rainures creusées dans le mur.
+prop-wall-sweep-shape = Forme
+hint-wall-sweep-shape = La moulure est en saillie sur la face ; la rainure est creusée dans le mur.
+opt-wall-sweep-molding = Moulure
+opt-wall-sweep-reveal = Rainure
+prop-wall-sweep-profile = Profil
+prop-wall-sweep-face = Face
+opt-face-interior = Intérieure
+opt-face-exterior = Extérieure
+opt-face-both = Les deux
+prop-wall-sweep-from = Mesurer depuis
+opt-from-wall-base = Base du mur
+opt-from-wall-top = Haut du mur
+prop-wall-sweep-host = Mur
 
 # Shafts
 category-shaft = Trémies

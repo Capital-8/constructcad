@@ -2896,6 +2896,22 @@ tpl-type-baseboard = Zócalo 10 cm
 tpl-imp-type-baseboard = Zócalo 4"
 tx-create-sweep = Crear perfil barrido
 tx-create-sweep-type = Crear tipo de perfil barrido
+tx-create-wall-sweep = Crear perfiles en muro
+cmd-wall-sweep = Perfil en muro
+cmd-desc-wall-sweep = Recorre los muros seleccionados con un perfil: zócalos, molduras e impostas salientes, o ranuras cortadas en el muro.
+prop-wall-sweep-shape = Forma
+hint-wall-sweep-shape = La moldura sobresale de la cara; la ranura se corta en el muro.
+opt-wall-sweep-molding = Moldura
+opt-wall-sweep-reveal = Ranura
+prop-wall-sweep-profile = Perfil
+prop-wall-sweep-face = Cara
+opt-face-interior = Interior
+opt-face-exterior = Exterior
+opt-face-both = Ambas
+prop-wall-sweep-from = Medir desde
+opt-from-wall-base = Base del muro
+opt-from-wall-top = Parte superior del muro
+prop-wall-sweep-host = Muro
 
 # Shafts
 category-shaft = Patinillos

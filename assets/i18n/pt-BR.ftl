@@ -2896,6 +2896,22 @@ tpl-type-baseboard = Rodapé 10 cm
 tpl-imp-type-baseboard = Rodapé 4"
 tx-create-sweep = Criar perfil varrido
 tx-create-sweep-type = Criar tipo de perfil varrido
+tx-create-wall-sweep = Criar perfis na parede
+cmd-wall-sweep = Perfil na parede
+cmd-desc-wall-sweep = Corre um perfil ao longo das paredes selecionadas: rodapés, molduras e frisos salientes, ou sulcos cortados na parede.
+prop-wall-sweep-shape = Forma
+hint-wall-sweep-shape = A moldura fica saliente da face; o sulco é cortado na parede.
+opt-wall-sweep-molding = Moldura
+opt-wall-sweep-reveal = Sulco
+prop-wall-sweep-profile = Perfil
+prop-wall-sweep-face = Face
+opt-face-interior = Interior
+opt-face-exterior = Exterior
+opt-face-both = As duas
+prop-wall-sweep-from = Medir a partir de
+opt-from-wall-base = Base da parede
+opt-from-wall-top = Topo da parede
+prop-wall-sweep-host = Parede
 
 # Shafts
 category-shaft = Shafts

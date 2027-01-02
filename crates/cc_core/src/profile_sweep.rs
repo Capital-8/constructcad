@@ -45,6 +45,10 @@ pub struct Sweep {
     /// closed path of two points and two half circles.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bulges: Vec<f64>,
+    /// The wall it runs along, which gives it its path, side and height
+    /// (see [`crate::wall_sweep`]); `None` for one drawn on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<crate::wall_sweep::SweepHost>,
 }
 
 impl Sweep {
@@ -88,6 +92,9 @@ impl Sweep {
     }
 
     pub fn is_valid(&self) -> bool {
+        if self.host.is_some_and(|h| !h.is_valid()) {
+            return false;
+        }
         // Two points close into a loop when one of the two segments between them is an arc.
         let needed = match (self.closed, self.is_curved()) {
             (true, false) => 3,
@@ -371,7 +378,14 @@ mod tests {
     #[test]
     fn closed_paths_count_the_way_back() {
         let square = vec![DVec2::ZERO, DVec2::X, DVec2::ONE, DVec2::Y];
-        let open = Sweep { path: square.clone(), closed: false, base_offset: 0.0, flip: false, bulges: Vec::new() };
+        let open = Sweep {
+            path: square.clone(),
+            closed: false,
+            base_offset: 0.0,
+            flip: false,
+            bulges: Vec::new(),
+            host: None,
+        };
         assert!((open.length() - 3.0).abs() < 1e-12 && open.is_valid());
         let closed = Sweep { closed: true, ..open };
         assert!((closed.length() - 4.0).abs() < 1e-12 && closed.is_valid());
@@ -384,7 +398,8 @@ mod tests {
         let curves = [SketchCurve::Circle { center: DVec2::new(1.0, 2.0), radius: 3.0 }];
         let path = path_from_curves(&curves).unwrap();
         assert!(path.closed);
-        let circle = Sweep { path: path.points, closed: true, base_offset: 0.0, flip: false, bulges: path.bulges };
+        let circle =
+            Sweep { path: path.points, closed: true, base_offset: 0.0, flip: false, bulges: path.bulges, host: None };
         assert!(circle.is_valid() && circle.is_curved());
         assert!((circle.length() - std::f64::consts::TAU * 3.0).abs() < 1e-12);
         // 3° steps: 60 stations per half circle, none repeated at the ends of a loop.
@@ -435,7 +450,8 @@ mod tests {
     #[test]
     fn bad_bulges_are_repaired() {
         let path = vec![DVec2::ZERO, DVec2::new(4.0, 0.0)];
-        let mut s = Sweep { path, closed: false, base_offset: 0.0, flip: false, bulges: vec![f64::NAN, 50.0, 1.0] };
+        let mut s =
+            Sweep { path, closed: false, base_offset: 0.0, flip: false, bulges: vec![f64::NAN, 50.0, 1.0], host: None };
         assert!(!s.is_valid());
         assert_eq!(s.repair(), 3);
         assert_eq!(s.bulges, [0.0, MAX_BULGE]);
