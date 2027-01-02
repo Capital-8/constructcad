@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Editing finished pieces in the component editor** (#716): a picked piece is stretched by handles on its faces, dragged, and moved, copied or mirrored by tools; each view can be wireframe, hidden line or shaded, and a section at a reference plane (`component_piece_move`, `component_piece_mirror`, `component_piece_stretch`).
 - **Choices and formulas in components** (#637): a component parameter can be a list of choices made by hand, which conditions read, or be worked out by a formula from the others and shown as a read-only result.
 - **Pipe Hydraulics window** (#689): the flow, speed, loss and pressure of a pipe network, with suggested pipe sizes that one button applies (`pipe_hydraulics_apply`). Networks with loops are worked out too.
 - **Linked CAD drawings** (#579): *Insert → Coordination → Link CAD…* keeps a DWG or DXF linked to its file, *Reload* reads it again (`cad_reload`), and the project browser lists linked models and drawings under *Links*.

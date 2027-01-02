@@ -2818,6 +2818,19 @@ cmd-desc-comp-equal = Utrzymuje płaszczyznę odniesienia w połowie między dwi
 cmd-desc-comp-connector = Oznacza, gdzie rury i przewody łączą się z komponentem: system, położenie, kierunek i średnica.
 comp-env-hint-equal = Kliknij płaszczyznę { $count } z 3, w dowolnej kolejności: ta między dwiema pozostałymi jest utrzymywana pośrodku · Esc zaczyna od nowa
 comp-env-hint-connector = Kliknij w rzucie, widoku z przodu lub z boku, aby umieścić przyłącze; blisko płaszczyzny odniesienia zostaje do niej przypięte · Esc kończy
+comp-env-move = Przesuń część
+comp-env-copy = Kopiuj część
+comp-env-mirror = Odbij część
+cmd-desc-comp-move = Przesuwa wybraną część z punktu do punktu.
+cmd-desc-comp-copy = Kopiuje wybraną część z punktu do punktu.
+cmd-desc-comp-mirror = Odbija wybraną część względem płaszczyzny odniesienia.
+why-pick-piece = Najpierw wybierz część komponentu.
+comp-env-hint-move = Kliknij punkt początkowy · Esc kończy
+comp-env-hint-move-second = Kliknij punkt docelowy · Esc cofa
+comp-env-hint-mirror = Kliknij płaszczyznę odniesienia odbicia · Esc kończy
+comp-view-cut = Przekrój w { $plane }
+comp-view-uncut = Bez przekroju
+comp-view-cut-tip = Zmienia widok w przekrój na płaszczyźnie odniesienia: to, co jest przed nią, zostaje odcięte
 comp-env-points = Punkty
 
 # Sketch mode

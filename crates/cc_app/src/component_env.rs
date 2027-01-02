@@ -17,7 +17,7 @@ use cc_core::component::SketchPlane;
 use cc_core::{ElementTypeId, PlaneAxis, TypeData};
 use cc_engine::Ref;
 use cc_engine::commands::component as cmd;
-use cc_views::{ComponentView, ComponentViewKind, component_view};
+use cc_views::{ComponentView, ComponentViewKind, component_view_as};
 use egui::{Color32, Pos2, Sense, Stroke, Ui, vec2};
 use egui_dock::{DockArea, DockState, NodeIndex, TabViewer};
 use glam::DVec2;
@@ -56,6 +56,10 @@ pub enum EnvTool {
     Dimension { first: Option<(ComponentViewKind, String)> },
     /// Three parallel planes: an outer one, the one kept halfway, the other.
     Equal { picked: Vec<String>, view: Option<ComponentViewKind> },
+    /// Two clicks move the picked piece, or a copy of it.
+    MovePiece { copy: bool, first: Option<(ComponentViewKind, DVec2)> },
+    /// A click on a plane mirrors the picked piece about it, or a copy of it.
+    MirrorPiece { copy: bool },
     /// A click in the plan, front or side view places a connector.
     Connector,
     /// A click on a title block's Sheet view places a text.
@@ -84,6 +88,10 @@ pub struct Env {
     /// *Finish* picks the tool that places it.
     pub created: bool,
     cameras: BTreeMap<u8, Camera>,
+    /// The picked piece, or one of its faces, being dragged.
+    pub drag: Option<crate::component_edit::Drag>,
+    /// Each view's visual style and section.
+    pub looks: BTreeMap<u8, crate::component_edit::ViewLook>,
     /// Text being typed in the panel's fields, until committed.
     drafts: BTreeMap<String, String>,
     /// Scale the views are drawn at (1:`scale`): the size of their texts and dimensions.
@@ -107,6 +115,8 @@ impl Env {
             start_depth,
             created: false,
             cameras: BTreeMap::new(),
+            drag: None,
+            looks: BTreeMap::new(),
             scale: VIEW_SCALE,
             drafts: BTreeMap::new(),
             sheet: None,
@@ -229,7 +239,8 @@ pub(crate) fn view_scale(state: &AppState) -> u32 {
 
 fn view(state: &AppState, kind: ComponentViewKind) -> Option<ComponentView> {
     let (_, def) = component(state)?;
-    Some(component_view(&def, &BTreeMap::new(), kind, view_scale(state)))
+    let look = state.component_env.as_ref().and_then(|e| e.looks.get(&(kind as u8))).cloned().unwrap_or_default();
+    Some(component_view_as(&def, &BTreeMap::new(), kind, view_scale(state), look.resolved(&def, kind)))
 }
 
 // --- Picking (pure, tested) ---
@@ -428,6 +439,7 @@ pub fn ribbon(ui: &mut Ui, state: &mut AppState) {
             t!("comp-env-group-forms"),
             &[CompExtrusion, CompRevolution, CompSweep, CompBlend],
         );
+        crate::ribbon::env_group(ui, state, t!("group-modify"), &[CompMove, CompCopy, CompMirror]);
         crate::ribbon::env_group(ui, state, t!("comp-env-group-datum"), &[CompRefPlane, CompDimension, CompEqual]);
         crate::ribbon::env_group(ui, state, t!("comp-connectors"), &[CompConnector]);
         crate::ribbon::env_group(ui, state, t!("comp-env-group-component"), &[CompSaveFile]);
@@ -449,11 +461,17 @@ pub fn options(ui: &mut Ui, state: &mut AppState) {
         EnvTool::Dimension { first: None } => t!("comp-env-hint-dimension"),
         EnvTool::Dimension { first: Some(_) } => t!("comp-env-hint-dimension-second"),
         EnvTool::Equal { picked, .. } => t!("comp-env-hint-equal", "count" => picked.len() + 1),
+        EnvTool::MovePiece { first: None, .. } => t!("comp-env-hint-move"),
+        EnvTool::MovePiece { first: Some(_), .. } => t!("comp-env-hint-move-second"),
+        EnvTool::MirrorPiece { .. } => t!("comp-env-hint-mirror"),
         EnvTool::Connector => t!("comp-env-hint-connector"),
         EnvTool::SheetText => t!("tb-hint-text"),
         EnvTool::SheetImage { .. } => t!("tb-hint-image"),
     };
     ui.label(theme::muted(hint));
+    if let Some(EnvTool::MirrorPiece { copy }) = state.component_env.as_mut().map(|e| &mut e.tool) {
+        ui.checkbox(copy, t!("opt-copy"));
+    }
     scale_picker(ui, state);
 }
 
@@ -510,7 +528,9 @@ impl TabViewer for Tabs<'_> {
     }
 
     fn ui(&mut self, ui: &mut Ui, tab: &mut ComponentViewKind) {
+        let rect = ui.available_rect_before_wrap();
         canvas(ui, self.state, *tab);
+        crate::component_edit::view_controls(ui, self.state, *tab, rect);
     }
 
     fn scroll_bars(&self, _tab: &ComponentViewKind) -> [bool; 2] {
@@ -656,6 +676,10 @@ fn canvas(ui: &mut Ui, state: &mut AppState, kind: ComponentViewKind) {
         crate::component_sketch::canvas(ui, &resp, &painter, state, &view, kind, &xf, tol);
         return;
     }
+    if crate::component_edit::canvas(ui, &resp, &painter, state, &view, kind, &xf, tol) {
+        return;
+    }
+    let Some(env) = state.component_env.as_mut() else { return };
     let tool = env.tool.clone();
     let clicked = resp.clicked_by(egui::PointerButton::Primary);
     match tool {
@@ -735,6 +759,8 @@ fn canvas(ui: &mut Ui, state: &mut AppState, kind: ComponentViewKind) {
                 env.pick = out["index"].as_u64().map(|i| Pick::Connector(i as usize));
             }
         }
+        // Theirs is `component_edit::canvas`.
+        EnvTool::MovePiece { .. } | EnvTool::MirrorPiece { .. } => {}
         // Only the title block editor's Sheet view places texts and pictures.
         EnvTool::SheetText | EnvTool::SheetImage { .. } => {}
         EnvTool::RefPlane { first } => {
@@ -827,7 +853,11 @@ fn add_plane(state: &mut AppState, axis: PlaneAxis, at: f64) {
 /// Esc steps back: the tool's first pick, the tool, the selection.
 pub fn escape(state: &mut AppState) {
     let Some(env) = state.component_env.as_mut() else { return };
+    if env.drag.take().is_some() {
+        return;
+    }
     env.tool = match &env.tool {
+        EnvTool::MovePiece { copy, first: Some(_) } => EnvTool::MovePiece { copy: *copy, first: None },
         EnvTool::RefPlane { first: Some(_) } => EnvTool::RefPlane { first: None },
         EnvTool::Dimension { first: Some(_) } => EnvTool::Dimension { first: None },
         EnvTool::Equal { picked, .. } if !picked.is_empty() => EnvTool::Equal { picked: Vec::new(), view: None },

@@ -170,7 +170,7 @@ fn plane_at(view: &ComponentView, value: f64, along_u: bool) -> Option<String> {
 }
 
 /// The expression of a coordinate: a plane's name, or a number.
-fn coordinate(view: &ComponentView, value: f64, along_u: bool) -> String {
+pub(crate) fn coordinate(view: &ComponentView, value: f64, along_u: bool) -> String {
     plane_at(view, value, along_u).unwrap_or_else(|| um(value))
 }
 

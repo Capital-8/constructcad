@@ -2818,6 +2818,19 @@ cmd-desc-comp-equal = Maintient un plan de référence à mi-chemin entre deux a
 cmd-desc-comp-connector = Marque où les tuyaux et conduits se raccordent au composant : système, position, direction et diamètre.
 comp-env-hint-equal = Cliquez le plan { $count } sur 3, dans n'importe quel ordre : celui entre les deux autres est maintenu au milieu · Échap recommence
 comp-env-hint-connector = Cliquez dans la vue en plan, de face ou de côté pour placer un connecteur ; près d’un plan de référence il s’y verrouille · Échap termine
+comp-env-move = Déplacer la pièce
+comp-env-copy = Copier la pièce
+comp-env-mirror = Refléter la pièce
+cmd-desc-comp-move = Déplace la pièce choisie d'un point à un autre.
+cmd-desc-comp-copy = Copie la pièce choisie d'un point à un autre.
+cmd-desc-comp-mirror = Reflète la pièce choisie par rapport à un plan de référence.
+why-pick-piece = Choisissez d'abord une pièce du composant.
+comp-env-hint-move = Cliquez sur le point de départ · Échap termine
+comp-env-hint-move-second = Cliquez sur le point d'arrivée · Échap revient
+comp-env-hint-mirror = Cliquez sur le plan de référence du miroir · Échap termine
+comp-view-cut = Coupe en { $plane }
+comp-view-uncut = Sans coupe
+comp-view-cut-tip = Fait de la vue une coupe sur un plan de référence : ce qui est devant est retiré
 comp-env-points = Points
 
 # Sketch mode

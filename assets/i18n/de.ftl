@@ -2818,6 +2818,19 @@ cmd-desc-comp-equal = Hält eine Referenzebene mittig zwischen zwei parallelen: 
 cmd-desc-comp-connector = Markiert, wo Rohre und Leerrohre an das Bauteil anschließen: System, Position, Richtung und Durchmesser.
 comp-env-hint-equal = Ebene { $count } von 3 in beliebiger Reihenfolge klicken: die zwischen den beiden anderen wird mittig gehalten · Esc beginnt neu
 comp-env-hint-connector = In Grundriss, Vorder- oder Seitenansicht klicken, um einen Anschluss zu setzen; nahe einer Referenzebene wird er an sie gebunden · Esc beendet
+comp-env-move = Teil verschieben
+comp-env-copy = Teil kopieren
+comp-env-mirror = Teil spiegeln
+cmd-desc-comp-move = Verschiebt das gewählte Teil von einem Punkt zu einem anderen.
+cmd-desc-comp-copy = Kopiert das gewählte Teil von einem Punkt zu einem anderen.
+cmd-desc-comp-mirror = Spiegelt das gewählte Teil an einer Referenzebene.
+why-pick-piece = Wählen Sie zuerst ein Teil der Komponente.
+comp-env-hint-move = Startpunkt anklicken · Esc beendet
+comp-env-hint-move-second = Zielpunkt anklicken · Esc geht zurück
+comp-env-hint-mirror = Referenzebene zum Spiegeln anklicken · Esc beendet
+comp-view-cut = Schnitt bei { $plane }
+comp-view-uncut = Kein Schnitt
+comp-view-cut-tip = Macht die Ansicht zu einem Schnitt an einer Referenzebene: was davor steht, wird weggeschnitten
 comp-env-points = Punkte
 
 # Sketch mode
