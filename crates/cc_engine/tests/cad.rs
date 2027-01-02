@@ -397,9 +397,10 @@ fn linked_drawings_are_read_again_from_their_file() {
     let mut s = Session::default();
     let view = plan(&mut s);
     fails(&mut s, "cad_import", json!({"path": path, "view": view, "link": true, "blocks": true}));
-    let id = run(&mut s, "cad_import", json!({"path": path, "view": view, "position": [10.0, 20.0], "link": true}))["id"]
-        .as_u64()
-        .unwrap();
+    let id =
+        run(&mut s, "cad_import", json!({"path": path, "view": view, "position": [10.0, 20.0], "link": true}))["id"]
+            .as_u64()
+            .unwrap();
     let links = run(&mut s, "cad_links", json!({}));
     assert_eq!((links[0]["id"].as_u64(), links[0]["found"].as_bool()), (Some(id), Some(true)), "{links}");
     run(&mut s, "cad_layers_set", json!({"id": id, "layers": ["0"], "visible": false}));

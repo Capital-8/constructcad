@@ -1869,7 +1869,8 @@ impl UiCommand {
             ExportImage if actions::image_view(state).is_none() => Some(t!("hint-export-image")),
             ExportDxf if actions::image_view(state).is_none() => Some(t!("hint-export-dxf")),
             ExportGltf if actions::gltf_view(state).is_none() => Some(t!("hint-export-gltf")),
-            ImportCad | LinkCad | ImportImage | DetailLine | FilledRegion | MaskingRegion | RevisionCloud | DetailComponent
+            ImportCad | LinkCad | ImportImage | DetailLine | FilledRegion | MaskingRegion | RevisionCloud
+            | DetailComponent
                 if crate::cad_ui::cad_view(state).is_none() =>
             {
                 Some(t!("why-cad-view"))
@@ -3233,6 +3234,7 @@ mod tests {
             color: None,
             halftone: None,
             blocks: None,
+            link: None,
         };
         let id = state.session.run(command).unwrap()["id"].as_u64().map(cc_core::ElementId).unwrap();
         let ctx = egui::Context::default();

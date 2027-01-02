@@ -11565,12 +11565,14 @@ fn the_browser_lists_linked_drawings_and_reloads_them() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("base.dxf");
     let line = |x: &str| {
-        let end = ["  0", "LINE", "  8", "0", " 10", "0", " 20", "0", " 11", x, " 21", "0", "  0", "ENDSEC", "  0", "EOF", ""];
+        let end = [
+            "  0", "LINE", "  8", "0", " 10", "0", " 20", "0", " 11", x, " 21", "0", "  0", "ENDSEC", "  0", "EOF", "",
+        ];
         format!("  0\nSECTION\n  2\nENTITIES\n{}", end.join("\n"))
     };
     std::fs::write(&path, line("4")).unwrap();
     let mut state = sample_state();
-    let view = state.project().views.iter().find(|v| cc_views::hosts_cad(&v.kind)).unwrap().id;
+    let view = state.project().views.values().find(|v| cc_views::hosts_cad(&v.kind)).unwrap().id;
     state.open_view(view);
     crate::cad_ui::place_cad(&mut state, path.clone(), true);
     crate::jobs::wait(&mut state);
