@@ -4,7 +4,7 @@
 // Test helpers outside #[test] functions may fail loudly.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use cc_core::{ElementId, ViewId};
+use cc_core::{Category, ElementId, ViewId};
 use cc_engine::{ErrorCode, Session};
 use cc_views::{LineStyle, Prim};
 use serde_json::{Value, json};
@@ -786,4 +786,94 @@ fn wall_layer_subcategories_have_their_own_cut_fill() {
         run(&mut s, "element_override_set", json!({"view": view, "ids": [wall], "overrides": blue}));
         assert_eq!(fills(&mut s, view, Structure), BTreeSet::from([[0, 0, 200, 255]]));
     }
+}
+
+/// Issue #622: every model category has its fine, hidden and center lines
+/// as subcategories, over its projection lines and under the element's own.
+#[test]
+fn model_categories_draw_their_fine_lines_on_their_own() {
+    let mut s = Session::default();
+    let plan = id(&run(&mut s, "views_list", json!({"category": "floor_plan"}))[0]);
+    let wall = id(&run(&mut s, "wall_create", json!({"start": [0.0, 0.0], "end": [5.0, 0.0]})));
+    let door = id(&run(&mut s, "door_create", json!({"wall": wall, "offset": 2.5})));
+    let weights = |s: &mut Session, thin: bool| -> BTreeSet<String> {
+        drawing(s, plan)
+            .prims
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Line { element: Some(e), style, pen, .. }
+                    if e.0 == door && (*style == cc_views::LineStyle::Thin) == thin =>
+                {
+                    Some(format!("{:?}", pen.and_then(|p| p.weight)))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let only = |w: &str| BTreeSet::from([w.to_string()]);
+    assert_eq!(weights(&mut s, true), only("None"), "a door draws fine lines");
+    let others = weights(&mut s, false);
+    let set = json!({"view": plan, "category": "door", "lines": {"detail": {"weight": 0.09}}});
+    let out = run(&mut s, "view_graphics_set", set);
+    let doors = out["categories"].as_array().unwrap().iter().find(|c| c["category"] == "door").unwrap();
+    assert_eq!(doors["lines"]["detail"]["weight"], json!(0.09));
+    assert_eq!(weights(&mut s, true), only("Some(0.09)"));
+    assert_eq!(weights(&mut s, false), others, "its other lines stay");
+    // Over the category's projection lines, under the element's.
+    let heavy = json!({"projection_lines": {"weight": 0.4}});
+    run(&mut s, "view_graphics_set", json!({"view": plan, "category": "door", "overrides": heavy}));
+    assert_eq!(weights(&mut s, true), only("Some(0.09)"));
+    let own = json!({"projection_lines": {"weight": 0.6}});
+    run(&mut s, "element_override_set", json!({"view": plan, "ids": [door], "overrides": own}));
+    assert_eq!(weights(&mut s, true), only("Some(0.6)"));
+    // Saved with the project, and cleared by a reset.
+    let back = cc_core::from_ron(&cc_core::to_ron(s.project()).unwrap()).unwrap();
+    let saved = back.view(cc_core::ViewId(plan)).unwrap().graphics.category(Category::Door);
+    assert_eq!(saved.parts.detail.weight, Some(0.09));
+    run(&mut s, "view_graphics_set", json!({"view": plan, "category": "door", "reset": true}));
+    run(&mut s, "element_override_set", json!({"view": plan, "ids": [door], "reset": true}));
+    assert_eq!(weights(&mut s, true), only("None"));
+    for bad in [
+        json!({"view": plan, "category": "door", "lines": {"swing": {"weight": 0.1}}}),
+        json!({"view": plan, "category": "door", "lines": {"hidden": {"weight": -1.0}}}),
+        json!({"view": plan, "category": "dimension", "lines": {"detail": {"weight": 0.1}}}),
+    ] {
+        assert_eq!(fails(&mut s, "view_graphics_set", bad), ErrorCode::InvalidArguments);
+    }
+}
+
+/// The layers of a floor cut in a section take their function's graphics (#622).
+#[test]
+fn floor_layers_have_subcategories_in_sections() {
+    let mut s = Session::default();
+    let ty = s
+        .project()
+        .types
+        .values()
+        .find(|t| t.category() == Category::Floor && t.layers().len() > 1)
+        .map(|t| t.id.0)
+        .expect("a layered floor type");
+    let square = json!([[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]);
+    let floor = id(&run(&mut s, "floor_create", json!({"boundary": square, "type": ty})));
+    let section = json!({"kind": "section", "start": [2.0, -1.0], "end": [2.0, 5.0]});
+    let section = id(&run(&mut s, "view_create", section));
+    let red = json!({"cut_fill": {"pattern": "Solid", "color": [200, 0, 0]}, "weight": 0.7});
+    let set = json!({"view": section, "category": "floor", "layers": {"structure": red}});
+    run(&mut s, "view_graphics_set", set);
+    let d = drawing(&mut s, section);
+    let of = |f| {
+        d.prims
+            .iter()
+            .filter_map(|p| match p {
+                Prim::Fill { element: Some(e), color, layer: Some(l), .. } if e.0 == floor && *l == f => Some(*color),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(of(cc_core::LayerFunction::Structure), BTreeSet::from([[200, 0, 0, 255]]));
+    let line = d.prims.iter().any(|p| match p {
+        Prim::Line { element: Some(e), pen: Some(pen), .. } => e.0 == floor && pen.weight == Some(0.7),
+        _ => false,
+    });
+    assert!(line, "the line between the layers is the core's");
 }

@@ -49,6 +49,7 @@ mod dimension_types;
 mod drafting;
 mod dxf_dimensions;
 mod dxf_hidden_lines;
+mod dxf_modern;
 mod events;
 mod extension;
 mod fill_patterns;

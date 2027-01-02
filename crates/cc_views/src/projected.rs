@@ -969,8 +969,9 @@ pub fn render(
                         let (pieces, lines) = slab_layers(&pts, &fractions);
                         for (layer, pieces) in layers.iter().zip(pieces) {
                             for piece in pieces {
-                                let element = Some(id);
+                                let (element, from) = (Some(id), d.prims.len());
                                 crate::cut::cut_fill(&mut d, c.project, &layer.material, piece, c.spacing, element);
+                                crate::cut::tag_layer(&mut d, from, Some(layer.function));
                             }
                         }
                         let functions: Vec<_> = layers.iter().map(|l| l.function).collect();

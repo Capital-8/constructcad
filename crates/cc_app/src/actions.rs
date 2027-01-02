@@ -804,7 +804,12 @@ pub fn export_sheet(state: &mut AppState, format: SheetFormat) {
         SheetFormat::Pdf => "pdf",
         SheetFormat::Svg => "svg",
     };
-    let command = io::SheetExport { sheet: Ref::Id(id.0), path: path.clone(), format: Some(format.to_string()) };
+    let command = io::SheetExport {
+        sheet: Ref::Id(id.0),
+        path: path.clone(),
+        format: Some(format.to_string()),
+        dxf_version: None,
+    };
     match state.session.run(command) {
         Ok(out) => {
             state.message = t!("msg-exported", "path" => path.display());
@@ -847,6 +852,7 @@ pub fn export_image(state: &mut AppState) {
         format: Some("png".into()),
         dpi: Some(IMAGE_DPI),
         hidden_lines: None,
+        dxf_version: None,
     };
     match state.session.run(command) {
         Ok(_) => state.message = t!("msg-exported", "path" => path.display()),
@@ -874,6 +880,7 @@ pub fn export_dxf(state: &mut AppState) {
         format: Some("dxf".into()),
         dpi: None,
         hidden_lines: None,
+        dxf_version: state.prefs.modern_dxf.then(|| "r2004".to_string()),
     };
     match state.session.run(command) {
         Ok(_) => state.message = t!("msg-exported", "path" => path.display()),

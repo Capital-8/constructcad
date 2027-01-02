@@ -142,7 +142,9 @@ pub(crate) fn aim(state: &AppState, view_id: ViewId, frame: &Frame, cursor: Pos2
     };
     let (u, v) = g.local(p.truncate());
     let r = crate::tools::SNAP_PX / frame.ppm_at(p);
-    let Some(placement) = opening_place::place(g, width, (u, v), &opening_lines(g), r, &state.typed) else {
+    let Some(placement) =
+        opening_place::place(g, width, (u, v), &opening_lines(g), r, &state.typed, &Default::default())
+    else {
         return Some(Aim::Free { at: p, why: "msg-wall-too-short" });
     };
     let guide = lined_up(g, &placement);
@@ -202,7 +204,7 @@ fn hosted(
             // The temporary dimensions on the floor, beside the face the pointer is on.
             let plane = PlaneXf::new(frame, g.base_z, g.world(offset, 0.0).extend(g.base_z));
             let edges = (offset - size.0 * 0.5, offset + size.0 * 0.5);
-            opening_place::paint_dimensions(painter, &plane, g, edges, w.side, &state.typed);
+            opening_place::paint_dimensions(painter, &plane, g, edges, w.side, &state.typed, &Default::default());
             if w.placement.outside {
                 crate::tools::label(painter, cursor, t!("msg-opening-past-wall-end"));
             }

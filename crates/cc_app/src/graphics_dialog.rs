@@ -488,6 +488,7 @@ fn set_category(state: &mut AppState, target: Target, c: Category, g: CategoryGr
         visible: Some(g.visible),
         overrides: Some(overrides_json(&g.overrides)),
         layers: cc_core::has_layer_lines(c).then(|| serde_json::to_value(g.layers).unwrap_or_default()),
+        lines: c.is_model().then(|| serde_json::to_value(g.parts).unwrap_or_default()),
         reset: true,
     };
     run(state, merge, command);
@@ -624,11 +625,13 @@ fn categories_table(
             let on = g.visible;
             r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, &label));
             let mut changed = r.changed();
-            // A category with layers opens to its subcategories: the cut lines and fill of each layer function (#452, #770).
+            // A model category opens to its subcategories: the cut lines and fill of each layer
+            // function (#452, #770), where it has layers, and its fine, hidden and center lines (#622).
             let layered = cc_core::has_layer_lines(*c);
+            let parts = c.is_model();
             let open_id = egui::Id::new(("vg-layers-open", target, *c));
-            let mut open = layered && ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
-            if layered {
+            let mut open = parts && ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+            if parts {
                 ui.horizontal(|ui| {
                     let arrow = if open { "▾" } else { "▸" };
                     let hint = t!("vg-layers-hint");
@@ -646,14 +649,28 @@ fn categories_table(
             } else {
                 override_cells(ui, &mut g.overrides, enabled, &choices)
             };
-            let empty = g.overrides.is_empty() && g.layers.is_empty();
+            let empty = g.overrides.is_empty() && g.layers.is_empty() && g.parts.is_empty();
             if ui.add_enabled(enabled && !empty, egui::Button::new(t!("vg-reset")).small()).clicked() {
                 g.overrides = GraphicOverride::default();
                 g.layers = cc_core::LayerLines::default();
+                g.parts = cc_core::PartLines::default();
                 changed = true;
             }
             ui.end_row();
             if open {
+                for part in cc_core::LinePart::ALL {
+                    ui.label("");
+                    ui.label(RichText::new(format!("    {}", tr(part.key()))).color(PALETTE.text_muted));
+                    let label = format!("{} — {}", name, tr(part.key()));
+                    changed |= ui
+                        .push_id(("vg-part", *c, part.key()), |ui| {
+                            line_cell(ui, &label, g.parts.get_mut(part), enabled)
+                        })
+                        .inner;
+                    ui.end_row();
+                }
+            }
+            if open && layered {
                 for f in cc_core::LayerFunction::ALL {
                     ui.label("");
                     ui.label(RichText::new(format!("    {}", tr(f.key()))).color(PALETTE.text_muted));

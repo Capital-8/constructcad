@@ -234,6 +234,16 @@ fn cut_fill(
     above.cut_fill.or(&own).or(&cat.overrides.cut_fill)
 }
 
+/// The subcategory of the lines drawn with `style`, if they have one.
+fn line_part(style: LineStyle) -> Option<cc_core::LinePart> {
+    match style {
+        LineStyle::Thin => Some(cc_core::LinePart::Detail),
+        LineStyle::Hidden => Some(cc_core::LinePart::Hidden),
+        LineStyle::Center => Some(cc_core::LinePart::Center),
+        _ => None,
+    }
+}
+
 /// Apply the view's graphics to a generated drawing at `1:scale`.
 pub fn apply(d: &mut Drawing2D, resolver: &mut Resolver, scale: u32) {
     if resolver.is_trivial() {
@@ -250,7 +260,7 @@ pub fn apply(d: &mut Drawing2D, resolver: &mut Resolver, scale: u32) {
         };
         let Some((above, cat)) = resolver.style_split(id) else { continue };
         let g = above.or(&cat.overrides);
-        if g.is_empty() && cat.layers.is_empty() {
+        if g.is_empty() && cat.layers.is_empty() && cat.parts.is_empty() {
             d.prims.push(prim);
             continue;
         }
@@ -271,7 +281,13 @@ pub fn apply(d: &mut Drawing2D, resolver: &mut Resolver, scale: u32) {
                         above.projection_lines.or(&l.lines()).or(&cat.overrides.projection_lines)
                     }
                     (LineStyle::Cut, None) => g.cut_lines,
-                    _ => g.projection_lines,
+                    // Fine, hidden and center lines: their subcategory's likewise (#622).
+                    _ => match line_part(style) {
+                        Some(part) => {
+                            above.projection_lines.or(&cat.parts.get(part)).or(&cat.overrides.projection_lines)
+                        }
+                        None => g.projection_lines,
+                    },
                 };
                 // Overrides replace what they set; a line's own pen (imported drawings) keeps the rest.
                 d.prims.push(Prim::Line { a, b, style, element, pen: merge(own, pen(&lines, halftone)) });
