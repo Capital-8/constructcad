@@ -19,6 +19,7 @@ mod diagram;
 mod drawing;
 mod drawing_index;
 pub mod dxf;
+pub mod dxf_dims;
 pub mod export;
 mod fine_openings;
 pub mod fonts;

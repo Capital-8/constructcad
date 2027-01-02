@@ -4,7 +4,7 @@
 //! patterns as line types (the chords of a curve as a `CIRCLE` or an `ARC`,
 //! a closed outline as a `POLYLINE`), opaque fills as `SOLID`s (one for a
 //! convex quadrilateral, else triangles), and texts as `TEXT` with their
-//! alignment. Each primitive goes to the layer the
+//! alignment. Dimensions may be `DIMENSION`s ([`crate::dxf_dims`]). Each primitive goes to the layer the
 //! caller names (the element's category); colors are the nearest
 //! AutoCAD Color Index of the pen's color, so a plot style by color can give
 //! the pens their weights (R12 has no line weights).
@@ -121,7 +121,7 @@ pub fn default_layer(prim: &Prim) -> &'static str {
     }
 }
 
-fn num(v: f64) -> String {
+pub(crate) fn num(v: f64) -> String {
     let v = if v.is_finite() { v } else { 0.0 };
     let s = format!("{v:.6}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
@@ -151,7 +151,7 @@ fn encode(s: &str) -> Vec<u8> {
 
 /// Text as DXF R12 writes it: the characters of code page 1252 as they are
 /// (written in it), others as `\U+XXXX` escapes; line breaks become spaces.
-fn text_value(s: &str) -> String {
+pub(crate) fn text_value(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -168,16 +168,16 @@ fn text_value(s: &str) -> String {
     out
 }
 
-struct Writer {
+pub(crate) struct Writer {
     out: String,
 }
 
 impl Writer {
-    fn pair(&mut self, code: u16, value: impl std::fmt::Display) {
+    pub(crate) fn pair(&mut self, code: u16, value: impl std::fmt::Display) {
         let _ = write!(self.out, "{code:>3}\n{value}\n");
     }
 
-    fn point(&mut self, base: u16, p: DVec2) {
+    pub(crate) fn point(&mut self, base: u16, p: DVec2) {
         self.pair(base, num(p.x));
         self.pair(base + 10, num(p.y));
         self.pair(base + 20, "0.0");
@@ -213,6 +213,12 @@ pub struct DxfBlocks {
     pub blocks: Vec<DxfBlock>,
     pub inserts: Vec<DxfInsert>,
     pub skip: std::collections::BTreeSet<cc_core::ElementId>,
+    /// Dimensions written as such, each with its block in `blocks`, and
+    /// their styles.
+    pub dimensions: Vec<crate::dxf_dims::DxfDimension>,
+    pub dim_styles: Vec<crate::dxf_dims::DxfDimStyle>,
+    /// How they measure.
+    pub units: Option<crate::dxf_dims::DxfUnits>,
 }
 
 /// The DXF R12 document of `drawing` (in code page 1252), scaled by
@@ -407,6 +413,16 @@ fn write_dxf(entities: &[Entity<'_>], scale: DxfScale, layer: &dyn Fn(&Prim) -> 
     for i in &blocks.inserts {
         grow(at(i.position));
     }
+    for d in &blocks.dimensions {
+        layers.insert(layer_name(&d.layer), ());
+        let drawn = blocks.blocks.iter().filter(|b| b.name == d.block).flat_map(|b| &b.prims);
+        for prim in drawn {
+            if let Prim::Line { a, b, .. } = prim {
+                grow(at(*a));
+                grow(at(*b));
+            }
+        }
+    }
     let own = entities.iter().map(|e| (*e, true));
     let in_blocks = blocks.blocks.iter().flat_map(|b| b.prims.iter()).map(|p| (Entity::Prim(p), false));
     for (entity, mine) in own.chain(in_blocks) {
@@ -462,6 +478,12 @@ fn write_dxf(entities: &[Entity<'_>], scale: DxfScale, layer: &dyn Fn(&Prim) -> 
     w.point(10, hi);
     w.pair(9, "$LTSCALE");
     w.pair(40, "1.0");
+    if let Some(units) = blocks.units {
+        w.pair(9, "$LUNITS");
+        w.pair(70, units.format);
+        w.pair(9, "$LUPREC");
+        w.pair(70, units.precision);
+    }
     w.pair(0, "ENDSEC");
     // Tables: line types, layers, the text style.
     w.pair(0, "SECTION");
@@ -528,15 +550,20 @@ fn write_dxf(entities: &[Entity<'_>], scale: DxfScale, layer: &dyn Fn(&Prim) -> 
         w.pair(70, 0);
         w.pair(0, "ENDTAB");
     }
+    if let (Some(units), false) = (blocks.units, blocks.dim_styles.is_empty()) {
+        crate::dxf_dims::write_styles(&mut w, &blocks.dim_styles, paper, units);
+    }
     w.pair(0, "ENDSEC");
     w.pair(0, "SECTION");
     w.pair(2, "BLOCKS");
     for b in &blocks.blocks {
-        let name = layer_name(&b.name);
+        // The blocks of dimensions are anonymous (flag 1), and keep their `*`.
+        let anonymous = b.name.starts_with("*D");
+        let name = if anonymous { b.name.clone() } else { layer_name(&b.name) };
         w.pair(0, "BLOCK");
         w.pair(8, "0");
         w.pair(2, &name);
-        w.pair(70, 0);
+        w.pair(70, u8::from(anonymous));
         w.point(10, DVec2::ZERO);
         w.pair(3, &name);
         for prim in &b.prims {
@@ -560,6 +587,9 @@ fn write_dxf(entities: &[Entity<'_>], scale: DxfScale, layer: &dyn Fn(&Prim) -> 
     }
     for i in &blocks.inserts {
         insert(&mut w, i, unit);
+    }
+    for d in &blocks.dimensions {
+        crate::dxf_dims::write_dimension(&mut w, d, unit);
     }
     w.pair(0, "ENDSEC");
     w.pair(0, "EOF");
