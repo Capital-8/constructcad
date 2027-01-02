@@ -6,12 +6,15 @@
 //! The first direction runs along the pad's width, outermost, and the bars
 //! `across` it lie inside them. A bar runs from cover to cover, its legs on
 //! that line, as a beam's hooks do, and the first and last bars of the other
-//! direction stand inside those legs.
+//! direction stand inside those legs. Under a sloped top, top bars follow the
+//! slopes and the legs of bottom bars stop at the cover below them.
 
 use crate::cap_rebar::spliced;
 use crate::rebar::Bar;
-use cc_core::{Element, ElementId, ElementKind, FoundationShape, Project, Rebar, RebarLayout, TypeData, pad_bars};
-use glam::{DVec2, DVec3};
+use cc_core::{
+    Element, ElementId, ElementKind, FoundationShape, PadSlope, Project, Rebar, RebarLayout, TypeData, pad_bars,
+};
+use glam::DVec2;
 
 /// A pad footing as its bars see it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,6 +26,8 @@ pub(crate) struct Pad {
     half: DVec2,
     /// Elevations of its bottom and its top.
     pub z: (f64, f64),
+    /// Its sloped top, if it has one.
+    slope: Option<PadSlope>,
 }
 
 /// The bars of a pad's other sets that a set stands on or inside.
@@ -50,7 +55,8 @@ impl Pad {
     pub fn of(project: &Project, e: &Element) -> Option<Pad> {
         let ElementKind::Foundation(f) = &e.kind else { return None };
         let FoundationShape::Pad { position, rotation_deg } = f.shape else { return None };
-        let TypeData::Foundation { width, length, thickness, .. } = &project.element_type(e.type_id)?.data else {
+        let data = &project.element_type(e.type_id)?.data;
+        let TypeData::Foundation { width, length, thickness, .. } = data else {
             return None;
         };
         if project.pile_cap(e).is_some() {
@@ -64,6 +70,7 @@ impl Pad {
             dir,
             half,
             z: (top - thickness, top),
+            slope: data.pad_slope(),
         })
     }
 
@@ -76,6 +83,28 @@ impl Pad {
     fn local(&self, p: DVec2) -> DVec2 {
         let d = p - self.position;
         DVec2::new(d.dot(self.dir), d.dot(self.dir.perp()))
+    }
+
+    /// Elevation of its top at `(x, y)` of its frame.
+    fn top_at(&self, x: f64, y: f64) -> f64 {
+        let height = |s: PadSlope| s.height_at(self.half * 2.0, self.z.1 - self.z.0, DVec2::new(x, y));
+        self.slope.map_or(self.z.1, |s| self.z.0 + height(s))
+    }
+
+    /// Elevation of the top of its edges.
+    fn edge(&self) -> f64 {
+        self.slope.map_or(self.z.1, |s| self.z.0 + s.edge_thickness)
+    }
+
+    /// Where the top under a line along the width (`across`: along the
+    /// length) at `v` from the middle bends, as the distance from its center:
+    /// the line is level up to there and slopes down beyond.
+    fn bend_at(&self, across: bool, v: f64) -> Option<f64> {
+        let s = self.slope?;
+        let (half, flat) = if across { (self.half.y, s.top_length / 2.0) } else { (self.half.x, s.top_width / 2.0) };
+        let level = if across { self.top_at(v, 0.0) } else { self.top_at(0.0, v) };
+        let rise = (level - self.edge()) / (self.z.1 - self.edge());
+        (half - flat > 1e-6).then_some(half - (half - flat) * rise)
     }
 
     /// How far from `at` along the unit `out` the pad reaches, less `cover`.
@@ -91,8 +120,8 @@ impl Pad {
 /// The bars of the set `r` (bars `d` thick) in `pad`.
 pub(crate) fn pad_bars(pad: &Pad, r: &Rebar, d: f64, layers: PadLayers, starters: &[Starter]) -> Vec<Bar> {
     let cover = r.cover;
-    let (low, high) = (pad.z.0 + cover, pad.z.1 - cover);
-    if !(cover.is_finite() && high - low > d) {
+    let low = pad.z.0 + cover;
+    if !(cover.is_finite() && pad.edge() - cover - low > d) {
         return Vec::new();
     }
     match r.layout {
@@ -104,8 +133,8 @@ pub(crate) fn pad_bars(pad: &Pad, r: &Rebar, d: f64, layers: PadLayers, starters
                 return Vec::new();
             }
             let inside = d / 2.0 + if across { layers.first } else { 0.0 };
-            let z = if top { high - inside } else { low + inside };
-            let leg = if top { -bend.min(z - low).max(0.0) } else { bend.min(high - z).max(0.0) };
+            // The top less the cover over a point of the line at `v`: a top bar follows it.
+            let under = |u: f64, v: f64| if across { pad.top_at(v, u) } else { pad.top_at(u, v) } - cover;
             let n = match count {
                 0 => ((2.0 * side / spacing) - 1e-9).ceil().max(0.0) as usize + 1,
                 n => n as usize,
@@ -115,8 +144,21 @@ pub(crate) fn pad_bars(pad: &Pad, r: &Rebar, d: f64, layers: PadLayers, starters
             let lines = (0..n)
                 .map(|i| {
                     let v = if n > 1 { -side + 2.0 * side * i as f64 / (n - 1) as f64 } else { 0.0 };
-                    let (a, b) = (point(-run, v, z), point(run, v, z));
-                    if leg.abs() > 1e-6 { vec![a + DVec3::Z * leg, a, b, b + DVec3::Z * leg] } else { vec![a, b] }
+                    let z = |u: f64| if top { under(u, v) - inside } else { low + inside };
+                    let end = z(run);
+                    let leg = if top { -bend.min(end - low) } else { bend.min(under(run, v) - end) };
+                    let mut points = vec![point(-run, v, end)];
+                    if let Some(u) = pad.bend_at(across, v).filter(|u| top && run - u > 1e-6) {
+                        // Level over the middle, and a single point where the slopes meet.
+                        points.extend((u > 1e-6).then(|| point(-u, v, z(u))));
+                        points.push(point(u, v, z(u)));
+                    }
+                    points.push(point(run, v, end));
+                    if (if top { -leg } else { leg }) > 1e-6 {
+                        points.insert(0, point(-run, v, end + leg));
+                        points.push(point(run, v, end + leg));
+                    }
+                    points
                 })
                 .collect();
             spliced(r, lines)
@@ -165,5 +207,5 @@ pub fn room_problem(project: &Project, e: &Element, cover: f64) -> Option<&'stat
     if pad.half.min_element() - cover < 2.0 * BAR {
         return Some("the cover leaves no room in the footing's plan");
     }
-    (pad.z.1 - pad.z.0 - 2.0 * cover < 2.0 * BAR).then_some("the footing is too thin for the cover")
+    (pad.edge() - pad.z.0 - 2.0 * cover < 2.0 * BAR).then_some("the footing is too thin for the cover")
 }

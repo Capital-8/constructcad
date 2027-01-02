@@ -130,6 +130,7 @@ mod skp;
 mod slab_plans;
 mod slab_rebar;
 mod slanted_walls;
+mod sloped_pads;
 mod spline_walls;
 mod splines;
 mod spot_dimensions;

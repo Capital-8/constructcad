@@ -193,12 +193,11 @@ pub fn legend(project: &Project, types: &[ElementTypeId], scale: u32) -> Drawing
                 d.polyline(&r, true, LineStyle::Projection, None);
             }
             data @ TypeData::Foundation { kind, width, thickness, .. } => {
-                // Section: a pad or strip its width wide (a haunched strip as an inverted T), a slab as a band.
+                // Section: a pad or strip its width wide (a haunched strip as an inverted T, a pad with its slopes), a slab as a band.
                 let w = if *kind == cc_core::FoundationKind::Slab { sample } else { *width };
-                let r: Vec<DVec2> = match data.strip_haunch() {
-                    Some(h) => {
-                        h.outline(*width, *thickness).iter().map(|p| o + DVec2::new(p.x + w / 2.0, p.y)).collect()
-                    }
+                let haunched = data.strip_haunch().map(|h| h.outline(*width, *thickness));
+                let r: Vec<DVec2> = match haunched.or(data.pad_slope().map(|s| s.outline(*width, *thickness))) {
+                    Some(outline) => outline.iter().map(|p| o + DVec2::new(p.x + w / 2.0, p.y)).collect(),
                     None => {
                         vec![o, o + DVec2::new(w, 0.0), o + DVec2::new(w, *thickness), o + DVec2::new(0.0, *thickness)]
                     }

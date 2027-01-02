@@ -287,6 +287,8 @@ pub struct FoundationGeom {
     pub holes: Vec<Vec<DVec2>>,
     /// A pile cap's frame, plan and piles (`None` for other foundations).
     pub cap: Option<crate::pile::CapGeom>,
+    /// A pad's body when its top slopes (`None` for a flat one and other foundations).
+    pub sloped: Option<crate::SlopedPad>,
 }
 
 impl FoundationGeom {
@@ -308,9 +310,10 @@ impl FoundationGeom {
 
     /// Volume, exact for arc strips, haunched strips and slabs drawn with curves.
     pub fn volume(&self) -> f64 {
-        match self.body() {
-            Some(body) => body.volume(),
-            None => self.area() * (self.z_range.1 - self.z_range.0),
+        match (self.body(), &self.sloped) {
+            (Some(body), _) => body.volume(),
+            (None, Some(pad)) => pad.volume,
+            (None, None) => self.area() * (self.z_range.1 - self.z_range.0),
         }
     }
 }
@@ -817,6 +820,7 @@ impl ModelGeometry {
                     strip: None,
                     holes: loops.collect(),
                     cap: Some(cap),
+                    sloped: None,
                 };
                 self.foundations.insert(e.id, g);
                 continue;
@@ -851,6 +855,12 @@ impl ModelGeometry {
                 }
             };
             let drawn_area = f.sketch.as_ref().filter(|s| s.is_curved()).and_then(|_| f.slab_area());
+            let sloped = match &f.shape {
+                cc_core::FoundationShape::Pad { position, rotation_deg } => {
+                    crate::SlopedPad::of(data, *position, *rotation_deg, top)
+                }
+                _ => None,
+            };
             let g = FoundationGeom {
                 element: e.id,
                 footprint,
@@ -860,6 +870,7 @@ impl ModelGeometry {
                 strip: None,
                 holes: Vec::new(),
                 cap: None,
+                sloped,
             };
             self.foundations.insert(e.id, g);
         }
@@ -881,6 +892,7 @@ impl ModelGeometry {
                 strip: Some(g),
                 holes: Vec::new(),
                 cap: None,
+                sloped: None,
             };
             self.foundations.insert(geom.element, geom);
         }
@@ -893,7 +905,10 @@ impl ModelGeometry {
                 (Some(body), _, _) => body.add_to(&mut s),
                 (None, Some(arc), _) => arc.add_to(&mut s, z0, z1),
                 (None, None, Some(cap)) => cap.add_to(&mut s, z0, z1),
-                (None, None, None) => s.add_prism(&g.footprint, |_| z0, |_| z1),
+                (None, None, None) => match &g.sloped {
+                    Some(pad) => pad.add_to(&mut s),
+                    None => s.add_prism(&g.footprint, |_| z0, |_| z1),
+                },
             }
             if !s.faces.is_empty() {
                 self.solids.push(s);

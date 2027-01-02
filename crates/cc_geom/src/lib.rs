@@ -50,6 +50,7 @@ pub mod section_box;
 pub mod sizing;
 pub mod skeleton;
 mod slab_rebar;
+mod sloped_pad;
 mod solid;
 pub mod stair;
 pub mod strip;
@@ -77,6 +78,7 @@ pub use mesh::{MeshPlan, mesh_plan, plan_edges, top_edges};
 pub use plan_cover::PlanCover;
 pub use ramp::{RampGeom, RampPiece, ramp_geom};
 pub use rooms::{BoundaryEdge, RoomArrangement, boundary_edges, outer_boundary, room_boundary};
+pub use sloped_pad::SlopedPad;
 pub use solid::{Face, Look, Ray, SMOOTH_COS, Solid, join_pieces, plane_axes};
 pub use stair::{
     Flight, LandingRect, Pieces, StairGeom, StairLanding, StairStep, StepKind, add_railing, railing_length,

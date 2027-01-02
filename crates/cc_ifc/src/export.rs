@@ -1367,6 +1367,12 @@ impl<'a> Exporter<'a> {
                             self.faceted_brep(&s.faces, level_z)
                         }),
                     };
+                    // A pad with a sloped top: its faces as a closed shell.
+                    let solid = g.sloped.as_ref().and_then(|_| self.geom.solids.iter().find(|s| s.element == e.id));
+                    let shell = match (shell, solid) {
+                        (None, Some(s)) => Some(self.faceted_brep(&s.faces, level_z)),
+                        (shell, _) => shell,
+                    };
                     let brep = shell.is_some() && swept.is_none();
                     // A slab drawn with arcs or circles: its curves (#368).
                     let curves = match &e.kind {
@@ -1404,8 +1410,11 @@ impl<'a> Exporter<'a> {
                         ("NetVolume", Quantity::Volume(g.volume())),
                     ];
                     match kind {
-                        cc_core::FoundationKind::Pad => StructureProduct::new("IFCFOOTING", "PAD_FOOTING", vec![item])
-                            .quantities("Qto_FootingBaseQuantities", q),
+                        cc_core::FoundationKind::Pad => {
+                            let product = StructureProduct::new("IFCFOOTING", "PAD_FOOTING", vec![item])
+                                .quantities("Qto_FootingBaseQuantities", q);
+                            if brep { product.brep() } else { product }
+                        }
                         cc_core::FoundationKind::Strip => {
                             let product = StructureProduct::new("IFCFOOTING", "STRIP_FOOTING", vec![item])
                                 .quantities("Qto_FootingBaseQuantities", q);

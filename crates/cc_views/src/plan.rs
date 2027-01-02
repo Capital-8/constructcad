@@ -936,22 +936,26 @@ fn draw_structure(
                 // Foundations lie under the floor: dashed, unless the cut plane passes through them.
                 let Some(g) = geom.foundations.get(&e.id) else { continue };
                 let (bottom, top) = g.z_range;
-                if bottom <= cut_z && cut_z <= top {
+                let cut = bottom <= cut_z && cut_z <= top;
+                let style = if cut { LineStyle::Cut } else { LineStyle::Hidden };
+                let mut outline = &g.footprint;
+                // The pad's slopes up to the cut, or all of them when it is not cut.
+                let slopes = g.sloped.as_ref().filter(|p| !cut || cut_z > p.z.1);
+                let upper = slopes.map(|p| p.outline_at(if cut { cut_z } else { p.z.2 }));
+                if let (Some(pad), Some(upper)) = (slopes, &upper) {
+                    let style = if cut { LineStyle::Projection } else { LineStyle::Hidden };
+                    pad.base.iter().zip(upper).for_each(|(a, b)| d.line(*a, *b, style, id));
+                    d.polyline(if cut { &pad.base } else { upper }, true, style, id);
+                    outline = if cut { upper } else { &pad.base };
+                }
+                if cut {
                     let material = project.element_type(e.type_id).map_or("", |t| t.data.cut_material());
-                    // A ring pile cap fills around its hole.
-                    let region = match g.holes.is_empty() {
-                        true => Some(g.footprint.clone()),
-                        false => cc_geom::polygon::keyhole(&g.footprint, &g.holes),
-                    };
-                    if let Some(region) = region {
+                    if let Some(region) = g.cut_region(cut_z) {
                         crate::cut::cut_fill(d, project, material, region, spacing, id);
                     }
-                    d.polyline(&g.footprint, true, LineStyle::Cut, id);
-                    g.holes.iter().for_each(|h| d.polyline(h, true, LineStyle::Cut, id));
-                } else {
-                    d.polyline(&g.footprint, true, LineStyle::Hidden, id);
-                    g.holes.iter().for_each(|h| d.polyline(h, true, LineStyle::Hidden, id));
                 }
+                d.polyline(outline, true, style, id);
+                g.holes.iter().for_each(|h| d.polyline(h, true, style, id));
                 // The beam on top of a haunched strip: its two faces.
                 if let (Some(body), Some(h)) = (g.body(), data.and_then(|t| t.strip_haunch())) {
                     let style = if bottom <= cut_z && cut_z <= top { LineStyle::Projection } else { LineStyle::Hidden };

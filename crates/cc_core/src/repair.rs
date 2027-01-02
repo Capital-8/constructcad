@@ -321,13 +321,18 @@ impl Project {
                 TypeData::Pipe { diameter, .. } | TypeData::Conduit { diameter, .. } => {
                     repairs += usize::from(fix_positive(diameter, 0.025));
                 }
-                TypeData::Foundation { kind, width, length, thickness, haunch, pile_cap, .. } => {
+                TypeData::Foundation { kind, width, length, thickness, haunch, slope, pile_cap, .. } => {
                     repairs += usize::from(fix_positive(width, 1.0))
                         + usize::from(fix_positive(length, 1.0))
                         + usize::from(fix_positive(thickness, 0.4));
                     // A haunch that makes no section: a plain strip.
                     if haunch.is_some_and(|h| !h.fits(*width, *thickness)) {
                         *haunch = None;
+                        repairs += 1;
+                    }
+                    // A slope that makes no pad: a flat top.
+                    if slope.is_some_and(|s| !s.fits(*width, *length, *thickness)) {
+                        *slope = None;
                         repairs += 1;
                     }
                     // Pile caps have their piles' layout, other kinds none.

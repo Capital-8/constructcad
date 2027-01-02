@@ -286,6 +286,7 @@ fn new_cap_type(id: ElementTypeId, cap: PileCap, thickness: f64, material: Strin
             thickness,
             material,
             haunch: None,
+            slope: None,
             pile_cap: Some(cap),
         },
         info: Default::default(),

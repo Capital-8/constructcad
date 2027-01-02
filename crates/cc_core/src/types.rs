@@ -658,6 +658,10 @@ pub enum TypeData {
         material: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         haunch: Option<StripHaunch>,
+        /// Pads only: the top slopes from the edges up to a flat middle, and
+        /// `thickness` is the height there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slope: Option<PadSlope>,
         /// Pile caps only: the piles and their layout (the type's `width`
         /// and `length` are kept as its outline's size, see [`crate::pile`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1110,6 +1114,59 @@ impl StripHaunch {
     }
 }
 
+/// The sloped top of a pad footing: `edge_thickness` high at its edges, up
+/// to the type's `thickness` at a flat middle `top_width` x `top_length`
+/// (along the pad's width and length), where the column stands.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PadSlope {
+    pub edge_thickness: f64,
+    pub top_width: f64,
+    pub top_length: f64,
+}
+
+impl PadSlope {
+    /// Whether the values make a pad `width` x `length`, `thickness` high in
+    /// the middle: edges lower than that, and a flat middle within the pad
+    /// and smaller than it.
+    pub fn fits(&self, width: f64, length: f64, thickness: f64) -> bool {
+        let inside = |v: f64, size: f64| v.is_finite() && v > 1e-4 && v <= size + 1e-9;
+        inside(self.edge_thickness, thickness - 1e-4)
+            && inside(self.top_width, width)
+            && inside(self.top_length, length)
+            && (self.top_width < width - 1e-4 || self.top_length < length - 1e-4)
+    }
+
+    /// How much of the rise from the edges to the middle is reached at
+    /// `offset` from the center of a side `size` long, flat over `top`.
+    fn rise(offset: f64, size: f64, top: f64) -> f64 {
+        let run = (size - top) / 2.0;
+        if run < 1e-9 { 1.0 } else { ((size / 2.0 - offset.abs()) / run).clamp(0.0, 1.0) }
+    }
+
+    /// Height of the pad's top above its bottom at `(x, y)` from its center,
+    /// `x` along its width.
+    pub fn height_at(&self, size: glam::DVec2, thickness: f64, at: glam::DVec2) -> f64 {
+        let rise = Self::rise(at.x, size.x, self.top_width).min(Self::rise(at.y, size.y, self.top_length));
+        self.edge_thickness + (thickness - self.edge_thickness) * rise
+    }
+
+    /// Volume of the pad.
+    pub fn volume(&self, width: f64, length: f64, thickness: f64) -> f64 {
+        let middle = (width + self.top_width) * (length + self.top_length);
+        let sloped = (width * length + middle + self.top_width * self.top_length) / 6.0;
+        width * length * self.edge_thickness + (thickness - self.edge_thickness) * sloped
+    }
+
+    /// The section across its width: `x` centered, `y` up from the bottom,
+    /// counter-clockwise.
+    pub fn outline(&self, width: f64, thickness: f64) -> Vec<glam::DVec2> {
+        let (w, t) = (width / 2.0, self.top_width / 2.0);
+        [(-w, 0.0), (w, 0.0), (w, self.edge_thickness), (t, thickness), (-t, thickness), (-w, self.edge_thickness)]
+            .map(glam::DVec2::from)
+            .to_vec()
+    }
+}
+
 impl TypeData {
     /// Depth of a foundation from its top to its bottom: its thickness,
     /// plus the beam on top of a haunched strip. 0 for other types.
@@ -1119,6 +1176,16 @@ impl TypeData {
                 thickness + haunch.filter(|_| *kind == FoundationKind::Strip).map_or(0.0, |h| h.beam_height)
             }
             _ => 0.0,
+        }
+    }
+
+    /// The sloped top of a pad footing type (`None` for a flat pad and other types).
+    pub fn pad_slope(&self) -> Option<PadSlope> {
+        match self {
+            TypeData::Foundation { kind: FoundationKind::Pad, width, length, thickness, slope, .. } => {
+                slope.filter(|s| s.fits(*width, *length, *thickness))
+            }
+            _ => None,
         }
     }
 
