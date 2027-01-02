@@ -231,7 +231,8 @@ pub(crate) fn plan_drawing(
     // Columns over the walls they stand in (issue 276).
     draw_columns(&mut d, project, geom, level, (cut_z, spacing, detail), (ceiling, structural));
 
-    if !ceiling && let Some((lo, hi)) = marker_extents(project, geom) {
+    if !ceiling {
+        let (lo, hi) = marker_extents(project, geom);
         for v in project.views.values() {
             // A detail view of an elevation is drawn as a callout in it, not here.
             if let ViewKind::Elevation { direction } = v.kind
@@ -251,19 +252,25 @@ pub(crate) fn plan_drawing(
     d
 }
 
+/// What elevation markers stand around while there is nothing built: a
+/// small house's plot about the origin, in meters. They are then in plans
+/// from the start, to open the elevations, and move out to the model with
+/// the first elements.
+const EMPTY_EXTENTS: (DVec2, DVec2) = (DVec2::new(-5.0, -4.0), DVec2::new(5.0, 4.0));
+
 /// The extents elevation markers stand outside of: the model's, and the
-/// grid lines', which usually extend past it.
-fn marker_extents(project: &Project, geom: &ModelGeometry) -> Option<(DVec2, DVec2)> {
-    let (lo, hi) = geom.bounds()?;
-    let grid_ends = project.elements.values().filter_map(|e| match &e.kind {
+/// grid lines', which usually extend past it ([`EMPTY_EXTENTS`] when there
+/// are neither).
+fn marker_extents(project: &Project, geom: &ModelGeometry) -> (DVec2, DVec2) {
+    let model = geom.bounds().map(|(lo, hi)| [lo.truncate(), hi.truncate()]);
+    let grids = project.elements.values().filter_map(|e| match &e.kind {
         ElementKind::Grid(g) => Some([g.start, g.end]),
         _ => None,
     });
-    Some(
-        grid_ends
-            .flatten()
-            .fold((DVec2::new(lo.x, lo.y), DVec2::new(hi.x, hi.y)), |(lo, hi), p| (lo.min(p), hi.max(p))),
-    )
+    let points = model.into_iter().chain(grids).flatten();
+    points
+        .fold(None, |found: Option<(DVec2, DVec2)>, p| Some(found.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p)))))
+        .unwrap_or(EMPTY_EXTENTS)
 }
 
 /// Where an elevation marker looking along `look` stands outside the
@@ -280,7 +287,7 @@ fn marker_at((lo, hi): (DVec2, DVec2), look: DVec2, offset: DVec2) -> DVec2 {
 /// measured from here).
 pub fn elevation_marker(project: &Project, geom: &ModelGeometry, view: &cc_core::View) -> Option<DVec2> {
     let ViewKind::Elevation { direction } = view.kind else { return None };
-    let extents = marker_extents(project, geom)?;
+    let extents = marker_extents(project, geom);
     let offset = project
         .views
         .values()
