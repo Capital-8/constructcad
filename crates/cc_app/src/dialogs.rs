@@ -43,6 +43,7 @@ pub fn show(ctx: &Context, state: &mut AppState) {
     crate::area_ui::show_schemes(ctx, state);
     crate::parameters_dialog::show(ctx, state);
     crate::clash_ui::show(ctx, state);
+    crate::hydraulics_ui::show(ctx, state);
     crate::links_ui::show(ctx, state);
     crate::design_options_ui::show(ctx, state);
     crate::line_styles_dialog::show(ctx, state);

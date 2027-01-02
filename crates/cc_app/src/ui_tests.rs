@@ -1569,6 +1569,49 @@ fn the_legend_of_an_area_plan_is_dragged_hidden_and_shown_again() {
     }
 }
 
+/// Two pipes in a row far from everything, the first selected.
+fn hydraulics_network(state: &mut AppState) {
+    let mut pipe = |start: [f64; 2], end: [f64; 2]| {
+        let args = serde_json::json!({"start": start, "end": end, "offset": 0});
+        state.session.execute("pipe_create", args).unwrap()["id"].as_u64().unwrap()
+    };
+    let first = pipe([500.0, 0.0], [540.0, 0.0]);
+    pipe([540.0, 0.0], [540.0, 30.0]);
+    state.selection = [cc_core::ElementId(first)].into_iter().collect();
+}
+
+/// The Pipe Hydraulics window takes a flow at an open end, suggests sizes
+/// for it and applies them in one undo step (issue #689).
+#[test]
+fn the_hydraulics_window_suggests_and_applies_sizes() {
+    let mut state = sample_state();
+    hydraulics_network(&mut state);
+    let type_of = |s: &AppState| s.selection.iter().map(|id| s.project().element(*id).unwrap().type_id).next();
+    let before = type_of(&state);
+    crate::hydraulics_ui::open(&mut state);
+    let mut harness = themed_harness(state, egui::vec2(1100.0, 900.0), egui::Theme::Light, |ui, state| {
+        crate::hydraulics_ui::show(ui.ctx(), state)
+    });
+    harness.run();
+    assert!(harness.query_by_label(&t!("hydraulics-no-flow")).is_some(), "nothing takes water yet");
+    crate::hydraulics_ui::set_flow(harness.state_mut(), 0, 8.0);
+    harness.run();
+    assert!(harness.query_by_label(&t!("hydraulics-no-flow")).is_none());
+    if let Some(path) = std::env::var_os("CC_RENDER_HYDRAULICS") {
+        harness.render().unwrap().save(path).unwrap();
+    }
+    harness.get_by_label(&t!("hydraulics-apply", "count" => 2)).click();
+    harness.run();
+    assert_ne!(type_of(harness.state()), before, "{}", harness.state().message);
+    assert!(harness.query_by_label(&t!("hydraulics-apply", "count" => 0)).is_some(), "nothing left to change");
+    harness.get_all_by_label(&t!("action-close")).last().unwrap().click();
+    harness.run();
+    let state = harness.state_mut();
+    assert!(state.dialogs.hydraulics.is_none() && state.dialogs.hydraulics_last.is_some(), "kept for the next time");
+    state.session.execute("undo", serde_json::json!({})).unwrap();
+    assert_eq!(type_of(state), before, "one undo step");
+}
+
 /// The Clash Detection dialog makes a test, runs it, lists the clash of a
 /// pipe through a wall and shows it: the dialog closes keeping its edits
 /// (the test made, its sets and its run), with the two elements selected.
@@ -6178,6 +6221,13 @@ fn every_dialog_keeps_its_body_inside() {
         ),
         ("area-schemes".into(), Box::new(crate::area_ui::open_schemes)),
         ("project parameters".into(), Box::new(crate::parameters_dialog::open)),
+        (
+            "pipe hydraulics".into(),
+            Box::new(|s| {
+                hydraulics_network(s);
+                crate::hydraulics_ui::open(s);
+            }),
+        ),
         (
             "clash detection".into(),
             Box::new(|s| {

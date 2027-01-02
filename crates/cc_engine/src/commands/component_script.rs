@@ -175,6 +175,7 @@ fn param_json(p: &ComponentParam) -> serde_json::Map<String, Value> {
     m.insert("instance".into(), json!(p.instance));
     m.insert("from_script".into(), json!(p.from_script));
     m.insert("group".into(), json!(p.group));
+    m.insert("formula".into(), if p.computed() { json!(p.formula) } else { Value::Null });
     m.insert("hidden".into(), json!(p.hidden));
     let (min, max) = p.range();
     m.insert("min".into(), json!(min));
@@ -260,7 +261,7 @@ impl Command for ComponentParamsGet {
                     );
                     values.push((
                         def.clone(),
-                        def.values(&c.overrides),
+                        def.values_of(c),
                         def.texts(&c.text_overrides),
                         def.hotspot_positions(&c.hotspots),
                     ));
@@ -477,7 +478,7 @@ impl Command for ComponentInteract {
                 None => EngineError::rejected(t!("msg-no-actions")),
             });
         };
-        let number = def.values(&c.overrides).get(&action.param).copied().unwrap_or(0.0);
+        let number = def.values_of(c).get(&action.param).copied().unwrap_or(0.0);
         let text = def.texts(&c.text_overrides).get(&action.param).cloned().unwrap_or_default();
         let Some(next) = action.next(def, number, &text) else {
             return Err(EngineError::rejected(action.problem(def).unwrap_or_else(|| t!("msg-no-actions"))));
@@ -513,6 +514,12 @@ enum NewValue {
 }
 
 fn new_value(p: &Project, param: &ComponentParam, value: &Value) -> Result<NewValue> {
+    if param.computed() {
+        return Err(EngineError::rejected(format!(
+            "'{}' is worked out by its formula ({})",
+            param.name, param.formula
+        )));
+    }
     let wrong = |what: &str| EngineError::invalid(format!("'{}' takes {what}", param.name));
     match param.kind {
         ParamKind::Boolean => match value {
@@ -626,7 +633,7 @@ impl Command for ComponentParamsSet {
                     let Some(param) = def.param(&self.name) else {
                         return Err(EngineError::not_found(format!("no parameter '{}'", self.name)));
                     };
-                    if !param.instance {
+                    if !param.instance && !param.computed() {
                         return Err(EngineError::invalid(format!(
                             "'{}' is a type parameter: set it with `type`",
                             self.name

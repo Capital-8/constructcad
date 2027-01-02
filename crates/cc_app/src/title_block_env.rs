@@ -1719,6 +1719,7 @@ fn params(ui: &mut Ui, state: &mut AppState, def: &ComponentDef) {
             hidden: None,
             min: None,
             max: None,
+            ..Default::default()
         };
         crate::actions::run_command(state, command);
     }
@@ -2289,6 +2290,7 @@ mod tests {
                 hidden: None,
                 min: None,
                 max: None,
+                ..Default::default()
             };
             state.session.run(command).unwrap();
             let gap = |s: &AppState| {
@@ -2415,6 +2417,7 @@ mod tests {
             hidden: None,
             min: None,
             max: None,
+            ..Default::default()
         };
         crate::actions::run_command(&mut state, command).unwrap();
         crate::engine_edit::info(&mut state, None, |i| {

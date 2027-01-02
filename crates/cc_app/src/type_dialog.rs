@@ -368,6 +368,7 @@ fn component_parameters(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
         }
     });
     let materials: Vec<String> = state.project().materials.iter().map(|m| m.name.clone()).collect();
+    let worked_out = def.values(&Default::default());
     section(ui, "type-comp-params", t!("comp-params"), |ui| {
         for (i, p) in def.localized_params(cc_engine::i18n::language().code()).iter().enumerate() {
             let label = if p.instance {
@@ -375,8 +376,8 @@ fn component_parameters(ui: &mut Ui, state: &mut AppState, ty: &ElementType) {
             } else {
                 p.display().to_string()
             };
-            let (r, changed) =
-                row(ui, &label, |ui| crate::properties::param_editor(ui, p, p.value, &p.text, &materials));
+            let now = worked_out.get(&p.name).copied().unwrap_or(p.value);
+            let (r, changed) = row(ui, &label, |ui| crate::properties::param_editor(ui, p, now, &p.text, &materials));
             if let Some(value) = changed {
                 update(state, tid, &format!("comp-param-{i}"), |t| {
                     if let TypeData::Component { def, .. } = &mut t.data

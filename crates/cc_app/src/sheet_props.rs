@@ -255,6 +255,7 @@ mod tests {
             hidden: None,
             min: None,
             max: None,
+            ..Default::default()
         };
         state.session.run(add("Drawn", true)).unwrap();
         state.session.run(add("Firm", false)).unwrap();

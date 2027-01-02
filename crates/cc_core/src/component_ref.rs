@@ -194,6 +194,17 @@ impl ComponentDef {
     /// Planes may read parameters and other planes in any order; a plane
     /// left unresolved (a missing name or a cycle) is reported once.
     pub fn scope(&self, overrides: &BTreeMap<String, f64>, extra: &[(&str, f64)]) -> Scope {
+        self.scope_with(overrides, &BTreeMap::new(), extra)
+    }
+
+    /// [`Self::scope`] with the element's texts too: a choice reads as which
+    /// of its choices it is, from 1.
+    pub fn scope_with(
+        &self,
+        overrides: &BTreeMap<String, f64>,
+        texts: &BTreeMap<String, String>,
+        extra: &[(&str, f64)],
+    ) -> Scope {
         let mut values = BTreeMap::new();
         for (name, v) in extra {
             values.insert((*name).to_string(), *v);
@@ -202,7 +213,8 @@ impl ComponentDef {
             values.insert(name.to_string(), 0.0);
         }
         // Parameters win over extra names of the same name.
-        values.extend(self.values(overrides));
+        let (given, unresolved) = self.evaluate(overrides, texts);
+        values.extend(given);
         // Translated names read what they stand for.
         for (alias, name) in self.aliases() {
             if let Some(v) = values.get(&name).copied() {
@@ -228,14 +240,13 @@ impl ComponentDef {
                 break;
             }
         }
-        let errors = pending
-            .iter()
-            .map(|p| {
-                let lookup = |n: &str| values.get(n).copied();
-                let error = expr::eval(&p.at, &lookup).err().unwrap_or(ExprError::NotFinite);
-                RefError::Expr { name: p.name.clone(), error }
-            })
-            .collect();
+        let planes = pending.iter().map(|p| {
+            let lookup = |n: &str| values.get(n).copied();
+            let error = expr::eval(&p.at, &lookup).err().unwrap_or(ExprError::NotFinite);
+            RefError::Expr { name: p.name.clone(), error }
+        });
+        let formulas = unresolved.into_iter().map(|(name, error)| RefError::Expr { name, error });
+        let errors = formulas.chain(planes).collect();
         Scope { values, errors }
     }
 

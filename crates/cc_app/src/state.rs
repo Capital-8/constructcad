@@ -89,6 +89,9 @@ pub struct Dialogs {
     pub about: bool,
     /// Plumbing systems and electrical circuits.
     pub systems: bool,
+    /// The Pipe Hydraulics window, and what was typed in it last.
+    pub hydraulics: Option<crate::hydraulics_ui::HydraulicsDialog>,
+    pub hydraulics_last: Option<crate::hydraulics_ui::Inputs>,
     /// Sizing of the pipes and circuits.
     pub sizing: bool,
     /// The lightning protection coverage check, with the class it checks

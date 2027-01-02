@@ -47,6 +47,7 @@ mod grid_frame_ui;
 mod grid_head_ui;
 mod group_ui;
 mod home;
+mod hydraulics_ui;
 mod i18n;
 mod icons;
 mod interact;

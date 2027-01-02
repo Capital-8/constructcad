@@ -57,6 +57,7 @@ pub(crate) fn edit_def<T>(
     types.push(id);
     edit(s, t!("tx-modify-type"), |e| {
         super::sheets::rename_sheet_fields(e, &types, renames);
+        rename_overrides(e, &types, renames);
         for sid in &siblings {
             let Some(TypeData::Component { def: theirs, .. }) = e.type_mut(*sid).map(|t| &mut t.data) else {
                 continue;
@@ -82,6 +83,44 @@ pub(crate) fn edit_def<T>(
         Ok(())
     })?;
     Ok(out)
+}
+
+/// Keep the values of placed components of `types` under the parameters' new names.
+fn rename_overrides(e: &mut cc_core::EditCtx, types: &[cc_core::ElementTypeId], renames: &[(String, String)]) {
+    use cc_core::ElementKind;
+    if renames.is_empty() {
+        return;
+    }
+    let has = |k: &ElementKind| match k {
+        ElementKind::Component(c) => {
+            renames.iter().any(|(old, _)| c.overrides.contains_key(old) || c.text_overrides.contains_key(old))
+        }
+        ElementKind::DetailComponent(c) => renames.iter().any(|(old, _)| c.overrides.contains_key(old)),
+        _ => false,
+    };
+    let placed: Vec<cc_core::ElementId> =
+        e.project().elements.values().filter(|x| types.contains(&x.type_id) && has(&x.kind)).map(|x| x.id).collect();
+    for id in placed {
+        let Some(x) = e.element_mut(id) else { continue };
+        for (old, new) in renames {
+            match &mut x.kind {
+                ElementKind::Component(c) => {
+                    if let Some(v) = c.overrides.remove(old) {
+                        c.overrides.insert(new.clone(), v);
+                    }
+                    if let Some(v) = c.text_overrides.remove(old) {
+                        c.text_overrides.insert(new.clone(), v);
+                    }
+                }
+                ElementKind::DetailComponent(c) => {
+                    if let Some(v) = c.overrides.remove(old) {
+                        c.overrides.insert(new.clone(), v);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// A new name for a parameter, plane or line: valid, not reserved, unused.
@@ -140,9 +179,10 @@ fn param_kind(name: &str) -> Result<ParamKind> {
         "angle" => Ok(ParamKind::Angle),
         "number" => Ok(ParamKind::Number),
         "boolean" => Ok(ParamKind::Boolean),
-        other => {
-            Err(EngineError::invalid(format!("unknown parameter kind '{other}' (length, angle, number or boolean)")))
-        }
+        "choice" => Ok(ParamKind::Choice),
+        other => Err(EngineError::invalid(format!(
+            "unknown parameter kind '{other}' (length, angle, number, boolean or choice)"
+        ))),
     }
 }
 
@@ -219,7 +259,7 @@ impl Command for ComponentGet {
 }
 
 /// Add a parameter to a component (to every type, with the same value).
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentParamAdd {
     /// A type of the component: id or name.
@@ -231,14 +271,16 @@ pub struct ComponentParamAdd {
     #[serde(default)]
     pub value: Option<f64>,
     /// `length` (default), `angle`, `number`, `boolean` (yes or no: value 1
-    /// or 0, which expressions and piece conditions read) or `text` (a
-    /// title block's per-sheet field, with `instance`).
+    /// or 0, which expressions and piece conditions read), `choice` (one of
+    /// `choices`, read by expressions as its place among them, from 1) or
+    /// `text` (a title block's per-sheet field, with `instance`).
     #[serde(default)]
     pub kind: Option<String>,
     /// Elements may override the value (sheets, for a title block's text parameter).
     #[serde(default)]
     pub instance: Option<bool>,
-    /// Value of a `text` parameter (default empty).
+    /// Value of a `text` parameter (default empty), or the key of a
+    /// `choice` one (default its first choice).
     #[serde(default)]
     pub text: Option<String>,
     /// Shown instead of the name among a placed component's options.
@@ -256,7 +298,60 @@ pub struct ComponentParamAdd {
     /// The most a numeric value may be (with `min`, the options show a slider).
     #[serde(default)]
     pub max: Option<f64>,
+    /// The choices of a `choice` parameter, in order.
+    #[serde(default)]
+    pub choices: Vec<ChoiceArg>,
+    /// An expression of the other parameters that gives the value of a
+    /// length, angle, number or yes/no parameter (`\"width * height\"`): it is
+    /// then only read, by expressions and among a placed component's options.
+    #[serde(default)]
+    pub formula: Option<String>,
 }
+
+/// A choice of a parameter.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+pub struct ChoiceArg {
+    /// What elements and scripts keep, unique among the choices.
+    pub key: String,
+    /// What is shown (default the key).
+    #[serde(default)]
+    pub label: String,
+}
+
+/// Most choices a parameter takes.
+const MAX_CHOICES: usize = 200;
+
+/// The choices given for a parameter, checked.
+fn choices(given: &[ChoiceArg]) -> Result<Vec<cc_core::component_script::ParamChoice>> {
+    if given.is_empty() || given.len() > MAX_CHOICES {
+        return Err(EngineError::invalid(format!("a choice parameter takes 1 to {MAX_CHOICES} `choices`")));
+    }
+    let mut out: Vec<cc_core::component_script::ParamChoice> = Vec::new();
+    for c in given {
+        let key = option_text(&c.key, "choice's key")?;
+        if key.is_empty() || out.iter().any(|o| o.key == key) {
+            return Err(EngineError::invalid(format!("the choices need keys, each different ('{key}')")));
+        }
+        out.push(cc_core::component_script::ParamChoice { key, label: option_text(&c.label, "choice's label")? });
+    }
+    Ok(out)
+}
+
+/// The formula of a parameter of `kind`, checked but for the names it reads.
+fn formula(text: &str, kind: ParamKind) -> Result<String> {
+    let text = text.trim();
+    if !text.is_empty() && kind.is_text() {
+        return Err(EngineError::invalid("only a length, angle, number or boolean parameter takes a formula"));
+    }
+    if text.len() > MAX_FORMULA {
+        return Err(EngineError::invalid(format!("the formula is longer than {MAX_FORMULA} characters")));
+    }
+    Ok(text.to_string())
+}
+
+/// The longest formula.
+const MAX_FORMULA: usize = 1_000;
 
 /// The label or group of a parameter, trimmed and within its length.
 fn option_text(text: &str, what: &str) -> Result<String> {
@@ -292,10 +387,25 @@ impl Command for ComponentParamAdd {
             Some(k) => param_kind(k)?,
             None => ParamKind::default(),
         };
-        let text = self.text.unwrap_or_default();
-        if !text.is_empty() && kind != ParamKind::Text {
-            return Err(EngineError::invalid("only a text parameter takes a text"));
+        let mut text = self.text.unwrap_or_default();
+        if !text.is_empty() && !matches!(kind, ParamKind::Text | ParamKind::Choice) {
+            return Err(EngineError::invalid("only a text or choice parameter takes a text"));
         }
+        let choices = match kind {
+            ParamKind::Choice => choices(&self.choices)?,
+            _ if !self.choices.is_empty() => {
+                return Err(EngineError::invalid("only a choice parameter takes `choices`"));
+            }
+            _ => Vec::new(),
+        };
+        if let Some(first) = choices.first() {
+            if text.is_empty() {
+                text.clone_from(&first.key);
+            } else if choices.iter().all(|c| c.key != text) {
+                return Err(EngineError::invalid(format!("'{text}' is not one of the choices")));
+            }
+        }
+        let formula = formula(self.formula.as_deref().unwrap_or_default(), kind)?;
         if text.chars().count() > cc_core::title_block::MAX_SHEET_TEXT {
             return Err(EngineError::invalid("the text is too long"));
         }
@@ -318,6 +428,8 @@ impl Command for ComponentParamAdd {
                 hidden: self.hidden.unwrap_or(false),
                 min: self.min,
                 max: self.max,
+                choices,
+                formula,
                 ..Default::default()
             };
             param.value = param.clamped(value);
@@ -333,7 +445,7 @@ impl Command for ComponentParamAdd {
 /// action and type follows a rename), or how a placed component's options
 /// show it: its `label`, the `group` it is listed under, whether it is
 /// `hidden` there, and the range (`min`, `max`) its value stays in.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
 pub struct ComponentParamSet {
     /// A type of the component: id or name (the value changes for this type).
@@ -344,7 +456,7 @@ pub struct ComponentParamSet {
     /// New value for the type named.
     #[serde(default)]
     pub value: Option<f64>,
-    /// `length`, `angle`, `number` or `boolean`.
+    /// `length`, `angle`, `number`, `boolean` or `choice` (with `choices`).
     #[serde(default)]
     pub kind: Option<String>,
     /// Elements may override the value.
@@ -371,6 +483,17 @@ pub struct ComponentParamSet {
     /// Remove the range (`min` and `max`).
     #[serde(default)]
     pub clear_range: bool,
+    /// The choices of a choice parameter, in place of those it has (placed
+    /// components with a choice that is gone take the type's).
+    #[serde(default)]
+    pub choices: Option<Vec<ChoiceArg>>,
+    /// The key of the type's choice.
+    #[serde(default)]
+    pub text: Option<String>,
+    /// An expression of the other parameters that gives its value (empty:
+    /// the value is given again, from what the formula gave last).
+    #[serde(default)]
+    pub formula: Option<String>,
 }
 
 impl Command for ComponentParamSet {
@@ -391,7 +514,36 @@ impl Command for ComponentParamSet {
         }
         let (min, max) = if self.clear_range { (None, None) } else { (self.min.or(param.min), self.max.or(param.max)) };
         option_range(kind.unwrap_or(param.kind), min, max)?;
-        if param.from_script && (self.kind.is_some() || self.instance.is_some() || self.rename.is_some()) {
+        let new_kind = kind.unwrap_or(param.kind);
+        let new_choices = match (&self.choices, new_kind) {
+            (Some(c), ParamKind::Choice) => Some(choices(c)?),
+            (Some(_), _) => return Err(EngineError::invalid("only a choice parameter takes `choices`")),
+            (None, ParamKind::Choice) if param.choices.is_empty() => {
+                return Err(EngineError::invalid("a choice parameter needs `choices`"));
+            }
+            (None, _) => None,
+        };
+        if let Some(t) = &self.text {
+            let among = new_choices.as_ref().unwrap_or(&param.choices);
+            if new_kind != ParamKind::Choice || among.iter().all(|c| c.key != *t) {
+                return Err(EngineError::invalid(format!("'{t}' is not one of the choices")));
+            }
+        }
+        // A kind that takes no formula loses the one it had.
+        let new_formula = match &self.formula {
+            Some(f) => Some(formula(f, new_kind)?),
+            None if new_kind.is_text() => Some(String::new()),
+            None => None,
+        };
+        // What the formula gave stays as the value when it goes.
+        let last = def.values(&Default::default()).get(&self.name).copied().filter(|_| param.computed());
+        if param.from_script
+            && (self.kind.is_some()
+                || self.instance.is_some()
+                || self.rename.is_some()
+                || self.choices.is_some()
+                || self.formula.is_some())
+        {
             return Err(EngineError::rejected(format!(
                 "'{}' is declared by the component's script: change it there",
                 self.name
@@ -411,6 +563,21 @@ impl Command for ComponentParamSet {
             }
             if let Some(k) = kind {
                 p.kind = k;
+            }
+            if let Some(c) = &new_choices {
+                p.choices.clone_from(c);
+            }
+            if let Some(t) = &self.text {
+                p.text.clone_from(t);
+            }
+            if p.kind == ParamKind::Choice && !p.accepts_text(&p.text) {
+                p.text = p.choices.first().map(|c| c.key.clone()).unwrap_or_default();
+            }
+            if let Some(f) = &new_formula {
+                p.formula.clone_from(f);
+                if let (true, None, Some(v)) = (f.is_empty(), value, last) {
+                    p.value = v;
+                }
             }
             if let Some(i) = self.instance {
                 p.instance = i;

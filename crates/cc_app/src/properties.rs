@@ -1613,6 +1613,10 @@ pub fn param_editor(
     materials: &[String],
 ) -> (Response, Option<ParamEdit>) {
     use cc_core::ParamKind;
+    // Worked out by a formula: only shown.
+    if p.computed() {
+        return (ui.label(param_text(p.kind, number)).on_hover_text(format!("= {}", p.formula)), None);
+    }
     match p.kind {
         ParamKind::Boolean => {
             let mut on = number != 0.0;
@@ -1711,6 +1715,18 @@ pub fn volume_drag(value: &mut f64) -> DragValue<'_> {
 
 pub fn number_drag(value: &mut f64) -> DragValue<'_> {
     DragValue::new(value).update_while_editing(false)
+}
+
+/// A numeric or yes/no parameter's value, as read.
+pub fn param_text(kind: cc_core::ParamKind, value: f64) -> String {
+    use cc_core::ParamKind as K;
+    match kind {
+        K::Length => cc_views::format::length(value),
+        K::Angle => format!("{}°", cc_views::format::number(value, 2)),
+        K::Boolean if value != 0.0 => t!("value-yes"),
+        K::Boolean => t!("value-no"),
+        _ => cc_views::format::number(value, 3),
+    }
 }
 
 /// Drag value for a component parameter, with the unit of its kind.
@@ -2326,7 +2342,8 @@ fn component_props(ui: &mut Ui, state: &mut AppState, el: &Element, c: &cc_core:
     // The options of the placed component: its instance parameters, but the hidden ones
     // (values it computes with, set in its editor or by its actions).
     let params = def.localized_params(cc_engine::i18n::language().code());
-    let instance: Vec<_> = params.iter().filter(|p| p.instance && !p.hidden).cloned().collect();
+    let worked_out = def.values_of(c);
+    let instance: Vec<_> = params.iter().filter(|p| (p.instance || p.computed()) && !p.hidden).cloned().collect();
     let actions: Vec<(String, String)> =
         def.actions.iter().map(|a| (a.name.clone(), a.display().to_string())).collect();
     let shared: Vec<_> = params.iter().filter(|p| !p.instance && p.from_script).cloned().collect();
@@ -2377,9 +2394,10 @@ fn component_props(ui: &mut Ui, state: &mut AppState, el: &Element, c: &cc_core:
         };
         section(ui, &section_id, title, |ui| {
             for p in instance {
-                let number = c.overrides.get(&p.name).copied();
+                let given = c.overrides.get(&p.name).copied();
+                let number = if p.computed() { worked_out.get(&p.name).copied() } else { given };
                 let text = c.text_overrides.get(&p.name).filter(|t| p.accepts_text(t)).cloned();
-                let overridden = if p.kind.is_text() { text.is_some() } else { number.is_some() };
+                let overridden = !p.computed() && if p.kind.is_text() { text.is_some() } else { given.is_some() };
                 let (r, changed, reset) = row(ui, p.display(), |ui| {
                     ui.horizontal(|ui| {
                         let (r, changed) = param_editor(

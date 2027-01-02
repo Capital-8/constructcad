@@ -1426,7 +1426,7 @@ fn mep_tab(ui: &mut Ui, state: &mut AppState) {
         command_buttons(ui, state, &[place(Category::LightningConductor), PlaceDeviceOf(D::AirTerminal)]);
         labelled(ui, state, &[&[PlaceDeviceOf(D::EarthElectrode), EarthRing, LpsCheck]]);
     });
-    group(ui, t!("group-systems"), |ui| command_buttons(ui, state, &[MepConnect, Systems, MepSizing]));
+    group(ui, t!("group-systems"), |ui| command_buttons(ui, state, &[MepConnect, Systems, MepSizing, PipeHydraulics]));
     // The discipline plans, schedules and panel diagram: names too long for the row, so a menu.
     let documentation = [PlumbingPlan, ElectricalPlan, CommunicationsPlan, LightningPlan, MepSchedules, PanelDiagram];
     let label = t!("group-documentation");

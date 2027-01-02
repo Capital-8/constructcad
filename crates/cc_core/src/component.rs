@@ -179,6 +179,10 @@ pub struct ComponentParam {
     /// Value of this type for text, choice (the key) and material (the name) parameters.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    /// Works its value out from the other parameters (an expression): it is
+    /// then only read, in expressions and among a placed component's options.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub formula: String,
     /// The options of a choice parameter.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<crate::component_script::ParamChoice>,
@@ -205,6 +209,11 @@ impl ComponentParam {
     /// A numeric parameter of this type.
     pub fn number(name: impl Into<String>, value: f64, kind: ParamKind) -> ComponentParam {
         ComponentParam { name: name.into(), value, kind, ..Default::default() }
+    }
+
+    /// Whether its value is worked out instead of given.
+    pub fn computed(&self) -> bool {
+        !self.formula.trim().is_empty() && !self.kind.is_text()
     }
 
     /// The label shown: the label, or the name.
@@ -468,6 +477,9 @@ impl ComponentAction {
         };
         if !param.instance {
             return Some(format!("action '{}': '{}' is not an instance parameter", self.name, self.param));
+        }
+        if param.computed() {
+            return Some(format!("action '{}': '{}' is worked out by its formula", self.name, self.param));
         }
         if self.values.len() > MAX_ACTION_VALUES || self.values.iter().any(|v| !v.is_finite()) {
             return Some(format!("action '{}': its values must be numbers, {MAX_ACTION_VALUES} at most", self.name));
@@ -1079,14 +1091,81 @@ impl ComponentDef {
     /// `overrides` applied (only to instance parameters; non-finite
     /// overrides are ignored). Text parameters are left out.
     pub fn values(&self, overrides: &BTreeMap<String, f64>) -> BTreeMap<String, f64> {
-        self.params
-            .iter()
-            .filter(|p| !p.kind.is_text())
-            .map(|p| {
-                let v = overrides.get(&p.name).copied().filter(|v| p.instance && v.is_finite()).unwrap_or(p.value);
-                (p.name.clone(), v)
-            })
-            .collect()
+        let mut values = self.evaluate(overrides, &EMPTY_TEXTS).0;
+        self.keep_numbers(&mut values);
+        values
+    }
+
+    /// [`Self::values`] of a placed component: its formulas may read its choices.
+    pub fn values_of(&self, placed: &crate::Component) -> BTreeMap<String, f64> {
+        let mut values = self.evaluate(&placed.overrides, &placed.text_overrides).0;
+        self.keep_numbers(&mut values);
+        values
+    }
+
+    /// Leave out the numbers the choices count as in expressions.
+    pub(crate) fn keep_numbers(&self, values: &mut BTreeMap<String, f64>) {
+        for p in self.params.iter().filter(|p| p.kind.is_text()) {
+            values.remove(&p.name);
+        }
+    }
+
+    /// What expressions read of the parameters: the numbers given, for a
+    /// choice which of its choices it is (from 1; 0 for none), and what the
+    /// formulas give, which may read one another in any order. A formula
+    /// left unresolved (a missing name or a cycle) keeps the parameter's
+    /// value and is reported.
+    pub(crate) fn evaluate(
+        &self,
+        overrides: &BTreeMap<String, f64>,
+        texts: &BTreeMap<String, String>,
+    ) -> (BTreeMap<String, f64>, Vec<(String, ExprError)>) {
+        let mut values = BTreeMap::new();
+        let mut pending: Vec<&ComponentParam> = Vec::new();
+        for p in &self.params {
+            let v = match p.kind {
+                ParamKind::Choice => {
+                    let key = texts.get(&p.name).filter(|v| p.instance && p.accepts_text(v)).unwrap_or(&p.text);
+                    p.choices.iter().position(|c| c.key == *key).map_or(0.0, |i| (i + 1) as f64)
+                }
+                k if k.is_text() => continue,
+                _ if p.computed() => {
+                    pending.push(p);
+                    continue;
+                }
+                _ => overrides.get(&p.name).copied().filter(|v| p.instance && v.is_finite()).unwrap_or(p.value),
+            };
+            values.insert(p.name.clone(), v);
+        }
+        if pending.is_empty() {
+            return (values, Vec::new());
+        }
+        let aliases = self.aliases();
+        let eval = |p: &ComponentParam, values: &BTreeMap<String, f64>| {
+            let lookup = |n: &str| values.get(n).or_else(|| values.get(aliases.get(n)?)).copied();
+            expr::eval(&p.formula, &lookup)
+        };
+        // Each pass resolves at least one formula, or stops.
+        while !pending.is_empty() {
+            let before = pending.len();
+            pending.retain(|p| match eval(p, &values) {
+                Ok(v) => {
+                    let v = if p.kind == ParamKind::Boolean { f64::from(u8::from(v != 0.0)) } else { v };
+                    values.insert(p.name.clone(), v);
+                    false
+                }
+                Err(_) => true,
+            });
+            if pending.len() == before {
+                break;
+            }
+        }
+        let errors: Vec<(String, ExprError)> =
+            pending.iter().map(|p| (p.name.clone(), eval(p, &values).err().unwrap_or(ExprError::NotFinite))).collect();
+        for p in pending {
+            values.insert(p.name.clone(), p.value);
+        }
+        (values, errors)
     }
 
     /// Text, choice and material values with instance `overrides` applied
@@ -1207,7 +1286,7 @@ impl ComponentDef {
 
     /// Resolve every piece, script pieces through `ctx.scripts`.
     pub fn resolve_with(&self, ctx: &ResolveCtx) -> (Vec<ComponentPart>, Vec<(usize, PartError)>) {
-        let scope = self.scope(ctx.overrides, ctx.extra);
+        let scope = self.scope_with(ctx.overrides, ctx.texts, ctx.extra);
         let lookup = |name: &str| scope.get(name);
         let mut parts = Vec::new();
         let mut errors = Vec::new();
@@ -1251,7 +1330,11 @@ impl ComponentDef {
             if let ComponentShape::Script { source } = &item.shape {
                 let input = input.get_or_insert_with(|| crate::component_script::ScriptInput {
                     aliases: self.aliases(),
-                    numbers: scope.values.clone(),
+                    numbers: {
+                        let mut numbers = scope.values.clone();
+                        self.keep_numbers(&mut numbers);
+                        numbers
+                    },
                     texts: self.texts(ctx.texts),
                     hotspots: self.hotspot_positions(ctx.hotspots),
                 });
@@ -1295,6 +1378,7 @@ impl ComponentDef {
             if p.name == old {
                 p.name = new.to_string();
             }
+            p.formula = replace_name(&p.formula, old, new);
         }
         for p in &mut self.ref_planes {
             if p.name == old {
