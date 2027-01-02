@@ -213,6 +213,11 @@ pub struct SheetExport {
     /// `pdf`, `svg` or `dxf`.
     #[serde(default)]
     pub format: Option<String>,
+    /// Version of a DXF: `r12` (default), which every CAD program reads, or
+    /// `r2004`, with true colors, line weights, solid fills and line patterns
+    /// as `HATCH`es, and polylines as `LWPOLYLINE`s. Other formats ignore it.
+    #[serde(default)]
+    pub dxf_version: Option<String>,
 }
 
 /// A view's drawing as DXF: a sheet in paper millimeters, any other view at
@@ -229,7 +234,12 @@ pub struct SheetExport {
 /// the bytes and, for a view other than a sheet, whether it was cleaned
 /// (`false` also when cleaning passed its limits and the drawing was
 /// written as it is, then with the reason).
-fn view_dxf(s: &mut Session, id: cc_core::ViewId, hidden_lines: Option<bool>) -> Result<(Vec<u8>, Option<Cleaned>)> {
+fn view_dxf(
+    s: &mut Session,
+    id: cc_core::ViewId,
+    hidden_lines: Option<bool>,
+    version: cc_views::dxf::DxfVersion,
+) -> Result<(Vec<u8>, Option<Cleaned>)> {
     use cc_views::dxf::{DxfBlocks, DxfScale, default_layer, to_dxf_clean, to_dxf_with};
     let kind = s.project().view(id).map(|v| (v.kind.clone(), v.scale));
     let (drawing, scale, view_scale, clean) = match kind {
@@ -246,6 +256,7 @@ fn view_dxf(s: &mut Session, id: cc_core::ViewId, hidden_lines: Option<bool>) ->
         }
         None => return Err(EngineError::not_found("view")),
     };
+    let scale = scale.in_version(version);
     let project = s.project();
     let blocks = match view_scale {
         Some(scale) => {
@@ -286,6 +297,15 @@ fn view_dxf(s: &mut Session, id: cc_core::ViewId, hidden_lines: Option<bool>) ->
     }
 }
 
+/// The DXF version a command names.
+fn dxf_version(name: Option<&str>) -> Result<cc_views::dxf::DxfVersion> {
+    match name.map(|n| n.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("r12" | "12" | "ac1009") => Ok(cc_views::dxf::DxfVersion::R12),
+        Some("2004" | "r2004" | "ac1018") => Ok(cc_views::dxf::DxfVersion::R2004),
+        Some(other) => Err(EngineError::invalid(format!("unknown DXF version '{other}': use r12 or r2004"))),
+    }
+}
+
 /// Whether a view's DXF was cleaned of hidden lines, and why not when it was asked.
 struct Cleaned {
     done: bool,
@@ -308,7 +328,7 @@ impl Command for SheetExport {
         let ext = self.path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
         let format = self.format.map(|f| f.to_ascii_lowercase()).unwrap_or(ext);
         if format == "dxf" {
-            write(&self.path, &view_dxf(s, id, None)?.0)?;
+            write(&self.path, &view_dxf(s, id, None, dxf_version(self.dxf_version.as_deref())?)?.0)?;
             return Ok(json!({ "path": self.path, "format": format }));
         }
         let sheet = s.sheet(id).ok_or_else(|| EngineError::invalid("the sheet cannot be composed"))?;
@@ -375,6 +395,11 @@ pub struct ViewExport {
     /// ignore it.
     #[serde(default)]
     pub hidden_lines: Option<bool>,
+    /// Version of a DXF: `r12` (default), which every CAD program reads, or
+    /// `r2004`, with true colors, line weights, solid fills and line patterns
+    /// as `HATCH`es, and polylines as `LWPOLYLINE`s. Other formats ignore it.
+    #[serde(default)]
+    pub dxf_version: Option<String>,
 }
 
 /// Margin around a view's drawing on its page, millimeters.
@@ -416,7 +441,7 @@ impl Command for ViewExport {
         let dpi = refs::finite(self.dpi.unwrap_or(150.0), "dpi")?;
         if format == "dxf" {
             let id = refs::view(s.project(), &self.view)?;
-            let (bytes, cleaned) = view_dxf(s, id, self.hidden_lines)?;
+            let (bytes, cleaned) = view_dxf(s, id, self.hidden_lines, dxf_version(self.dxf_version.as_deref())?)?;
             write(&self.path, &bytes)?;
             let mut out = json!({ "path": self.path, "format": format });
             if let Some(cleaned) = cleaned {
