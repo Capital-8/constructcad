@@ -49,11 +49,6 @@ pub(crate) fn check_takes_profile(p: &Project, e: &Element, wall: &Wall) -> Resu
             "the top of wall {id} is attached to a roof, ceiling or floor: detach it (wall_attach with detach) first"
         )));
     }
-    if p.wall_framing_of(e.id).is_some() {
-        return Err(EngineError::invalid(format!(
-            "wall {id} is framed: framing follows walls with a level base and top only"
-        )));
-    }
     Ok(())
 }
 

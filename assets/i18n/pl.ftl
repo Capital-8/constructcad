@@ -4696,7 +4696,6 @@ why-select-wall = Zaznacz jedną ścianę.
 why-wall-profile-arc = Tylko proste ściany przyjmują profil elewacji.
 why-wall-profile-curtain = Ściana osłonowa nie przyjmuje profilu elewacji.
 why-wall-profile-attached = Góra ściany jest dołączona do dachu, sufitu lub stropu: najpierw ją odłącz.
-why-wall-profile-framed = Ściana ma szkielet: szkielet podąża tylko za ścianami o poziomej podstawie i górze.
 why-wall-no-profile = Ściana nie ma profilu elewacji.
 why-wall-profile-curves = Profil ściany rysuje się liniami i łukami.
 sketch-title-wall-profile = Profil ściany: { $type }

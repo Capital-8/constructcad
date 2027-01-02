@@ -191,7 +191,7 @@ fn a_profile_past_the_ends_carries_the_body_on() {
 }
 
 #[test]
-fn arc_curtain_attached_and_framed_walls_take_no_profile() {
+fn arc_curtain_and_attached_walls_take_no_profile() {
     let mut s = Session::default();
     let arc = id(&run(&mut s, "wall_create", json!({"start": [0, 0], "end": [6, 0], "bulge": 0.3})));
     assert!(fails(&mut s, "wall_profile_slope", json!({"wall": arc, "top_end": 2.0})).1.contains("curved"));
@@ -213,11 +213,6 @@ fn arc_curtain_attached_and_framed_walls_take_no_profile() {
     assert!(fails(&mut s, "wall_attach", json!({"ids": [w], "top": roof})).1.contains("elevation profile"));
     // A patch that would give it both is refused by the model's checks.
     assert!(s.execute("element_set", json!({"id": w, "params": {"attach_top": roof}})).is_err());
-    // Framing follows plain walls only, and a framed wall takes no profile.
-    assert!(fails(&mut s, "wall_framing_create", json!({"walls": [w]})).1.contains("elevation profile"));
-    let other = id(&run(&mut s, "wall_create", json!({"start": [10, 0], "end": [14, 0]})));
-    run(&mut s, "wall_framing_create", json!({"walls": [other]}));
-    assert!(fails(&mut s, "wall_profile_slope", json!({"wall": other, "top_end": 2.0})).1.contains("framed"));
     // Made an arc, a wall loses its profile in the same step.
     run(&mut s, "element_set", json!({"id": w, "params": {"bulge": 0.2}}));
     assert!(derived(&mut s, w).get("profile").is_none());

@@ -4698,7 +4698,6 @@ why-select-wall = ເລືອກຝາໜຶ່ງອັນ.
 why-wall-profile-arc = ມີແຕ່ຝາຊື່ເທົ່ານັ້ນທີ່ມີໂປຣໄຟລ໌ດ້ານໜ້າໄດ້.
 why-wall-profile-curtain = ຝາມ່ານບໍ່ມີໂປຣໄຟລ໌ດ້ານໜ້າ.
 why-wall-profile-attached = ດ້ານເທິງຂອງຝາຕິດກັບຫຼັງຄາ, ເພດານ ຫຼື ພື້ນ: ແຍກມັນອອກກ່ອນ.
-why-wall-profile-framed = ຝາມີໂຄງ: ໂຄງຈະຕາມແຕ່ຝາທີ່ມີພື້ນ ແລະ ດ້ານເທິງຢູ່ລະດັບເທົ່ານັ້ນ.
 why-wall-no-profile = ຝານີ້ບໍ່ມີໂປຣໄຟລ໌ດ້ານໜ້າ.
 why-wall-profile-curves = ໂປຣໄຟລ໌ຂອງຝາແຕ້ມດ້ວຍເສັ້ນ ແລະ ເສັ້ນໂຄ້ງ.
 sketch-title-wall-profile = ໂປຣໄຟລ໌ຝາ: { $type }

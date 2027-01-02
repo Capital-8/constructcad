@@ -4696,7 +4696,6 @@ why-select-wall = 請選取一面牆。
 why-wall-profile-arc = 只有直牆可以有立面輪廓。
 why-wall-profile-curtain = 帷幕牆不能有立面輪廓。
 why-wall-profile-attached = 牆頂已附著到屋頂、天花板或樓板：請先分離。
-why-wall-profile-framed = 牆已有骨架：骨架只適用於底部與頂部水平的牆。
 why-wall-no-profile = 這面牆沒有立面輪廓。
 why-wall-profile-curves = 牆的輪廓以直線與圓弧繪製。
 sketch-title-wall-profile = 牆輪廓：{ $type }

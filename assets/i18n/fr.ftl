@@ -4696,7 +4696,6 @@ why-select-wall = Sélectionnez un mur.
 why-wall-profile-arc = Seuls les murs droits acceptent un profil d’élévation.
 why-wall-profile-curtain = Un mur-rideau n’accepte pas de profil d’élévation.
 why-wall-profile-attached = Le sommet du mur est attaché à un toit, un plafond ou un plancher : détachez-le d’abord.
-why-wall-profile-framed = Le mur a une ossature : l’ossature ne suit que des murs à base et sommet horizontaux.
 why-wall-no-profile = Le mur n’a pas de profil d’élévation.
 why-wall-profile-curves = Le profil d’un mur se dessine avec des lignes et des arcs.
 sketch-title-wall-profile = Profil du mur : { $type }

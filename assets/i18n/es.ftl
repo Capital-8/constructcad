@@ -4696,7 +4696,6 @@ why-select-wall = Seleccione un muro.
 why-wall-profile-arc = Solo los muros rectos admiten un perfil de alzado.
 why-wall-profile-curtain = Un muro cortina no admite perfil de alzado.
 why-wall-profile-attached = La parte superior del muro está enlazada a una cubierta, un techo o un suelo: desenlácela primero.
-why-wall-profile-framed = El muro tiene entramado: el entramado solo sigue muros de base y parte superior horizontales.
 why-wall-no-profile = El muro no tiene perfil de alzado.
 why-wall-profile-curves = El perfil de un muro se dibuja con líneas y arcos.
 sketch-title-wall-profile = Perfil del muro: { $type }

@@ -167,6 +167,13 @@ pub struct WallFraming {
     /// A row of blocking at mid-height between full-height studs.
     #[serde(default)]
     pub blocking: bool,
+    /// The top of its wall while it is attached to a roof, ceiling or floor,
+    /// as the model's geometry has it: pieces `[u0, u1, z0, z1]` along the
+    /// centerline, heights above the wall's level. This crate has no
+    /// geometry, so the engine keeps it up to date after each edit (see
+    /// [`Project::stale_attached_tops`]); unused once the wall is detached.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attached_top: Vec<[f64; 4]>,
     #[serde(default)]
     pub members: Vec<FramingMember>,
     #[serde(default)]
@@ -268,6 +275,7 @@ impl WallFraming {
             spacing: system.default_spacing(),
             double_top: system.default_double_top(),
             blocking: false,
+            attached_top: Vec::new(),
             members: Vec::new(),
             detached: Vec::new(),
         }
@@ -343,6 +351,8 @@ impl WallFraming {
                 pieces.map(|(u0, u1, z0, z1)| Piece { u0, u1, z0: base + z0, z1: base + z1 }).collect()
             };
             (span, under, over) = (chains.span(), line(&chains.bottom), line(&chains.top));
+        } else if w.attach_top.is_some() && !self.attached_top.is_empty() {
+            over = self.attached_top.iter().map(|&[u0, u1, z0, z1]| Piece { u0, u1, z0, z1 }).collect();
         }
         let mut hosted: Vec<(&crate::Element, &crate::Hosted)> =
             // Niches do not open the wall through: the framing passes behind them.
@@ -592,6 +602,10 @@ impl MemberHost for WallFraming {
     fn repair_parameters(&mut self, project: &Project) -> Option<usize> {
         self.check_wall(project).ok()?;
         let mut n = self.reset_out_of_range();
+        if !attached_top_valid(&self.attached_top) {
+            self.attached_top.clear();
+            n += 1;
+        }
         n += fix_type(project, &mut self.stud_type, Category::Column)?;
         n += fix_type(project, &mut self.track_type, Category::Beam)?;
         n += fix_type(project, &mut self.header_type, Category::Beam)?;
@@ -613,7 +627,76 @@ impl MemberHost for WallFraming {
     }
 }
 
+/// Most pieces a framing keeps of an attached top.
+const MAX_TOP_PIECES: usize = 1000;
+
+fn attached_top_valid(top: &[[f64; 4]]) -> bool {
+    top.len() <= MAX_TOP_PIECES
+        && top.iter().all(|p| p.iter().all(|v| v.is_finite()) && p[1] > p[0])
+        && top.windows(2).all(|w| w[0][1] <= w[1][0] + 1e-6)
+}
+
+/// The top `pieces` of an attached wall `length` long (`(u0, u1, z0, z1)`
+/// along its centerline, in absolute elevations) as its framing keeps them:
+/// cut at the wall's ends, heights above `floor`, and pieces that carry on
+/// in one line joined, so each gets one track. Empty when there are too many.
+pub fn attached_top(pieces: &[(f64, f64, f64, f64)], length: f64, floor: f64) -> Vec<[f64; 4]> {
+    const TOL: f64 = 1e-6;
+    let mut out: Vec<[f64; 4]> = Vec::new();
+    for &(a, b, za, zb) in pieces {
+        let slope = (zb - za) / (b - a);
+        let (u0, u1) = (a.max(0.0), b.min(length));
+        // A sliver between two planes is no piece; the next one starts where the last ended.
+        if !(slope.is_finite() && u1 - u0 > 1e-4) {
+            continue;
+        }
+        let (z0, z1) = (za + slope * (u0 - a) - floor, za + slope * (u1 - a) - floor);
+        match out.last_mut() {
+            Some(last)
+                if (last[3] - z0).abs() < TOL && ((last[3] - last[2]) / (last[1] - last[0]) - slope).abs() < TOL =>
+            {
+                (last[1], last[3]) = (u1, z1);
+            }
+            _ => out.push([u0, u1, z0, z1]),
+        }
+    }
+    if attached_top_valid(&out) { out } else { Vec::new() }
+}
+
 impl Project {
+    /// The framings whose [`WallFraming::attached_top`] is not that of `tops`
+    /// for their wall (nothing for a wall that is attached to nothing), with
+    /// what it should be.
+    pub fn stale_attached_tops(
+        &self,
+        tops: &std::collections::BTreeMap<ElementId, Vec<[f64; 4]>>,
+    ) -> Vec<(ElementId, Vec<[f64; 4]>)> {
+        let same = |a: &[[f64; 4]], b: &[[f64; 4]]| {
+            a.len() == b.len() && a.iter().flatten().zip(b.iter().flatten()).all(|(x, y)| (x - y).abs() < 1e-6)
+        };
+        let mut out = Vec::new();
+        for e in self.elements.values() {
+            let ElementKind::WallFraming(f) = &e.kind else { continue };
+            let top = tops.get(&f.wall).cloned().unwrap_or_default();
+            if !same(&top, &f.attached_top) {
+                out.push((e.id, top));
+            }
+        }
+        out
+    }
+
+    /// Whether a framing stands on a wall attached to a roof, ceiling or
+    /// floor, or still keeps the top of one that was.
+    pub fn frames_attached_walls(&self) -> bool {
+        self.elements.values().any(|e| match &e.kind {
+            ElementKind::WallFraming(f) => {
+                let wall = self.element(f.wall).and_then(|w| w.as_wall());
+                !f.attached_top.is_empty() || wall.is_some_and(|w| w.attach_top.is_some())
+            }
+            _ => false,
+        })
+    }
+
     /// The framings of `wall` (one in a consistent model).
     pub fn framings_of(&self, wall: ElementId) -> impl Iterator<Item = ElementId> + '_ {
         self.elements

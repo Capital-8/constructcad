@@ -64,6 +64,10 @@ pub fn new_wall_framing_type(id: ElementTypeId) -> ElementType {
 /// (38 mm, 6 cm) is their height. A given type is used as it draws: the
 /// height of its section is the height of the track.
 ///
+/// The framing follows the wall's shape: the tracks run along each piece of
+/// its elevation profile, or of the underside of the roof, ceiling or floor
+/// its top is attached to, and the studs stop under them.
+///
 /// Curved walls, walls already framed and out-of-range values are refused
 /// before anything is made. One undo step; returns `framings`, each with its
 /// `id`, `wall` and `members`.
@@ -99,6 +103,8 @@ impl Command for WallFramingCreate {
     const NAME: &'static str = "wall_framing_create";
     const KIND: CommandKind = CommandKind::Edit;
     fn run(self, s: &mut Session) -> Result<Value> {
+        // A wall attached to a roof is framed to the top the roof gives it.
+        let tops = s.attached_tops();
         // Everything that can be refused is checked before anything is made.
         let p = s.project();
         if self.walls.is_empty() {
@@ -117,11 +123,6 @@ impl Command for WallFramingCreate {
             };
             if w.is_curved() {
                 return Err(EngineError::invalid(format!("wall {raw} is curved: only straight walls are framed")));
-            }
-            if w.profile.is_some() {
-                return Err(EngineError::invalid(format!(
-                    "wall {raw} has an elevation profile: only walls with a level base and top are framed"
-                )));
             }
             if !w.cross_section.is_vertical() {
                 return Err(EngineError::invalid(format!("wall {raw} is slanted: only upright walls are framed")));
@@ -157,8 +158,12 @@ impl Command for WallFramingCreate {
             template.track_type = type_or_turned_row(s, track_given, Category::Beam, rows.track, 90.0)?;
             template.header_type = type_or_row(s, header_given, Category::Beam, rows.header)?;
             template.check_types(s.project()).map_err(EngineError::invalid)?;
+            let framing = |wall: ElementId| {
+                let attached_top = tops.get(&wall).cloned().unwrap_or_default();
+                WallFraming { wall, attached_top, ..template.clone() }
+            };
             for &(wall, _) in &walls {
-                WallFraming { wall, ..template.clone() }.check_size(s.project()).map_err(EngineError::invalid)?;
+                framing(wall).check_size(s.project()).map_err(EngineError::invalid)?;
             }
             let made = edit(s, t!("tx-wall-framing"), |e| {
                 let type_id = match host_type {
@@ -171,7 +176,7 @@ impl Command for WallFramingCreate {
                 Ok(walls
                     .iter()
                     .map(|&(wall, level)| {
-                        let kind = ElementKind::WallFraming(Box::new(WallFraming { wall, ..template.clone() }));
+                        let kind = ElementKind::WallFraming(Box::new(framing(wall)));
                         (add_element(e, level, type_id, kind), wall)
                     })
                     .collect::<Vec<_>>())

@@ -332,3 +332,99 @@ fn frame(s: &mut Session, args: Value) -> WallFraming {
     let host = first_framing(&run(s, "wall_framing_create", args));
     framing(s, host)
 }
+
+/// The top tracks of a framing, from the wall's start, as the heights of
+/// their ends along the wall (which runs up from the x axis).
+fn top_tracks(s: &Session, host: u64) -> Vec<[f64; 4]> {
+    let f = framing(s, host);
+    let track = |m: &cc_core::wall_framing::FramingMember| match &s.project().element(m.id).unwrap().kind {
+        ElementKind::Beam(b) => [b.start.y, b.end.y, b.top_offset, b.end_offset.unwrap_or(b.top_offset)],
+        _ => panic!("a track is a beam"),
+    };
+    let mut out: Vec<[f64; 4]> = f.members.iter().filter(|m| m.role.kind == K::TopTrack).map(track).collect();
+    out.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    out
+}
+
+/// Issue #540: under a gable roof the framing of an attached wall follows
+/// the roof, and is remade when the roof changes.
+#[test]
+fn the_framing_of_an_attached_wall_follows_its_roof() {
+    let mut s = Session::default();
+    let gable = wall(&mut s, [0.0, 0.0], [0.0, 6.0]);
+    let boundary = json!([[-1, 0], [8, 0], [8, 6], [-1, 6]]);
+    let roof = id(&run(&mut s, "roof_create", json!({"boundary": boundary, "offset": 3.0, "overhang": 0.5})));
+    let shape = |slope: f64| json!({"id": roof, "params": {"shape": {"Gable": {"slope": slope, "ridge_deg": 0}}}});
+    run(&mut s, "element_set", shape(0.5));
+    let host = first_framing(&run(&mut s, "wall_framing_create", json!({"walls": [gable]})));
+    assert_eq!(top_tracks(&s, host).len(), 1, "level while it is not attached");
+    let depth = s.doc.undo_depth();
+    run(&mut s, "wall_attach", json!({"ids": [gable], "top": roof}));
+    assert_eq!(s.doc.undo_depth(), depth + 1, "one undo step");
+
+    // Two tracks up to the ridge, on the top the wall's body has.
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let follows = |s: &mut Session, rise: f64| {
+        let tracks = top_tracks(s, host);
+        let body = s.geometry().walls[&ElementId(gable)].top_profile.clone();
+        let top = |u: f64| {
+            let p = body.iter().find(|p| u >= p.0 - 1e-6 && u <= p.1 + 1e-6).unwrap();
+            p.2 + (p.3 - p.2) * (u - p.0) / (p.1 - p.0)
+        };
+        assert!(tracks.len() == 2 && close(tracks[0][1], 3.0) && close(tracks[1][0], 3.0), "{tracks:?}");
+        assert!(tracks.iter().all(|t| close(t[2], top(t[0])) && close(t[3], top(t[1]))), "{tracks:?}");
+        assert!(close(tracks[0][3] - tracks[0][2], 3.0 * rise), "{tracks:?}");
+    };
+    follows(&mut s, 0.5);
+    let studs = |s: &Session| -> Vec<(ElementId, f64)> {
+        let f = framing(s, host);
+        let height = |id: ElementId| match &s.project().element(id).unwrap().kind {
+            ElementKind::Column(c) => c.height,
+            _ => panic!("a stud is a column"),
+        };
+        f.members.iter().filter(|m| m.role.kind == K::Stud).map(|m| (m.id, height(m.id))).collect()
+    };
+    let before = studs(&s);
+    let highest = before.iter().map(|x| x.1).fold(0.0, f64::max);
+    assert!(highest > 4.0 && before.iter().any(|x| x.1 < highest - 1.0), "{before:?}");
+
+    // The roof is made flatter: the framing follows in the same step, its members kept.
+    run(&mut s, "element_set", shape(0.3));
+    assert_eq!(s.doc.undo_depth(), depth + 2);
+    follows(&mut s, 0.3);
+    let after = studs(&s);
+    assert!(before.iter().zip(&after).all(|(a, b)| a.0 == b.0) && after != before);
+    run(&mut s, "undo", json!({}));
+    follows(&mut s, 0.5);
+    assert_eq!(studs(&s), before);
+    run(&mut s, "redo", json!({}));
+    follows(&mut s, 0.3);
+    assert!(!s.doc.can_redo() && studs(&s) == after);
+
+    // Saved with it, detached it is level again, and a wall attached already is framed to shape.
+    let saved = cc_core::to_ron(s.project()).unwrap();
+    assert_eq!(&cc_core::from_ron(&saved).unwrap(), s.project());
+    run(&mut s, "wall_attach", json!({"ids": [gable], "detach": true}));
+    assert!(top_tracks(&s, host).len() == 1 && framing(&s, host).attached_top.is_empty());
+    run(&mut s, "undo", json!({}));
+    run(&mut s, "elements_delete", json!({"ids": [host]}));
+    let out = run(&mut s, "wall_framing_create", json!({"walls": [gable]}));
+    let host = first_framing(&out);
+    assert_eq!(top_tracks(&s, host).len(), 2);
+    assert_eq!(out["framings"][0]["members"].as_array().unwrap().len(), framing(&s, host).members.len());
+    // The roof deleted, the wall keeps its own top.
+    run(&mut s, "elements_delete", json!({"ids": [roof]}));
+    assert_eq!(top_tracks(&s, host).len(), 1);
+}
+
+/// A wall with an elevation profile is framed, and a framed wall takes one.
+#[test]
+fn walls_with_a_profile_are_framed_to_shape() {
+    let mut s = Session::default();
+    let a = wall(&mut s, [0.0, 0.0], [0.0, 4.0]);
+    run(&mut s, "wall_profile_slope", json!({"wall": a, "top_start": 3.0, "top_end": 2.0}));
+    let host = first_framing(&run(&mut s, "wall_framing_create", json!({"walls": [a]})));
+    assert_eq!(top_tracks(&s, host), [[0.0, 4.0, 3.0, 2.0]]);
+    run(&mut s, "wall_profile_slope", json!({"wall": a, "top_start": 2.5, "top_end": 3.5}));
+    assert_eq!(top_tracks(&s, host), [[0.0, 4.0, 2.5, 3.5]]);
+}
