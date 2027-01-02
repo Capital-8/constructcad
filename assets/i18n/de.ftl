@@ -4696,7 +4696,6 @@ why-select-wall = Eine Wand auswählen.
 why-wall-profile-arc = Nur gerade Wände erhalten ein Ansichtsprofil.
 why-wall-profile-curtain = Eine Vorhangfassade erhält kein Ansichtsprofil.
 why-wall-profile-attached = Die Oberkante der Wand ist an ein Dach, eine Decke oder einen Boden gebunden: zuerst lösen.
-why-wall-profile-framed = Die Wand hat ein Ständerwerk: Ständerwerk folgt nur Wänden mit waagerechter Unter- und Oberkante.
 why-wall-no-profile = Die Wand hat kein Ansichtsprofil.
 why-wall-profile-curves = Das Profil einer Wand wird mit Linien und Bögen gezeichnet.
 sketch-title-wall-profile = Wandprofil: { $type }

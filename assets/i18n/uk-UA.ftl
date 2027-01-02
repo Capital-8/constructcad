@@ -4697,7 +4697,6 @@ why-select-wall = Виберіть одну стіну.
 why-wall-profile-arc = Профіль фасаду мають лише прямі стіни.
 why-wall-profile-curtain = Світлопрозора стіна не має профілю фасаду.
 why-wall-profile-attached = Верх стіни приєднано до даху, стелі або перекриття: спершу від'єднайте його.
-why-wall-profile-framed = Стіна має каркас: каркас слідує лише за стінами з горизонтальними основою та верхом.
 why-wall-no-profile = Стіна не має профілю фасаду.
 why-wall-profile-curves = Профіль стіни креслять лініями та дугами.
 sketch-title-wall-profile = Профіль стіни: { $type }

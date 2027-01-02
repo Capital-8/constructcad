@@ -57,8 +57,6 @@ pub fn why_not(project: &Project, e: &Element, w: &Wall) -> Option<String> {
         Some(t!("why-wall-profile-curtain"))
     } else if w.attach_top.is_some() {
         Some(t!("why-wall-profile-attached"))
-    } else if project.wall_framing_of(e.id).is_some() {
-        Some(t!("why-wall-profile-framed"))
     } else {
         None
     }

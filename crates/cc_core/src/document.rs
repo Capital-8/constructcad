@@ -1859,6 +1859,30 @@ impl Document {
         true
     }
 
+    /// Run `f` as part of the last undo step, which keeps its name and goes on
+    /// merging with the edits it merged with: what a command's own edit
+    /// brings about but only a caller with more than the model can work out.
+    /// Does nothing when there is no step or something was undone.
+    pub fn amend(&mut self, f: impl FnOnce(&mut EditCtx)) {
+        if self.undo.is_empty() || !self.redo.is_empty() {
+            return;
+        }
+        let mut ctx =
+            EditCtx { project: &mut self.project, tx: Transaction::default(), creation_phase: self.creation_phase };
+        f(&mut ctx);
+        let tx = ctx.finish();
+        if tx.is_empty() {
+            return;
+        }
+        self.note(&tx, true);
+        let serial = self.next_serial();
+        if let Some(last) = self.undo.last_mut() {
+            last.merge(tx);
+            last.serial = serial;
+        }
+        self.revision += 1;
+    }
+
     /// End coalescing so the next merged edit starts a new undo step.
     pub fn break_merge(&mut self) {
         self.last_merge_key = None;

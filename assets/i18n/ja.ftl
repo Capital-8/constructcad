@@ -4696,7 +4696,6 @@ why-select-wall = 壁を 1 つ選択してください。
 why-wall-profile-arc = 立面プロファイルを持てるのは直線の壁だけです。
 why-wall-profile-curtain = カーテンウォールは立面プロファイルを持てません。
 why-wall-profile-attached = 壁の上端が屋根、天井、または床にアタッチされています。先にデタッチしてください。
-why-wall-profile-framed = 壁に軸組があります。軸組は下端と上端が水平な壁にのみ追従します。
 why-wall-no-profile = この壁には立面プロファイルがありません。
 why-wall-profile-curves = 壁のプロファイルは線分と円弧で描きます。
 sketch-title-wall-profile = 壁プロファイル: { $type }

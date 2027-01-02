@@ -4696,7 +4696,6 @@ why-select-wall = Selecione uma parede.
 why-wall-profile-arc = Só paredes retas recebem um perfil de elevação.
 why-wall-profile-curtain = Uma parede-cortina não recebe perfil de elevação.
 why-wall-profile-attached = O topo da parede está preso a um telhado, forro ou piso: solte-o primeiro.
-why-wall-profile-framed = A parede tem estrutura de montantes: a estrutura segue apenas paredes de base e topo nivelados.
 why-wall-no-profile = A parede não tem perfil de elevação.
 why-wall-profile-curves = O perfil de uma parede é desenhado com linhas e arcos.
 sketch-title-wall-profile = Perfil da parede: { $type }

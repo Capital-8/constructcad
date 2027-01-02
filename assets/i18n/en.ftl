@@ -4696,7 +4696,6 @@ why-select-wall = Select one wall.
 why-wall-profile-arc = Only straight walls take an elevation profile.
 why-wall-profile-curtain = A curtain wall takes no elevation profile.
 why-wall-profile-attached = The wall's top is attached to a roof, ceiling or floor: detach it first.
-why-wall-profile-framed = The wall is framed: framing follows walls with a level base and top only.
 why-wall-no-profile = The wall has no elevation profile.
 why-wall-profile-curves = A wall's profile is drawn with lines and arcs.
 sketch-title-wall-profile = Wall Profile: { $type }

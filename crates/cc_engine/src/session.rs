@@ -1293,6 +1293,9 @@ impl Session {
                 Err(_) => self.undo_to(depth),
             }
         }
+        if top && result.is_ok() && !matches!(name.as_str(), "undo" | "redo") {
+            self.follow_attached_tops(history);
+        }
         if let (Ok(out), Some(args)) = (&result, recorded_args) {
             self.record(&name, args, out, first_id, merge_key, depth);
         }
@@ -1315,6 +1318,46 @@ impl Session {
             }
         }
         result
+    }
+
+    /// The tops of the walls attached to a roof, ceiling or floor, as their
+    /// framings keep them (see [`cc_core::wall_framing::attached_top`]).
+    pub(crate) fn attached_tops(&mut self) -> std::collections::BTreeMap<cc_core::ElementId, Vec<[f64; 4]>> {
+        if !self.project().walls().any(|(_, w)| w.attach_top.is_some()) {
+            return Default::default();
+        }
+        let (p, geom) = self.project_and_geometry();
+        let attached = p.walls().filter(|(_, w)| w.attach_top.is_some() && w.profile.is_none());
+        let top = |(e, w): (&cc_core::Element, &cc_core::Wall)| {
+            let pieces = &geom.walls.get(&e.id)?.top_profile;
+            let floor = p.level_elevation(e.level);
+            Some((e.id, cc_core::wall_framing::attached_top(pieces, p.wall_length(e, w), floor)))
+        };
+        attached.filter_map(top).collect()
+    }
+
+    /// The framings of walls attached to a roof, ceiling or floor take the
+    /// walls' tops as the command that just ran left them, in its own undo
+    /// step: the model has no geometry to work them out from. `history` is
+    /// the undo history before the command.
+    fn follow_attached_tops(&mut self, history: (usize, Option<u64>)) {
+        let now = (self.doc.undo_depth(), self.doc.undo_top_id());
+        let edited = now != history && now.0 >= history.0 && !self.replaced;
+        if !edited || !self.project().frames_attached_walls() {
+            return;
+        }
+        let Ok(tops) = guard(|| self.attached_tops()) else { return };
+        let stale = self.project().stale_attached_tops(&tops);
+        if stale.is_empty() {
+            return;
+        }
+        self.doc.amend(|e| {
+            for (id, top) in stale {
+                if let Some(cc_core::ElementKind::WallFraming(f)) = e.element_mut(id).map(|x| &mut x.kind) {
+                    f.attached_top = top;
+                }
+            }
+        });
     }
 
     /// The events of the top-level command `name` that succeeded, with what

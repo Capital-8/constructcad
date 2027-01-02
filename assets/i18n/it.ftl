@@ -4696,7 +4696,6 @@ why-select-wall = Selezionare un muro.
 why-wall-profile-arc = Solo i muri diritti accettano un profilo di prospetto.
 why-wall-profile-curtain = Una facciata continua non accetta un profilo di prospetto.
 why-wall-profile-attached = La sommità del muro è collegata a un tetto, un controsoffitto o un solaio: scollegarla prima.
-why-wall-profile-framed = Il muro ha un'intelaiatura: l'intelaiatura segue solo muri con base e sommità orizzontali.
 why-wall-no-profile = Il muro non ha un profilo di prospetto.
 why-wall-profile-curves = Il profilo di un muro si disegna con linee e archi.
 sketch-title-wall-profile = Profilo del muro: { $type }
