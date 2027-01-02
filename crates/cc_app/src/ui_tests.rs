@@ -11620,10 +11620,11 @@ fn the_browser_lists_linked_drawings_and_reloads_them() {
     std::fs::write(&path, line("4")).unwrap();
     let mut state = sample_state();
     let view = state.project().views.values().find(|v| cc_views::hosts_cad(&v.kind)).unwrap().id;
-    state.open_view(view);
+    state.active_view = Some(view);
     crate::cad_ui::place_cad(&mut state, path.clone(), true);
     crate::jobs::wait(&mut state);
-    let id = crate::cad_ui::selected_import(&state).expect("the linked drawing");
+    let id = crate::cad_ui::selected_import(&state)
+        .unwrap_or_else(|| panic!("no linked drawing: {} {:?}", state.message, state.dialogs.error));
     let width = |state: &AppState| match &state.project().element(id).unwrap().kind {
         cc_core::ElementKind::CadImport(c) => c.drawing.extents.unwrap().1.x,
         _ => 0.0,
