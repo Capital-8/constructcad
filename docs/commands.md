@@ -4852,11 +4852,11 @@ No parameters.
 
 ### `viewport_title_set`
 
-*edit* — Change how the titles of viewports look on every sheet of the project, but for viewports with a `title_style` of their own (`sheet_viewport_set`). The texts take `{view_name}` and `{scale}` of the placed view and the fields of title blocks (`{paper}`, `{sheet_number}`, `{project_name}`…), so they follow the model. One undo step; returns the look.
+*edit* — Change how the titles of viewports look on every sheet of the project, but for viewports with a `title_style` of their own (`sheet_viewport_set`). The texts take `{view_name}`, `{scale}` and `{detail_number}` (its number on the sheet) of the placed view and the fields of title blocks (`{paper}`, `{sheet_number}`, `{project_name}`…), so they follow the model. One undo step; returns the look.
 
 | Parameter | Type | | Description |
 |---|---|---|---|
-| `style` | object | required | A patch over `{name, name_size, scale, scale_size, label, align, line_weight, line_length}`: `name` is the text over the line and `scale` the one under it (3D views have none), `label` a text at the left end under the line, which sends `scale` to the right end (`SCALE ({paper})`); the sizes are text heights (0.5 to 50), `align` is `left`, `center` or `right`, `line_weight` the line's pen and `line_length` its length where the viewport sets none (`null`: automatic). All in paper millimeters. |
+| `style` | object | required | A patch over `{name, name_size, scale, scale_size, label, align, line_weight, line_length, component}`: `name` is the text over the line and `scale` the one under it (3D views have none), `label` a text at the left end under the line, which sends `scale` to the right end (`SCALE ({paper})`); the sizes are text heights (0.5 to 50), `align` is `left`, `center` or `right`, `line_weight` the line's pen and `line_length` its length where the viewport sets none (`null`: automatic), all in paper millimeters. `component` is the type id of a detail component drawn instead of the texts and the line (`null`: none), its origin at the end or the middle of the line `align` names, its texts with the same fields. |
 
 ### `sheet_set`
 

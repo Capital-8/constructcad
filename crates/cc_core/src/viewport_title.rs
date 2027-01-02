@@ -46,6 +46,11 @@ pub struct ViewportTitle {
     /// Length of the line, paper millimeters, in viewports that do not set
     /// theirs (`None`: the drawing's half width, at most 60).
     pub line_length: Option<f64>,
+    /// A detail component drawn instead of the texts and the line, with the
+    /// same fields in its texts. Its origin goes where the line is, at the
+    /// end (or the middle) `align` names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub component: Option<crate::ElementTypeId>,
 }
 
 impl Default for ViewportTitle {
@@ -59,6 +64,7 @@ impl Default for ViewportTitle {
             align: TitleAlign::Left,
             line_weight: None,
             line_length: None,
+            component: None,
         }
     }
 }
@@ -117,6 +123,54 @@ impl ViewportTitle {
             repairs += 1;
         }
         repairs
+    }
+}
+
+impl crate::Project {
+    /// Whether a title is drawn as something that is not a detail component
+    /// (a type that is gone, or of another kind).
+    fn title_is_stale(&self, title: &ViewportTitle) -> bool {
+        title.component.is_some_and(|c| !crate::tag::is_detail_component(self.element_type(c)))
+    }
+
+    /// Whether the project's title is stale, and the sheets with a viewport
+    /// whose own one is (see [`ViewportTitle::component`]).
+    pub(crate) fn stale_titles(&self) -> (bool, Vec<crate::ViewId>) {
+        let stale = |vp: &crate::Viewport| vp.title_style.as_ref().is_some_and(|t| self.title_is_stale(t));
+        let sheets = self
+            .views
+            .values()
+            .filter(|v| matches!(&v.kind, crate::ViewKind::Sheet { viewports, .. } if viewports.iter().any(stale)));
+        (self.title_is_stale(&self.viewport_title), sheets.map(|v| v.id).collect())
+    }
+
+    /// The types `view`'s titles may no longer be drawn as, given back
+    /// their texts; returns how many there were.
+    pub(crate) fn reset_stale_titles(
+        view: &mut crate::View,
+        is_detail: &dyn Fn(crate::ElementTypeId) -> bool,
+    ) -> usize {
+        let crate::ViewKind::Sheet { viewports, .. } = &mut view.kind else { return 0 };
+        let mut n = 0;
+        for title in viewports.iter_mut().filter_map(|vp| vp.title_style.as_mut()) {
+            if title.component.is_some_and(|c| !is_detail(c)) {
+                title.component = None;
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Titles drawn as a component that is gone are texts again; returns
+    /// how many.
+    pub(crate) fn repair_titles(&mut self) -> usize {
+        let (own, _) = self.stale_titles();
+        if own {
+            self.viewport_title.component = None;
+        }
+        let types = &self.types;
+        let is_detail = |c: crate::ElementTypeId| crate::tag::is_detail_component(types.get(&c));
+        usize::from(own) + self.views.values_mut().map(|v| Self::reset_stale_titles(v, &is_detail)).sum::<usize>()
     }
 }
 

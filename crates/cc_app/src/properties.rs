@@ -4334,6 +4334,25 @@ fn title_style_rows(ui: &mut Ui, state: &mut AppState, sheet: ViewId, index: usi
         return;
     }
     let mut style = before.clone();
+    let details: Vec<_> = (state.project().types.values())
+        .filter(|t| cc_core::tag::is_detail_component(Some(t)))
+        .map(|t| (Some(t.id), t.name.clone()))
+        .collect();
+    row(ui, &t!("prop-title-component"), |ui| {
+        let chosen = details.iter().find(|(id, _)| *id == style.component);
+        let label = chosen.map_or_else(|| t!("title-component-none"), |(_, name)| name.clone());
+        egui::ComboBox::from_id_salt(("title-component", sheet.0, index))
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut style.component, None, t!("title-component-none"));
+                for (id, name) in &details {
+                    ui.selectable_value(&mut style.component, *id, name);
+                }
+            })
+            .response
+    })
+    .on_hover_text(t!("tip-title-component"));
+    let texts = style.component.is_none();
     let mut responses = Vec::new();
     let text = |ui: &mut Ui, label: String, field: &str, value: &mut String| {
         let salt = ("title-style", field, sheet.0, index, own);
@@ -4347,11 +4366,14 @@ fn title_style_rows(ui: &mut Ui, state: &mut AppState, sheet: ViewId, index: usi
     let size = |ui: &mut Ui, label: String, value: &mut f64| {
         row(ui, &label, |ui| ui.add(paper_drag(value).speed(0.1).range(MIN_TITLE_TEXT..=MAX_TITLE_TEXT)))
     };
-    responses.push(text(ui, t!("prop-title-name"), "name", &mut style.name));
-    responses.push(size(ui, t!("prop-title-name-size"), &mut style.name_size));
-    responses.push(text(ui, t!("prop-title-scale"), "scale", &mut style.scale));
-    responses.push(text(ui, t!("prop-title-label"), "label", &mut style.label));
-    responses.push(size(ui, t!("prop-title-scale-size"), &mut style.scale_size));
+    // A component has its own texts and lines.
+    if texts {
+        responses.push(text(ui, t!("prop-title-name"), "name", &mut style.name));
+        responses.push(size(ui, t!("prop-title-name-size"), &mut style.name_size));
+        responses.push(text(ui, t!("prop-title-scale"), "scale", &mut style.scale));
+        responses.push(text(ui, t!("prop-title-label"), "label", &mut style.label));
+        responses.push(size(ui, t!("prop-title-scale-size"), &mut style.scale_size));
+    }
     row(ui, &t!("schedule-align"), |ui| {
         let label = |a: TitleAlign| match a {
             TitleAlign::Left => t!("align-left"),
@@ -4369,19 +4391,21 @@ fn title_style_rows(ui: &mut Ui, state: &mut AppState, sheet: ViewId, index: usi
     });
     // (Without one of its own, the line has the pen of cut lines.)
     let mut weight = style.line_weight.unwrap_or(0.35);
-    responses.push(row(ui, &t!("prop-title-line-weight"), |ui| {
-        ui.horizontal(|ui| {
-            let r = ui.add(weight_drag(&mut weight).speed(0.01).range(0.05..=MAX_TITLE_PEN).fixed_decimals(2));
-            if r.changed() {
-                style.line_weight = Some(weight);
-            }
-            if style.line_weight.is_some() && ui.small_button(t!("prop-title-line-auto")).clicked() {
-                style.line_weight = None;
-            }
-            r
-        })
-        .inner
-    }));
+    if texts {
+        responses.push(row(ui, &t!("prop-title-line-weight"), |ui| {
+            ui.horizontal(|ui| {
+                let r = ui.add(weight_drag(&mut weight).speed(0.01).range(0.05..=MAX_TITLE_PEN).fixed_decimals(2));
+                if r.changed() {
+                    style.line_weight = Some(weight);
+                }
+                if style.line_weight.is_some() && ui.small_button(t!("prop-title-line-auto")).clicked() {
+                    style.line_weight = None;
+                }
+                r
+            })
+            .inner
+        }));
+    }
     if style != before {
         // One undo step per field being typed or dragged.
         let field = responses.iter().position(|r| r.changed());

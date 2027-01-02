@@ -219,8 +219,9 @@ pub fn compose(
 
 /// Draws a viewport's title, its line starting under `origin` and `line`
 /// long: the name over it and, but for 3D views, the scale's row under it.
-/// The texts' `{view_name}` and `{scale}` are the placed view's, their other
-/// fields the sheet's.
+/// The texts' `{view_name}`, `{scale}` and `{detail_number}` (its number on
+/// the sheet, as in section marks) are the placed view's, their other fields
+/// the sheet's. A style with a component draws that instead.
 fn draw_title(
     d: &mut Drawing2D,
     origin: DVec2,
@@ -235,11 +236,26 @@ fn draw_title(
             "view_name" => Some(view.name.clone()),
             "scale" if three_d => Some(String::new()),
             "scale" => Some(crate::format::scale_with(&ctx.project.units, view.scale)),
+            "detail_number" => Some(crate::plan::section_labels(ctx.project, view).0),
             _ => crate::sheet_fields::value(key, ctx),
         })
     };
     let start = origin - DVec2::new(0.0, TITLE_LINE_GAP_MM);
     let end = start + DVec2::new(line, 0.0);
+    if let Some(component) = style.component {
+        let at = match style.align {
+            TitleAlign::Left => start,
+            TitleAlign::Center => (start + end) / 2.0,
+            TitleAlign::Right => end,
+        };
+        let mut symbol = Drawing2D::default();
+        // On a sheet a unit is a paper millimeter, as in a view at 1:1000.
+        crate::tag::draw_symbol_component(&mut symbol, ctx.project, component, (at, 0.0, 1000), None, &fill);
+        if let Some((lo, hi)) = symbol.bounds() {
+            d.prims.append(&mut symbol.prims);
+            return PlacedTitle { origin: start, line_end: end, min: lo - DVec2::ONE, max: hi + DVec2::ONE };
+        }
+    }
     // The extent along the line, the texts' widths roughly.
     let (mut left, mut right) = (0.0_f64, line);
     let mut write = |text: String, size: f64, y: f64, align: TitleAlign| {

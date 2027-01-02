@@ -1100,13 +1100,24 @@ impl Command for SheetViewportSet {
     }
 }
 
-/// `base` with the values of `patch`, checked.
-fn patched_title(base: &ViewportTitle, patch: serde_json::Map<String, Value>) -> Result<ViewportTitle> {
-    let style = super::patch_value(base, &Value::Object(patch))?;
-    match style.check() {
-        Some(message) => Err(EngineError::invalid(message)),
-        None => Ok(style),
+/// Refuses a title drawn as something that is not a detail component.
+fn check_title_component(p: &Project, style: &ViewportTitle) -> Result<()> {
+    match style.component {
+        Some(id) if !cc_core::tag::is_detail_component(p.element_type(id)) => {
+            Err(EngineError::invalid(format!("type {} is not a detail component", id.0)))
+        }
+        _ => Ok(()),
     }
+}
+
+/// `base` with the values of `patch`, checked.
+fn patched_title(p: &Project, base: &ViewportTitle, patch: serde_json::Map<String, Value>) -> Result<ViewportTitle> {
+    let style = super::patch_value(base, &Value::Object(patch))?;
+    if let Some(message) = style.check() {
+        return Err(EngineError::invalid(message));
+    }
+    check_title_component(p, &style)?;
+    Ok(style)
 }
 
 /// The title style a viewport keeps, from the one it has (`own`) and what a
@@ -1119,7 +1130,7 @@ fn own_title_style(
     Ok(match asked {
         None => own.cloned().map(Box::new),
         Some(None) => None,
-        Some(Some(patch)) => Some(Box::new(patched_title(own.unwrap_or(&p.viewport_title), patch)?)),
+        Some(Some(patch)) => Some(Box::new(patched_title(p, own.unwrap_or(&p.viewport_title), patch)?)),
     })
 }
 
@@ -1139,21 +1150,24 @@ impl Command for ViewportTitleGet {
 
 /// Change how the titles of viewports look on every sheet of the project,
 /// but for viewports with a `title_style` of their own
-/// (`sheet_viewport_set`). The texts take `{view_name}` and `{scale}` of the
-/// placed view and the fields of title blocks (`{paper}`, `{sheet_number}`,
+/// (`sheet_viewport_set`). The texts take `{view_name}`, `{scale}` and
+/// `{detail_number}` (its number on the sheet) of the placed view and the fields of title blocks (`{paper}`, `{sheet_number}`,
 /// `{project_name}`…), so they follow the model. One undo step; returns the
 /// look.
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ViewportTitleSet {
     /// A patch over `{name, name_size, scale, scale_size, label, align,
-    /// line_weight, line_length}`: `name` is the text over the line and
+    /// line_weight, line_length, component}`: `name` is the text over the line and
     /// `scale` the one under it (3D views have none), `label` a text at the
     /// left end under the line, which sends `scale` to the right end
     /// (`SCALE ({paper})`); the sizes are text heights (0.5 to 50), `align`
     /// is `left`, `center` or `right`, `line_weight` the line's pen and
     /// `line_length` its length where the viewport sets none (`null`:
-    /// automatic). All in paper millimeters.
+    /// automatic), all in paper millimeters. `component` is the type id of a
+    /// detail component drawn instead of the texts and the line (`null`:
+    /// none), its origin at the end or the middle of the line `align` names,
+    /// its texts with the same fields.
     pub style: serde_json::Map<String, Value>,
 }
 
@@ -1161,7 +1175,7 @@ impl Command for ViewportTitleSet {
     const NAME: &'static str = "viewport_title_set";
     const KIND: CommandKind = CommandKind::Edit;
     fn run(self, s: &mut Session) -> Result<Value> {
-        let style = patched_title(&s.project().viewport_title, self.style)?;
+        let style = patched_title(s.project(), &s.project().viewport_title, self.style)?;
         edit(s, t!("tx-viewport-title"), |e| {
             *e.viewport_title_mut() = style;
             Ok(())

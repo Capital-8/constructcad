@@ -262,6 +262,65 @@ fn viewport_titles_have_a_style() {
     assert!(s.project().viewport_title.is_default());
 }
 
+/// Issue #768: a detail component as the title, its fields filled in from
+/// the view and the sheet, at its size on paper.
+#[test]
+fn a_detail_component_is_the_title_of_a_viewport() {
+    let mut s = Session::default();
+    let plan = first_plan(&mut s);
+    run(&mut s, "view_set", json!({"view": plan.0, "name": "Ground", "scale": 75}));
+    let sheet = run(&mut s, "view_create", json!({"kind": "sheet"}))["id"].as_u64().unwrap();
+    run(&mut s, "sheet_place_view", json!({"sheet": sheet, "view": plan.0, "move_from_sheet": true}));
+    let section = run(&mut s, "view_create", json!({"kind": "section", "start": [0, 0], "end": [5, 0]}));
+    run(&mut s, "sheet_place_view", json!({"sheet": sheet, "view": section["id"]}));
+    // A bar 40 mm long, the detail's number and the name over it.
+    let pieces = json!([
+        {"kind": "stroke", "points": [{"u": 0, "v": 0}, {"u": 0.04, "v": 0}]},
+        {"kind": "text", "x": 0, "y": 0.001, "text": "{detail_number} {view_name} {scale}", "size": 0.004},
+    ]);
+    run(&mut s, "detail_component_create", json!({"name": "Caption", "pieces": pieces}));
+    let id = s.project().types.values().find(|t| t.name == "Caption").unwrap().id.0;
+    run(&mut s, "viewport_title_set", json!({"style": {"component": id, "line_length": 60.0, "align": "right"}}));
+    let drawn = |s: &mut Session, wanted: &str| {
+        let sheet = s.sheet(ViewId(sheet)).unwrap();
+        let end = sheet.viewports[0].title.unwrap().line_end;
+        sheet.drawing.prims.iter().find_map(|p| match p {
+            Prim::Text { text, pos, size, .. } if text == wanted => Some((*pos - end, *size)),
+            _ => None,
+        })
+    };
+    let (at, size) = drawn(&mut s, "1 Ground 1:75").expect("the component with its fields");
+    assert!((at - DVec2::new(0.0, 1.0)).length() < 1e-6 && (size - 4.0).abs() < 1e-9, "{at} {size}");
+    assert!(drawn(&mut s, "Ground").is_none(), "the texts give way to it");
+    // The second view has its own number.
+    let name = s.project().view(ViewId(section["id"].as_u64().unwrap())).unwrap().name.clone();
+    let texts: Vec<String> = s
+        .sheet(ViewId(sheet))
+        .unwrap()
+        .drawing
+        .prims
+        .iter()
+        .filter_map(|p| match p {
+            Prim::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(texts.iter().any(|t| t.starts_with(&format!("2 {name}"))), "{texts:?}");
+    let saved = cc_core::to_ron(s.project()).unwrap();
+    assert_eq!(&cc_core::from_ron(&saved).unwrap(), s.project(), "saved");
+
+    // Only detail components; and without the component, the texts are back.
+    let wall = s.project().types.values().find(|t| t.category() == cc_core::Category::Wall).unwrap().id.0;
+    let args = json!({"style": {"component": wall}});
+    assert!(s.execute("viewport_title_set", args).is_err());
+    let own = json!({"sheet": sheet, "view": plan.0, "title_style": {"name_size": 6.0}});
+    run(&mut s, "sheet_viewport_set", own);
+    run(&mut s, "type_duplicate", json!({"type": id, "name": "Other caption"}));
+    run(&mut s, "type_delete", json!({"type": id}));
+    assert!(s.project().viewport_title.component.is_none());
+    assert_eq!(drawn(&mut s, "Ground").unwrap().1, 6.0);
+}
+
 #[test]
 fn a_turned_crop_and_an_edited_shape_clip_the_plan() {
     let (mut s, plan) = cropped_plan();
