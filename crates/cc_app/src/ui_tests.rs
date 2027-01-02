@@ -9119,6 +9119,52 @@ fn spline_hover(h: &mut Harness<'static, AppState>, p: [f64; 2]) {
     h.run();
 }
 
+/// Issue #583: the end of a window's placement dimension dragged from the
+/// wall's end to the edge of a door: the distance typed next is measured
+/// from there.
+#[test]
+fn a_placement_dimension_is_dragged_to_another_opening() {
+    let mut state = spline_state();
+    let o = SPLINE_ORIGIN;
+    let wall = serde_json::json!({ "start": [o.x - 2.5, o.y], "end": [o.x + 2.5, o.y] });
+    let wall = state.session.execute("wall_create", wall).unwrap()["id"].as_u64().unwrap();
+    state.session.execute("door_create", serde_json::json!({ "wall": wall, "offset": 1.25 })).unwrap();
+    let id = cc_core::ElementId(wall);
+    let (half, edge) = {
+        let g = &state.session.geometry().walls[&id];
+        (g.half, g.openings[0].u1)
+    };
+    let window = state.project().types.values().find(|t| t.category() == Category::Window).unwrap();
+    let (type_id, width) = (window.id, window.opening_size().unwrap().0);
+    state.set_tool(crate::tools::Tool::Hosted { category: Category::Window, type_id });
+    let windows = |s: &AppState| -> Vec<f64> {
+        let hosted = s.project().elements.values().filter(|e| s.project().element_type(e.type_id).is_some());
+        let of_type = hosted.filter(|e| e.type_id == type_id).filter_map(|e| e.as_hosted());
+        of_type.filter(|h| h.host == id).map(|h| h.offset).collect()
+    };
+    let mut harness = spline_canvas(state, egui::Theme::Light);
+    harness.run();
+    spline_hover(&mut harness, [1.0, 0.05]);
+    // The grip stands 22 points beside the face, at the wall's start.
+    let v = half + 0.22;
+    let (from, to) = (spline_screen([-2.5, v]), spline_screen([edge - 2.5 + 0.03, v]));
+    spline_press(&mut harness, from, true);
+    for k in 1..=4 {
+        harness.input_mut().events.push(egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0)));
+        harness.run();
+    }
+    spline_press(&mut harness, to, false);
+    assert!(windows(harness.state()).is_empty(), "the drag places nothing");
+    let start = harness.state().interaction.opening_refs.start.unwrap();
+    assert!((start - edge).abs() < 1e-9, "{start} {edge}");
+    harness.state_mut().typed.length = "1".into();
+    spline_hover(&mut harness, [1.5, 0.05]);
+    spline_click(&mut harness, [1.5, 0.05]);
+    let placed = windows(harness.state());
+    assert_eq!(placed.len(), 1);
+    assert!((placed[0] - (edge + 1.0 + width / 2.0)).abs() < 1e-6, "{placed:?}");
+}
+
 fn walls_of(state: &AppState) -> Vec<cc_core::Element> {
     state.project().elements.values().filter(|e| e.as_wall().is_some()).cloned().collect()
 }
