@@ -1154,6 +1154,7 @@ comp-definition = 定義
 comp-field-width = 寬度
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-connectors = 連接點
 comp-connector = 連接點
 comp-name = 名稱

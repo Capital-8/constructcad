@@ -1154,6 +1154,7 @@ comp-definition = 定義
 comp-field-width = 幅
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-connectors = コネクタ
 comp-connector = コネクタ
 comp-name = 名前

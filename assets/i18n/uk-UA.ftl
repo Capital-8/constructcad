@@ -1154,6 +1154,7 @@ comp-definition = Визначення
 comp-field-width = Ширина
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-connectors = З’єднувачі
 comp-connector = З’єднувач
 comp-name = Назва

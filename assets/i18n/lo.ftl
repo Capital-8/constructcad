@@ -1131,6 +1131,7 @@ comp-definition = ຄຳກຳນົດລັກສະນະ
 comp-field-width = ຄວາມກວ້າງ
 comp-field-x = X
 comp-field-y = Y
+comp-field-z = Z
 comp-name = ຊື່
 comp-new-name = ຊິ້ນສ່ວນໃໝ່
 comp-param-instance = ປະຈຳຕົວວັດຖຸ (Instance)
