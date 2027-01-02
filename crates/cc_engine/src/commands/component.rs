@@ -57,6 +57,7 @@ pub(crate) fn edit_def<T>(
     types.push(id);
     edit(s, t!("tx-modify-type"), |e| {
         super::sheets::rename_sheet_fields(e, &types, renames);
+        rename_overrides(e, &types, renames);
         for sid in &siblings {
             let Some(TypeData::Component { def: theirs, .. }) = e.type_mut(*sid).map(|t| &mut t.data) else {
                 continue;
@@ -82,6 +83,44 @@ pub(crate) fn edit_def<T>(
         Ok(())
     })?;
     Ok(out)
+}
+
+/// Keep the values of placed components of `types` under the parameters' new names.
+fn rename_overrides(e: &mut cc_core::EditCtx, types: &[cc_core::ElementTypeId], renames: &[(String, String)]) {
+    use cc_core::ElementKind;
+    if renames.is_empty() {
+        return;
+    }
+    let has = |k: &ElementKind| match k {
+        ElementKind::Component(c) => {
+            renames.iter().any(|(old, _)| c.overrides.contains_key(old) || c.text_overrides.contains_key(old))
+        }
+        ElementKind::DetailComponent(c) => renames.iter().any(|(old, _)| c.overrides.contains_key(old)),
+        _ => false,
+    };
+    let placed: Vec<cc_core::ElementId> =
+        e.project().elements.values().filter(|x| types.contains(&x.type_id) && has(&x.kind)).map(|x| x.id).collect();
+    for id in placed {
+        let Some(x) = e.element_mut(id) else { continue };
+        for (old, new) in renames {
+            match &mut x.kind {
+                ElementKind::Component(c) => {
+                    if let Some(v) = c.overrides.remove(old) {
+                        c.overrides.insert(new.clone(), v);
+                    }
+                    if let Some(v) = c.text_overrides.remove(old) {
+                        c.text_overrides.insert(new.clone(), v);
+                    }
+                }
+                ElementKind::DetailComponent(c) => {
+                    if let Some(v) = c.overrides.remove(old) {
+                        c.overrides.insert(new.clone(), v);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 /// A new name for a parameter, plane or line: valid, not reserved, unused.

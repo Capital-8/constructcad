@@ -633,7 +633,7 @@ impl Command for ComponentParamsSet {
                     let Some(param) = def.param(&self.name) else {
                         return Err(EngineError::not_found(format!("no parameter '{}'", self.name)));
                     };
-                    if !param.instance {
+                    if !param.instance && !param.computed() {
                         return Err(EngineError::invalid(format!(
                             "'{}' is a type parameter: set it with `type`",
                             self.name

@@ -1182,7 +1182,8 @@ fn param_set(state: &AppState, name: &str) -> cmd::ComponentParamSet {
         min: None,
         max: None,
         clear_range: false,
-    }..Default::default()
+        ..Default::default()
+    }
 }
 
 /// How a placed component's options show the parameter `p`: its kind, the

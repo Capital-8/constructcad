@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Renaming a component's parameter keeps the values placed components have for it.
 - Dimensions and *Measure* snap to the **faces** of an element before its axis (#791), and on the thin side of a board or a wall to its corners instead of the middle of its thickness. The axis of a profile or a pile is still found away from its faces.
 - Linked models and the host model **hide each other by depth** in elevations, sections and 3D views on sheets (#792). Links were drawn over the whole model.
 - What stands behind a **curved wall** no longer shows as dots at the joints of its facets in elevations and sections (#794).

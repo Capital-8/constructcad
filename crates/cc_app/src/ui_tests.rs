@@ -1577,7 +1577,7 @@ fn hydraulics_network(state: &mut AppState) {
     };
     let first = pipe([500.0, 0.0], [540.0, 0.0]);
     pipe([540.0, 0.0], [540.0, 30.0]);
-    state.selection = [ElementId(first)].into_iter().collect();
+    state.selection = [cc_core::ElementId(first)].into_iter().collect();
 }
 
 /// The Pipe Hydraulics window takes a flow at an open end, suggests sizes

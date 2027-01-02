@@ -235,7 +235,7 @@ fn a_choice_made_by_hand_picks_what_shows() {
     fails(&mut s, "component_param_add", add(json!({"choices": [{"key": "a"}], "text": "b"})));
     let choices = json!([{"key": "drawer", "label": "Drawer"}, {"key": "open", "label": "Open shelf"}]);
     run(&mut s, "component_param_add", add(json!({"choices": choices})));
-    run(&mut s, "component_piece_set", json!({"type": ty, "piece": "Drawer", "visible": "Front == 1"}));
+    run(&mut s, "component_piece_set", json!({"type": ty, "index": 1, "visible": "Front == 1"}));
     run(&mut s, "component_action_add", json!({"type": ty, "name": "Swap", "param": "Front"}));
     let a = f(&run(&mut s, "component_place", json!({"type": ty, "position": [0, 0]}))["id"]) as u64;
     let b = f(&run(&mut s, "component_place", json!({"type": ty, "position": [2, 0]}))["id"]) as u64;
@@ -245,7 +245,8 @@ fn a_choice_made_by_hand_picks_what_shows() {
     assert_eq!(pieces(&mut s, b), 2, "the other one stays");
     fails(&mut s, "component_params_set", json!({"elements": [a], "name": "Front", "value": "door"}));
     // The choice it had is gone: it takes the type's.
-    run(&mut s, "component_param_set", json!({"type": ty, "name": "Front", "choices": [{"key": "drawer"}]}));
+    let fewer = json!({"type": ty, "name": "Front", "choices": [{"key": "drawer"}, {"key": "door"}]});
+    run(&mut s, "component_param_set", fewer);
     assert_eq!(value(&mut s, a, "Front"), "drawer");
 }
 
@@ -274,6 +275,7 @@ fn a_formula_works_a_value_out_of_the_others() {
     let step = json!({"type": ty, "name": "Slide", "param": "Out", "values": [0, 1]});
     fails(&mut s, "component_action_add", step);
     run(&mut s, "component_param_set", json!({"type": ty, "name": "Width", "rename": "Breadth"}));
+    assert!((f(&value(&mut s, a, "Breadth")) - 1.0).abs() < 1e-12, "the element keeps its own value");
     assert!((f(&value(&mut s, a, "Half")) - 0.5).abs() < 1e-12);
     // Cycles, missing names and texts are refused.
     for (name, formula) in [("Half", "Twice"), ("Half", "Nothing * 2"), ("Twice", "Twice + 1"), ("Half", "1 +")] {
