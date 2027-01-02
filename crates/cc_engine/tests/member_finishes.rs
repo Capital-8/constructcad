@@ -158,3 +158,133 @@ fn bad_requests_are_refused() {
         assert!(s.execute("member_finish_set", bad.clone()).is_err(), "{bad}");
     }
 }
+
+/// The ends of dimension `id`.
+fn value(s: &Session, id: u64) -> f64 {
+    let ElementKind::Dimension(d) = &s.project().element(ElementId(id)).unwrap().kind else { panic!("dimension") };
+    d.value()
+}
+
+/// Change the thickness of the first layer of `finish`.
+fn thicken(s: &mut Session, finish: u64, first: f64) -> Result<Value, cc_engine::EngineError> {
+    let layers = json!([{"name": "Render", "role": "plaster", "thickness": first},
+        {"name": "Skim", "role": "finish", "thickness": 0.005}]);
+    s.execute("finish_set", json!({"finish": finish, "build_up": {"layers": layers}}))
+}
+
+/// A dimension over the finish and one over the body follow each its faces
+/// as the finish, and the section, change.
+#[test]
+fn dimensions_follow_the_finished_and_the_structural_faces() {
+    let mut s = Session::default();
+    let finish = plaster(&mut s, "Plaster");
+    let id = run(&mut s, "column_create", json!({"position": [60.0, 60.0]}))["id"].as_u64().unwrap();
+    let width = |s: &Session, ty: cc_core::ElementTypeId| {
+        let p = s.project();
+        let (lo, hi) = p.type_section(&p.element_type(ty).unwrap().data).unwrap().outline.bbox();
+        hi.x - lo.x
+    };
+    let w = width(&s, s.project().element(ElementId(id)).unwrap().type_id);
+    run(&mut s, "member_finish_set", json!({"elements": [id], "finish": finish}));
+    let level = s.project().element(ElementId(id)).unwrap().level;
+    let plan = s.project().views.values().find(|v| v.level() == Some(level)).unwrap().id.0;
+    let over = |s: &mut Session, half: f64| {
+        let args = json!({"view": plan, "a": [60.0 - half, 60.0], "b": [60.0 + half, 60.0], "offset": 1.0});
+        run(s, "dimension_create", args)["id"].as_u64().unwrap()
+    };
+    let (body, finished) = (over(&mut s, w / 2.0), over(&mut s, w / 2.0 + 0.02));
+    let check = |s: &Session, b: f64, f: f64| {
+        assert!((value(s, body) - b).abs() < 1e-9, "body {}", value(s, body));
+        assert!((value(s, finished) - f).abs() < 1e-9, "finished {}", value(s, finished));
+    };
+    check(&s, w, w + 0.04);
+    thicken(&mut s, finish, 0.025).unwrap();
+    check(&s, w, w + 0.06);
+    // Another section: both follow.
+    let types = run(&mut s, "types_list", json!({"category": "column"}));
+    let ids = types.as_array().unwrap().iter().map(|t| cc_core::ElementTypeId(t["id"].as_u64().unwrap()));
+    let other = ids.into_iter().find(|t| (width(&s, *t) - w).abs() > 0.01).unwrap();
+    let w2 = width(&s, other);
+    run(&mut s, "element_set", json!({"id": id, "type": other.0}));
+    check(&s, w2, w2 + 0.06);
+    // Without the finish its face is the body's, and it comes back with it.
+    run(&mut s, "member_finish_set", json!({"elements": [id], "finish": null}));
+    check(&s, w2, w2);
+    run(&mut s, "member_finish_set", json!({"elements": [id], "finish": finish}));
+    check(&s, w2, w2 + 0.06);
+    // Saved and read back, the ends are still on their faces.
+    let text = cc_core::to_ron(s.project()).unwrap();
+    let mut s = Session::new(cc_core::Document::new(cc_core::from_ron(&text).unwrap()));
+    thicken(&mut s, finish, 0.015).unwrap();
+    check(&s, w2, w2 + 0.04);
+}
+
+/// In a section across a beam, the dimension of its finished depth follows
+/// the finish under it.
+#[test]
+fn a_section_dimension_follows_the_finish_under_a_beam() {
+    let mut s = Session::default();
+    let finish = plaster(&mut s, "Plaster");
+    let args = json!({"start": [60.0, 60.0], "end": [66.0, 60.0]});
+    let id = run(&mut s, "beam_create", args)["id"].as_u64().unwrap();
+    run(&mut s, "member_finish_set", json!({"elements": [id], "finish": finish}));
+    let (bottom, top) = {
+        let e = s.project().element(ElementId(id)).unwrap();
+        let ElementKind::Beam(b) = &e.kind else { panic!("beam") };
+        s.project().beam_z(e, b)
+    };
+    let args = json!({"kind": "section", "start": [63.0, 58.0], "end": [63.0, 62.0]});
+    let view = run(&mut s, "view_create", args)["id"].as_u64().unwrap();
+    let x = {
+        let v = s.project().view(ViewId(view)).unwrap();
+        v.projection().unwrap().project(glam::DVec2::new(63.0, 60.0), 0.0).x
+    };
+    let args = json!({"view": view, "a": [x, bottom - 0.02], "b": [x, top], "offset": 1.0});
+    let dim = run(&mut s, "dimension_create", args)["id"].as_u64().unwrap();
+    thicken(&mut s, finish, 0.035).unwrap();
+    assert!((value(&s, dim) - (top - bottom + 0.04)).abs() < 1e-9, "{}", value(&s, dim));
+}
+
+/// A mirrored column takes its finished face along.
+#[test]
+fn a_mirror_keeps_dimensions_on_their_faces() {
+    let mut s = Session::default();
+    let finish = plaster(&mut s, "Plaster");
+    let id = run(&mut s, "column_create", json!({"position": [60.0, 60.0]}))["id"].as_u64().unwrap();
+    run(&mut s, "member_finish_set", json!({"elements": [id], "finish": finish, "sides": ["y_max"]}));
+    let (lo, hi) = {
+        let p = s.project();
+        let ty = p.element(ElementId(id)).unwrap().type_id;
+        p.type_section(&p.element_type(ty).unwrap().data).unwrap().outline.bbox()
+    };
+    let level = s.project().element(ElementId(id)).unwrap().level;
+    let plan = s.project().views.values().find(|v| v.level() == Some(level)).unwrap().id.0;
+    let args = json!({"view": plan, "a": [60.0, 60.0 + lo.y], "b": [60.0, 60.0 + hi.y + 0.02], "offset": 1.0});
+    let dim = run(&mut s, "dimension_create", args)["id"].as_u64().unwrap();
+    run(&mut s, "elements_mirror", json!({"ids": [id, dim], "axis": [[0.0, 50.0], [1.0, 50.0]], "copy": false}));
+    thicken(&mut s, finish, 0.025).unwrap();
+    assert!((value(&s, dim) - (hi.y - lo.y + 0.03)).abs() < 1e-9, "{}", value(&s, dim));
+}
+
+/// A locked dimension on a finished face refuses a finish that breaks it.
+#[test]
+fn a_locked_finished_size_refuses_a_thicker_finish() {
+    let mut s = Session::default();
+    let finish = plaster(&mut s, "Plaster");
+    let ids =
+        [60.0, 62.0].map(|x| run(&mut s, "column_create", json!({"position": [x, 60.0]}))["id"].as_u64().unwrap());
+    run(&mut s, "member_finish_set", json!({"elements": ids, "finish": finish}));
+    let p = s.project();
+    let e = p.element(ElementId(ids[0])).unwrap();
+    let (lo, hi) = p.type_section(&p.element_type(e.type_id).unwrap().data).unwrap().outline.bbox();
+    let plan = p.views.values().find(|v| v.level() == Some(e.level)).unwrap().id.0;
+    let args = json!({"view": plan, "a": [60.0 + hi.x + 0.02, 60.0], "b": [62.0 + lo.x - 0.02, 60.0], "offset": 1.0});
+    let dim = run(&mut s, "dimension_create", args)["id"].as_u64().unwrap();
+    run(&mut s, "dimension_lock", json!({"ids": [dim], "locked": true}));
+    let before = value(&s, dim);
+    thicken(&mut s, finish, 0.03).unwrap_err();
+    assert!((value(&s, dim) - before).abs() < 1e-9);
+    run(&mut s, "dimension_lock", json!({"ids": [dim], "locked": false}));
+    thicken(&mut s, finish, 0.03).unwrap();
+    assert!((value(&s, dim) - (before - 0.03)).abs() < 1e-9);
+}
