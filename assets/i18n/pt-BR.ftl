@@ -5065,6 +5065,11 @@ live-ran = Agente: { $command }
 live-opened = Agente: { $command } substituiu o projeto aberto
 live-connected = { $count } agente(s) de IA conectado(s)
 live-connected-hint = Um agente de IA conectado pelo MCP pode alterar este projeto. Cada alteração é um passo de desfazer. Desligue em Preferências.
+pref-watch-folder = Pasta observada
+pref-watch-folder-hint = Macros (.ccmacro) que outros programas colocam nesta pasta rodam no projeto aberto, da mais antiga à mais nova, cada uma como um passo de desfazer, e depois vão para done ou failed com o resultado. Quem puder gravar nela pode alterar o projeto. Sem pasta definida, nada é observado.
+watch-ran = Pasta observada: { $file } foi executada
+watch-failed = Pasta observada: { $file } falhou: { $error }
+watch-stuck = Pasta observada: não foi possível guardar uma macro: { $error }
 
 # Property lines (#566)
 category-property-line = Linhas de divisa

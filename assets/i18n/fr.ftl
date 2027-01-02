@@ -5065,6 +5065,11 @@ live-ran = Agent : { $command }
 live-opened = Agent : { $command } a remplacé le projet ouvert
 live-connected = { $count } agent(s) IA connecté(s)
 live-connected-hint = Un agent IA connecté par MCP peut modifier ce projet. Chaque modification est une étape d'annulation. Désactivez-le dans les Préférences.
+pref-watch-folder = Dossier surveillé
+pref-watch-folder-hint = Les macros (.ccmacro) que d'autres programmes déposent dans ce dossier s'exécutent dans le projet ouvert, la plus ancienne d'abord, chacune en une étape d'annulation, puis vont dans done ou failed avec leur résultat. Quiconque peut y écrire peut modifier le projet. Sans dossier, rien n'est surveillé.
+watch-ran = Dossier surveillé : { $file } exécutée
+watch-failed = Dossier surveillé : échec de { $file } : { $error }
+watch-stuck = Dossier surveillé : une macro n'a pas pu être rangée : { $error }
 
 # Property lines (#566)
 category-property-line = Limites de propriété

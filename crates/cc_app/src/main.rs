@@ -146,6 +146,7 @@ mod wall_draw_ui;
 mod wall_framing_ui;
 mod wall_profile_ui;
 mod wall_sweep_ui;
+mod watch_folder;
 mod zones_ui;
 
 fn main() -> eframe::Result<()> {

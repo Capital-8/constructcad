@@ -5065,6 +5065,11 @@ live-ran = Agente: { $command }
 live-opened = Agente: { $command } sustituyó el proyecto abierto
 live-connected = { $count } agente(s) de IA conectado(s)
 live-connected-hint = Un agente de IA conectado por MCP puede modificar este proyecto. Cada cambio es un paso de deshacer. Desactívelo en Preferencias.
+pref-watch-folder = Carpeta vigilada
+pref-watch-folder-hint = Las macros (.ccmacro) que otros programas ponen en esta carpeta se ejecutan en el proyecto abierto, primero la más antigua, cada una como un paso de deshacer, y luego pasan a done o failed con su resultado. Quien pueda escribir en ella puede cambiar el proyecto. Sin carpeta, no se vigila nada.
+watch-ran = Carpeta vigilada: { $file } se ejecutó
+watch-failed = Carpeta vigilada: { $file } falló: { $error }
+watch-stuck = Carpeta vigilada: no se pudo guardar una macro: { $error }
 
 # Property lines (#566)
 category-property-line = Líneas de lindero

@@ -185,7 +185,7 @@ pub fn answer(state: &mut AppState, method: &str, params: Value) -> Result<Value
 }
 
 /// Why an edit cannot run now, if it cannot.
-fn busy(state: &AppState) -> Option<&'static str> {
+pub(crate) fn busy(state: &AppState) -> Option<&'static str> {
     if crate::jobs::busy(state) {
         Some("ConstructCraft is busy with a long task (opening, importing or a plugin command); retry in a moment.")
     } else if state.dialogs.edit_start.is_some() {
@@ -203,7 +203,7 @@ fn busy(state: &AppState) -> Option<&'static str> {
 }
 
 /// Run `name` in the app's session, as the command palette does.
-fn execute(state: &mut AppState, name: &str, args: Value) -> Result<Value, EngineError> {
+pub(crate) fn execute(state: &mut AppState, name: &str, args: Value) -> Result<Value, EngineError> {
     let Some(kind) = state.session.kind_of(name) else {
         return Err(EngineError::new(ErrorCode::UnknownCommand, format!("unknown command: {name}")));
     };

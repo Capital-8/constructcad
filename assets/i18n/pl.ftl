@@ -5065,6 +5065,11 @@ live-ran = Agent: { $command }
 live-opened = Agent: { $command } zastąpił otwarty projekt
 live-connected = Połączeni agenci AI: { $count }
 live-connected-hint = Agent AI połączony przez MCP może zmieniać ten projekt. Każda zmiana to jeden krok cofania. Wyłącz w Preferencjach.
+pref-watch-folder = Obserwowany folder
+pref-watch-folder-hint = Makra (.ccmacro), które inne programy umieszczają w tym folderze, są wykonywane w otwartym projekcie, od najstarszego, każde jako jeden krok cofania, a potem trafiają do done lub failed wraz z wynikiem. Każdy, kto może w nim zapisywać, może zmienić projekt. Bez folderu nic nie jest obserwowane.
+watch-ran = Obserwowany folder: wykonano { $file }
+watch-failed = Obserwowany folder: { $file } nie powiodło się: { $error }
+watch-stuck = Obserwowany folder: nie udało się odłożyć makra: { $error }
 
 # Property lines (#566)
 category-property-line = Granice działki

@@ -22,6 +22,11 @@ Usage:
   ccad [options] run <command> [args] run one command
   ccad [options] script <file|-> [level=<id|name>]
                                       run a script of commands
+  ccad [options] watch <folder> [--once]
+                                      run the macros (.ccmacro) dropped in the
+                                      folder, the oldest first, and move each to
+                                      done/ or failed/ with its .result.json;
+                                      --once stops when none is left
   ccad [options] lua <file|-> [args]  run a Lua script
   ccad [options] python <file|-> [args]  run a Python script
   ccad [options] graph <file> [inputs] run a visual programming graph (.ccgraph)
@@ -490,6 +495,55 @@ fn save(s: &mut Session, o: &Options) -> Result<(), EngineError> {
     result
 }
 
+/// `ccad watch <folder> [--once]`: run the macros dropped in `folder` in one
+/// session until stopped (or, `once`, until none is left), saving after each
+/// one that ran as the options say. A line of JSON tells each outcome.
+fn watch(o: &Options, folder: &str, once: bool) -> ExitCode {
+    let mut s = match session(o) {
+        Ok(s) => s,
+        Err(e) => return fail(&e),
+    };
+    let mut folder = cc_engine::watch::Folder::new(PathBuf::from(folder));
+    let mut idle = 0;
+    loop {
+        let mut problems = Vec::new();
+        let run = |args| {
+            let out = s.execute("macro_run", args);
+            flush_messages(&mut s);
+            out
+        };
+        let ran = match folder.run_ready(1, run, &mut problems) {
+            Ok(ran) => ran,
+            Err(e) => return fail(&EngineError::io(format!("{}: {e}", folder.dir().display()))),
+        };
+        for problem in problems {
+            eprintln!("ccad: {problem}");
+        }
+        for (name, outcome) in &ran {
+            let line = match outcome {
+                Ok(out) => json!({ "file": name, "ok": true, "result": out }),
+                Err(e) => json!({ "file": name, "ok": false, "error": e }),
+            };
+            println!("{line}");
+        }
+        if ran.iter().any(|(_, outcome)| outcome.is_ok())
+            && let Err(e) = save(&mut s, o)
+        {
+            return fail(&e);
+        }
+        if !ran.is_empty() {
+            idle = 0;
+            continue;
+        }
+        // The first look only notes what is there, to run what is whole at the next.
+        idle += 1;
+        if once && idle > 2 {
+            return ExitCode::SUCCESS;
+        }
+        std::thread::sleep(cc_engine::watch::INTERVAL);
+    }
+}
+
 fn main() -> ExitCode {
     // The Revit converter that `rvt_import` starts; read before `std::env::args`, which takes UTF-8 only.
     #[cfg(feature = "rvt")]
@@ -657,6 +711,11 @@ fn main() -> ExitCode {
             print(&json!(results));
             ExitCode::SUCCESS
         }
+        "watch" => match rest {
+            [folder] => watch(&o, folder, false),
+            [folder, once] if once == "--once" => watch(&o, folder, true),
+            _ => usage_error("watch takes a folder and at most --once"),
+        },
         "lua" | "python" => {
             let Some((file, args)) = rest.split_first() else {
                 return usage_error(&format!("{sub} needs a file (or -)"));

@@ -5065,6 +5065,11 @@ live-ran = 代理程式：{ $command }
 live-opened = 代理程式：{ $command } 已取代開啟的專案
 live-connected = 已連線 { $count } 個 AI 代理程式
 live-connected-hint = 透過 MCP 連線的 AI 代理程式可以變更此專案。每項變更都是一個復原步驟。可在偏好設定中關閉。
+pref-watch-folder = 監看資料夾
+pref-watch-folder-hint = 其他程式放入此資料夾的巨集 (.ccmacro) 會在開啟的專案中從最舊的開始執行，每個巨集為一個復原步驟，隨後連同結果移到 done 或 failed。能寫入該資料夾的人都可以變更專案。未設定資料夾時不監看任何內容。
+watch-ran = 監看資料夾：已執行 { $file }
+watch-failed = 監看資料夾：{ $file } 失敗：{ $error }
+watch-stuck = 監看資料夾：無法移走巨集：{ $error }
 
 # Property lines (#566)
 category-property-line = 地界線

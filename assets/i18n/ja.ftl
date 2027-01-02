@@ -5065,6 +5065,11 @@ live-ran = エージェント: { $command }
 live-opened = エージェント: { $command } が開いているプロジェクトを置き換えました
 live-connected = AI エージェント { $count } 件が接続中
 live-connected-hint = MCP で接続した AI エージェントはこのプロジェクトを変更できます。各変更は 1 つの元に戻す操作です。環境設定でオフにできます。
+pref-watch-folder = 監視フォルダー
+pref-watch-folder-hint = 他のプログラムがこのフォルダーに置いたマクロ (.ccmacro) は、開いているプロジェクトで古い順に、それぞれ 1 回の取り消し単位として実行され、結果とともに done または failed に移動します。ここに書き込める人はプロジェクトを変更できます。フォルダー未設定なら何も監視しません。
+watch-ran = 監視フォルダー: { $file } を実行しました
+watch-failed = 監視フォルダー: { $file } が失敗しました: { $error }
+watch-stuck = 監視フォルダー: マクロを移動できませんでした: { $error }
 
 # Property lines (#566)
 category-property-line = 敷地境界線

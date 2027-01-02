@@ -5065,6 +5065,11 @@ live-ran = 代理：{ $command }
 live-opened = 代理：{ $command } 替换了打开的项目
 live-connected = 已连接 { $count } 个 AI 代理
 live-connected-hint = 通过 MCP 连接的 AI 代理可以更改此项目。每项更改都是一个撤销步骤。可在首选项中关闭。
+pref-watch-folder = 监视文件夹
+pref-watch-folder-hint = 其他程序放入此文件夹的宏 (.ccmacro) 会在打开的项目中从最旧的开始运行，每个宏为一个撤销步骤，随后连同结果移到 done 或 failed。能写入该文件夹的人都可以更改项目。未设置文件夹时不监视任何内容。
+watch-ran = 监视文件夹：已运行 { $file }
+watch-failed = 监视文件夹：{ $file } 失败：{ $error }
+watch-stuck = 监视文件夹：无法移走宏：{ $error }
 
 # Property lines (#566)
 category-property-line = 地界线

@@ -1313,6 +1313,16 @@ A dica de cada botão do ribbon mostra o comando do motor que ele executa, para 
 - `project_new`, `project_open` e `ifc_import` substituem o projeto da janela, a não ser que ele tenha alterações não salvas (aí são recusados); na tela inicial só rodam consultas e esses comandos.
 - A ligação vem ligada; *Preferências ▸ Locais de arquivos ▸ Agentes de IA (MCP)* a desliga.
 
+### Pasta observada
+
+Um programa que só grava arquivos pode deixar macros (`.ccmacro`) numa pasta. Escolha-a em *Preferências ▸ Locais de arquivos ▸ Pasta observada* para executá-las no projeto aberto no aplicativo, ou use `ccad -p casa.ccad --save watch <pasta>` sem o aplicativo (`--once` para quando não restar nenhuma).
+
+- Elas rodam da mais antiga à mais nova, cada uma inteira, como em `macro_run`: um passo de desfazer, ou nada quando um passo falha.
+- Cada arquivo vai depois para `done/` ou `failed/`, com um `<nome>.result.json` ao lado: `{"ok": true, "result": …}` ou `{"ok": false, "error": …}`.
+- No aplicativo, elas esperam na pasta enquanto ele está ocupado (um diálogo com Cancelar, um componente em edição, uma macro sendo gravada) ou sem projeto aberto.
+- Um arquivo é lido quando para de mudar entre duas verificações, com um segundo entre elas. Enquanto roda, chama-se `<nome>.ccmacro.running`; um que fique com esse nome após uma falha não é executado de novo.
+- Quem puder gravar na pasta pode alterar o projeto.
+
 O servidor procura o aplicativo antes de cada pedido até ter editado um projeto próprio, então um agente iniciado antes do aplicativo passa a usá-lo quando ele abre; se o aplicativo fecha, as ferramentas falham (em vez de editar outro projeto) até ele ser aberto de novo. `-p`, `--plugins` e `--no-app` mantêm o servidor num projeto próprio, como antes; `CCAD_LIVE_DIR` indica outra pasta onde procurar o `live.json`.
 
 **Claude Code:**

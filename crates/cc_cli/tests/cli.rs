@@ -741,3 +741,20 @@ fn mcp_works_on_the_project_of_a_running_app() {
     assert_eq!(by_id(5)["error"]["code"], -32602);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `watch --once` runs the macros of a folder and saves the project (#510).
+#[test]
+fn watch_runs_the_macros_of_a_folder() {
+    let (file, dir) = (scratch("watched.ccad"), scratch("watched"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let step = r#"{"command": "wall_create", "args": {"start": [0, 0], "end": [4, 0]}}"#;
+    std::fs::write(format!("{dir}/wall.ccmacro"), step).unwrap();
+    let (code, out, err) = ccad(&["--save-as", &file, "watch", &dir, "--once"], "");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!((&out["file"], &out["ok"]), (&json!("wall.ccmacro"), &json!(true)), "{out}");
+    assert!(std::path::Path::new(&format!("{dir}/done/wall.result.json")).exists());
+    let (_, walls, _) = ccad(&["-p", &file, "run", "elements_list", "category=wall"], "");
+    assert!(walls.to_string().contains("wall"), "{walls}");
+    assert_eq!(ccad(&["watch", &scratch("nowhere"), "--once"], "").0, 1);
+    assert_eq!(ccad(&["watch"], "").0, 2);
+}

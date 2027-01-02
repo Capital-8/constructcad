@@ -5065,6 +5065,11 @@ live-ran = Agente: { $command }
 live-opened = Agente: { $command } ha sostituito il progetto aperto
 live-connected = { $count } agente/i IA connesso/i
 live-connected-hint = Un agente IA connesso tramite MCP può modificare questo progetto. Ogni modifica è un passo di annullamento. Disattivalo nelle Preferenze.
+pref-watch-folder = Cartella osservata
+pref-watch-folder-hint = Le macro (.ccmacro) che altri programmi mettono in questa cartella vengono eseguite nel progetto aperto, dalla più vecchia, ognuna come un passo di annullamento, e poi vanno in done o failed con il risultato. Chi può scriverci può cambiare il progetto. Senza cartella non si osserva nulla.
+watch-ran = Cartella osservata: { $file } eseguita
+watch-failed = Cartella osservata: { $file } non riuscita: { $error }
+watch-stuck = Cartella osservata: impossibile riporre una macro: { $error }
 
 # Property lines (#566)
 category-property-line = Confini di proprietà
