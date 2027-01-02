@@ -197,9 +197,11 @@ mod tests {
         write("notes.txt", "not a macro", 90);
         let mut s = Session::default();
         let mut folder = Folder::new(dir.clone());
-        let mut problems = Vec::new();
-        let mut run = |folder: &mut Folder, s: &mut Session, most| {
-            folder.run_ready(most, |args| s.execute("macro_run", args), &mut problems).unwrap()
+        let run = |folder: &mut Folder, s: &mut Session, most| {
+            let mut problems = Vec::new();
+            let ran = folder.run_ready(most, |args| s.execute("macro_run", args), &mut problems).unwrap();
+            assert!(problems.is_empty(), "{problems:?}");
+            ran
         };
         assert!(run(&mut folder, &mut s, 9).is_empty(), "seen once: they may still be written");
         let depth = s.doc.undo_depth();
@@ -210,7 +212,6 @@ mod tests {
         assert_eq!(run(&mut folder, &mut s, 9).len(), 1, "the last one waited its turn");
         assert_eq!(s.doc.undo_depth(), depth + 2);
         assert!(run(&mut folder, &mut s, 9).is_empty());
-        assert!(problems.is_empty(), "{problems:?}");
 
         let read =
             |path: &str| -> Value { serde_json::from_str(&std::fs::read_to_string(dir.join(path)).unwrap()).unwrap() };
