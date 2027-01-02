@@ -345,19 +345,24 @@ fn results(ui: &mut Ui, a: &Answer) {
         settings::card(ui, |ui| {
             let wide = ui.available_width() - 2.0 * settings::ROW_PAD_X;
             let count = heads.len() as f32 + 1.0;
-            let width = ((wide - settings::CELL_GAP * (count - 1.0)) / count).max(40.0);
-            let header: Vec<(f32, String)> =
-                heads.into_iter().enumerate().map(|(i, h)| (i as f32 * (width + settings::CELL_GAP), h)).collect();
+            // The inside diameter's name is the longest.
+            let share = |i: usize| if id == "hydraulics-pipes" && i == 2 { 1.35 } else { 1.0 };
+            let shares: f32 = (0..=heads.len()).map(share).sum();
+            let unit = ((wide - settings::CELL_GAP * (count - 1.0)) / shares).max(40.0);
+            let width = |i: usize| unit * share(i);
+            let left = |i: usize| (0..i).map(|k| width(k) + settings::CELL_GAP).sum::<f32>();
+            let header: Vec<(f32, String)> = heads.into_iter().enumerate().map(|(i, h)| (left(i), h)).collect();
             settings::card_header(ui, &header);
             egui::ScrollArea::vertical().id_salt(id).max_height(200.0).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let last = rows.len();
                 for (i, (cells, ok)) in rows.into_iter().enumerate() {
                     settings::card_row(ui, (id, i), 28.0, false, i + 1 == last, |ui| {
-                        for text in cells {
-                            settings::cell(ui, width, |ui| ui.add(egui::Label::new(text).truncate()));
+                        let end = cells.len();
+                        for (k, text) in cells.into_iter().enumerate() {
+                            settings::cell(ui, width(k), |ui| ui.add(egui::Label::new(text).truncate()));
                         }
-                        settings::cell(ui, width, |ui| status(ui, ok));
+                        settings::cell(ui, width(end), |ui| status(ui, ok));
                     });
                 }
             });

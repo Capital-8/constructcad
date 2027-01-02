@@ -1597,11 +1597,14 @@ fn the_hydraulics_window_suggests_and_applies_sizes() {
     crate::hydraulics_ui::set_flow(harness.state_mut(), 0, 8.0);
     harness.run();
     assert!(harness.query_by_label(&t!("hydraulics-no-flow")).is_none());
+    if let Some(path) = std::env::var_os("CC_RENDER_HYDRAULICS") {
+        harness.render().unwrap().save(path).unwrap();
+    }
     harness.get_by_label(&t!("hydraulics-apply", "count" => 2)).click();
     harness.run();
     assert_ne!(type_of(harness.state()), before, "{}", harness.state().message);
     assert!(harness.query_by_label(&t!("hydraulics-apply", "count" => 0)).is_some(), "nothing left to change");
-    harness.get_by_label(&t!("action-close")).click();
+    harness.get_all_by_label(&t!("action-close")).last().unwrap().click();
     harness.run();
     let state = harness.state_mut();
     assert!(state.dialogs.hydraulics.is_none() && state.dialogs.hydraulics_last.is_some(), "kept for the next time");
