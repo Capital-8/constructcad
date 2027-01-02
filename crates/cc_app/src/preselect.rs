@@ -1,7 +1,8 @@
 //! Tab cycles the pre-selection in 2D views (issue #406). With the Select
 //! tool, the elements under the pointer are candidates in pick order (what a
 //! click takes first, then the others), plus the chain of walls joined to the
-//! first wall among them; Tab and Shift+Tab step through them, the highlight
+//! first wall among them, and a wall framing before its own studs and tracks
+//! (#540); Tab and Shift+Tab step through them, the highlight
 //! and the status bar show the current one, and a click selects it.
 //!
 //! The raw input hook takes Tab over the canvas ([`take_tab`]), before egui
@@ -11,9 +12,10 @@
 use crate::paint::Xf;
 use crate::state::AppState;
 use crate::t;
-use cc_core::{ElementId, Project, ViewId};
+use cc_core::{ElementId, ElementKind, Project, ViewId};
 use cc_views::Drawing2D;
 use egui::{Event, Key, Pos2, Rect};
+use std::collections::BTreeSet;
 
 /// How far (screen points) the pointer may move from where Tab was first
 /// pressed before the cycle starts over.
@@ -51,6 +53,59 @@ pub fn candidates(hits: &[ElementId], mut chain_of: impl FnMut(ElementId) -> Opt
                 out.push(Candidate::Chain(chain));
             }
         }
+    }
+    out
+}
+
+/// The wall framing a click on `hit` takes instead of it: the framing `hit`
+/// is a stud, track or other member of. `None` once the framing or one of
+/// its members is selected, when a click takes the member itself (#540).
+pub fn whole_framing(project: &Project, selection: &BTreeSet<ElementId>, hit: ElementId) -> Option<ElementId> {
+    let host = framing_of(project, hit)?;
+    let members = || with_framing_members(project, &BTreeSet::from([host]));
+    (selection.is_empty() || members().is_disjoint(selection)).then_some(host)
+}
+
+/// The wall framing `id` is a member of.
+pub fn framing_of(project: &Project, id: ElementId) -> Option<ElementId> {
+    // Members are columns and beams: others need no search.
+    matches!(project.element(id)?.kind, ElementKind::Column(_) | ElementKind::Beam(_)).then_some(())?;
+    let host = project.member_host_of(id)?;
+    matches!(project.element(host)?.kind, ElementKind::WallFraming(_)).then_some(host)
+}
+
+/// The selected wall framing that `id`, not selected itself, is a member of:
+/// what Ctrl+click and the context menu act on.
+pub fn selected_framing(project: &Project, selection: &BTreeSet<ElementId>, id: ElementId) -> Option<ElementId> {
+    if selection.contains(&id) {
+        return None;
+    }
+    framing_of(project, id).filter(|host| selection.contains(host))
+}
+
+/// `ids` and the members of the wall framings among them, which draw
+/// nothing of their own: what a selection highlights.
+pub fn with_framing_members(project: &Project, ids: &BTreeSet<ElementId>) -> BTreeSet<ElementId> {
+    let mut out = ids.clone();
+    for id in ids {
+        if let Some(ElementKind::WallFraming(f)) = project.element(*id).map(|e| &e.kind) {
+            out.extend(f.members.iter().map(|m| m.id));
+        }
+    }
+    out
+}
+
+/// The elements under the pointer with each wall framing before the first
+/// of its members there, while a click takes it whole.
+fn with_framings(project: &Project, selection: &BTreeSet<ElementId>, hits: &[ElementId]) -> Vec<ElementId> {
+    let mut out: Vec<ElementId> = Vec::with_capacity(hits.len() + 1);
+    for hit in hits {
+        if let Some(host) = whole_framing(project, selection, *hit)
+            && !out.contains(&host)
+        {
+            out.push(host);
+        }
+        out.push(*hit);
     }
     out
 }
@@ -165,7 +220,7 @@ pub fn frame(
         tab.armed = Some(rect);
     }
     let Some(at) = tab.cycle.map(|c| c.anchor).or(pointer) else { return (Vec::new(), 0) };
-    let hits = drawing.hits_at(xf.to_world(at), tol);
+    let hits = with_framings(project, &state.selection, &drawing.hits_at(xf.to_world(at), tol));
     let cache = &mut tab.chain;
     let list = candidates(&hits, |id| {
         project.element(id)?.as_wall()?;
@@ -245,6 +300,33 @@ mod tests {
         assert_eq!(asked, [1]);
         assert!(candidates(&[], chain_of).is_empty());
         assert_eq!(Candidate::Chain(ids(&[5, 1])).ids(), ids(&[5, 1]).as_slice());
+    }
+
+    #[test]
+    fn a_framing_comes_before_its_members_until_it_is_selected() {
+        let mut session = cc_engine::Session::default();
+        let mut run = |name: &str, args: serde_json::Value| session.execute(name, args).unwrap();
+        let wall = run("wall_create", serde_json::json!({"start": [0, 0], "end": [3, 0]}))["id"].as_u64().unwrap();
+        let made = run("wall_framing_create", serde_json::json!({"walls": [wall]}));
+        let made = &made["framings"][0];
+        let host = ElementId(made["id"].as_u64().unwrap());
+        let members: Vec<ElementId> =
+            made["members"].as_array().unwrap().iter().map(|m| ElementId(m.as_u64().unwrap())).collect();
+        let (p, wall, stud, other) = (session.project(), ElementId(wall), members[2], members[3]);
+        let of = |sel: &[ElementId]| with_framings(p, &sel.iter().copied().collect(), &[stud, wall, other]);
+        // The framing once, before the first of its members; the wall is its own.
+        assert_eq!(of(&[]), [host, stud, wall, other]);
+        assert_eq!(of(&[wall]), [host, stud, wall, other]);
+        // The framing or a member selected: a click takes the members.
+        assert_eq!(of(&[host]), [stud, wall, other]);
+        assert_eq!(of(&[other]), [stud, wall, other]);
+        // Selected, it highlights its members, and Ctrl+click on one is a click on it.
+        let sel = BTreeSet::from([host]);
+        let lit = with_framing_members(p, &sel);
+        assert!(lit.len() == members.len() + 1 && members.iter().all(|m| lit.contains(m)));
+        assert_eq!(selected_framing(p, &sel, stud), Some(host));
+        assert_eq!(selected_framing(p, &BTreeSet::from([host, stud]), stud), None);
+        assert_eq!(selected_framing(p, &sel, wall), None);
     }
 
     #[test]

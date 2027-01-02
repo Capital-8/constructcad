@@ -8587,6 +8587,80 @@ fn the_tag_section_adjusts_the_selected_elements_tag() {
     }
 }
 
+/// Issue #540: in a plan, a click on a stud takes the whole framing, the next
+/// one the stud, and a drag from a stud never moves it off its framing.
+#[test]
+fn a_click_takes_the_framing_and_the_next_one_its_stud() {
+    static ORIGIN: std::sync::OnceLock<glam::DVec2> = std::sync::OnceLock::new();
+    let mut state = AppState::new(cc_core::Document::new(cc_core::Project::from_template()));
+    let run = |state: &mut AppState, name: &str, args: serde_json::Value| state.session.execute(name, args).unwrap();
+    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    let wall = run(&mut state, "wall_create", json(r#"{"start": [0, 0], "end": [3, 0]}"#))["id"].as_u64().unwrap();
+    let made = run(&mut state, "wall_framing_create", json(&format!(r#"{{"walls": [{wall}]}}"#)));
+    let host = cc_core::ElementId(made["framings"][0]["id"].as_u64().unwrap());
+    let plan = state.project().views.values().find(|v| v.is_plan()).unwrap().id;
+    // Where a click meets a stud.
+    let studs: Vec<(cc_core::ElementId, glam::DVec2)> = (state.project().elements.values())
+        .filter_map(|e| match &e.kind {
+            cc_core::ElementKind::Column(c) => Some((e.id, c.position)),
+            _ => None,
+        })
+        .collect();
+    let drawing = state.drawing(plan).unwrap();
+    let (stud, at) = (studs.iter())
+        .flat_map(|(id, at)| (-10..=10).map(move |k| (*id, *at + glam::DVec2::new(0.0, f64::from(k) * 0.01))))
+        .find(|(id, at)| drawing.hits_at(*at, 5.0 / 200.0).first() == Some(id))
+        .expect("a stud under the pointer");
+    ORIGIN.set(at).unwrap();
+    state.active_view = Some(plan);
+    state.set_tool(crate::tools::Tool::Select);
+    let mut harness = themed_harness(state, egui::vec2(600.0, 400.0), egui::Theme::Light, |ui, state| {
+        state.hint.begin_frame();
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click_and_drag());
+        let Some(origin) = ORIGIN.get().copied() else { return };
+        let xf = crate::paint::Xf { screen: resp.rect.center(), origin, scale: 200.0, turn: glam::DVec2::X };
+        let Some(view) = state.active_view.and_then(|v| state.project().view(v).cloned()) else { return };
+        let Some(drawing) = state.drawing(view.id) else { return };
+        crate::tools::handle(ui, &resp, &painter, state, &view, &xf, &drawing);
+        state.hint.end_frame();
+    });
+    harness.run();
+    let center = egui::pos2(300.0, 200.0);
+    let event = |h: &mut Harness<'static, AppState>, e: egui::Event| {
+        h.input_mut().events.push(e);
+        h.run();
+    };
+    let button = |pos: egui::Pos2, pressed: bool, modifiers: egui::Modifiers| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    let click = |h: &mut Harness<'static, AppState>| {
+        event(h, button(center, true, egui::Modifiers::NONE));
+        event(h, button(center, false, egui::Modifiers::NONE));
+    };
+    let selected = |h: &Harness<'static, AppState>| h.state().selection.iter().copied().collect::<Vec<_>>();
+    event(&mut harness, egui::Event::PointerMoved(center));
+    let category = crate::actions::t_category(cc_core::Category::WallFraming);
+    assert!(harness.state().hint.shown().is_some_and(|t| t.starts_with(&category)), "the framing is pre-selected");
+    click(&mut harness);
+    assert_eq!(selected(&harness), [host]);
+    click(&mut harness);
+    assert_eq!(selected(&harness), [stud]);
+
+    // From nothing selected, a drag of a stud selects the framing and moves nothing.
+    harness.state_mut().selection.clear();
+    harness.run();
+    let depth = harness.state().session.doc.undo_depth();
+    event(&mut harness, button(center, true, egui::Modifiers::NONE));
+    let away = center + egui::vec2(80.0, 60.0);
+    event(&mut harness, egui::Event::PointerMoved(away));
+    event(&mut harness, button(away, false, egui::Modifiers::NONE));
+    assert_eq!(selected(&harness), [host]);
+    assert_eq!(harness.state().session.doc.undo_depth(), depth);
+}
+
 /// Issue #406: Tab steps through what lies under the pointer in a plan.
 /// Over a wall of the sample house the wall comes first and the chain of
 /// walls joined to it next; the status bar names the candidate, a click
