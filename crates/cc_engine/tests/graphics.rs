@@ -4,7 +4,7 @@
 // Test helpers outside #[test] functions may fail loudly.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use cc_core::{ElementId, ViewId};
+use cc_core::{Category, ElementId, ViewId};
 use cc_engine::{ErrorCode, Session};
 use cc_views::{LineStyle, Prim};
 use serde_json::{Value, json};
