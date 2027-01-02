@@ -92,8 +92,9 @@ fn raw_dxf(s: &mut Session, view: u64) -> Vec<u8> {
     let scale = s.project().view(id).unwrap().scale;
     let drawing = s.printed_drawing(id).unwrap();
     let project = s.project();
-    let blocks =
-        cc_views::detail_component::dxf_blocks(project, id, &drawing, scale, &|e| format!("{:?}", e.category()));
+    let category = |e: &cc_core::Element| format!("{:?}", e.category());
+    let mut blocks = cc_views::detail_component::dxf_blocks(project, id, &drawing, scale, &category);
+    cc_views::dxf_dims::add_dimensions(&mut blocks, project, id, (&drawing, DVec2::X), scale, &category);
     let layer = |prim: &Prim| match prim.element().and_then(|e| project.element(e)) {
         Some(cc_core::Element { kind: cc_core::ElementKind::DetailLine(l), .. }) => l.style.code(&project.line_styles),
         Some(cc_core::Element {

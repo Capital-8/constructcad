@@ -46,6 +46,7 @@ mod dimension_lock;
 mod dimension_slabs;
 mod dimension_types;
 mod drafting;
+mod dxf_dimensions;
 mod dxf_hidden_lines;
 mod events;
 mod extension;

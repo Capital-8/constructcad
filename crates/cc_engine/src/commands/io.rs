@@ -219,7 +219,8 @@ pub struct SheetExport {
 /// full size in millimeters (texts at their printed size times the scale),
 /// without temporary hiding; each element on the layer of its category
 /// (detail lines, and regions with a boundary, on the layer of their line
-/// style); a view's detail components as blocks and inserts.
+/// style); a view's detail components as blocks and inserts, and its
+/// dimensions as `DIMENSION`s.
 ///
 /// With `hidden_lines` (by default for elevations, sections and 3D views;
 /// never for sheets) the drawing is cleaned first
@@ -248,7 +249,11 @@ fn view_dxf(s: &mut Session, id: cc_core::ViewId, hidden_lines: Option<bool>) ->
     let project = s.project();
     let blocks = match view_scale {
         Some(scale) => {
-            cc_views::detail_component::dxf_blocks(project, id, &drawing, scale, &|e| format!("{:?}", e.category()))
+            let layer = |e: &cc_core::Element| format!("{:?}", e.category());
+            let mut blocks = cc_views::detail_component::dxf_blocks(project, id, &drawing, scale, &layer);
+            let turn = project.view(id).map_or(glam::DVec2::X, cc_views::view_turn);
+            cc_views::dxf_dims::add_dimensions(&mut blocks, project, id, (&drawing, turn), scale, &layer);
+            blocks
         }
         None => DxfBlocks::default(),
     };
@@ -340,6 +345,9 @@ fn note_refused_fonts(out: &mut Value, drawing: &cc_views::Drawing2D) {
 /// (detail lines, and regions with a boundary, on the layer named after
 /// their line style; region fills as `SOLID` triangles, their patterns as
 /// lines), colors as the nearest color index and line patterns as line types.
+/// A view's dimensions are `DIMENSION`s that measure in the project's length
+/// unit (running ones and those showing only their value stay lines and
+/// texts, as all do on sheets).
 /// Elevations, sections and 3D views are written as their visible linework
 /// by default (see `hidden_lines`); the result then says `hidden_lines`.
 /// Texts in a chosen font are embedded in a PDF, outlines in SVG and PNG and
